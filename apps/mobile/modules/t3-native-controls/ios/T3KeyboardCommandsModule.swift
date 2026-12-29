@@ -95,6 +95,7 @@ public final class T3KeyboardCommandsView: ExpoView {
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
+    _ = T3JumpModifierMonitor.installSendEventHook
     if UIDevice.current.userInterfaceIdiom == .pad {
       jumpModifierMonitor = T3JumpModifierMonitor { [weak self] held in
         self?.jumpModifierChanged(held)
@@ -145,10 +146,6 @@ public final class T3KeyboardCommandsView: ExpoView {
     let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
     command.discoverabilityTitle = title
     command.wantsPriorityOverSystemBehavior = true
-    // Holding Escape to close the palette must not also dismiss the thread selection behind it.
-    if #available(iOS 26.0, *), input == UIKeyCommand.inputEscape {
-      command.repeatBehavior = .nonRepeatable
-    }
     return command
   }
 
@@ -156,7 +153,9 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openCommandPalette() { emit("commandPalette") }
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }
-  @objc private func paletteDismiss() { emit("paletteDismiss") }
+  @objc private func paletteDismiss() {
+    if T3EscapePress.claim() { emit("paletteDismiss") }
+  }
   @objc private func jumpToThread(_ sender: UIKeyCommand) {
     guard let input = sender.input else { return }
     emit("thread.jump.\(input)")
@@ -199,6 +198,31 @@ private extension UIView {
   }
 }
 
+/// Lets one Escape command through per physical press. `UIKeyCommand` repeats while a key is held,
+/// so holding Escape to close the palette would also dismiss the thread selection behind it.
+@MainActor
+private enum T3EscapePress {
+  private enum State { case idle, pressed, claimed }
+  private static var state = State.idle
+
+  static func observe(_ event: UIPressesEvent) {
+    for press in event.allPresses where press.key?.keyCode == .keyboardEscape {
+      switch press.phase {
+      case .began: state = .pressed
+      case .ended, .cancelled: state = .idle
+      default: break
+      }
+    }
+  }
+
+  /// An Escape whose press was never seen always passes.
+  static func claim() -> Bool {
+    if state == .claimed { return false }
+    if state == .pressed { state = .claimed }
+    return true
+  }
+}
+
 /// Reports ⌘ held on its own. It reads every key press in `UIApplication.sendEvent`, because a
 /// focused text field takes presses before any responder of ours would see them.
 final class T3JumpModifierMonitor {
@@ -207,7 +231,7 @@ final class T3JumpModifierMonitor {
     .keyboard1, .keyboard2, .keyboard3, .keyboard4, .keyboard5, .keyboard6, .keyboard7,
     .keyboard8, .keyboard9,
   ]
-  private static let installSendEventHook: Void = {
+  fileprivate static let installSendEventHook: Void = {
     guard
       let original = class_getInstanceMethod(
         UIApplication.self, #selector(UIApplication.sendEvent(_:))),
@@ -271,6 +295,8 @@ final class T3JumpModifierMonitor {
 extension UIApplication {
   /// Swapped with `sendEvent(_:)`, so this call runs the original.
   @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
+    // The first Escape command fires inside the original call, so its press is recorded before it.
+    if let presses = event as? UIPressesEvent { T3EscapePress.observe(presses) }
     t3JumpModifierSendEvent(event)
     if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
   }
