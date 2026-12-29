@@ -27,6 +27,11 @@ import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { DesktopServerExposureStateSchema } from "@t3tools/contracts/ipc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  connectedPairingEndpoints,
+  resolveCurrentOriginPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
@@ -37,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
@@ -64,7 +70,7 @@ import {
   updateTargetOf,
 } from "./connections/ServerUpdate.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { messagesFor, storedMessages } from "../../i18n/messages.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { AccessAction } from "./AgentsCommands.ts";
@@ -136,6 +142,11 @@ const AccessEnvironment = Schema.Struct({
   serverVersion: Schema.String,
   authPolicy: Schema.String,
   directEndpointCount: Schema.Number,
+  /**
+   * The addresses this machine's server reports, offered by a link this page creates when the
+   * desktop has none: with T3 Connect on, the server listens on them while network access is off.
+   */
+  reportedEndpoints: Schema.Array(AdvertisedEndpoint),
   previewTunnelSetting: Schema.Boolean,
   previewTunnel: Schema.Boolean,
   previewTunnelManagedOff: Schema.Boolean,
@@ -339,6 +350,29 @@ class GetDesktopNetworkAccess extends Query.Service<GetDesktopNetworkAccess>()(
     }),
   );
 }
+
+/**
+ * apps/web's Create link addresses: the desktop's, else, for a loopback page on this machine with
+ * none, the ones its server reports.
+ */
+const pairingEndpoints = (
+  environment: AccessEnvironment,
+  network: DesktopNetworkAccess | null,
+  m: Messages,
+): ReadonlyArray<AdvertisedEndpoint> => {
+  const desktop = network?.endpoints ?? [];
+  const usesReported =
+    environment.primary &&
+    desktop.every((endpoint) => endpoint.status === "unavailable") &&
+    !network?.exposure.endpointUrl &&
+    resolveCurrentOriginPairingUrl(
+      "",
+      typeof window === "undefined" ? "http://localhost/" : window.location.href,
+    ) === null;
+  return usesReported
+    ? environment.reportedEndpoints.map((endpoint) => ({ ...endpoint, label: m(endpoint.label) }))
+    : desktop;
+};
 
 const pageOrigin = () => (typeof window === "undefined" ? "" : `${window.location.origin}/`);
 
@@ -1209,10 +1243,14 @@ export const AccessSettings = Html.component({
             Effect.all([
               Effect.service(ServerConfig.ServerConfig),
               Effect.service(Environments.Environments),
+              Effect.service(EnvironmentRegistry.EnvironmentRegistry),
             ]),
-            ([service, environments]) =>
-              Stream.zipLatest(service.config, environments.entries).pipe(
-                Stream.map(([config, entries]) =>
+            ([service, environments, registry]) =>
+              Stream.zipLatest(
+                Stream.zipLatest(service.config, environments.entries),
+                SubscriptionRef.changes(registry.entries),
+              ).pipe(
+                Stream.map(([[config, entries], catalog]) =>
                   AccessSettingsMessage.ReceivedEnvironment({
                     environment: {
                       environmentId: config.environment.environmentId,
@@ -1233,6 +1271,18 @@ export const AccessSettings = Html.component({
                       serverVersion: config.environment.serverVersion,
                       authPolicy: config.auth.policy,
                       directEndpointCount: config.directEndpoints?.length ?? 0,
+                      reportedEndpoints: ((entry) =>
+                        entry === undefined
+                          ? []
+                          : connectedPairingEndpoints(
+                              {
+                                entry,
+                                directEndpoints: config.directEndpoints,
+                                prepared: null,
+                                connectHttpBaseUrl: undefined,
+                              },
+                              storedMessages,
+                            ))(catalog.get(config.environment.environmentId)),
                       previewTunnelSetting:
                         config.environment.capabilities.previewTunnelSetting === true,
                       previewTunnel: allowsPreviewTunnel(config),
@@ -1573,7 +1623,7 @@ export const AccessSettings = Html.component({
           : LinkDialog(
               h,
               {
-                endpoints: network?.endpoints ?? [],
+                endpoints: pairingEndpoints(model.environment, network, m),
                 endpointUrl: network?.exposure.endpointUrl ?? null,
                 servedByEnvironment: model.environment.primary,
                 defaultKey: model.defaultEndpointKey,
