@@ -1,4 +1,5 @@
 import type { Clerk } from "@clerk/clerk-js";
+import { fakeClerkToken } from "@t3tools/client-runtime/testkit/FakePlatform";
 import { TEST_RELAY_URL } from "@t3tools/client-runtime/testkit/FakeRelay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,7 +7,7 @@ import * as Layer from "effect/Layer";
 import { ClerkSdk } from "../src/services/CloudAuth.ts";
 
 /** The Clerk session token a signed-in Play sends the relay, as client-runtime's FakePlatform does. */
-export const clerkTokenOf = (accountId: string) => `clerk-token-${accountId}`;
+export const clerkTokenOf = fakeClerkToken;
 
 /**
  * Clerk as its CDN script leaves it once loaded, signed in as `accountId`: the members CloudAuth
