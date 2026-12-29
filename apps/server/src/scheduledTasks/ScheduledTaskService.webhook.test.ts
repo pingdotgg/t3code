@@ -508,6 +508,23 @@ it.effect("a signature can take the user's secret by ref, which works only once"
   ),
 );
 
+it.effect("runs every delivery whose replay key resolves to an empty list", () =>
+  withService(
+    ({ service }) =>
+      Effect.gen(function* () {
+        const schedule = { type: "webhook", dedupe: { replayKey: "{{body.commits[].id}}" } };
+        const { task } = yield* service.upsert(yield* webhookTaskInput({ schedule }));
+        // GitHub sends a push without commits for every deleted branch.
+        for (const ref of ["refs/heads/a", "refs/heads/b"]) {
+          const bodyText = JSON.stringify({ ref, deleted: true, commits: [] });
+          const pushed = yield* service.triggerWebhook(requestFor(task, { bodyText }));
+          assert.equal(pushed._tag === "accepted" && pushed.outcome, "accepted");
+        }
+      }),
+    { workers: new Map() },
+  ),
+);
+
 it.effect("dedupes replay keys per task, persists them, and expires them after seven days", () =>
   withService(
     ({ service, launches, sql }) =>
