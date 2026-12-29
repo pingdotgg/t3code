@@ -19,6 +19,7 @@ function thread(
     readonly hasPendingApprovals?: boolean;
     readonly settled?: boolean;
     readonly snoozedUntil?: string;
+    readonly completedAt?: string;
   } = {},
 ) {
   const working = state === "working";
@@ -37,7 +38,7 @@ function thread(
       status: options.status ?? (working ? ("running" as const) : ("completed" as const)),
       requestedAt: null,
       startedAt: null,
-      completedAt: working ? null : "2026-06-01T00:30:00.000Z",
+      completedAt: working ? null : (options.completedAt ?? "2026-06-01T00:30:00.000Z"),
       assistantMessageId: null,
     },
     runtime: {
@@ -134,7 +135,50 @@ describe("threadsThatWentIdle", () => {
 });
 
 describe("startIdleThreadPageSaver", () => {
-  it("saves each finished thread once while rows keep their object, move and leave the list", () => {
+  it("saves one page at a time, newest finish first, and gives up past the newest 24", async () => {
+    const all = (status: "working" | "idle") =>
+      Array.from({ length: 30 }, (_, index) =>
+        thread(`t${index}`, status, { completedAt: `2026-06-01T00:${10 + index}:00.000Z` }),
+      ) as unknown as ReadonlyArray<EnvironmentThreadShell>;
+    const [running, finished] = [all("working"), all("idle")];
+    // Rows that did not change keep their object, as in the app.
+    const rows = (working: (index: number) => boolean) =>
+      finished.map((row, index) => (working(index) ? running[index]! : row));
+    const registry = AtomRegistry.make();
+    const threadsAtom = Atom.make(rows(() => true));
+    const saved: string[] = [];
+    let finishSave = () => {};
+    startIdleThreadPageSaver({
+      registry,
+      threadsAtom,
+      save: ({ threadId }) => {
+        saved.push(threadId);
+        return new Promise<void>((resolve) => {
+          finishSave = resolve;
+        });
+      },
+    });
+
+    registry.set(
+      threadsAtom,
+      rows((index) => index === 29),
+    );
+    expect(saved).toEqual(["t28"]);
+    // A later finish goes first, and a thread that started again leaves the queue.
+    registry.set(
+      threadsAtom,
+      rows((index) => index === 27),
+    );
+    for (let count = 0; count < 30; count++) {
+      finishSave();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    const expected = [28, 29, ...Array.from({ length: 22 }, (_, index) => 26 - index)];
+    expect(saved).toEqual(expected.map((index) => `t${index}`));
+  });
+
+  it("saves each finished thread once while rows keep their object, move and leave the list", async () => {
     const row = (...args: Parameters<typeof thread>) =>
       thread(...args) as unknown as EnvironmentThreadShell;
     const registry = AtomRegistry.make();
@@ -144,7 +188,9 @@ describe("startIdleThreadPageSaver", () => {
     const stop = startIdleThreadPageSaver({
       registry,
       threadsAtom,
-      save: (ref) => saved.push(ref.threadId),
+      save: async (ref) => {
+        saved.push(ref.threadId);
+      },
     });
 
     const finishedB = row("b", "idle");
@@ -155,6 +201,7 @@ describe("startIdleThreadPageSaver", () => {
     registry.set(threadsAtom, [c, finishedB]);
     expect(saved).toEqual(["b"]);
 
+    await Promise.resolve();
     registry.set(threadsAtom, [c, finishedB, row("a", "idle")]);
     expect(saved).toEqual(["b", "a"]);
     stop();

@@ -2281,8 +2281,8 @@ describe("EnvironmentThreads", () => {
 
       // The shell can list a finished thread over HTTP before the socket is ready.
       yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
-      const early = yield* harness
-        .saveLatestThreadPage(() => true)
+      const early = yield* threads
+        .saveLatestPage(ref)
         .pipe(Effect.forkChild({ startImmediately: true }));
       yield* harness.replaceSession;
       yield* Fiber.join(early);
