@@ -2033,6 +2033,7 @@ const make = Effect.gen(function* () {
   const evaluateCloseRequest = Effect.fn("ThreadManagementService.evaluateCloseRequest")(function* (
     request: CloseRequest,
   ) {
+    if (yield* steeredAfterCloseRequest(request)) return { state: "cancelled" } as const;
     const sequence = yield* orchestrator.getThreadEventSequence(request.threadId);
     const records = yield* getProjectThreadRecords(request, ["runs"]);
     const run = records.runs.find((candidate) => candidate.id === request.runId);
@@ -2134,7 +2135,6 @@ const make = Effect.gen(function* () {
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
     if (yield* orchestrator.restartContinuationPending(run))
       yield* orchestrator.awaitRestartContinuation(run);
-    if (yield* steeredAfterCloseRequest(request)) return;
     const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const evaluated = yield* evaluateCloseRequest(request);
@@ -2220,12 +2220,8 @@ const make = Effect.gen(function* () {
   });
 
   const closeRequestHolds = (request: CloseRequest) =>
-    steeredAfterCloseRequest(request).pipe(
-      Effect.flatMap((steered) =>
-        steered
-          ? Effect.succeed(false)
-          : Effect.map(evaluateCloseRequest(request), ({ state }) => state !== "cancelled"),
-      ),
+    evaluateCloseRequest(request).pipe(
+      Effect.map(({ state }) => state !== "cancelled"),
       // An unmarked thread only alerts as usual, so a failed check must not fail the read.
       Effect.tapError((cause) =>
         Effect.logWarning("failed to check a pending thread close", {

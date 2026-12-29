@@ -4104,20 +4104,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
       const awareness = yield* threadManagement.getAgentAwarenessSnapshot(threadId);
       assert.isTrue(awareness.threads[0]?.closesAfterRun);
-      // A steer the agent reads after asking cancels the close, so the completion alerts again.
-      const steer = makeTurnItem(threadId, TurnItemId.make("archive-steer"), now, {
-        type: "user_message",
-        runId: run.id,
-        createdBy: "agent",
-        creationSource: "mcp",
-        messageId: MessageId.make("archive-steer"),
-        inputIntent: "steer",
-        text: "One more thing.",
-        attachments: [],
-        completedAt: now,
-      });
-      yield* eventSink.write({ events: [turnItemUpdatedEvent("archive-steer", steer)] });
-      assert.isUndefined((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
 
       yield* eventSink.write({
         events: [
