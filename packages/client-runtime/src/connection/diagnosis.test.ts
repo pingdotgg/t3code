@@ -234,9 +234,10 @@ describe("presentConnectionDiagnosis", () => {
       }),
       "direct",
     );
-    expect(keyChanged.detail).toContain("security key changed");
-    expect(diagnose(backoff(keyChanged), "direct")?.steps).toEqual([
-      expect.stringContaining("Pair it again with a new pairing link"),
+    const keyChangedDiagnosis = diagnose(backoff(keyChanged), "direct");
+    expect(keyChangedDiagnosis?.headline).toBe("T3 Code on Mac mini did not accept this device");
+    expect(keyChangedDiagnosis?.steps).toEqual([
+      expect.stringMatching(/security key changed.*Pair it again/),
     ]);
 
     const proofRejectedViaRelay = diagnose(

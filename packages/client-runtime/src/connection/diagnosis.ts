@@ -2,6 +2,7 @@ import {
   t3ConnectTroubleshootingUrl,
   type T3ConnectTroubleshootingSection,
 } from "@t3tools/contracts/environmentHttp";
+import { DEVICE_KEY_CHANGED } from "./errors.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
@@ -129,6 +130,8 @@ function headline(
       return located.hop === "relay"
         ? resolve(msg("T3 Connect rejected this device's sign-in proof"))
         : resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
+    case "device_key_changed":
+      return resolve(msg`T3 Code on ${{ host }} did not accept this device`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -268,6 +271,8 @@ function steps(
               msg`Retry. If it keeps failing, check any proxy between this device and ${{ host }}, or pair this device again.`,
             ),
       ];
+    case "device_key_changed":
+      return [resolve(DEVICE_KEY_CHANGED)];
     case "not_linked":
       return [
         resolve(
@@ -391,6 +396,7 @@ function helpSection(
     case "session_revoked":
     case "missing_credential":
     case "dpop_proof_rejected":
+    case "device_key_changed":
     case "not_linked":
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";

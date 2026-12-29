@@ -91,6 +91,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "session_revoked",
   "missing_credential",
   "dpop_proof_rejected",
+  "device_key_changed",
   "not_linked",
   "relay_error",
   "server_error",

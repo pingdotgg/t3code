@@ -18,6 +18,10 @@ import {
   ConnectionTransientError,
 } from "./model.ts";
 
+export const DEVICE_KEY_CHANGED = msg(
+  "This device's security key changed since it was paired, so its saved sign-in no longer works. Pair it again with a new pairing link from the environment.",
+);
+
 export function profileMissingError(connectionId: string): ConnectionBlockedError {
   return new ConnectionBlockedError({
     reason: "configuration",
@@ -271,14 +275,11 @@ function mapEnvironmentAuthInvalidError(
   if (via === "direct" && error.dpopFailureReason === "key_mismatch") {
     return new ConnectionBlockedError({
       reason: "authentication",
-      ...translatableDetail(
-        msg(
-          "This device's security key changed since it was paired, so its saved sign-in no longer works. Pair it again with a new pairing link from the environment.",
-        ),
-      ),
+      ...translatableDetail(DEVICE_KEY_CHANGED),
       traceId: error.traceId,
       hop: "server",
       via,
+      failureCause: "device_key_changed",
     });
   }
   const failureCause =
