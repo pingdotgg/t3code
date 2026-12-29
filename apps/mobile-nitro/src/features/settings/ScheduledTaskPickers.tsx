@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { mergeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
@@ -103,11 +104,13 @@ export function useScheduledTaskBranches(
   cwd: string | null,
   query: string,
 ) {
+  const trimmedQuery = trimAsciiWhitespace(query);
+  const scopeKey = `${environmentId ?? ""}\u0000${cwd ?? ""}\u0000${trimmedQuery}`;
   const [pagination, setPagination] = useState<{
-    readonly query: string;
+    readonly scopeKey: string;
     readonly cursors: ReadonlyArray<number | undefined>;
-  }>({ query, cursors: FIRST_PAGE });
-  const cursors = pagination.query === query ? pagination.cursors : FIRST_PAGE;
+  }>({ scopeKey, cursors: FIRST_PAGE });
+  const cursors = pagination.scopeKey === scopeKey ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       environmentId === null || cwd === null || cwd === ""
@@ -120,33 +123,40 @@ export function useScheduledTaskBranches(
                   input: {
                     cwd,
                     limit: PAGE_SIZE,
-                    ...(query.length > 0 ? { query } : {}),
+                    ...(trimmedQuery.length > 0 ? { query: trimmedQuery } : {}),
                     ...(cursor === undefined ? {} : { cursor }),
                   },
                 }),
               ),
             ),
           ),
-    [cursors, cwd, environmentId, query],
+    [cursors, cwd, environmentId, trimmedQuery],
   );
   const results = useAtomValue(pagesAtom);
   const pages = results.flatMap((result) => {
     const page = AsyncResult.getOrElse(result, () => null);
     return page === null ? [] : [page];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
   const failed = results.find((result) => result._tag === "Failure");
-  const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
+  const loading = results.length > 0 && pages.length < results.length && failed === undefined;
+  const loadingMore = pages.length > 0 && loading;
+  const nextCursor =
+    !loadingMore && pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
   return {
-    branches: [...refs.values()],
+    branches: mergeBranchRefPages(pages),
     loaded: pages.length > 0,
-    loading: results.length > 0 && pages.length < results.length && failed === undefined,
+    loading,
     error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,
     loadMore:
-      nextCursor === null
+      nextCursor === null || loadingMore || cursors.includes(nextCursor)
         ? null
-        : () => setPagination({ query, cursors: [...cursors, nextCursor] }),
+        : () =>
+            setPagination((current) => {
+              const currentCursors = current.scopeKey === scopeKey ? current.cursors : FIRST_PAGE;
+              return currentCursors.includes(nextCursor)
+                ? current
+                : { scopeKey, cursors: [...currentCursors, nextCursor] };
+            }),
   };
 }
 
