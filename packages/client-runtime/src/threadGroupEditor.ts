@@ -1,4 +1,10 @@
-import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import {
+  normalizeThreadGroup,
+  sameThreadGroup,
+  threadGroupRefOf,
+  type ThreadGroup,
+  type ThreadGroupRef,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   ProjectMonogramText,
   type ProjectIconColor,
@@ -12,7 +18,12 @@ import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
 import { searchIconNames } from "./iconSearch.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
-import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
+import {
+  canonicalThreadGroupForest,
+  threadGroupEditTargets,
+  threadGroupIcons,
+  threadGroupName,
+} from "./state/threadGroups.ts";
 
 export const groupIconColorLabels = {
   gray: msg({ context: "colour name, project icon colour" })`Gray`,
@@ -102,6 +113,7 @@ interface Draft {
   id: string;
   originalName: string;
   originalIcon: ThreadGroup["icon"];
+  parents?: readonly ThreadGroupRef[] | undefined;
   name: string;
   mode: ProjectIconOverride["kind"];
   color: ProjectIconColor;
@@ -113,10 +125,16 @@ interface Draft {
 export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThreadShell[]): Draft {
   const { id, name } = group;
   const icon = group.icon ?? threadGroupIcons(threads).get(id);
+  const parents =
+    group.parents && group.parents.length > 0
+      ? group.parents
+      : canonicalThreadGroupForest(threads.filter((thread) => thread.archivedAt === null)).get(id)
+          ?.parents;
   return {
     id,
     originalName: name,
     originalIcon: icon,
+    ...(parents && parents.length > 0 ? { parents } : {}),
     name,
     mode: icon?.kind ?? "lucide",
     color: icon && icon.kind !== "emoji" ? icon.color : "blue",
@@ -132,8 +150,32 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
   const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
   return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;
-    const name = next.name === draft.originalName ? live.name : next.name;
-    const group = { ...(keepIcon ? live : next), name };
+    if (live.id === draft.id) {
+      const name = next.name === draft.originalName ? live.name : next.name;
+      const icon = keepIcon ? live.icon : next.icon;
+      const group = normalizeThreadGroup({
+        id: live.id,
+        name,
+        ...(icon !== undefined ? { icon } : {}),
+        ...(live.parents && live.parents.length > 0 ? { parents: live.parents } : {}),
+      });
+      return sameThreadGroup(live, group) ? [] : [{ thread, group }];
+    }
+    const liveParents = live.parents ?? [];
+    const index = liveParents.findIndex((parent) => parent.id === draft.id);
+    if (index < 0) return [];
+    const liveRef = liveParents[index]!;
+    const name = next.name === draft.originalName ? liveRef.name : next.name;
+    const icon = keepIcon ? liveRef.icon : next.icon;
+    const updatedRef = threadGroupRefOf({
+      id: draft.id,
+      name,
+      ...(icon !== undefined ? { icon } : {}),
+    });
+    const group = normalizeThreadGroup({
+      ...live,
+      parents: liveParents.map((parent, i) => (i === index ? updatedRef : parent)),
+    });
     return sameThreadGroup(live, group) ? [] : [{ thread, group }];
   });
 }
@@ -141,24 +183,29 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
 export function editedThreadGroup(draft: Draft): ThreadGroup | null {
   const name = threadGroupName(draft.name);
   if (!name) return null;
-  const { id, mode: kind, color, originalIcon } = draft;
+  const { id, mode: kind, color, originalIcon, parents } = draft;
+  const withParents = (base: ThreadGroup) =>
+    normalizeThreadGroup({
+      ...base,
+      ...(parents && parents.length > 0 ? { parents } : {}),
+    });
   if (kind === "lucide") {
-    return draft.iconName
-      ? { id, name, icon: { kind, name: draft.iconName, color } }
-      : { id, name };
+    return withParents(
+      draft.iconName ? { id, name, icon: { kind, name: draft.iconName, color } } : { id, name },
+    );
   }
   if (kind === "emoji") {
     const emoji = draft.emoji.trim();
     if (originalIcon?.kind === kind && originalIcon.emoji === emoji)
-      return { id, name, icon: originalIcon };
+      return withParents({ id, name, icon: originalIcon });
     return emoji.length <= 32 && emojiRegex().exec(emoji)?.[0] === emoji
-      ? { id, name, icon: { kind, emoji } }
+      ? withParents({ id, name, icon: { kind, emoji } })
       : null;
   }
   if (originalIcon?.kind === kind && originalIcon.text === draft.letters)
-    return { id, name, icon: { ...originalIcon, color } };
+    return withParents({ id, name, icon: { ...originalIcon, color } });
   const text = draft.letters.normalize("NFKC").trim().toUpperCase();
   return isMonogram(text) && countProjectMonogramGraphemes(text) <= 2
-    ? { id, name, icon: { kind, text, color } }
+    ? withParents({ id, name, icon: { kind, text, color } })
     : null;
 }
