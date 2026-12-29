@@ -123,6 +123,9 @@ describe("PreviewPasskeys", () => {
       yield* call(PASSKEY_GET_CHANNEL, { challenge: new Uint8Array([1]) });
       assert.strictEqual(webauthn.getCredential.mock.calls[1]?.[0].rpId, "accounts.example.com");
 
+      yield* call(PASSKEY_GET_CHANNEL, { challenge: new Uint8Array([1]), rpId: "" });
+      assert.strictEqual(webauthn.getCredential.mock.calls[2]?.[0].rpId, "accounts.example.com");
+
       const forged = yield* call(PASSKEY_CREATE_CHANNEL, publicKey, {
         origin: "https://evil.example",
       });
@@ -154,6 +157,7 @@ describe("PreviewPasskeys", () => {
       });
       const publicKey = {
         challenge: new Uint8Array([1]),
+        rp: { name: "Example" },
         pubKeyCredParams: [
           { type: "public-key", alg: -8 },
           { type: "public-key", alg: -7 },
@@ -166,24 +170,81 @@ describe("PreviewPasskeys", () => {
       assert.deepStrictEqual(webauthn.createCredential.mock.calls[0]?.[0].pubKeyCredParams, [
         { type: "public-key", alg: -7 },
       ]);
+      assert.deepStrictEqual(webauthn.createCredential.mock.calls[0]?.[0].rp, {
+        name: "Example",
+        id: "accounts.example.com",
+      });
       assert.deepInclude(result, { success: true });
       const data = (result as { readonly data: Record<string, unknown> }).data;
       assert.strictEqual(data.authData, Buffer.from([1, 2, 3, 4]).toString("base64url"));
       assert.deepStrictEqual(data.transports, []);
+
+      yield* call(PASSKEY_CREATE_CHANNEL, { ...publicKey, rp: { name: "Example", id: "" } });
+      assert.deepStrictEqual(webauthn.createCredential.mock.calls[1]?.[0].rp, {
+        name: "Example",
+        id: "accounts.example.com",
+      });
+
+      yield* call(PASSKEY_CREATE_CHANNEL, {
+        ...publicKey,
+        rp: { name: "Example", id: "example.com" },
+      });
+      assert.deepStrictEqual(webauthn.createCredential.mock.calls[2]?.[0].rp, {
+        name: "Example",
+        id: "example.com",
+      });
 
       const unsupported = yield* call(PASSKEY_CREATE_CHANNEL, {
         ...publicKey,
         pubKeyCredParams: [{ type: "public-key", alg: -8 }],
       });
       assert.deepStrictEqual(unsupported, { success: false, error: "NotSupportedError" });
-      assert.strictEqual(webauthn.createCredential.mock.calls.length, 1);
+      assert.strictEqual(webauthn.createCredential.mock.calls.length, 3);
 
       const malformed = yield* call(PASSKEY_CREATE_CHANNEL, {
         ...publicKey,
         pubKeyCredParams: { type: "public-key", alg: -7 },
       });
       assert.deepStrictEqual(malformed, { success: false, error: "TypeError" });
-      assert.strictEqual(webauthn.createCredential.mock.calls.length, 1);
+      assert.strictEqual(webauthn.createCredential.mock.calls.length, 3);
+
+      const indefiniteAttestation = Buffer.from([
+        0xbf,
+        0x63,
+        ...Buffer.from("fmt"),
+        0x64,
+        ...Buffer.from("none"),
+        0x68,
+        ...Buffer.from("authData"),
+        0x5f,
+        0x42,
+        9,
+        10,
+        0x42,
+        11,
+        12,
+        0xff,
+        0xff,
+      ]).toString("base64url");
+      webauthn.createCredential.mockResolvedValueOnce({
+        success: true,
+        data: {
+          credentialId: "AQ",
+          clientDataJSON: "Ag",
+          attestationObject: indefiniteAttestation,
+          authData: "",
+          publicKey: "BQ",
+          publicKeyAlgorithm: -7,
+          transports: [],
+          extensions: {},
+        },
+      });
+      const indefiniteResult = yield* call(PASSKEY_CREATE_CHANNEL, publicKey);
+      assert.deepInclude(indefiniteResult, { success: true });
+      assert.strictEqual(
+        (indefiniteResult as { readonly data: Record<string, unknown> }).data.authData,
+        Buffer.from([9, 10, 11, 12]).toString("base64url"),
+      );
 
       webauthn.createCredential.mockResolvedValueOnce({
         success: true,

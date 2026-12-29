@@ -1,9 +1,15 @@
+const BREAK = 0xff;
+const MAX_CBOR_DEPTH = 64;
+const utf8Decoder = new TextDecoder();
+
 export const authenticatorDataFromAttestation = (bytes: Uint8Array) => {
   let offset = 0;
   const readHead = () => {
     const initial = bytes[offset++];
     if (initial === undefined) return undefined;
+    const major = initial >> 5;
     const info = initial & 31;
+    if (info === 31) return major >= 2 && major <= 5 ? { major, length: -1 } : undefined;
     let length = info;
     if (info >= 24) {
       if (info > 27) return undefined;
@@ -11,44 +17,77 @@ export const authenticatorDataFromAttestation = (bytes: Uint8Array) => {
       if (offset + size > bytes.length) return undefined;
       length = 0;
       for (let index = 0; index < size; index++) length = length * 256 + (bytes[offset++] ?? 0);
+      if (major >= 2 && major <= 5 && !Number.isSafeInteger(length)) return undefined;
     }
-    return { major: initial >> 5, length };
+    return { major, length };
   };
-  const skipValue = (): boolean => {
-    const head = readHead();
+  const readString = (head: { readonly major: number; readonly length: number }) => {
+    if (head.length >= 0) {
+      if (head.length > bytes.length - offset) return undefined;
+      const slice = bytes.subarray(offset, offset + head.length);
+      offset += head.length;
+      return slice;
+    }
+    const chunks: Array<Uint8Array> = [];
+    while (bytes[offset] !== BREAK) {
+      const chunk = readHead();
+      if (chunk?.major !== head.major || chunk.length < 0 || chunk.length > bytes.length - offset)
+        return undefined;
+      chunks.push(bytes.subarray(offset, offset + chunk.length));
+      offset += chunk.length;
+    }
+    offset++;
+    return new Uint8Array(Buffer.concat(chunks));
+  };
+  const skipValue = (depth = 0, head = readHead()): boolean => {
     if (!head) return false;
     switch (head.major) {
       case 2:
       case 3:
-        offset += head.length;
-        return offset <= bytes.length;
+        return readString(head) !== undefined;
       case 4:
-        for (let index = 0; index < head.length; index++) if (!skipValue()) return false;
-        return true;
-      case 5:
-        for (let index = 0; index < head.length * 2; index++) if (!skipValue()) return false;
-        return true;
+      case 5: {
+        if (depth >= MAX_CBOR_DEPTH) return false;
+        const step = head.major === 5 ? 2 : 1;
+        if (head.length >= 0 && head.length > (bytes.length - offset) / step) return false;
+        for (let index = 0; head.length < 0 || index < head.length; index++) {
+          if (head.length < 0 && bytes[offset] === BREAK) {
+            offset++;
+            return true;
+          }
+          if (!skipValue(depth + 1) || (step === 2 && !skipValue(depth + 1))) return false;
+        }
+        return head.length >= 0;
+      }
       case 6:
-        return skipValue();
+        return depth < MAX_CBOR_DEPTH && skipValue(depth + 1);
       default:
         return true;
     }
   };
 
   const map = readHead();
-  if (map?.major !== 5) return undefined;
-  for (let entry = 0; entry < map.length; entry++) {
+  if (map?.major !== 5 || (map.length >= 0 && map.length > (bytes.length - offset) / 2))
+    return undefined;
+  let authData: Uint8Array | undefined;
+  for (let entry = 0; map.length < 0 || entry < map.length; entry++) {
+    if (map.length < 0 && bytes[offset] === BREAK) return authData;
     const key = readHead();
-    if (key?.major !== 3 || offset + key.length > bytes.length) return undefined;
-    const name = new TextDecoder().decode(bytes.subarray(offset, offset + key.length));
-    offset += key.length;
-    if (name !== "authData") {
+    if (!key) return undefined;
+    if (key.major !== 3) {
+      if (!skipValue(0, key) || !skipValue()) return undefined;
+      continue;
+    }
+    const keyBytes = readString(key);
+    if (!keyBytes) return undefined;
+    if (utf8Decoder.decode(keyBytes) !== "authData") {
       if (!skipValue()) return undefined;
       continue;
     }
-    const value = readHead();
-    if (value?.major !== 2 || offset + value.length > bytes.length) return undefined;
-    return bytes.slice(offset, offset + value.length);
+    const value = authData === undefined ? readHead() : undefined;
+    const valueBytes = value?.major === 2 ? readString(value) : undefined;
+    if (!valueBytes) return undefined;
+    authData = valueBytes.slice();
   }
-  return undefined;
+  return map.length < 0 ? undefined : authData;
 };

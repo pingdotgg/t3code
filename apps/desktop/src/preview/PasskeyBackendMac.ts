@@ -31,6 +31,9 @@ const toBase64Url = (value: BufferSource) =>
       : new Uint8Array(value),
   ).toString("base64url");
 
+const resolveRpId = (rpId: string | undefined, origin: string) =>
+  rpId === undefined || rpId === "" ? new URL(origin).hostname : rpId;
+
 /** Requires Apple's managed browser entitlement in the signed build. */
 export const macPasskeyBackend: PasskeyBackend = {
   create: async (publicKey, context): Promise<PasskeyCeremonyResult> => {
@@ -47,8 +50,15 @@ export const macPasskeyBackend: PasskeyBackend = {
       );
     if (!allowsEs256) return { success: false, error: "NotSupportedError" };
     const { webauthn, options } = await nativeOptions(context);
+    const rp: unknown = publicKey.rp;
     const result = await webauthn.createCredential(
-      { ...publicKey, pubKeyCredParams: [{ type: "public-key", alg: ES256 }] },
+      {
+        ...publicKey,
+        ...(typeof rp === "object" && rp !== null && !Array.isArray(rp) && !isBufferSource(rp)
+          ? { rp: { ...publicKey.rp, id: resolveRpId(publicKey.rp.id, context.origin) } }
+          : {}),
+        pubKeyCredParams: [{ type: "public-key", alg: ES256 }],
+      },
       options,
     );
     if (!result.success) return { success: false, error: result.error };
@@ -70,7 +80,7 @@ export const macPasskeyBackend: PasskeyBackend = {
     const { webauthn, options } = await nativeOptions(context);
     // WebAuthn defaults the RP ID to the caller's host; the native layer requires it.
     const result = await webauthn.getCredential(
-      { ...publicKey, rpId: publicKey.rpId ?? new URL(context.origin).hostname },
+      { ...publicKey, rpId: resolveRpId(publicKey.rpId, context.origin) },
       options,
     );
     if (!result.success) return { success: false, error: result.error };
