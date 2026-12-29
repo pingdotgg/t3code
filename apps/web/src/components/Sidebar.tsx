@@ -190,7 +190,10 @@ import {
 } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import { canShareOnTeamRelayAtom } from "./teamRelay/teamRelayAvailability";
+import {
+  canShareOnTeamRelayAtom,
+  useTeamRelayChatEnvironmentId,
+} from "./teamRelay/teamRelayAvailability";
 import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1198,6 +1201,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const defaultEnvironmentId = useTeamRelayChatEnvironmentId() ?? primaryEnvironmentId;
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1232,7 +1236,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     splitPanes.length > 1 &&
     (isAppModalPage(routePathname) ||
       routePathname === "/" ||
-      hrefToPaneTarget(routePathname) !== null);
+      hrefToPaneTarget(routePathname, { defaultEnvironmentId }) !== null);
   if (splitPanesVisible) {
     for (const pane of splitPanes) {
       const target = paneCurrentTarget(pane);

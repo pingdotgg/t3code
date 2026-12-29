@@ -1,6 +1,7 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   effectiveTandemVoiceProvider,
+  hasTandemPill,
   isTandemEnabled,
   TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
@@ -64,15 +65,23 @@ export function TandemSettingsPanel() {
       </TandemNotice>
     );
   }
+  const pill = connectedEnvironments.some(
+    (environment) =>
+      isTandemEnabled(environment.serverConfig) && hasTandemPill(environment.serverConfig),
+  );
   return (
     <SettingsPageContainer>
-      <SettingsSection {...subsection("tandem-cursor")}>
-        <TandemCursorSettings />
-      </SettingsSection>
-      <SettingsSection {...subsection("tandem-voice")}>
-        <VoiceProviderRow />
-        <VoiceRows />
-      </SettingsSection>
+      {pill ? (
+        <>
+          <SettingsSection {...subsection("tandem-cursor")}>
+            <TandemCursorSettings />
+          </SettingsSection>
+          <SettingsSection {...subsection("tandem-voice")}>
+            <VoiceProviderRow />
+            <VoiceRows />
+          </SettingsSection>
+        </>
+      ) : null}
       <SettingsSection {...subsection("tandem-answers")}>
         <TandemMemorySettings />
         <TaskLedgerRow />

@@ -227,6 +227,7 @@ export function hrefToPaneTarget(
   }
 
   const params = new URLSearchParams(rawQuery);
+  // Ping panes need an environment; without one these paths are not pane targets yet.
   const defaultEnv = options?.defaultEnvironmentId ?? null;
 
   if (pathname === "/ping/chat" || pathname === "/messaging/chat") {
@@ -237,17 +238,17 @@ export function hrefToPaneTarget(
       conversationKey: params.get("c") ?? "",
     };
   }
-  if (pathname === "/ping/people" || pathname === "/messaging/people") {
+  const pingTab =
+    pathname === "/ping/people" || pathname === "/messaging/people"
+      ? "people"
+      : pathname === "/ping/org" || pathname === "/messaging/org"
+        ? "org"
+        : pathname === "/ping/compliance" || pathname === "/messaging/compliance"
+          ? "compliance"
+          : null;
+  if (pingTab !== null) {
     if (defaultEnv === null) return null;
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "people" };
-  }
-  if (pathname === "/ping/org" || pathname === "/messaging/org") {
-    if (defaultEnv === null) return null;
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "org" };
-  }
-  if (pathname === "/ping/compliance" || pathname === "/messaging/compliance") {
-    if (defaultEnv === null) return null;
-    return { kind: "messaging-manage", environmentId: defaultEnv, tab: "compliance" };
+    return { kind: "messaging-manage", environmentId: defaultEnv, tab: pingTab };
   }
   if (pathname === "/bots/new") {
     return { kind: "bot-new" };

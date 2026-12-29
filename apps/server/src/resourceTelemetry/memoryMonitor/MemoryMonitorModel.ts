@@ -331,6 +331,10 @@ export function classifyMemoryRun(args: ReadonlyArray<string>): ClassifiedRun {
 const isStoppableMemoryRunKind = (kind: MemoryRunKind): boolean =>
   kind !== "agent" && kind !== "helper";
 
+/** Limit mode stops only these on its own; other runs may be MCP servers or provider app-servers. */
+export const isAutoStoppableMemoryRunKind = (kind: MemoryRunKind): boolean =>
+  kind === "test" || kind === "build" || kind === "dev-server";
+
 export interface BuiltRun {
   readonly runId: string;
   readonly rootPid: number;
@@ -659,6 +663,7 @@ export interface ThreadAlertCandidate {
   readonly growthBytesPerMinute: number | null;
   readonly topRun: BuiltRun | undefined;
   readonly heaviestStoppable: BuiltRun | undefined;
+  readonly heaviestAutoStoppable: BuiltRun | undefined;
 }
 
 export interface AlertCooldownState {
@@ -744,7 +749,7 @@ export function evaluateMemoryAlerts(input: {
       readonly run: BuiltRun;
     } | null = null;
     for (const thread of input.threads) {
-      const candidate = thread.heaviestStoppable;
+      const candidate = thread.heaviestAutoStoppable;
       if (candidate === undefined || candidate.memoryBytes < AUTO_STOP_MIN_RUN_BYTES) continue;
       if (best === null || candidate.memoryBytes > best.run.memoryBytes) {
         best = { threadKey: thread.key, threadId: thread.threadId, run: candidate };

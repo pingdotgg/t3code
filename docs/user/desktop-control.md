@@ -11,6 +11,12 @@ Tandem lets your agents see and use your Mac. It is in beta and works in The Hub
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
+## On Windows
+
+Tandem also works in The Hub desktop app on Windows, on by default in **Settings → Labs → Tandem**, with no permissions to grant. Agents look at the screen, then click, type, scroll, drag, hold keys, press shortcuts and open apps by their Start menu name, using your real mouse pointer. When they type Command shortcuts such as Command-C, Windows gets Control-C. Press Escape twice quickly to stop them, or move your mouse to take it back. When the agent finishes, the pointer goes back to where you left it.
+
+The pill, voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you ask Tandem from a thread in The Hub.
+
 ## Ask from the pill
 
 Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.

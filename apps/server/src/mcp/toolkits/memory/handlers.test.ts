@@ -4,6 +4,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpEnvironmentTarget } from "@t3tools/contracts/orchestratorMcp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -100,19 +101,58 @@ describe("MemoryToolkit MCP contract", () => {
 
 const threadId = ThreadId.make("thread:demo");
 
+type FakeProcess = {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly startedAtMicros: number;
+  readonly memoryBytes: number;
+  readonly args: ReadonlyArray<string>;
+};
+
+const DEFAULT_PROCESSES: ReadonlyArray<FakeProcess> = [
+  { pid: 100, ppid: 1, startedAtMicros: 1_000_000, memoryBytes: 300 * MiB, args: ["claude"] },
+  {
+    pid: 101,
+    ppid: 100,
+    startedAtMicros: 2_000_000,
+    memoryBytes: 5 * GiB,
+    args: ["vp", "test", "run"],
+  },
+  {
+    pid: 102,
+    ppid: 100,
+    startedAtMicros: 3_000_000,
+    memoryBytes: 400 * MiB,
+    args: ["tsgo", "--lsp", "--stdio"],
+  },
+];
+
 const makeLayer = (
   signaled: Array<string>,
   notes: Array<{ readonly threadId: ThreadId; readonly text: string }>,
-) =>
-  MemoryMonitor.layerWithThreads(
+  options: {
+    readonly mode?: "off" | "warn" | "limit";
+    readonly availableBytes?: number;
+    readonly pressure?: "none" | "elevated" | "severe";
+    readonly processes?: ReadonlyArray<FakeProcess>;
+    /** Live start times the probe reads before signalling; defaults to the sampled ones. */
+    readonly liveStartTimes?: () => ReadonlyMap<number, number>;
+    /** Completed when a scan ends with a Tandem pill ping (severe pressure always pings). */
+    readonly pinged?: Deferred.Deferred<void>;
+  } = {},
+) => {
+  const processes = options.processes ?? DEFAULT_PROCESSES;
+  const sampledStartTimes = new Map(processes.map((entry) => [entry.pid, entry.startedAtMicros]));
+  return MemoryMonitor.layerWithThreads(
     Effect.succeed({
       titles: () => Effect.succeed(new Map([[threadId, "Run tests"]])),
       notify: (note) =>
         Effect.sync(() => void notes.push({ threadId: note.threadId, text: note.text })),
-      pingPill: () => Effect.void,
+      pingPill: () =>
+        options.pinged === undefined ? Effect.void : Deferred.succeed(options.pinged, undefined),
     }),
   ).pipe(
-    Layer.provide(ServerSettingsService.layerTest({ memoryMonitorMode: "off" })),
+    Layer.provide(ServerSettingsService.layerTest({ memoryMonitorMode: options.mode ?? "off" })),
     Layer.provide(
       Layer.succeed(AgentScope, {
         ...AgentScope.defaultValue(),
@@ -128,35 +168,18 @@ const makeLayer = (
         Effect.succeed({
           sampleHost: Effect.succeed({
             totalBytes: 36 * GiB,
-            availableBytes: 6 * GiB,
+            availableBytes: options.availableBytes ?? 6 * GiB,
             swapTotalBytes: 8 * GiB,
             swapUsedBytes: 5 * GiB,
-            pressure: "elevated",
+            pressure: options.pressure ?? "elevated",
           }),
-          sampleProcesses: Effect.succeed([
-            {
-              pid: 100,
-              ppid: 1,
-              startedAtMicros: 1_000_000,
-              memoryBytes: 300 * MiB,
-              args: ["claude"],
-            },
-            {
-              pid: 101,
-              ppid: 100,
-              startedAtMicros: 2_000_000,
-              memoryBytes: 5 * GiB,
-              args: ["vp", "test", "run"],
-            },
-            {
-              pid: 102,
-              ppid: 100,
-              startedAtMicros: 3_000_000,
-              memoryBytes: 400 * MiB,
-              args: ["tsgo", "--lsp", "--stdio"],
-            },
-          ]),
-          signalProcess: (pid, _startedAt, signal) => {
+          sampleProcesses: Effect.succeed(processes),
+          readStartTimes: (pids) =>
+            Effect.sync(() => {
+              const live = options.liveStartTimes?.() ?? sampledStartTimes;
+              return new Map(pids.flatMap((pid) => (live.has(pid) ? [[pid, live.get(pid)!]] : [])));
+            }),
+          signalProcess: (pid, signal) => {
             signaled.push(`${signal}:${pid}`);
             return true;
           },
@@ -175,6 +198,7 @@ const makeLayer = (
       }),
     ),
   );
+};
 
 it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
   it.effect("inspects host + threads and stops only stoppable agent runs with idempotency", () =>
@@ -256,6 +280,119 @@ it.layer(NodeServices.layer)("MemoryMonitor service", (it) => {
         expect(other.deduplicated).toBeUndefined();
         expect(other.runId).toBe("102:3000000");
       }).pipe(Effect.provide(makeLayer(signaled, notes)));
+    }),
+  );
+  it.effect("limit mode auto-stops only test, build and dev-server runs", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      const pinged = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        yield* MemoryMonitor.MemoryMonitor;
+        yield* Deferred.await(pinged);
+        expect(signaled).toContain("SIGTERM:103");
+        expect(signaled.some((entry) => entry.endsWith(":101"))).toBe(false);
+      }).pipe(
+        Effect.provide(
+          makeLayer(signaled, notes, {
+            mode: "limit",
+            pinged,
+            pressure: "severe",
+            availableBytes: 2 * GiB,
+            processes: [
+              DEFAULT_PROCESSES[0]!,
+              {
+                pid: 101,
+                ppid: 100,
+                startedAtMicros: 2_000_000,
+                memoryBytes: 6 * GiB,
+                args: ["node", "/tmp/node_modules/@playwright/mcp/cli.js"],
+              },
+              {
+                pid: 103,
+                ppid: 100,
+                startedAtMicros: 4_000_000,
+                memoryBytes: 3 * GiB,
+                args: ["vp", "test", "run"],
+              },
+            ],
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("limit mode never auto-stops a generic command run", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      const pinged = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        yield* MemoryMonitor.MemoryMonitor;
+        yield* Deferred.await(pinged);
+        expect(signaled).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          makeLayer(signaled, notes, {
+            mode: "limit",
+            pinged,
+            pressure: "severe",
+            availableBytes: 2 * GiB,
+            processes: [
+              DEFAULT_PROCESSES[0]!,
+              {
+                pid: 101,
+                ppid: 100,
+                startedAtMicros: 2_000_000,
+                memoryBytes: 6 * GiB,
+                args: ["node", "/tmp/node_modules/@playwright/mcp/cli.js"],
+              },
+            ],
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("does not signal a pid whose start time changed", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      yield* Effect.gen(function* () {
+        const monitor = yield* MemoryMonitor.MemoryMonitor;
+        const outcome = yield* monitor.stopRun({ threadId, runId: "101:2000000" });
+        expect(outcome.stopped).toBe(false);
+        expect(signaled).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          makeLayer(signaled, notes, {
+            liveStartTimes: () => new Map([[101, 9_000_000]]),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("does not escalate to SIGKILL once the pid's start time changed", () =>
+    Effect.gen(function* () {
+      const signaled: Array<string> = [];
+      const notes: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+      let reused = false;
+      yield* Effect.gen(function* () {
+        const monitor = yield* MemoryMonitor.MemoryMonitor;
+        const outcome = yield* monitor.stopRun({ threadId, runId: "101:2000000" });
+        expect(outcome.stopped).toBe(true);
+        expect(signaled).toEqual(["SIGTERM:101"]);
+        reused = true;
+        yield* TestClock.adjust("5 seconds");
+        expect(signaled).toEqual(["SIGTERM:101"]);
+      }).pipe(
+        Effect.provide(
+          makeLayer(signaled, notes, {
+            liveStartTimes: () => new Map([[101, reused ? 9_000_000 : 2_000_000]]),
+          }),
+        ),
+      );
     }),
   );
 });

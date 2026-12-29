@@ -25,9 +25,22 @@ export interface TandemModelChoice {
 
 type TandemConfigLike = Pick<ServerConfig, "featureFlags" | "settings">;
 
-/** True when a Mac server offers Tandem and the user has it turned on. */
+/** True when a server offers Tandem and the user has it turned on. */
 export function isTandemEnabled(config: TandemConfigLike | null | undefined): boolean {
   return hasFeatureFlag(config, "desktopControl") && config?.settings.enableDesktopControl === true;
+}
+
+/**
+ * The pill, its voice and the drawn cursor exist only on a Mac server; Tandem on Windows is the
+ * agent's tools alone. Reads the server's platform, never the client's.
+ */
+export function hasTandemPill(
+  config:
+    | { readonly environment: Pick<ServerConfig["environment"], "platform"> }
+    | null
+    | undefined,
+): boolean {
+  return config?.environment.platform.os === "darwin";
 }
 
 /** Careful voice and real-time voice are mutually exclusive. */

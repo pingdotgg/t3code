@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createClickFinderStatusQuery } from "@t3tools/client-runtime/state/click-finder-status";
+import { hasTandemPill } from "@t3tools/client-runtime/tandem-settings";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -44,12 +45,18 @@ export const desktopTandemVoiceAvailability = createEnvironmentRpcQueryAtomFamil
   },
 );
 
-/** Opens desktop control's pill on this Mac; null unless its server runs with desktop control. */
+/** Opens desktop control's pill; null unless its server is a Mac with desktop control. */
 export function useDesktopLauncher(): (() => void) | null {
   const environmentId = usePrimaryEnvironmentId();
   const config = useAtomValue(primaryServerConfigAtom);
   const open = useAtomCommand(desktopOpenLauncher);
-  if (environmentId === null || config?.featureFlags?.desktopControl !== true) return null;
+  if (
+    environmentId === null ||
+    config?.featureFlags?.desktopControl !== true ||
+    !hasTandemPill(config)
+  ) {
+    return null;
+  }
   return () => void open({ environmentId, input: {} });
 }
 
@@ -61,7 +68,8 @@ export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | 
   if (
     environmentId === null ||
     thread?.environmentId !== environmentId ||
-    config?.featureFlags?.desktopControl !== true
+    config?.featureFlags?.desktopControl !== true ||
+    !hasTandemPill(config)
   ) {
     return null;
   }

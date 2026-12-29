@@ -511,3 +511,12 @@ export const TandemShowResult = Schema.Struct({
   }),
 });
 export type TandemShowResult = typeof TandemShowResult.Type;
+
+/**
+ * Where Tandem's desktop helper runs, as Node's `process.platform` names the server's OS: the
+ * Swift helper on macOS, the Rust one on Windows. Tandem is on by default wherever it runs.
+ */
+const DESKTOP_CONTROL_PLATFORMS: ReadonlyArray<string> = ["darwin", "win32"];
+
+export const desktopControlRunsOn = (platform: string): boolean =>
+  DESKTOP_CONTROL_PLATFORMS.includes(platform);
