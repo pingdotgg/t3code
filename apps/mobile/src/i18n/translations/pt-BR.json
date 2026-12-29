@@ -6386,7 +6386,7 @@
   "ebb18a7a7d62c401": "Aprovado",
   "1fa0046331b64509": "Revisão",
   "e21086c6eecee99f": [["additions", "plural", { "=1": [["additions"], " adição"], "other": [["additions"], " adições"] }], ", ", ["deletions", "plural", { "=1": [["deletions"], " remoção"], "other": [["deletions"], " remoções"] }]],
-  "653692a820450798": [["passed"], " de ", ["total"], " passaram"],
+  "653692a820450798": [["passed"], " de ", ["total"], " ", ["passed", "plural", { "=1": "passou", "other": "passaram" }]],
   "31d72dc8c4834ab1": [["count", "plural", { "one": [["count"], " concluído"], "other": [["count"], " concluídos"] }]],
   "f3174755b76d201b": ["Concluída: ", ["title"]],
   "bffbde386696893e": "Não foi possível salvar a descrição",
