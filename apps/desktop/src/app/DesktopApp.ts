@@ -197,15 +197,14 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
         if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
         startedWith = flags;
-        if (
-          !(yield* desktopSettings.get).localEnvironmentEnabled ||
-          !(yield* backend.snapshot).desiredRunning
-        ) {
-          return;
+        const shouldRestart = Effect.gen(function* () {
+          if (yield* Ref.get(state.quitting)) return false;
+          return (yield* desktopSettings.get).localEnvironmentEnabled;
+        });
+        if ((yield* shouldRestart) && (yield* backend.snapshot).desiredRunning) {
+          yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
         }
-        yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
-        yield* backend.stop();
-        yield* backend.start;
+        yield* backend.restartIfRunning({ shouldRestart });
       }),
     ),
   );

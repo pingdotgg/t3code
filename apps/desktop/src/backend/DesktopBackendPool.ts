@@ -300,6 +300,7 @@ export const layer = Layer.effect(
               ),
             );
             if (disabled) {
+              yield* detachSecondaryInstances();
               yield* desktopWindow.runMainContentsCommand("reload");
               const opened = yield* desktopWindow.createMainIfBackendReady.pipe(
                 Effect.as(true),
@@ -311,6 +312,7 @@ export const layer = Layer.effect(
                 ),
               );
               if (opened || Option.isSome(yield* electronWindow.main)) {
+                yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
                 return;
               }
             }
@@ -374,6 +376,30 @@ export const layer = Layer.effect(
         ],
       ]),
     );
+
+    const closeRegisteredInstance = (
+      id: BackendInstanceId,
+      entry: ActiveRegisteredInstance,
+      done: Deferred.Deferred<void>,
+    ) => {
+      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
+        const closing = current.get(id);
+        if (closing?._tag !== "Closing" || closing.done !== done) {
+          return Effect.succeed([undefined, current] as const);
+        }
+        const next = new Map(current);
+        next.delete(id);
+        return Effect.succeed([
+          undefined,
+          next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+        ] as const);
+      }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
+
+      return Option.match(entry.scope, {
+        onNone: () => Effect.void,
+        onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
+      }).pipe(Effect.ensuring(finish));
+    };
 
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
@@ -461,22 +487,47 @@ export const layer = Layer.effect(
         return;
       }
 
-      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
-        const closing = current.get(id);
-        if (closing?._tag !== "Closing" || closing.done !== done) {
-          return Effect.succeed([undefined, current] as const);
-        }
-        const next = new Map(current);
-        next.delete(id);
-        return Effect.succeed([
-          undefined,
-          next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
-        ] as const);
-      }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
-      yield* Option.match(action.entry.scope, {
-        onNone: () => Effect.void,
-        onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),
-      }).pipe(Effect.ensuring(finish));
+      yield* closeRegisteredInstance(id, action.entry, done);
+    });
+
+    const detachSecondaryInstances: () => Effect.Effect<void> = Effect.fn(
+      "desktop.backendPool.detachSecondaryInstances",
+    )(function* () {
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const closing = yield* SynchronizedRef.modifyEffect(instancesRef, (current) =>
+            Effect.gen(function* () {
+              const detached: Array<{
+                readonly id: BackendInstanceId;
+                readonly entry: ActiveRegisteredInstance;
+                readonly done: Deferred.Deferred<void>;
+              }> = [];
+              let next: Map<BackendInstanceId, RegisteredInstance> | undefined;
+              for (const [id, entry] of current) {
+                if (id === DesktopBackendManager.PRIMARY_INSTANCE_ID || entry._tag !== "Active") {
+                  continue;
+                }
+                const done = yield* Deferred.make<void>();
+                next ??= new Map(current);
+                next.set(id, { _tag: "Closing", done });
+                detached.push({ id, entry, done });
+              }
+              return [
+                detached,
+                (next ?? current) as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
+              ] as const;
+            }),
+          );
+          yield* Effect.forEach(
+            closing,
+            ({ id, entry, done }) =>
+              Effect.forkIn(closeRegisteredInstance(id, entry, done), layerScope, {
+                startImmediately: true,
+              }),
+            { discard: true },
+          );
+        }),
+      );
     });
 
     return DesktopBackendPool.of({

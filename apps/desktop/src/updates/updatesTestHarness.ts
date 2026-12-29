@@ -175,6 +175,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       backendDesiredRunning = true;
       installSteps.push("startBackend");
     }).pipe(Effect.andThen(options.startBackend ?? Effect.void)),
+    restartIfRunning: () => Effect.void,
     stop: () =>
       Effect.sync(() => {
         backendDesiredRunning = false;

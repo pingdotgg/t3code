@@ -151,6 +151,7 @@ interface MakeInstanceInput {
   readonly onReady?: Effect.Effect<void>;
   readonly onShutdown?: Effect.Effect<void>;
   readonly onStateDirOwned?: Effect.Effect<void>;
+  readonly trackProcess?: DesktopBackendManager.BackendInstanceSpec["trackProcess"];
   readonly onMigrationProgress?: (
     progress: { current: number; total: number } | null,
   ) => Effect.Effect<void>;
@@ -213,6 +214,7 @@ function makeTestInstance(input: MakeInstanceInput) {
     id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
     label: Effect.succeed("Windows"),
     configResolve: input.configResolve ?? Effect.succeed(input.config ?? baseConfig),
+    ...(input.trackProcess === undefined ? {} : { trackProcess: input.trackProcess }),
     ...(input.onReady ? { onReady: () => input.onReady! } : {}),
     ...(input.onShutdown ? { onShutdown: () => input.onShutdown! } : {}),
     ...(input.onStateDirOwned ? { onStateDirOwned: () => input.onStateDirOwned! } : {}),
@@ -1105,5 +1107,109 @@ describe("DesktopBackendManager", () => {
       yield* Fiber.join(quitFiber);
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "restartIfRunning preserves ownership refusal and rechecks shouldRestart across teardown",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: restarting after exit 78 is observed, before finalizeRun finishes, preserves refusal.
+        let ownedSpawns = 0;
+        const exitObservedBeforeFinalize = yield* Deferred.make<void>();
+        const releaseFinalize = yield* Deferred.make<void>();
+        const restartClosingRun = yield* Deferred.make<void>();
+        const promptOpened = yield* Deferred.make<void>();
+        const ownedInstance = yield* makeTestInstance({
+          trackProcess: () =>
+            Effect.succeed(
+              Deferred.succeed(exitObservedBeforeFinalize, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFinalize)),
+              ),
+            ),
+          onStateDirOwned: Deferred.succeed(promptOpened, undefined).pipe(Effect.asVoid),
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                ownedSpawns += 1;
+                const scope = yield* Scope.Scope;
+                yield* Scope.addFinalizer(
+                  scope,
+                  Deferred.succeed(restartClosingRun, undefined).pipe(Effect.asVoid),
+                );
+                return makeProcess({
+                  exitCode: Effect.succeed(
+                    ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                  ),
+                });
+              }),
+            ),
+          ),
+          httpClientLayer: layerHttpClient(() => Effect.never),
+        });
+        yield* ownedInstance.start;
+        yield* Deferred.await(exitObservedBeforeFinalize);
+        const racingRestart = yield* ownedInstance.restartIfRunning().pipe(Effect.forkChild);
+        yield* Deferred.await(restartClosingRun);
+        yield* Deferred.succeed(releaseFinalize, undefined);
+        yield* Fiber.join(racingRestart);
+        assert.isTrue(yield* Deferred.isDone(promptOpened));
+        assert.equal(ownedSpawns, 1);
+        assert.isFalse((yield* ownedInstance.snapshot).desiredRunning);
+
+        // Case 2: active run restarts when allowed; flipping shouldRestart false mid-teardown skips spawn without clearing desiredRunning.
+        let spawns = 0;
+        const secondSpawned = yield* Deferred.make<void>();
+        const allowRestart = yield* Ref.make(true);
+        const teardownWaiting = yield* Deferred.make<void>();
+        const releaseTeardown = yield* Deferred.make<void>();
+        const instance = yield* makeTestInstance({
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.gen(function* () {
+                const runNumber = ++spawns;
+                const scope = yield* Scope.Scope;
+                const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+                if (runNumber === 2) {
+                  yield* Deferred.succeed(secondSpawned, undefined);
+                }
+                yield* Scope.addFinalizer(
+                  scope,
+                  (runNumber === 2
+                    ? Deferred.succeed(teardownWaiting, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseTeardown)),
+                      )
+                    : Effect.void
+                  ).pipe(
+                    Effect.andThen(Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0))),
+                    Effect.asVoid,
+                  ),
+                );
+                return makeProcess({ exitCode: Deferred.await(exit) });
+              }),
+            ),
+          ),
+          httpClientLayer: layerHttpClient(() => Effect.never),
+        });
+
+        yield* instance.start;
+        yield* instance.restartIfRunning({ shouldRestart: Ref.get(allowRestart) });
+        yield* Deferred.await(secondSpawned);
+        assert.equal(spawns, 2);
+
+        const blockedRestart = yield* instance
+          .restartIfRunning({ shouldRestart: Ref.get(allowRestart) })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(teardownWaiting);
+        yield* Ref.set(allowRestart, false);
+        yield* Deferred.succeed(releaseTeardown, undefined);
+
+        yield* Fiber.join(blockedRestart);
+        assert.equal(spawns, 2);
+        const finalSnapshot = yield* instance.snapshot;
+        assert.isTrue(finalSnapshot.desiredRunning);
+        assert.isFalse(finalSnapshot.restartScheduled);
+      }),
   );
 });

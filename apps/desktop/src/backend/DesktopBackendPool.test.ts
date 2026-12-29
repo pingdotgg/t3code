@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -161,10 +163,14 @@ function layerPool(
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
     readonly onMessageBox?: ElectronDialog.ElectronDialog["Service"]["showMessageBox"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
-    readonly onCreateMainIfBackendReady?: Effect.Effect<void>;
+    readonly onCreateMainIfBackendReady?: Effect.Effect<void, DesktopWindow.DesktopWindowError>;
     readonly onQuit?: Effect.Effect<void>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopAppSettings.DesktopAppSettings> {
+): Layer.Layer<
+  | DesktopBackendPool.DesktopBackendPool
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopState.DesktopState
+> {
   const homeDirectory = options.homeDirectory ?? "/test-home";
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
@@ -449,39 +455,98 @@ describe("DesktopBackendPool", () => {
     }),
   );
 
+  const makeLockedServiceOwnedHome = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-service-" });
+    const stateDir = path.join(baseDir, "userdata");
+    yield* fs.makeDirectory(stateDir);
+    yield* fs.writeFileString(
+      path.join(stateDir, "server-runtime.json"),
+      JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
+    );
+    const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
+    yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
+    lock.exec("BEGIN EXCLUSIVE;");
+    return { baseDir, fs };
+  });
+
+  const priorStartupFailure = {
+    _tag: "Failing",
+    kind: "generic",
+    reason: "prior startup failure",
+    output: "",
+  } as const;
+
   it.effect.each(["Turn off and open", "Quit"] as const)(
     "offers to disable the local environment when a background service owns the home: %s",
     (choice) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-pool-service-" });
-        const stateDir = path.join(baseDir, "userdata");
-        yield* fs.makeDirectory(stateDir);
-        yield* fs.writeFileString(
-          path.join(stateDir, "server-runtime.json"),
-          JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
-        );
-        const lock = new NodeSqlite.DatabaseSync(path.join(stateDir, "server-owner.sqlite"));
-        yield* Effect.addFinalizer(() => Effect.sync(() => lock.close()));
-        lock.exec("BEGIN EXCLUSIVE;");
+        const { baseDir, fs } = yield* makeLockedServiceOwnedHome;
 
         const done = yield* Deferred.make<void>();
+        const secondaryInConfigResolve = yield* Deferred.make<void>();
+        const releaseSecondaryConfig = yield* Deferred.make<void>();
+        const wslId = DesktopBackendPool.BackendInstanceId("wsl:Ubuntu");
+        let poolRef: DesktopBackendPool.DesktopBackendPool["Service"] | undefined;
+        let secondaryUnlistedBeforeReload = false;
         let reloaded = false;
         let opened = false;
         let quit = false;
         yield* Effect.gen(function* () {
-          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          poolRef = pool;
+          const state = yield* DesktopState.DesktopState;
+          yield* SubscriptionRef.set(state.primaryBackendStartup, priorStartupFailure);
+          const secondary = yield* pool.register({
+            id: wslId,
+            label: Effect.succeed("WSL (Ubuntu)"),
+            configResolve: Deferred.succeed(secondaryInConfigResolve, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSecondaryConfig)),
+              Effect.as({
+                ...runningConfig,
+                preflightFailure: Option.some({ reason: "WSL starting", fatal: false }),
+              }),
+            ),
+          });
+          // Hold secondary's mutex in configResolve to prove "Turn off and open" never stalls reload/open.
+          const secondaryStartFiber = yield* Effect.forkChild(secondary.start);
+          yield* Deferred.await(secondaryInConfigResolve);
+
+          const primary = yield* pool.primary;
           yield* primary.start;
           yield* Deferred.await(done);
+          if (choice === "Turn off and open") {
+            yield* SubscriptionRef.changes(state.primaryBackendStartup).pipe(
+              Stream.filter((startup) => startup._tag === "Ready"),
+              Stream.runHead,
+            );
+          }
+
           const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
           const snapshot = yield* primary.snapshot;
+          const startup = yield* SubscriptionRef.get(state.primaryBackendStartup);
           assert.equal(settings.localEnvironmentEnabled, choice === "Quit");
           assert.isFalse(snapshot.desiredRunning);
           assert.isFalse(snapshot.restartScheduled);
           assert.equal(reloaded, choice === "Turn off and open");
           assert.equal(opened, choice === "Turn off and open");
           assert.equal(quit, choice === "Quit");
+          assert.equal(startup._tag, choice === "Turn off and open" ? "Ready" : "Failing");
+
+          yield* Deferred.succeed(releaseSecondaryConfig, undefined);
+          yield* Fiber.join(secondaryStartFiber);
+          if (choice === "Turn off and open") {
+            assert.isTrue(secondaryUnlistedBeforeReload);
+            assert.isTrue(Option.isNone(yield* pool.get(wslId)));
+            // Await completion of the background detach teardown cleanly without polling.
+            yield* pool.unregister(wslId);
+            const secondarySnapshot = yield* secondary.snapshot;
+            assert.isFalse(secondarySnapshot.desiredRunning);
+            assert.isFalse(secondarySnapshot.restartScheduled);
+          } else {
+            assert.isTrue(Option.isSome(yield* pool.get(wslId)));
+          }
         }).pipe(
           Effect.provide(
             layerPool(Ref.makeUnsafe("Local"), {
@@ -501,8 +566,15 @@ describe("DesktopBackendPool", () => {
               },
               onErrorBox: () => Effect.die("unexpected error box"),
               onMainContentsCommand: (command) =>
-                Effect.sync(() => {
-                  if (command === "reload") reloaded = true;
+                Effect.gen(function* () {
+                  if (command !== "reload") return;
+                  reloaded = true;
+                  if (poolRef !== undefined) {
+                    const listed = yield* poolRef.list;
+                    secondaryUnlistedBeforeReload =
+                      Option.isNone(yield* poolRef.get(wslId)) &&
+                      !listed.some((instance) => instance.id === wslId);
+                  }
                 }),
               onCreateMainIfBackendReady: Effect.sync(() => {
                 opened = true;
