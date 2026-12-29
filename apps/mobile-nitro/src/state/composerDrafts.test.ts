@@ -5,6 +5,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   formatComposerContextReference,
@@ -111,12 +112,12 @@ it("sends the renamed thread's record for a chip written before the rename", () 
   expect(composerDraftContext("renamed", text)).toEqual([after]);
 });
 
-it("does not send a record whose chip sits inside a fenced code block", () => {
+it("sends a record whose chip sits inside a fenced code block", () => {
   const record = threadContextRecord(ref, "Title");
   addComposerDraftRecord("fenced", record);
   const text = `\`\`\`\n${formatComposerContextReference(record)}\n\`\`\``;
 
-  expect(composerDraftContext("fenced", text)).toEqual([]);
+  expect(composerDraftContext("fenced", text)).toEqual([record]);
 });
 
 it("keeps the follow-up typed while a failed send was pending", () => {
@@ -289,7 +290,17 @@ const {
 
 it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
-  const text = `Read ${formatComposerContextReference(record)}`;
+  const fileRecord = {
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make("file-queued"),
+    label: "notes.txt",
+    attachmentId: "att-queued",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 10,
+  };
+  const text = `Read ${formatComposerContextReference(record)}\n\`\`\`md\n${formatComposerContextReference(fileRecord)}\n\`\`\``;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
   beginQueuedRunEdit(target, {
@@ -297,7 +308,7 @@ it("keeps a queued message's existing mention when the run starts during the edi
     messageId: MessageId.make("message"),
     originalText: text,
     existingAttachments: [],
-    context: { version: 1, records: [record] },
+    context: { version: 1, records: [record, fileRecord] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
@@ -306,8 +317,10 @@ it("keeps a queued message's existing mention when the run starts during the edi
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
 
   expect(composerDraftKey(target)).toBe(threadKey);
-  expect(readComposerDraft(threadKey).text).toBe(revised);
-  expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+  expect(readComposerDraft(threadKey).text).toBe(
+    `Read ${formatComposerContextReference(record)}\n\`\`\`md\n\n\`\`\` and summarize`,
+  );
+  expect(composerDraftContext(threadKey, readComposerDraft(threadKey).text)).toEqual([record]);
 });
 
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({

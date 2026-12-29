@@ -62,6 +62,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -2281,6 +2282,40 @@ describe("MessagesTimeline attachments", () => {
     );
     await click(screen.button(/^File attachment, photo\.jfif,/));
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
+  });
+
+  it("copies a file out of a code block, but not out of a diagram", async () => {
+    setup();
+    const file = {
+      version: 1 as const,
+      kind: "file" as const,
+      contextId: ComposerContextId.make("file_log"),
+      label: "build.log",
+      attachmentId: "log",
+      name: "build.log",
+      mimeType: "text/plain",
+      sizeBytes: 70,
+    };
+    const link = formatComposerContextReference(file);
+    await using screen = await renderTimeline([
+      message(`\`\`\`text\n${link}\n\`\`\`\n\`\`\`mermaid\ngraph TD\nA["${link}"]\n\`\`\``, {
+        attachments: [
+          { type: "file", id: "log", name: file.name, mimeType: file.mimeType, sizeBytes: 70 },
+        ],
+        context: { version: 1, records: [file] },
+      }),
+    ]);
+    const copied = (language: string) => {
+      const block = screen.container.querySelector(`[data-language="${language}"]`)!;
+      window.getSelection()!.selectAllChildren(block);
+      const clipboardData = new DataTransfer();
+      block.dispatchEvent(
+        new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+      );
+      return clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME);
+    };
+    await vi.waitFor(() => expect(copied("text")).toContain("file_log"));
+    expect(copied("mermaid")).toBe("");
   });
 
   it("expands a photo sent as a generic file beside an image attachment", async () => {

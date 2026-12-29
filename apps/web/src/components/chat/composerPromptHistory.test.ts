@@ -1,4 +1,5 @@
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -88,6 +89,34 @@ describe("buildComposerPromptHistoryEntries", () => {
       { id: "m4", role: "user", text: "from server", createdBy: "agent", creationSource: "server" },
     ]);
     expect(typed.map((entry) => entry.id)).toEqual(["m1"]);
+  });
+
+  it("keeps a code block that quotes a sent attachment's link", () => {
+    const link = "[log](t3-context://v1/file/file_log)";
+    const sample = `~~~\nsample = "${link}"\n~~~`;
+    const [entry] = buildComposerPromptHistoryEntries([
+      {
+        id: "m1",
+        role: "user",
+        text: `See ${link}\n${sample}`,
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "file",
+              contextId: ComposerContextId.make("file_log"),
+              label: "log",
+              attachmentId: "log",
+              name: "log",
+              mimeType: "text/plain",
+              sizeBytes: 1,
+            },
+          ],
+        },
+      },
+    ]);
+    expect(entry?.prompt).toBe(`See\n${sample}`);
   });
 });
 

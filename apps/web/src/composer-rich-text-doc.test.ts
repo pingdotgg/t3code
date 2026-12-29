@@ -212,7 +212,8 @@ describe("composer rich text document model", () => {
     );
     const map = serializeEditorDoc(doc);
     expect(map.contextReferences).toEqual(collectComposerContextReferences(map.value));
-    expect(map.contextIds).toEqual(["a", "b", "c", "d", "e"]);
+    // A code block holds a chip as text, but its context stays attached.
+    expect(map.contextIds).toEqual(["a", "in-fence", "b", "c", "d", "e"]);
     for (let offset = 0; offset <= map.value.length; offset += 1) {
       expect(collapseExpandedComposerCursor(map.value, offset, false, map.contextReferences)).toBe(
         collapseExpandedComposerCursor(map.value, offset),

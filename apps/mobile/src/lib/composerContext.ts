@@ -25,6 +25,7 @@ import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextIds,
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
@@ -211,7 +212,7 @@ export function composerContextEditorTokens(
 
 export function referencedComposerContext(text: string, context?: OrchestrationMessageContext) {
   if (!context) return undefined;
-  const ids = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  const ids = collectComposerContextIds(text);
   for (const record of context.records) {
     if (
       ids.has(record.contextId) &&

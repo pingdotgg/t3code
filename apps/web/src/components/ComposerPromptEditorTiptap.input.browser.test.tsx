@@ -13,8 +13,13 @@ import {
 } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
@@ -672,6 +677,49 @@ it("keeps a pasted web link beside an imported thread chip", async () => {
   });
   expect(serializeEditorDoc(editor.state.doc).value).toMatch(
     /^\[Thread\]\(t3-context:\/\/v1\/thread\/[^)]+\) and \[Setup guide\]\(https:\/\/example\.com\/setup\)$/,
+  );
+});
+
+it("keeps a copied file attached when its link is pasted into a code block", async () => {
+  const link = (id: string) => `[build.log](t3-context://v1/file/${id})`;
+  const file = {
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make("file_log"),
+    label: "build.log",
+    attachmentId: "log",
+    name: "build.log",
+    mimeType: "text/plain",
+    sizeBytes: 70,
+  };
+  await using screen = await render(
+    <Composer
+      value={"```\n\n```"}
+      richTextEnabled
+      skills={[]}
+      importContextFragment={(fragment) =>
+        new Map(fragment.records.map((record) => [record.contextId, "file_new"]))
+      }
+    />,
+  );
+  const editor = editorIn(screen.container);
+  const rest = `${link("example")} https://app.t3.codes/threads/env-1/thread-1`;
+  await act(async () => {
+    editor.commands.setTextSelection(1);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `${link("file_log")} ${rest}`);
+    clipboardData.setData(
+      COMPOSER_CONTEXT_CLIPBOARD_MIME,
+      encodeComposerContextFragment({
+        version: 1,
+        source: { environmentId: EnvironmentId.make("env-1") },
+        records: [file],
+      })!,
+    );
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(
+    `\`\`\`\n${link("file_new")} ${rest}\n\`\`\``,
   );
 });
 

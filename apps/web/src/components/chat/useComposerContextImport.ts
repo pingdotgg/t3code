@@ -72,7 +72,7 @@ import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import {
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
@@ -319,7 +319,7 @@ export function useComposerContextImport(input: {
       const prompt = getComposerDraft(composerDraftTarget)?.prompt ?? "";
       useComposerDraftStore.getState().setPrompt(
         composerDraftTarget,
-        replaceComposerContextReferences(prompt, (occurrence) =>
+        replaceEveryComposerContextReference(prompt, (occurrence) =>
           occurrence.contextId === pasted
             ? formatInlineContextReference({ ...occurrence, contextId })
             : occurrence.source,

@@ -7,7 +7,7 @@ import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import {
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -114,7 +114,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
+  const recoveredText = replaceEveryComposerContextReference(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
   const importing = hasComposerAttachmentImports(editDraftKey);

@@ -13,6 +13,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 
 import {
@@ -336,7 +337,7 @@ export function parseReviewInlineComments(
     comments.push(block.comment);
   }
   const referencedIds = new Set(
-    collectComposerContextReferences(value)
+    collectComposerContextReferences(value, { has: () => true })
       .filter((reference) => reference.kind === "review-comment")
       .map((reference) => reference.contextId),
   );
@@ -389,7 +390,7 @@ export function relocateDraftReviewComments(
   });
   if (moved.size === 0) return null;
   return {
-    text: replaceComposerContextReferences(text, (reference) => {
+    text: replaceEveryComposerContextReference(text, (reference) => {
       const record = moved.get(reference.contextId);
       return record ? formatComposerContextReference(record) : reference.source;
     }),

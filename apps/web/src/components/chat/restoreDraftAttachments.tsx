@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { isSameAttachmentFile } from "@t3tools/client-runtime/state/attachments";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { replaceEveryComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { msg, type Msg, useMessages } from "gt-react";
 
 import {
@@ -82,7 +82,7 @@ export function restoreDraftAttachments(
     if (heldReferences.size > 0) {
       store.setPrompt(
         target,
-        replaceComposerContextReferences(restored.prompt, ({ contextId, source }) => {
+        replaceEveryComposerContextReference(restored.prompt, ({ contextId, source }) => {
           const held = heldReferences.get(contextId);
           return held ? formatInlineContextReference(held) : source;
         }),

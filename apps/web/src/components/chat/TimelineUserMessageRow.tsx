@@ -780,6 +780,7 @@ function UserTimelineRow({
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
+  // Without record ids: a code block draws no chip, so its attachment keeps the card that opens it.
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
       const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
@@ -932,14 +933,24 @@ function UserTimelineRow({
     if (!selection || selection.isCollapsed) return;
     const copiedMarkdown: string[] = [];
     for (let index = 0; index < selection.rangeCount; index += 1) {
+      const range = selection.getRangeAt(index);
       const container = ownerDocument.createElement("div");
-      container.appendChild(selection.getRangeAt(index).cloneContents());
+      container.appendChild(range.cloneContents());
       // Diagram source is copied text, not authority to export context records.
       for (const element of container.querySelectorAll(
         "[data-markdown-copy]:not([data-markdown-mermaid])",
       )) {
         copiedMarkdown.push(element.getAttribute("data-markdown-copy") ?? "");
       }
+      // A code block shows a link as text. A selection inside one clones without its wrapper.
+      const codeBlock = '[data-language]:not([data-language="mermaid" i])';
+      const ancestor = range.commonAncestorContainer;
+      const scope =
+        ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+      const blocks = scope?.closest(codeBlock)
+        ? [container]
+        : container.querySelectorAll(codeBlock);
+      for (const block of blocks) copiedMarkdown.push(block.textContent);
     }
     const fragment = selectedMessageContextFragment({
       markdown: copiedMarkdown.join("\n"),

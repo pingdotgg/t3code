@@ -280,8 +280,16 @@ export function isInsideMarkdownCode(markdown: string, cursor: number): boolean 
   );
 }
 
+const ANY_ID = { has: () => true };
+
+/**
+ * A link in a closed code block is an example, unless `boundIds` has its record. `namedIds`
+ * receives what `collectComposerContextIds` returns, for callers that need both from one scan.
+ */
 export function collectComposerContextReferences(
   text: string,
+  boundIds?: { has(contextId: ComposerContextId): boolean },
+  namedIds?: Set<ComposerContextId>,
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
@@ -292,15 +300,19 @@ export function collectComposerContextReferences(
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;
     const end = start + match[0].length;
+    const parsed = parseComposerContextHref(match[3]!);
+    if (!parsed) continue;
+    namedIds?.add(parsed.contextId);
     // A closed fence must open before the link ends and close after it starts.
     // Links are ordered, so a missing closer rules out every later link too.
-    if ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) {
+    if (
+      ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) &&
+      !boundIds?.has(parsed.contextId)
+    ) {
       fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
       while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
       if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
     }
-    const parsed = parseComposerContextHref(match[3]!);
-    if (!parsed) continue;
     occurrences.push({
       ...parsed,
       label: sanitizeComposerContextLabel(match[2]!, parsed.kind),
@@ -311,6 +323,11 @@ export function collectComposerContextReferences(
     });
   }
   return occurrences;
+}
+
+/** Every id the text names, examples in code blocks included: match them against records. */
+export function collectComposerContextIds(text: string): Set<ComposerContextId> {
+  return new Set(collectComposerContextReferences(text, ANY_ID).map(({ contextId }) => contextId));
 }
 
 export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
@@ -348,17 +365,34 @@ export function isImageReferencesOnly(text: string): boolean {
   );
 }
 
-export function replaceComposerContextReferences(
+function replaceOccurrences(
   text: string,
+  occurrences: ReadonlyArray<ComposerContextReferenceOccurrence>,
   replace: (occurrence: ComposerContextReferenceOccurrence) => string,
 ): string {
   let result = "";
   let cursor = 0;
-  for (const occurrence of collectComposerContextReferences(text)) {
+  for (const occurrence of occurrences) {
     result += text.slice(cursor, occurrence.start) + replace(occurrence);
     cursor = occurrence.end;
   }
   return result + text.slice(cursor);
+}
+
+export function replaceComposerContextReferences(
+  text: string,
+  replace: (occurrence: ComposerContextReferenceOccurrence) => string,
+  boundIds?: { has(contextId: ComposerContextId): boolean },
+): string {
+  return replaceOccurrences(text, collectComposerContextReferences(text, boundIds), replace);
+}
+
+/** Visits examples in code blocks too: return `source` for a link without a record. */
+export function replaceEveryComposerContextReference(
+  text: string,
+  replace: (occurrence: ComposerContextReferenceOccurrence) => string,
+): string {
+  return replaceOccurrences(text, collectComposerContextReferences(text, ANY_ID), replace);
 }
 
 const CONTEXT_ENVELOPE_TAG = "t3_context";
@@ -548,7 +582,10 @@ export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
-  const occurrences = collectComposerContextReferences(input.text);
+  // Asked only about a link that follows a code fence, so the records need no index here.
+  const occurrences = collectComposerContextReferences(input.text, {
+    has: (contextId) => input.records.some((record) => record.contextId === contextId),
+  });
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
@@ -559,7 +596,7 @@ export function projectComposerContextForProvider(input: {
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
+    replaceOccurrences(input.text, occurrences, (occurrence) =>
       isExample(occurrence)
         ? occurrence.source
         : formatComposerContextProviderMarker(
@@ -627,9 +664,7 @@ export function threadContextsOutsideEnvironment(input: {
   environmentId: EnvironmentId;
   linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
 }): ThreadContextRecord[] {
-  const referenced = new Set(
-    collectComposerContextReferences(input.text).map((occurrence) => occurrence.contextId),
-  );
+  const referenced = collectComposerContextIds(input.text);
   return input.records.filter(
     (record): record is ThreadContextRecord =>
       record.kind === "thread" &&
@@ -674,12 +709,10 @@ export function reidentifyComposerContext(
     records.map((record) => [record.contextId, ComposerContextId.make(createId())]),
   );
   return {
-    text: replaceComposerContextReferences(text, (ref) =>
-      formatComposerContextReference({
-        ...ref,
-        contextId: ids.get(ref.contextId) ?? ref.contextId,
-      }),
-    ),
+    text: replaceEveryComposerContextReference(text, (ref) => {
+      const contextId = ids.get(ref.contextId);
+      return contextId ? formatComposerContextReference({ ...ref, contextId }) : ref.source;
+    }),
     context: {
       version: 1 as const,
       records: records.map((record) => ({

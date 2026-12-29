@@ -25,7 +25,7 @@ import {
   type ComposerContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
@@ -174,7 +174,7 @@ function withUniqueId<T extends { readonly id: string }>(
 function rewriteChips(text: string, chips: ReadonlyMap<string, string>): string {
   return chips.size === 0
     ? text
-    : replaceComposerContextReferences(
+    : replaceEveryComposerContextReference(
         text,
         (occurrence) => chips.get(occurrence.contextId) ?? occurrence.source,
       );

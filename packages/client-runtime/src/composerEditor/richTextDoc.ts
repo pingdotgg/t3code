@@ -1,3 +1,4 @@
+import type { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   joinBackward,
   joinForward,
@@ -2073,12 +2074,14 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
-  const contextReferences = collectComposerContextReferences(acc.value);
+  // A link in a code block draws no chip but stays attached, so only the ids have it.
+  const contextIds = new Set<ComposerContextId>();
+  const contextReferences = collectComposerContextReferences(acc.value, undefined, contextIds);
   return {
     value: acc.value,
     runs: acc.runs,
     docLength: acc.flat,
-    contextIds: Array.from(new Set(contextReferences.map((reference) => reference.contextId))),
+    contextIds: Array.from(contextIds),
     contextReferences,
   };
 }

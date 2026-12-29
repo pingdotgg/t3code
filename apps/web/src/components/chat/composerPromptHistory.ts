@@ -7,8 +7,9 @@ import {
 } from "@t3tools/contracts/composerContext";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextIds,
   collectComposerContextReferences,
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import {
   indexOfStandaloneTerminalLabel,
@@ -154,7 +155,8 @@ export function recallableComposerPrompt(
   }
   prompt = stripInlineTerminalLabels(prompt.slice(0, end), terminalHeaders);
 
-  // Chips without a record the draft can hold would render as unavailable.
+  // Chips without a record the draft can hold would render as unavailable. A link in a code
+  // block draws no chip, so it stays as the text it was.
   for (const reference of collectComposerContextReferences(prompt).toReversed()) {
     if (keptContextIds.has(reference.contextId)) continue;
     let { start, end } = reference;
@@ -185,7 +187,7 @@ export function recallComposerMessage(
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
   const prompt = restoreTrailingTokenSpace(
-    replaceComposerContextReferences(
+    replaceEveryComposerContextReference(
       recallableComposerPrompt(
         message.text,
         new Set([
@@ -198,9 +200,7 @@ export function recallComposerMessage(
     collectComposerPromptInlineTokens,
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
-  const referenced = new Set<string>(
-    collectComposerContextReferences(prompt).map((reference) => reference.contextId),
-  );
+  const referenced = collectComposerContextIds(prompt);
   return {
     prompt,
     mentions: {

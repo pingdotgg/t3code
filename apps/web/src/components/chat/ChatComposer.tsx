@@ -228,6 +228,7 @@ import {
   type TerminalContextSelection,
 } from "../../lib/terminalContext";
 import {
+  collectComposerContextReferences,
   environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
@@ -621,6 +622,8 @@ export interface ChatComposerProps {
     readonly attachment: ContractChatAttachment;
     readonly url: string | null;
     readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+    /** Whether the message opened with a chip for it; a link in a code block draws none. */
+    readonly hasChip: boolean;
   }> | null;
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
@@ -913,10 +916,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
   const queuedTiles = activeEditingQueuedAttachments?.filter(
-    ({ attachment, contextIds }) =>
-      !contextIds?.length ||
-      !isQueuedFileAttachment(attachment) ||
-      voiceMessageDuration(attachment) === null,
+    ({ attachment, hasChip }) =>
+      !hasChip || !isQueuedFileAttachment(attachment) || voiceMessageDuration(attachment) === null,
   );
   const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
     ? removedEditingQueuedAttachments
@@ -977,10 +978,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
-    const contextIds = new Set(collectInlineContextIds(prompt));
+    // Without record ids: a code block draws no chip, so its attachment keeps the card.
+    const chipIds = new Set<string>(
+      collectComposerContextReferences(prompt).map((reference) => reference.contextId),
+    );
     return new Set(
       composerFiles
-        .filter((file) => contextIds.has(toKindScopedComposerContextId("file", file.id)))
+        .filter((file) => chipIds.has(toKindScopedComposerContextId("file", file.id)))
         .map((file) => file.id),
     );
   })();
@@ -4161,7 +4165,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (selection && (remaining || selection.start !== selection.end)) {
       applyPromptReplacement(selection.start, selection.end, remaining);
     } else if (remaining) {
-      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(remaining))
+      if (!composerEditorRef.current?.pasteAtCodeBlockEnd(() => remaining))
         insertComposerTextAtEnd(remaining);
     } else {
       focusComposer();
@@ -4728,8 +4732,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
-          return true;
+        const readForCodeBlock = () =>
+          importPastedComposerText(
+            readPastedComposerClipboard(
+              clipboardData,
+              bypassAutoAttachment || isLiteralPendingAnswer,
+              true,
+            ),
+            importContextFragment,
+          );
+        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readForCodeBlock)) return true;
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&

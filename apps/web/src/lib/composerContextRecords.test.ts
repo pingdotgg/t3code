@@ -405,10 +405,13 @@ describe("selectedMessageContextFragment", () => {
     messageId: MessageId.make("msg-1"),
   };
 
-  it("carries only records for chips inside the selection", () => {
+  it.each([
+    ["chips", (chip: string) => `see ${chip}`],
+    ["chips in a code block", (chip: string) => `\`\`\`\n${chip}\n\`\`\``],
+  ])("carries only records for %s inside the selection", (_, markdown) => {
     const fragment = selectedMessageContextFragment({
       ...input,
-      markdown: `see [b.ts L4](t3-context://v1/review-comment/${review.contextId})`,
+      markdown: markdown(`[b.ts L4](t3-context://v1/review-comment/${review.contextId})`),
     });
 
     expect(fragment).toContain(review.contextId);

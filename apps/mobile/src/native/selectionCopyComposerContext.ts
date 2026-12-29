@@ -1,7 +1,7 @@
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
   formatComposerContextReference,
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import type { SelectionCopyEvent } from "react-native-enriched-markdown";
 
@@ -22,7 +22,7 @@ export function writeCopiedSelectionComposerContext(
   if (event.format === "imageUrls") return false;
   const recordById = new Map(fragment.records.map((record) => [record.contextId, record]));
   let matched = false;
-  const canonical = replaceComposerContextReferences(event.text, (reference) => {
+  const canonical = replaceEveryComposerContextReference(event.text, (reference) => {
     const record = recordById.get(reference.contextId);
     if (!record) return reference.source;
     matched = true;

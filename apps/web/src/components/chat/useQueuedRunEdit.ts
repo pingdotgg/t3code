@@ -22,6 +22,7 @@ import type {
   EnvironmentContextRecord,
   ResponseContextRecord,
   OrchestrationMessageContext,
+  ComposerContextId,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -29,6 +30,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  collectComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
@@ -298,13 +300,19 @@ export function useQueuedRunEdit(input: {
   const urlByAttachmentId = new Map(
     imageResources.map((resource, index) => [resource.attachmentId, imageUrls[index] ?? null]),
   );
-  const originalReferencedContextIds =
-    editing === null ? null : new Set(collectInlineContextIds(editing.originalText));
+  const originalContextIds = new Set<ComposerContextId>();
+  const originalChipIds = new Set(
+    editing === null
+      ? []
+      : collectComposerContextReferences(editing.originalText, undefined, originalContextIds).map(
+          (reference) => reference.contextId,
+        ),
+  );
   const attachmentContextIds = (attachment: ChatAttachment) =>
     editing === null
       ? []
       : attachmentContextIdsForRecord(editing.context, attachment).filter((contextId) =>
-          originalReferencedContextIds!.has(contextId),
+          originalContextIds.has(contextId),
         );
   const holdsLossyAnnotation = useComposerDraftStore(
     (store) =>
@@ -327,11 +335,15 @@ export function useQueuedRunEdit(input: {
   const editingAttachments =
     editing === null
       ? null
-      : editing.existingAttachments.map((attachment) => ({
-          attachment,
-          url: urlByAttachmentId.get(attachment.id) ?? null,
-          contextIds: attachmentContextIds(attachment),
-        }));
+      : editing.existingAttachments.map((attachment) => {
+          const contextIds = attachmentContextIds(attachment);
+          return {
+            attachment,
+            url: urlByAttachmentId.get(attachment.id) ?? null,
+            contextIds,
+            hasChip: contextIds.some((id) => originalChipIds.has(id)),
+          };
+        });
   const existingAttachmentIds = new Set(
     (editing?.existingAttachments ?? []).map((attachment) => attachment.id),
   );

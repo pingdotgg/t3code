@@ -420,6 +420,23 @@ describe("provider projection", () => {
     const crlf = `\`\`\`md\r\n${link}\r\n${link}\r\n\`\`\``;
     expect(projectComposerContextForProvider({ text: crlf, records: [] })).toBe(crlf);
   });
+
+  it("sends context attached inside a closed code block once, beside an example", () => {
+    const block = (body: string) => `\`\`\`\n${body}\n\`\`\``;
+    const attached = "[Build](t3-context://v1/mention/build)";
+    const example = "[example](t3-context://v1/file/demo)";
+    const record = {
+      version: 1 as const,
+      kind: "mention" as const,
+      contextId: ctx("build"),
+      label: "Build",
+      path: "build.log",
+    };
+    const text = `${block(`${attached} ${example}`)}\n\nExplain ${attached}`;
+    expect(projectComposerContextForProvider({ text, records: [record] })).toBe(
+      `${block(`[Mention: Build; ref=build] ${example}`)}\n\nExplain [Mention: Build; ref=build]\n\n<t3_context version="1">\n<context kind="mention" id="build">\npath: build.log\n</context>\n</t3_context>`,
+    );
+  });
 });
 
 describe("threadContextsOutsideEnvironment", () => {
