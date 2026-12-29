@@ -142,8 +142,11 @@ export function TimelineMinimap({
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
   const markCount = resolveTimelineMinimapMarkCount(items.length, railHeight);
+  const previousMarkCountRef = useRef(markCount);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strip DOM nodes remap when rail height regroups marks, so reset stale data-in-view and ask the parent to re-apply
   useLayoutEffect(() => {
+    if (previousMarkCountRef.current === markCount) return;
+    previousMarkCountRef.current = markCount;
     for (const node of new Set(stripMap.values())) {
       node.dataset.inView = "false";
     }
