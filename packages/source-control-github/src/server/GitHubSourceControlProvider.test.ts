@@ -599,7 +599,7 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
       assert.strictEqual(pr.headRefName, "feature\u00a0");
       yield* gh.getChangeRequest({
         cwd: "/repo",
-        reference: "https://github.com/other/thing/pull/42",
+        reference: "\u3000https://github.com/other/thing/pull/42\u00a0",
       });
       assert.deepStrictEqual(
         graphqlCalls.flatMap((call) => call.lookups),
