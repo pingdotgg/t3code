@@ -39,6 +39,8 @@ export declare class T3TerminalView extends View {
 
   /** Feeds PTY output; `reset` replaces what the surface holds. */
   writeOutput(data: string, reset: boolean): void;
+  /** Fresh replay when native recreates a surface without remounting its writer. */
+  setReplayProvider(provider: (() => string | undefined) | undefined): void;
   /** Drops the input field's IME composition after input that bypassed it. */
   resetInput(): void;
   dismissKeyboard(): void;

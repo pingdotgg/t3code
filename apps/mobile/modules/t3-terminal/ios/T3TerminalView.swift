@@ -688,6 +688,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     streamedOutput = output
     if reset {
       resetSurface()
+      // Apply the reset before another append can trim its leading mode setters.
+      createSurfaceIfPossible()
     } else if !hasSurface {
       createSurfaceIfPossible()
     } else {

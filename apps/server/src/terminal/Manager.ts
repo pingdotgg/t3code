@@ -10,10 +10,13 @@ import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  INITIAL_TERMINAL_REPLAY_STATE,
   retainTerminalSnapshotHistory,
   TERMINAL_SEQUENCE_GROUND,
   TERMINAL_BRACKETED_PASTE_END,
   TERMINAL_BRACKETED_PASTE_START,
+  terminalModeSequence,
+  terminalReplayStateAfter,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
   TerminalCwdError,
@@ -37,6 +40,7 @@ import {
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalObserveInput,
+  type TerminalReplayState,
   type TerminalResizeInput,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
@@ -1205,6 +1209,7 @@ interface TerminalHistoryChunk {
   data: string;
   byteLength: number;
   lineBreaks: number;
+  prefixState: TerminalReplayState;
 }
 
 interface TerminalHistoryPersistenceCursor {
@@ -1230,8 +1235,9 @@ export class BoundedTerminalHistory {
   private lineBreaks = 0;
   // Reading the old string's tail on each append can force chunk concatenation.
   private lastCodeUnit: number | undefined;
-  // The terminal parser's state at the first retained code unit, which is where a replay starts.
-  private sequenceState = TERMINAL_SEQUENCE_GROUND;
+  // Each chunk starts with the preceding output's state, so an attach need only scan
+  // the discarded part of the first chunk in its window.
+  private endState = INITIAL_TERMINAL_REPLAY_STATE;
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
@@ -1247,8 +1253,10 @@ export class BoundedTerminalHistory {
     this.appendedLength += text.length;
     this.cachedValue = null;
     if (this.maxBytes <= 0 || this.maxLines <= 0) {
-      this.clear();
-      if (this.maxBytes > 0 && text.endsWith("\n")) this.appendChunk("\n");
+      const keepNewline = this.maxBytes > 0 && text.endsWith("\n");
+      const end = keepNewline ? text.length - 1 : text.length;
+      this.clear(terminalReplayStateAfter(this.endState, text, 0, end));
+      if (keepNewline) this.appendChunk("\n");
       return;
     }
 
@@ -1270,6 +1278,7 @@ export class BoundedTerminalHistory {
       previous.data += text[0];
       previous.byteLength += 1;
       this.byteLength += 1;
+      this.endState = terminalReplayStateAfter(this.endState, text, 0, 1);
       this.lastCodeUnit = firstCode;
       offset = 1;
       this.trim();
@@ -1303,8 +1312,14 @@ export class BoundedTerminalHistory {
       previous.byteLength += byteLength;
       previous.lineBreaks += lineBreaks;
     } else {
-      this.chunks.push({ data, byteLength, lineBreaks });
+      this.chunks.push({
+        data,
+        byteLength,
+        lineBreaks,
+        prefixState: this.endState,
+      });
     }
+    this.endState = terminalReplayStateAfter(this.endState, data);
     this.byteLength += byteLength;
     this.lineBreaks += lineBreaks;
     this.lastCodeUnit = data.charCodeAt(data.length - 1);
@@ -1313,7 +1328,6 @@ export class BoundedTerminalHistory {
 
   private discardChunk(): void {
     const first = this.chunks[this.start]!;
-    this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data);
     this.byteLength -= first.byteLength;
     this.lineBreaks -= first.lineBreaks;
     this.chunks[this.start++] = undefined;
@@ -1325,7 +1339,7 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
-    this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data, 0, offset);
+    first.prefixState = terminalReplayStateAfter(first.prefixState, first.data, 0, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
     first.lineBreaks -= lineBreaks;
@@ -1374,9 +1388,11 @@ export class BoundedTerminalHistory {
       this.trimChunk(offset, bytes, lineBreaks);
     }
     // A cut inside a control sequence would replay the rest of it as text.
-    while (this.sequenceState !== TERMINAL_SEQUENCE_GROUND && this.start < this.chunks.length) {
+    while (this.start < this.chunks.length) {
       const first = this.chunks[this.start]!;
-      const dropped = first.data.slice(0, terminalSequenceEnd(this.sequenceState, first.data));
+      const { sequenceState } = first.prefixState;
+      if (sequenceState === TERMINAL_SEQUENCE_GROUND) break;
+      const dropped = first.data.slice(0, terminalSequenceEnd(sequenceState, first.data));
       this.trimChunk(dropped.length, Buffer.byteLength(dropped), countLineBreaks(dropped));
     }
     if (
@@ -1389,7 +1405,7 @@ export class BoundedTerminalHistory {
     }
   }
 
-  clear(): void {
+  clear(state = INITIAL_TERMINAL_REPLAY_STATE): void {
     this.generation += 1;
     this.appendedLength = 0;
     this.chunks = [];
@@ -1397,7 +1413,7 @@ export class BoundedTerminalHistory {
     this.byteLength = 0;
     this.lineBreaks = 0;
     this.lastCodeUnit = undefined;
-    this.sequenceState = TERMINAL_SEQUENCE_GROUND;
+    this.endState = state;
     this.cachedValue = "";
   }
 
@@ -1433,60 +1449,33 @@ export class BoundedTerminalHistory {
     };
   }
 
-  private sequenceStateAt(endChunk: number): number {
-    let startChunk = this.start;
-    let state = this.sequenceState;
-    for (let index = endChunk - 1; index >= this.start; index -= 1) {
-      const data = this.chunks[index]!.data;
-      const escape = data.lastIndexOf("\u001b");
-      if (escape >= 0) {
-        state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data, escape);
-        startChunk = index + 1;
-        break;
+  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
+  tail(maxBytes = Infinity) {
+    let firstKept = this.start;
+    if (this.byteLength > maxBytes) {
+      let collected = 0;
+      firstKept = this.chunks.length;
+      while (firstKept > this.start && collected < maxBytes) {
+        firstKept -= 1;
+        collected += this.chunks[firstKept]!.byteLength;
       }
     }
-    for (
-      let index = startChunk;
-      index < endChunk && state !== TERMINAL_SEQUENCE_GROUND;
-      index += 1
-    ) {
-      state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
-    }
-    return state;
-  }
-
-  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
-  tail(maxBytes: number): { readonly history: string; readonly prefixState: number } {
-    if (this.cachedValue !== null || this.byteLength <= maxBytes) {
-      return { history: this.value(), prefixState: this.sequenceState };
-    }
-    if (maxBytes <= 0) {
-      return { history: "", prefixState: this.sequenceStateAt(this.chunks.length) };
-    }
-    let collected = 0;
-    let firstKept = this.chunks.length;
-    while (firstKept > this.start && collected < maxBytes) {
-      firstKept -= 1;
-      collected += this.chunks[firstKept]!.byteLength;
-    }
-    if (firstKept === this.start) {
-      return { history: this.value(), prefixState: this.sequenceState };
-    }
-    const prefixState = this.sequenceStateAt(firstKept);
-    const history = this.chunks
-      .slice(firstKept)
-      .map((chunk) => chunk!.data)
-      .join("");
-    return { history, prefixState };
+    return {
+      history: firstKept === this.start ? this.value() : this.joinFrom(firstKept),
+      prefixState: this.chunks[firstKept]?.prefixState ?? this.endState,
+    };
   }
 
   value(): string {
-    if (this.cachedValue !== null) return this.cachedValue;
-    this.cachedValue = this.chunks
-      .slice(this.start)
+    this.cachedValue ??= this.joinFrom(this.start);
+    return this.cachedValue;
+  }
+
+  private joinFrom(start: number): string {
+    return this.chunks
+      .slice(start)
       .map((chunk) => chunk!.data)
       .join("");
-    return this.cachedValue;
   }
 }
 
@@ -1756,6 +1745,24 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
+function boundedSnapshotHistory(
+  history: string,
+  maxBytes: number,
+  prefixState: TerminalReplayState,
+  supportsSnapshotSequenceState: boolean | undefined,
+) {
+  const retained = retainTerminalSnapshotHistory(history, maxBytes, prefixState);
+  if (supportsSnapshotSequenceState) return retained;
+  return {
+    history: retained.history,
+    ...(retained.historyModes
+      ? {
+          historyModes: retained.historyModes,
+        }
+      : {}),
+  };
+}
+
 function snapshotHistory(
   session: TerminalSessionState,
   supportsSnapshotSequenceState: boolean,
@@ -1763,10 +1770,7 @@ function snapshotHistory(
 ) {
   const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
-  const { history, prefixState } =
-    maxHistoryBytes === undefined
-      ? { history: session.history.value(), prefixState: TERMINAL_SEQUENCE_GROUND }
-      : session.history.tail(maxHistoryBytes);
+  const { history, prefixState } = session.history.tail(maxHistoryBytes);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
   const base =
     !supportsSnapshotSequenceState ||
@@ -1780,7 +1784,8 @@ function snapshotHistory(
           );
           // The omitted prefix's ESC may also have ended the preceding string in history.
           const closedHistory =
-            terminalSequenceStateAfter(prefixState, history) === TERMINAL_SEQUENCE_GROUND
+            terminalSequenceStateAfter(prefixState.sequenceState, history) ===
+            TERMINAL_SEQUENCE_GROUND
               ? history
               : history + STRING_TERMINATOR;
           return state === TERMINAL_SEQUENCE_GROUND
@@ -1788,12 +1793,21 @@ function snapshotHistory(
             : { history: closedHistory, historySequenceState: state };
         })();
   if (maxHistoryBytes === undefined) {
-    return base;
+    return prefixState.modes.length === 0
+      ? base
+      : {
+          ...base,
+          historyModes: prefixState.modes,
+        };
   }
-  const retained = retainTerminalSnapshotHistory(base.history, maxHistoryBytes, prefixState);
   return {
     ...base,
-    ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+    ...boundedSnapshotHistory(
+      base.history,
+      maxHistoryBytes,
+      prefixState,
+      supportsSnapshotSequenceState,
+    ),
   };
 }
 
@@ -4508,12 +4522,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             if (!("snapshot" in event) || event.snapshot.incremental === true) {
               return rawListener(event);
             }
-            const retained = retainTerminalSnapshotHistory(event.snapshot.history, maxHistoryBytes);
+            const { history, historyModes, ...snapshot } = event.snapshot;
+            const retained = boundedSnapshotHistory(
+              history,
+              maxHistoryBytes,
+              {
+                ...INITIAL_TERMINAL_REPLAY_STATE,
+                modes: historyModes ?? [],
+              },
+              supportsSnapshotSequenceState,
+            );
             return rawListener({
               ...event,
               snapshot: {
-                ...event.snapshot,
-                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+                ...snapshot,
+                ...retained,
               },
             });
           };
@@ -5141,6 +5164,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const terminalId = input.terminalId;
         const session = yield* requireSession(input.threadId, terminalId);
         let queuedExit: PendingProcessEvent | undefined;
+        const before = session.history.tail(0).prefixState;
+        let replay = before;
         // Discard pre-clear output while keeping the parser in sync with the PTY.
         for (const event of session.pendingProcessEvents.slice(session.pendingProcessEventIndex)) {
           if (event?.type === "exit") {
@@ -5149,10 +5174,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             break;
           }
           if (event?.type === "output") {
-            session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
+            const sanitized = sanitizeTerminalHistoryChunk(
               session.pendingHistoryControlSequence,
               event.data,
-            ).pendingControlSequence;
+            );
+            session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+            replay = terminalReplayStateAfter(replay, sanitized.visibleText);
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.
@@ -5163,11 +5190,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             "",
           );
         }
-        session.history.clear();
+        session.history.clear({
+          ...INITIAL_TERMINAL_REPLAY_STATE,
+          modes: replay.modes,
+        });
         session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
         session.pendingProcessEventIndex = 0;
         const eventStamp = advanceEventSequence(session);
         resetSessionGeneration(session);
+        // Attached viewers missed the queued mode changes but already applied the earlier ones.
+        const disabled = before.modes.filter((mode) => !replay.modes.includes(mode));
+        const enabled = replay.modes.filter((mode) => !before.modes.includes(mode));
+        const modeChanges = terminalModeSequence(disabled, false) + terminalModeSequence(enabled);
         const pendingControlSequence = unfinishedSequenceReplay(
           String(session.pendingHistoryControlSequence),
         );
@@ -5182,6 +5216,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: input.threadId,
           terminalId,
           sequence: eventStamp.sequence,
+          ...(modeChanges === ""
+            ? {}
+            : {
+                modeChanges,
+              }),
           ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
         });
       }),

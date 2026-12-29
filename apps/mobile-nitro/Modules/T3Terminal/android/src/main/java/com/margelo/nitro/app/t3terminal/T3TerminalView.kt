@@ -80,6 +80,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   }
 
   var onInput: ((String) -> Unit)? = null
+  var replayProvider: (() -> String?)? = null
   var onPaste: ((String) -> Unit)? = null
   var onResize: ((cols: Int, rows: Int) -> Unit)? = null
     set(value) {
@@ -353,8 +354,8 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     super.onAttachedToWindow()
     ViewCompat.requestApplyInsets(this)
     if (terminalHandle == 0L && measuredCols > 0 && measuredRows > 0) {
-      createTerminal()
-      renderSnapshot()
+      // Nitro reactivates the JS runtime after reattaching the window.
+      post { if (isAttachedToWindow) applyGrid() }
     }
     if (autoFocus && !readOnly) {
       post { requestKeyboardFocus() }
@@ -635,7 +636,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     renderSnapshot()
   }
 
-  private fun createTerminal() {
+  private fun createTerminal(replayFromWriter: Boolean = true) {
     if (terminalHandle != 0L || !isAttachedToWindow || cols <= 0 || rows <= 0) return
     terminalHandle = GhosttyBridge.nativeCreate(
       cols,
@@ -647,7 +648,10 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       cursorColorValue,
       paletteColors,
     )
-    val replay = streamedOutput?.data ?: return
+    val buffered = streamedOutput ?: return
+    // Reattaching the window can rebuild the terminal long after its last reset was trimmed.
+    val current = if (replayFromWriter) replayProvider?.invoke() else null
+    val replay = current?.toByteArray(Charsets.UTF_8) ?: buffered.data
     val readBytes = max(0, replay.size - unreadBytes)
     unreadBytes = 0
     // An earlier terminal already answered the queries in this part.
@@ -658,7 +662,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   private fun recreateTerminal() {
     if (terminalHandle == 0L) return
     destroyTerminal()
-    createTerminal()
+    createTerminal(replayFromWriter = false)
     renderSnapshot()
   }
 

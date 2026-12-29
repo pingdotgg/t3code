@@ -264,7 +264,12 @@ export function applyTerminalAttachStreamEvent(
     case "cleared":
       return {
         ...current,
-        output: clearOutput(current.output, maxBufferBytes, event.pendingControlSequence),
+        output: clearOutput(
+          current.output,
+          maxBufferBytes,
+          event.pendingControlSequence,
+          event.modeChanges,
+        ),
         error: null,
         version: current.version + 1,
         // Clear rotates the server's generation; drop the old token until the next snapshot.

@@ -1,12 +1,11 @@
 import {
   applyTerminalAttachStreamEvent,
+  createTerminalOutputWriter,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EMPTY_TERMINAL_BUFFER_STATE,
   terminalOutputText,
 } from "@t3tools/client-runtime/state/terminal";
 import { expect, it, vi } from "vite-plus/test";
-
-import { createTerminalOutputWriter } from "./terminalOutputWriter";
 
 function append(
   state: typeof EMPTY_TERMINAL_BUFFER_STATE,

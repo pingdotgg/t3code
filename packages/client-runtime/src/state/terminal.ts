@@ -674,3 +674,4 @@ export function createTerminalSession(
 }
 
 export * from "./terminalSession.ts";
+export { createTerminalOutputWriter } from "./terminalOutputWriter.ts";

@@ -1,4 +1,5 @@
 import {
+  createTerminalOutputWriter,
   terminalOutputText,
   type TerminalGrid,
   type TerminalOutputState,
@@ -30,7 +31,6 @@ import {
   type TerminalTheme,
 } from "./terminalTheme";
 import { useTerminalSurfaceBuffer } from "./useTerminalSurfaceBuffer";
-import { createTerminalOutputWriter } from "./terminalOutputWriter";
 
 interface TerminalInputEvent {
   readonly data: string;

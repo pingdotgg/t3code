@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3terminal
 
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.core.callSync
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
@@ -111,6 +112,12 @@ private constructor(
 
   override fun writeOutput(data: String, reset: Boolean) {
     terminalView.writeOutput(data, reset)
+  }
+
+  override fun setReplayProvider(provider: Callback<() -> String?>?) {
+    terminalView.replayProvider = provider?.let { callback ->
+      { runCatching { callback.callSync() }.getOrNull() }
+    }
   }
 
   override fun resetInput() {
