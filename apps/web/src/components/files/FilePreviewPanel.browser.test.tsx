@@ -667,55 +667,70 @@ describe("source file scroll", () => {
     expect(scroller()?.scrollTop).toBe(9000);
   });
 
-  it("returns a wrapped file to the line it showed after the panel remounts", async () => {
-    using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
-    const contents = Array.from(
-      { length: 1500 },
-      (_, i) => `Line ${i + 1}. ${"Notes that wrap. ".repeat(2 + ((i * 7) % 40))}`,
-    ).join("\n");
-    const wrappedFile = () => {
-      const relativePath = "wrapped.txt";
-      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
-      return (
-        <div style={{ height: 400, width: 500, display: "flex", flexDirection: "column" }}>
-          {filePreview(relativePath)}
-        </div>
+  it.each([
+    { viewer: "editable", readOnly: false, lines: 1500, readTo: 300 },
+    // Near the end, where rows measured after the restore still lengthen the file.
+    { viewer: "read-only", readOnly: true, lines: 600, readTo: 588 },
+  ])(
+    "returns a wrapped $viewer file to the line it showed after each panel remount",
+    async ({ readOnly, lines, readTo }) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+      const contents = Array.from(
+        { length: lines },
+        (_, i) => `Line ${i + 1}. ${"Notes that wrap. ".repeat(2 + ((i * 7) % 40))}`,
+      ).join("\n");
+      const wrappedFile = () => {
+        const relativePath = readOnly ? "wrapped-read-only.txt" : "wrapped.txt";
+        state.file = {
+          relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          readOnly,
+        };
+        return (
+          <div style={{ height: 400, width: 500, display: "flex", flexDirection: "column" }}>
+            {filePreview(relativePath)}
+          </div>
+        );
+      };
+      const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+      const topLine = () => {
+        const top = scroller()?.getBoundingClientRect().top ?? Number.NaN;
+        const rows =
+          document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]") ??
+          [];
+        const row = [...rows].find((element) => element.getBoundingClientRect().bottom > top + 1);
+        return Number(row?.getAttribute("data-line"));
+      };
+
+      await using screen = await render(wrappedFile());
+      await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(10_000));
+      // Read past the rows a fresh viewer measures, so reopening estimates the ones in between.
+      await vi.waitFor(
+        () => {
+          scroller()!.scrollTop += 1000;
+          expect(topLine()).toBeGreaterThan(readTo);
+        },
+        { interval: 20, timeout: 10_000 },
       );
-    };
-    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
-    const topLine = () => {
-      const top = scroller()?.getBoundingClientRect().top ?? Number.NaN;
-      const rows =
-        document.querySelector("diffs-container")?.shadowRoot?.querySelectorAll("[data-line]") ??
-        [];
-      const row = [...rows].find((element) => element.getBoundingClientRect().bottom > top + 1);
-      return Number(row?.getAttribute("data-line"));
-    };
+      const before = topLine();
 
-    await using screen = await render(wrappedFile());
-    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(10_000));
-    // Read past the rows a fresh viewer measures, so reopening estimates the ones in between.
-    await vi.waitFor(
-      () => {
-        scroller()!.scrollTop += 1000;
-        expect(topLine()).toBeGreaterThan(300);
-      },
-      { interval: 20, timeout: 10_000 },
-    );
-    const before = topLine();
+      for (let remount = 0; remount < 3; remount += 1) {
+        await screen.rerender(<></>);
+        await vi.waitFor(() => expect(scroller()).toBeNull());
+        await screen.rerender(wrappedFile());
 
-    await screen.rerender(<></>);
-    await vi.waitFor(() => expect(scroller()).toBeNull());
-    await screen.rerender(wrappedFile());
-
-    await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
-    await vi.waitFor(() => expect(topLine()).toBe(before));
-  });
+        await vi.waitFor(() => expect(scroller()?.scrollTop).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(topLine()).toBe(before));
+      }
+    },
+  );
 
   it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
     using _settings = setup();

@@ -789,13 +789,13 @@ interface FileRevealState {
   latestRequestId: number | null;
   /** The path's code view offset when it last unmounted, restored when it is shown again. */
   scrollTop: number;
+  /** Set for a wrapped file that was scrolled; without wrapping the offset is exact. */
   topLine: TopFileLine | null;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
-  /** Set until the saved line is shown. */
   lineRestore: {
-    /** Where the view was when input or a teardown stopped the restore. */
-    cancelledScrollTop: number | null;
+    /** Where the restore left the view, null while the viewer is still scrolling to the line. */
+    scrollTop: number | null;
     readonly onDone: (result: "settled" | "cancelled") => void;
   } | null;
   /** Where the view settled on the revealed line, while it is still there. */
@@ -852,16 +852,20 @@ function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
-      // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const stoppedAt = state.lineRestore?.cancelledScrollTop;
-      const restorePending =
+      // A view torn down before its restore ran never showed the saved position, and one not
+      // scrolled since is still there, so keep it.
+      const { lineRestore } = state;
+      const keepSaved =
         state.restoreFrameId !== null ||
-        stoppedAt === null ||
-        (stoppedAt !== undefined && stoppedAt === scrollContainer?.scrollTop);
+        (lineRestore !== null &&
+          (lineRestore.scrollTop === null || lineRestore.scrollTop === scrollContainer?.scrollTop));
       cancelPendingReveal();
-      if (scrollContainer && !restorePending) {
+      if (scrollContainer && !keepSaved) {
         state.scrollTop = scrollContainer.scrollTop;
-        state.topLine = readTopFileLine(fileContainer, scrollContainer);
+        state.topLine =
+          state.scrollTop > 0 && instance.options.overflow === "wrap"
+            ? readTopFileLine(fileContainer, scrollContainer)
+            : null;
       }
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
@@ -891,6 +895,55 @@ function useFileLineReveal(
       state.handledRequestId = null;
     }
 
+    const guardScrollTarget = (
+      scrollContainer: HTMLElement,
+      resolveTarget: () => number | null,
+      onHold: (scrollTop: number) => void,
+    ) => {
+      let framesLeft = REVEAL_GUARD_FRAMES;
+      let guardFrameId: number | null = null;
+      const view = scrollContainer.ownerDocument.defaultView ?? window;
+      const cancelGuard = () => {
+        if (guardFrameId !== null) {
+          cancelAnimationFrame(guardFrameId);
+          guardFrameId = null;
+        }
+        scrollContainer.removeEventListener("wheel", cancelGuard);
+        scrollContainer.removeEventListener("touchstart", cancelGuard);
+        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
+        view.removeEventListener("keydown", cancelGuard, true);
+        if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
+      };
+      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
+      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
+      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
+      // guard.
+      scrollContainer.addEventListener("pointerdown", cancelGuard, {
+        passive: true,
+        capture: true,
+      });
+      view.addEventListener("keydown", cancelGuard, true);
+      const holdTarget = () => {
+        guardFrameId = null;
+        framesLeft -= 1;
+        if (framesLeft <= 0 || !scrollContainer.isConnected) {
+          cancelGuard();
+          return;
+        }
+        const targetTop = resolveTarget();
+        if (
+          targetTop !== null &&
+          Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+        ) {
+          scrollContainer.scrollTop = targetTop;
+        }
+        onHold(scrollContainer.scrollTop);
+        guardFrameId = requestAnimationFrame(holdTarget);
+      };
+      guardFrameId = requestAnimationFrame(holdTarget);
+      state.cancelGuard = cancelGuard;
+    };
+
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
       const { scrollTop: savedScrollTop, topLine: savedLine } = state;
@@ -901,20 +954,34 @@ function useFileLineReveal(
       ) {
         const restoreLine = ({ line, top }: TopFileLine) => {
           const onDone = (result: "settled" | "cancelled") => {
-            if (state.lineRestore?.onDone !== onDone) return;
-            if (result === "cancelled") {
-              state.lineRestore.cancelledScrollTop = scrollContainer.scrollTop;
-              return;
+            const { lineRestore } = state;
+            if (lineRestore?.onDone !== onDone) return;
+            if (result === "settled") {
+              // The viewer may still be placing its rows here, so the guard measures them later.
+              // Rows measured below the line can also still lengthen a view stopped by its end.
+              scrollContainer.scrollTop -= top;
+              guardScrollTarget(
+                scrollContainer,
+                () => {
+                  const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
+                    `[data-line="${line}"]`,
+                  );
+                  if (!row) return null;
+                  const rowTop =
+                    row.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
+                  return Math.min(
+                    scrollContainer.scrollTop + rowTop - top,
+                    scrollContainer.scrollHeight - scrollContainer.clientHeight,
+                  );
+                },
+                (scrollTop) => {
+                  lineRestore.scrollTop = scrollTop;
+                },
+              );
             }
-            state.lineRestore = null;
-            const row = (fileContainer.shadowRoot ?? fileContainer).querySelector(
-              `[data-line="${line}"]`,
-            );
-            if (!row) return;
-            const viewportTop = scrollContainer.getBoundingClientRect().top;
-            scrollContainer.scrollTop += row.getBoundingClientRect().top - viewportTop - top;
+            lineRestore.scrollTop = scrollContainer.scrollTop;
           };
-          state.lineRestore = { cancelledScrollTop: null, onDone };
+          state.lineRestore = { scrollTop: null, onDone };
           instance.scrollToLine(line, "start", onDone);
         };
         // The viewer clamps a line past the end of a file still loading to the last one.
@@ -994,55 +1061,19 @@ function useFileLineReveal(
       });
     };
 
-    const guardScrollTarget = (line: number) => {
-      let framesLeft = REVEAL_GUARD_FRAMES;
-      let guardFrameId: number | null = null;
-      const view = scrollContainer.ownerDocument.defaultView ?? window;
-      const cancelGuard = () => {
-        if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
-          guardFrameId = null;
-        }
-        scrollContainer.removeEventListener("wheel", cancelGuard);
-        scrollContainer.removeEventListener("touchstart", cancelGuard);
-        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-        view.removeEventListener("keydown", cancelGuard, true);
-        if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
-      };
-      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
-      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
-      scrollContainer.addEventListener("pointerdown", cancelGuard, {
-        passive: true,
-        capture: true,
-      });
-      view.addEventListener("keydown", cancelGuard, true);
-      const holdTarget = () => {
-        guardFrameId = null;
-        framesLeft -= 1;
-        if (framesLeft <= 0 || !scrollContainer.isConnected) {
-          cancelGuard();
-          return;
-        }
-        // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
-        const targetTop =
+    const guardRevealedLine = (line: number) =>
+      guardScrollTarget(
+        scrollContainer,
+        () =>
+          // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
           scroller === "codeView" &&
           !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
             ? null
-            : resolveScrollTarget(line);
-        if (
-          targetTop !== null &&
-          Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
-        ) {
-          scrollContainer.scrollTop = targetTop;
-        }
-        state.revealedScrollTop = scrollContainer.scrollTop;
-        guardFrameId = requestAnimationFrame(holdTarget);
-      };
-      guardFrameId = requestAnimationFrame(holdTarget);
-      state.cancelGuard = cancelGuard;
-    };
+            : resolveScrollTarget(line),
+        (scrollTop) => {
+          state.revealedScrollTop = scrollTop;
+        },
+      );
 
     const scheduleReveal = (attempt: number) => {
       state.frameId = requestAnimationFrame(() => {
@@ -1070,13 +1101,13 @@ function useFileLineReveal(
           instance.scrollToLine(line, "center", (result) => {
             if (result !== "settled") return;
             state.revealedScrollTop = scrollContainer.scrollTop;
-            guardScrollTarget(line);
+            guardRevealedLine(line);
           });
           return;
         }
         scrollContainer.scrollTop = targetTop;
         state.revealedScrollTop = scrollContainer.scrollTop;
-        guardScrollTarget(line);
+        guardRevealedLine(line);
       });
     };
 
