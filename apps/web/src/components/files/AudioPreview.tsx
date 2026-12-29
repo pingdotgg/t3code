@@ -6,6 +6,7 @@ import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
+import { limitOpenMediaDownloads } from "~/lib/mediaDownloads";
 import { cn } from "~/lib/utils";
 import { waveformBars } from "./voiceWaveform";
 import { Spinner } from "../ui/spinner";
@@ -83,6 +84,7 @@ function StandardAudioPreview(props: AudioPreviewProps) {
         }}
         onPlay={(event) => {
           pauseOtherAudio(event.currentTarget);
+          limitOpenMediaDownloads(event.currentTarget);
           setPlaying(true);
         }}
         onPause={() => setPlaying(false)}
@@ -181,6 +183,7 @@ function AudioChip(props: AudioPreviewProps) {
         onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
         onPlay={(event) => {
           pauseOtherAudio(event.currentTarget);
+          limitOpenMediaDownloads(event.currentTarget);
           setPlayingSrc(src);
         }}
         onPause={() => setPlayingSrc(null)}

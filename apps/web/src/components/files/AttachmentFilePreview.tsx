@@ -49,6 +49,7 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { lazyPanel } from "~/lib/lazyPanel";
+import { limitOpenMediaDownloads } from "~/lib/mediaDownloads";
 import { cn } from "~/lib/utils";
 import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 
@@ -536,6 +537,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
+        onPlay={(event) => limitOpenMediaDownloads(event.currentTarget)}
         onError={() => setError(gt`Unable to load video.`)}
       />
     </div>

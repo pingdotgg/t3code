@@ -4,6 +4,7 @@ import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
+import { limitOpenMediaDownloads } from "../../lib/mediaDownloads";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
@@ -212,7 +213,8 @@ export function MediaVideoPlayer({
             }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
-          onPlay={() => {
+          onPlay={(event) => {
+            limitOpenMediaDownloads(event.currentTarget);
             setPlaying(true);
             setPlaybackSource({ src, revision: sourceRevision });
           }}
