@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadOutline } from "@t3tools/client-runtime/state/models";
 import {
   resolveWorkflowOpening,
   workflowOpeningHeadline,
@@ -23,11 +23,11 @@ import { CopyButton } from "./Timeline.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
 const FOLDED_SCRIPT_LINES = 10;
-const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
+const NO_THREAD_ATOM = Atom.make<EnvironmentThreadOutline | null>(null);
 
 /** Whether `messageId` is the workflow script that opens a coordinator thread. */
 export function useIsWorkflowOpeningMessage(ref: ScopedThreadRef, messageId: string): boolean {
-  return useAtomValue(environmentThreadDetails.threadAtom(ref), (thread) => {
+  return useAtomValue(environmentThreadDetails.threadOutlineAtom(ref), (thread) => {
     if (thread === null) return false;
     const { messages } = thread.projection;
     return (
@@ -40,7 +40,7 @@ export function useIsWorkflowOpeningMessage(ref: ScopedThreadRef, messageId: str
 /** apps/mobile's useWorkflowOpening: a workflow coordinator thread's opening script and members. */
 function useWorkflowOpening(ref: ScopedThreadRef) {
   const m = useMessages();
-  const threadAtom = environmentThreadDetails.threadAtom(ref);
+  const threadAtom = environmentThreadDetails.threadOutlineAtom(ref);
   // Selected as a primitive so an ordinary thread's updates never change the result.
   const parentId = useAtomValue(threadAtom, (thread) =>
     thread === null
@@ -56,7 +56,7 @@ function useWorkflowOpening(ref: ScopedThreadRef) {
   const parentSubagents = useAtomValue(
     parentId === null
       ? NO_THREAD_ATOM
-      : environmentThreadDetails.threadAtom(scopeThreadRef(ref.environmentId, parentId)),
+      : environmentThreadDetails.threadOutlineAtom(scopeThreadRef(ref.environmentId, parentId)),
     (parent) => (parentId === null ? null : (parent?.projection.subagents ?? null)),
   );
   const coordinator =
@@ -172,7 +172,7 @@ function WorkflowOpeningBlock(props: {
         ) : (
           <View />
         )}
-        <CopyButton text={script} />
+        <CopyButton text={script} title={m(msg("Copy code"))} />
       </View>
     </View>
   );

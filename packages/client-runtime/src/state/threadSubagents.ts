@@ -140,16 +140,20 @@ export function deriveThreadTurnSubagents(
   );
   if (subagents.length === 0) return null;
 
+  // Counts the latest turn that had agents, which a running turn without any leaves out of `subagents`.
   // Earlier turns' finished workflows stay listed without adding to the count.
-  const countedRunId = resolveFocusSubagentRunId(projection, subagents);
+  const countedRunId = resolveFocusSubagentRunId(projection, eligible);
+  const counted = deduplicateSubagentsByThread(
+    eligible.filter(
+      (subagent) => subagent.runId === countedRunId || isActiveSubagentStatus(subagent.status),
+    ),
+  );
   let liveCount = 0;
   let settledCount = 0;
-  for (const subagent of subagents) {
+  for (const subagent of counted) {
     const live = isActiveSubagentStatus(subagent.status) ? liveAgentCount(subagent) : 0;
     liveCount += live;
-    if (live > 0 || subagent.runId === countedRunId) {
-      settledCount += Math.max(1, subagent.workflow?.agents.length ?? 0) - live;
-    }
+    settledCount += Math.max(1, subagent.workflow?.agents.length ?? 0) - live;
   }
   return {
     runId,

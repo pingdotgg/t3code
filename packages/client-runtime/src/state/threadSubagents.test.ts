@@ -225,6 +225,17 @@ describe("deriveThreadTurnSubagents", () => {
       accessibilityLabel: "2 of 3 agents working",
     });
     expect(pill("completed")?.label).toBe("3 agents");
+
+    // A running turn without agents still shows the last turn that had some.
+    const plain = (id: string) => subagent({ id, runId: RunId.make("run-2"), status: "completed" });
+    expect(
+      resolveSubagentPillSegment(
+        deriveThreadTurnSubagents({
+          runs: [finishedRun, run("run-2", "completed"), run("run-3", "running")],
+          subagents: [workflow("old", "run-1", "completed"), plain("a"), plain("b")],
+        }),
+      )?.label,
+    ).toBe("2 agents");
   });
 
   it("counts a second delegated thread as another agent", () => {
