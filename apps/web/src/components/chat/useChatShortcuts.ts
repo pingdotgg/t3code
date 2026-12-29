@@ -24,6 +24,7 @@ import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
+  eventPathContainsSelector,
   isComposerBehindModal,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
@@ -58,6 +59,9 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+// The code editor's search panel sits in a shadow root, so match it on the event path.
+const FIND_BAR = '[role="search"], [data-search-panel]';
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -177,7 +181,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const target = isElementOfAnyWindow(event.target) ? event.target : null;
     if (step !== null && !input.threadFindActive) {
       // Other find bars (terminal, preview, Markdown, PDF) handle Mod+(Shift+)G before chat chords.
-      return target?.closest('[role="search"], [data-search-panel]') != null;
+      return eventPathContainsSelector(event, FIND_BAR);
     }
     if (step === null && !isUseSelectionForFindShortcut(event)) return false;
 
@@ -193,8 +197,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context.modelPickerOpen ||
       doc.querySelector(OPEN_LAYER) ||
       (!inBar &&
-        target?.closest(
-          '[role="search"], [role="searchbox"], input[type="search"], [data-search-panel]',
+        eventPathContainsSelector(
+          event,
+          `${FIND_BAR}, [role="searchbox"], input[type="search"]`,
         )) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
     ) {

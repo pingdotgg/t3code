@@ -691,6 +691,15 @@ it("leaves Mod+G and Mod+Shift+G to a focused find bar or code search panel", as
   const threadSteps: number[] = [];
   const barSteps: boolean[] = [];
   const panelKeys: string[] = [];
+  // Like the code editor, whose panel is inside its shadow root.
+  const mountSearchPanel = (host: HTMLDivElement | null) => {
+    if (!host || host.shadowRoot) return;
+    const panel = document.createElement("div");
+    panel.dataset.searchPanel = "";
+    panel.innerHTML = '<input aria-label="Find in code" /><button>Match case</button>';
+    panel.addEventListener("keydown", (event) => panelKeys.push(event.key));
+    host.attachShadow({ mode: "open" }).append(panel);
+  };
   const view = (closed: boolean) => (
     <>
       <ChatWithFindBar closed={closed} branchOpens={branchOpens} steps={threadSteps} />
@@ -705,24 +714,27 @@ it("leaves Mod+G and Mod+Shift+G to a focused find bar or code search panel", as
         onStep={(forward) => barSteps.push(forward)}
         onClose={() => {}}
       />
-      <div data-search-panel="" onKeyDown={(event) => panelKeys.push(event.key)}>
-        <button type="button">Match case</button>
-      </div>
+      <div ref={mountSearchPanel} />
     </>
   );
   await using screen = await render(view(true), options);
   for (const closed of [true, false]) {
     await screen.rerender(view(closed));
     barSteps.length = 0;
-    panelKeys.length = 0;
     await userEvent.click(screen.getByRole("searchbox", { name: "Find in page" }));
     await userEvent.keyboard("{Control>}g{/Control}");
     await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
     expect(barSteps).toEqual([true, false]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Match case" }));
-    await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
-    expect(panelKeys).toContain("G");
+    for (const control of [
+      screen.getByRole("textbox", { name: "Find in code" }),
+      screen.getByRole("button", { name: "Match case" }),
+    ]) {
+      panelKeys.length = 0;
+      await userEvent.click(control);
+      await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+      expect(panelKeys).toContain("G");
+    }
   }
   expect(threadSteps).toEqual([]);
   expect(branchOpens).toEqual([]);
