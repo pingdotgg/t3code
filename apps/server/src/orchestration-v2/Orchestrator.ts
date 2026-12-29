@@ -8609,8 +8609,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             sourceRunId === undefined
               ? input.messageId
               : input.projection.runs.find((run) => run.id === sourceRunId)?.userMessageId;
+          const ownerScheduled =
+            input.scheduledTaskId !== undefined && !BotThreads.isExternalOrigin(input);
           const asker =
-            external || sourceMessageId === undefined
+            (external && !ownerScheduled) || sourceMessageId === undefined
               ? undefined
               : yield* botThreads.value
                   .askerForMessage(input.command.threadId, sourceMessageId)

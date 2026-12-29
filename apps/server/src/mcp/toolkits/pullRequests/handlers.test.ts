@@ -1960,7 +1960,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             const git = hooked(() => "digest-1");
             const harness = yield* makeHarness({ thread: lowerThread(), git });
             const state = yield* ask(harness, provide);
-            yield* sessions.answerApprovalRequests(THREAD_ID, QUESTION, true);
+            const claimed = yield* sessions.claimApprovalRequest(THREAD_ID, QUESTION);
+            expect(claimed).toBeDefined();
+            yield* sessions.answerApprovalRequest(THREAD_ID, claimed!.id, true);
 
             const result = yield* harness
               .call("pull_request_create", args)
@@ -1994,7 +1996,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             );
             expect(error).toMatchObject({ _tag: "PullRequestForgeError", message: UNCONFIRMED });
             expect(git.attempts).toEqual([{ approvedDigest: null }]);
-            expect(yield* sessions.findApprovalRequest(THREAD_ID, QUESTION)).toBeUndefined();
+            expect(yield* sessions.claimApprovalRequest(THREAD_ID, QUESTION)).toBeUndefined();
           }).pipe(Effect.provide(McpProviderSessions.layer)),
         );
 
@@ -2008,8 +2010,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                 request: Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined),
                 sessions,
               }),
-              sessionClient((message) => sessions.answerApprovalRequests(THREAD_ID, message, true))
-                .provide,
+              sessionClient((message) =>
+                sessions
+                  .claimApprovalRequest(THREAD_ID, message)
+                  .pipe(
+                    Effect.flatMap((claimed) =>
+                      claimed
+                        ? sessions.answerApprovalRequest(THREAD_ID, claimed.id, true)
+                        : Effect.void,
+                    ),
+                  ),
+              ).provide,
             );
             expect(result).toMatchObject({ number: 43, created: true });
             expect(git.attempts).toEqual([

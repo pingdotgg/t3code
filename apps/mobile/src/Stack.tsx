@@ -179,6 +179,7 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsTandemRouteScreen } from "./features/settings/SettingsTandemRouteScreen";
+import { SettingsIntegrationsRouteScreen } from "./features/settings/SettingsIntegrationsRouteScreen";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
@@ -220,6 +221,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsTandem: msg("Tandem"),
+  SettingsIntegrations: msg("Integrations"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsUsageSource: msg("Usage source"),
@@ -361,6 +363,11 @@ const SETTINGS_SCREENS = {
   SettingsTandem: createNativeStackScreen({
     screen: SettingsTandemRouteScreen,
     linking: "settings/tandem",
+    options: settingsPage(),
+  }),
+  SettingsIntegrations: createNativeStackScreen({
+    screen: SettingsIntegrationsRouteScreen,
+    linking: "settings/integrations",
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({

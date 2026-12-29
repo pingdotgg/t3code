@@ -35,6 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
+import { BOT_PERSONAL_SLACK_SEND_TOOL, BOT_PERSONAL_SLACK_TOOLS } from "./toolPolicy.ts";
 import { isBrainPath } from "./BotWorkspace.ts";
 
 export type LiveTruSphereIdentityResult =
@@ -175,13 +176,17 @@ export const ownerGatewayTurn = (asker: BotAsker) =>
 
 type MessageSource = Pick<
   OrchestrationV2ConversationMessage,
-  "creationSource" | "senderThreadId" | "linkedSender"
+  "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
 >;
 
-export const isExternalMessage = (source: MessageSource) =>
+/** Messages that originated from another agent or linked peer, rather than the owner's own UI. */
+export const isExternalOrigin = (source: MessageSource) =>
   source.creationSource === "mcp" ||
   source.senderThreadId !== undefined ||
   source.linkedSender !== undefined;
+
+export const isExternalMessage = (source: MessageSource) =>
+  isExternalOrigin(source) || source.scheduledTaskId !== undefined;
 
 export const UNFENCED_BOT_REFUSAL =
   "This provider cannot limit the bot's tools. Only the owner of a personal bot can use it. For team bots or other askers, choose a provider that enforces tool permissions.";
@@ -423,7 +428,14 @@ const effectiveToolPolicy = (
     // Only the owner's interactive chat can answer a provider question card.
     ...(ownerChat ? ["AskUserQuestion"] : []),
   ],
-  deny: stored.deny,
+  deny: [
+    ...stored.deny,
+    ...(kind !== "personal"
+      ? [...BOT_PERSONAL_SLACK_TOOLS]
+      : !ownerChat
+        ? [BOT_PERSONAL_SLACK_SEND_TOOL]
+        : []),
+  ],
   ...(kind === "personal" && stored.ownerGateway !== undefined
     ? { ownerGateway: stored.ownerGateway }
     : {}),
@@ -629,12 +641,14 @@ const make = Effect.gen(function* () {
     // Explicit bot replies and delegated tasks already have a row and keep it below.
     let asker: BotAsker;
     let proof: string | undefined;
-    if (source !== undefined && isExternalMessage(source)) {
+    if (source !== undefined && isExternalOrigin(source)) {
       asker = {
         channel: "agent",
         id: source.senderThreadId ?? messageId,
         displayName: "Another agent",
       };
+    } else if (source !== undefined && source.scheduledTaskId !== undefined) {
+      asker = AUTOMATED_OWNER_ASKER;
     } else if (continuesMessageId !== undefined) {
       asker = yield* storedAskerForMessage(threadId, continuesMessageId);
       proof = yield* wakeProofForMessage(threadId, continuesMessageId);

@@ -754,19 +754,21 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
-// Turn identity and sign-in share the relay that holds this environment's account binding.
-const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
-
 const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
   Layer.provide(KevBinding.layerLive),
 );
 
-// The build's extension, signing its remote calls with the same binding.
-const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
-
 const layerTruSphereSignedHttp = SignedHttpClient.layerLive.pipe(
   Layer.provide(layerTruSphereCredential),
 );
+
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(
+  Layer.provide(Layer.merge(KevBinding.layerLive, layerTruSphereSignedHttp)),
+);
+
+// The build's extension, signing its remote calls with the same binding.
+const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
 // Work feed tokens, fetched from TruSphere with the same binding.
 const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(Layer.provide(layerTruSphereSignedHttp));

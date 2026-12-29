@@ -77,6 +77,12 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     org,
     holds,
     ...chat,
+    personalSlack: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:personal-slack",
+      tag: WS_METHODS.teamRelayPersonalSlack,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+    }),
     /** Who and which channels an officer can pick; the relay audits each read, so read on open. */
     complianceDirectory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:compliance-directory",

@@ -73,6 +73,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayConnectTruSphere]: AuthAccessWriteScope,
   [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthAccessWriteScope,
   [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayPersonalSlack]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompliance]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,

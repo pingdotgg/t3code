@@ -16904,7 +16904,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A request is T3's when it is one of those, whatever a server calls itself.
           const ownRequest =
             request.serverName === CLAUDE_T3_MCP_SERVER
-              ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
+              ? yield* mcpSessions.claimApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
           const sessionGrantOffered =
@@ -16991,9 +16991,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The person's answer in the app is what T3 Code's own request goes by, so it is
           // left with the request before the CLI carries a reply back.
           if (ownRequest !== undefined) {
-            yield* mcpSessions.answerApprovalRequests(
+            yield* mcpSessions.answerApprovalRequest(
               context.input.threadId,
-              request.message,
+              ownRequest.id,
               resolved === "accept" || resolved === "acceptForSession",
             );
           }

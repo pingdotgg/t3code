@@ -2333,3 +2333,110 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("records an automated asker when an ordinary scheduled task targets a bot's chat", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:bot-scheduled");
+    const botThreadId = ThreadId.make("thread:bot-main-chat");
+    const botId = BotId.make("bot-ordinary-sched");
+    const now = "2026-12-28T22:00:00.000Z";
+    yield* sql`
+      INSERT INTO bot (
+        bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+        enabled, created_at, updated_at
+      ) VALUES (
+        ${botId}, 'Inbox Triage', 'personal', 'owner', '', 1, '{}', 'approval-required',
+        ${projectId}, '{"type":"root"}', '{"mcpServers":[],"allow":["*"],"deny":[]}', '{}',
+        1, ${now}, ${now}
+      )
+    `;
+    yield* sql`
+      INSERT INTO bot_conversation (
+        bot_id, channel, conversation_key, thread_id, asker_json, created_at
+      ) VALUES (
+        ${botId}, 't3', 'main', ${botThreadId},
+        '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', ${now}
+      )
+    `;
+    const sentMessages = yield* Ref.make<Array<MessageId>>([]);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        getThreadShell: (id) =>
+          id === botThreadId
+            ? Effect.succeed({
+                id: botThreadId,
+                projectId,
+                deletedAt: null,
+                archivedAt: null,
+              } as never)
+            : real.getThreadShell(id),
+        sendToThread: (input) =>
+          Ref.update(sentMessages, (all) => [...all, input.messageId]).pipe(
+            Effect.as({
+              threadId: input.threadId,
+              messageId: input.messageId,
+              delivery: "started" as const,
+            } as never),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:ordinary-on-bot-chat"),
+        title: "Nightly check",
+        prompt: "Check inbox.",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: botThreadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id: task.id });
+      const [dispatchedId] = yield* Ref.get(sentMessages);
+      assert.isDefined(dispatchedId);
+      const turns = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${dispatchedId!} AND thread_id = ${botThreadId}
+      `;
+      assert.strictEqual(turns.length, 1);
+      assert.deepStrictEqual(JSON.parse(turns[0]!.asker_json), {
+        channel: "t3",
+        id: "owner",
+        displayName: "T3 Code user",
+        automated: true,
+      });
+
+      // An agent-created scheduled task (creationSource: "mcp") must NOT become automated owner.
+      const { task: agentTask } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:agent-on-bot-chat"),
+        title: "Agent reminder",
+        prompt: "Check again.",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: botThreadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* service.runNow({ id: agentTask.id });
+      const sent = yield* Ref.get(sentMessages);
+      const agentMsgId = sent[1]!;
+      const agentTurns = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${agentMsgId} AND thread_id = ${botThreadId}
+      `;
+      assert.strictEqual(agentTurns.length, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

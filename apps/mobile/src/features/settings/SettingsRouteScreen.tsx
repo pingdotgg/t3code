@@ -289,6 +289,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
+        serverPage("SettingsIntegrations", "link", gt`Integrations`),
         ...(selectedTargets.some((target) =>
           isTandemEnabled(serverConfigs.get(target.environmentId)),
         )

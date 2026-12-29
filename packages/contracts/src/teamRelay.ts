@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { BotId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { TruSphereClientSessionId, TruSphereProfileClaims } from "./trusphere.ts";
 
 /**
@@ -580,3 +580,36 @@ export class TeamRelayError extends Schema.TaggedError<TeamRelayError>()(
     return `Team Relay: ${this.detail}`;
   }
 }
+
+export const PersonalSlackAction = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literals(["status", "connect", "disconnect"]),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("setRoutineAccess"),
+    botId: BotId,
+    enabled: Schema.Boolean,
+  }),
+]);
+export type PersonalSlackAction = typeof PersonalSlackAction.Type;
+
+export const PersonalSlackStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  slackTeamId: Schema.NullOr(Schema.String),
+  slackUserId: Schema.NullOr(Schema.String),
+  scopes: Schema.optionalKey(Schema.Array(Schema.String)),
+  routineBotIds: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type PersonalSlackStatus = typeof PersonalSlackStatus.Type;
+
+export const PersonalSlackRoutineAccessResult = Schema.Struct({
+  routineBotIds: Schema.Array(Schema.String),
+});
+export type PersonalSlackRoutineAccessResult = typeof PersonalSlackRoutineAccessResult.Type;
+
+export const PersonalSlackResult = Schema.Union([
+  PersonalSlackStatus,
+  Schema.Struct({ authorizeUrl: Schema.String }),
+  PersonalSlackRoutineAccessResult,
+]);
+export type PersonalSlackResult = typeof PersonalSlackResult.Type;

@@ -44,7 +44,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../../config.ts";
+import {
+  isPersonalSlackThreadOrAncestor,
+  markPersonalSlackThread,
+} from "../../teamRelay/personalSlackTaint.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
@@ -320,6 +325,7 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      sql: Context.get(core, SqlClient.SqlClient),
     };
   });
 
@@ -475,9 +481,9 @@ const makeLaptop = (
           getDescriptor: Effect.succeed(laptop),
         }),
       ),
-      Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(threadsHere),
       Layer.provide(Layer.succeedContext(core)),
+      Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
       // Uploads go to the box's own address, not the test server's.
@@ -492,6 +498,7 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      sql: Context.get(core, SqlClient.SqlClient),
     };
   });
 
@@ -2408,4 +2415,57 @@ it.live(
         expect(departed).toMatchObject({ state: "departed", environmentId: box.environmentId });
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("carries personal Slack taint to the destination Hub when moving a thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* markPersonalSlackThread(a.sql, threadId);
+      expect(yield* isPersonalSlackThreadOrAncestor(a.sql, threadId)).toBe(true);
+
+      const result = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      expect(result.state).toBe("departed");
+      if (result.state !== "departed") return;
+      expect(yield* isPersonalSlackThreadOrAncestor(b.sql, result.threadId)).toBe(true);
+
+      // Moving a tainted thread to an older Hub that doesn't know personalSlackTainted fails
+      // closed with the standard upgrade message.
+      const oldA = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "personalSlackTainted",
+      );
+      yield* linkTo(oldA.links, b, "full-access");
+      const oldThreadId = ThreadId.make("thread:laptop-tainted-old-receiver");
+      yield* createThread(oldA, laptopRepo, oldThreadId);
+      yield* markPersonalSlackThread(oldA.sql, oldThreadId);
+      const oldErr = yield* Effect.flip(
+        oldA.handoff.start({
+          threadId: oldThreadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(oldErr.message).toBe(
+        "Update T3 Code on the other machine before moving a thread that has read personal Slack.",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

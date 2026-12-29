@@ -283,6 +283,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Fold background updates"),
     msg("Delete old tool calls"),
   ],
+  SettingsIntegrations: [
+    "slack",
+    msg({ context: "settings search keyword" })`personal slack`,
+    msg({ context: "settings search keyword" })`routines`,
+    msg({ context: "settings search keyword" })`channels`,
+    msg({ context: "settings search keyword" })`direct messages`,
+    "trusphere",
+  ],
   SettingsTandem: [
     msg({ context: "settings search keyword" })`tandem`,
     msg({ context: "settings search keyword" })`desktop control`,

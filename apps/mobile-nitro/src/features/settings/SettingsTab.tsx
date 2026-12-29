@@ -76,6 +76,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { IntegrationsScreen } from "./IntegrationsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
@@ -126,6 +127,7 @@ const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardTandemScreen = standardSettings(TandemScreen);
+const StandardIntegrationsScreen = standardSettings(IntegrationsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -501,6 +503,12 @@ export function SettingsTab() {
         component={StandardTandemScreen}
         getId={() => "Tandem"}
         options={{ title: m(msg("Tandem")) }}
+      />
+      <SettingsStack.Screen
+        name="Integrations"
+        component={StandardIntegrationsScreen}
+        getId={() => "Integrations"}
+        options={{ title: m(msg("Integrations")) }}
       />
       <SettingsStack.Screen
         name="Archive"

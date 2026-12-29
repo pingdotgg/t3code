@@ -325,7 +325,7 @@ describe("McpProviderSessions approval requests", () => {
     browserToolsAvailable: false,
   });
 
-  it.effect("keeps what a thread was asked until it is answered, per thread and message", () =>
+  it.effect("claims what a thread was asked once, per thread and message", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const asked = yield* sessions.recordApprovalRequest(threadId, {
@@ -333,23 +333,28 @@ describe("McpProviderSessions approval requests", () => {
         pushHooks,
       });
 
-      assert.deepInclude(yield* sessions.findApprovalRequest(threadId, "Push tools?"), {
+      assert.isUndefined(yield* sessions.claimApprovalRequest(threadId, "Push tools!"));
+      assert.isUndefined(
+        yield* sessions.claimApprovalRequest(ThreadId.make("another-thread"), "Push tools?"),
+      );
+      assert.deepInclude(yield* sessions.claimApprovalRequest(threadId, "Push tools?"), {
+        id: asked,
         message: "Push tools?",
         pushHooks,
       });
-      // Showing the request does not end it.
-      assert.isDefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools!"));
-      assert.isUndefined(
-        yield* sessions.findApprovalRequest(ThreadId.make("another-thread"), "Push tools?"),
-      );
+      // Once claimed by a prompt, another prompt cannot claim the same request.
+      assert.isUndefined(yield* sessions.claimApprovalRequest(threadId, "Push tools?"));
 
-      yield* sessions.forgetApprovalRequest(threadId, asked);
-      assert.isUndefined(yield* sessions.findApprovalRequest(threadId, "Push tools?"));
+      const forgotten = yield* sessions.recordApprovalRequest(threadId, {
+        message: "Push tools?",
+        pushHooks,
+      });
+      yield* sessions.forgetApprovalRequest(threadId, forgotten);
+      assert.isUndefined(yield* sessions.claimApprovalRequest(threadId, "Push tools?"));
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("keeps the person's answer with the requests that ask that message, once", () =>
+  it.effect("keeps the person's answer with the claimed request, once", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const tools = yield* sessions.recordApprovalRequest(threadId, {
@@ -362,9 +367,9 @@ describe("McpProviderSessions approval requests", () => {
         message: "Push tools?",
       });
 
-      yield* sessions.answerApprovalRequests(threadId, "Push tools?", true);
+      yield* sessions.answerApprovalRequest(threadId, tools, true);
       // The first answer stands.
-      yield* sessions.answerApprovalRequests(threadId, "Push tools?", false);
+      yield* sessions.answerApprovalRequest(threadId, tools, false);
       // Asked after the answer: not answered by it.
       const later = yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?" });
 
@@ -384,12 +389,40 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
+  it.effect(
+    "one answer approves only one waiting request even when two share the same message",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const first = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send message?",
+          state: "key-1",
+        });
+        const second = yield* sessions.recordApprovalRequest(threadId, {
+          message: "Send message?",
+          state: "key-2",
+        });
+
+        const owned = yield* sessions.claimApprovalRequest(threadId, "Send message?");
+        assert.strictEqual(owned?.id, first);
+        const secondOwned = yield* sessions.claimApprovalRequest(threadId, "Send message?");
+        assert.strictEqual(secondOwned?.id, second);
+        yield* sessions.answerApprovalRequest(threadId, owned!.id, true);
+
+        assert.deepInclude(yield* sessions.takeApprovalRequest(threadId, first), {
+          approved: true,
+          state: "key-1",
+        });
+        assert.notProperty(yield* sessions.takeApprovalRequest(threadId, second), "approved");
+      }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
   it.effect("an answer does not outlive the thread's session", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       yield* sessions.set(makeSession("provider-session-1"));
       const asked = yield* sessions.recordApprovalRequest(threadId, { message: "Push tools?" });
-      yield* sessions.answerApprovalRequests(threadId, "Push tools?", true);
+      yield* sessions.answerApprovalRequest(threadId, asked, true);
       yield* sessions.set(makeSession("provider-session-2"));
       assert.isUndefined(yield* sessions.takeApprovalRequest(threadId, asked));
     }).pipe(Effect.provide(McpProviderSessions.layer)),

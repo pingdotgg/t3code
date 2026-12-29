@@ -63,6 +63,7 @@ export interface T3ApprovalRequest {
 /** A request T3 is waiting on, and what the person answered once an adapter has shown it. */
 export interface KeptApprovalRequest extends T3ApprovalRequest {
   readonly id: string;
+  readonly claimed?: boolean | undefined;
   readonly approved?: boolean | undefined;
 }
 
@@ -195,14 +196,14 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       request: T3ApprovalRequest,
     ) => Effect.Effect<string>;
-    readonly findApprovalRequest: (
+    /** Claims the oldest waiting, unclaimed request matching `message` so one card binds one call. */
+    readonly claimApprovalRequest: (
       threadId: ThreadId,
       message: string,
     ) => Effect.Effect<KeptApprovalRequest | undefined>;
     readonly forgetApprovalRequest: (threadId: ThreadId, id: string) => Effect.Effect<void>;
     // An adapter that shows T3's own requests says so for its provider instance and passes on
-    // each answer the person gave in the app. It is handed the message and no id, so the answer
-    // counts for every request of the thread asking `message` that has none yet. For those
+    // each answer the person gave in the app, bound to the one request it claimed. For those
     // instances that answer, not the client's reply, is what T3 goes by.
     readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
     // An adapter that recovers T3 tool results says so for its provider instance, so screenshot
@@ -216,9 +217,9 @@ export class McpProviderSessions extends Context.Service<
     readonly areApprovalRequestsShown: (
       providerInstanceId: ProviderInstanceId,
     ) => Effect.Effect<boolean>;
-    readonly answerApprovalRequests: (
+    readonly answerApprovalRequest: (
       threadId: ThreadId,
-      message: string,
+      id: string,
       approved: boolean,
     ) => Effect.Effect<void>;
     // Ends the request and returns it as it was, with the person's answer if one was given.
@@ -647,13 +648,28 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    findApprovalRequest: Effect.fn("McpProviderSessions.findApprovalRequest")(
+    claimApprovalRequest: Effect.fn("McpProviderSessions.claimApprovalRequest")(
       function (threadId, message) {
-        return Ref.get(store).pipe(
-          Effect.map((current) =>
-            current.approvalRequests.get(threadId)?.find((kept) => kept.message === message),
-          ),
-        );
+        return Ref.modify(store, (current) => {
+          const kept = current.approvalRequests.get(threadId);
+          if (kept === undefined) return [undefined, current] as const;
+          const index = kept.findIndex(
+            (request) =>
+              request.message === message &&
+              request.claimed !== true &&
+              request.approved === undefined,
+          );
+          if (index === -1) return [undefined, current] as const;
+          const claimed: KeptApprovalRequest = { ...kept[index]!, claimed: true };
+          const next = kept.map((request, i) => (i === index ? claimed : request));
+          return [
+            claimed,
+            {
+              ...current,
+              approvalRequests: new Map(current.approvalRequests).set(threadId, next),
+            },
+          ] as const;
+        });
       },
     ),
     forgetApprovalRequest: Effect.fn("McpProviderSessions.forgetApprovalRequest")(
@@ -689,19 +705,20 @@ const make = Effect.gen(function* () {
         );
       },
     ),
-    answerApprovalRequests: Effect.fn("McpProviderSessions.answerApprovalRequests")(
-      function (threadId, message, approved) {
+    answerApprovalRequest: Effect.fn("McpProviderSessions.answerApprovalRequest")(
+      function (threadId, id, approved) {
         return Ref.update(store, (current) => {
           const kept = current.approvalRequests.get(threadId);
-          // A request's first answer stands.
-          const waits = (request: KeptApprovalRequest) =>
-            request.message === message && request.approved === undefined;
-          if (kept === undefined || !kept.some(waits)) return current;
+          if (kept === undefined) return current;
+          const index = kept.findIndex(
+            (request) => request.id === id && request.approved === undefined,
+          );
+          if (index === -1) return current;
           return {
             ...current,
             approvalRequests: new Map(current.approvalRequests).set(
               threadId,
-              kept.map((request) => (waits(request) ? { ...request, approved } : request)),
+              kept.map((request, i) => (i === index ? { ...request, approved } : request)),
             ),
           };
         });

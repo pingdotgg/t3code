@@ -7063,7 +7063,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           "turn_item.updated",
           (e) => e.turnItem.type === "approval_request",
         );
-        assert.notProperty(yield* sessions.findApprovalRequest(h.threadId, message), "approved");
+        assert.isUndefined(yield* sessions.claimApprovalRequest(h.threadId, message));
         assert.deepInclude(card1.turnItem, {
           prompt: message,
           pushHooks,

@@ -277,4 +277,22 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
   });
+
+  it("includes Slack integrations and routine switches in settings search", () => {
+    const items = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPrimaryEnvironment: true,
+    });
+    expect(items.some((item) => item.id === "slack" && item.to === "/settings/integrations")).toBe(
+      true,
+    );
+    expect(
+      items.some((item) => item.id === "slack-routines" && item.to === "/settings/integrations"),
+    ).toBe(true);
+  });
 });

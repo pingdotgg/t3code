@@ -16,5 +16,5 @@ Choose **Stop sharing** in the thread anytime to revoke immediately. To see ever
 ## What guests can see and attach
 
 - **Visible**: Thread messages, files, agent replies, images, reasoning, plans, questions, and command output. Anything the agent printed is visible—only share threads you're comfortable exposing.
-- **Restricted**: No diffs, file browser, model switching, forking, reverting, or answering approvals/questions.
+- **Restricted**: No diffs, file browser, model switching, forking, reverting, or answering approvals/questions. Threads that read [personal Slack](./personal-slack.md) messages (and forks of them) cannot be shared with guests.
 - **Attachments**: Up to 4 files (10 MB total) per message (PNG, JPEG, GIF, WebP images + other files), up to 20 MB total across pending unapproved messages. Dismissing or ending the link deletes pending files.

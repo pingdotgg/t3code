@@ -16,8 +16,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  isPersonalSlackThreadOrAncestor,
+  markPersonalSlackThread,
+} from "../teamRelay/personalSlackTaint.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -109,11 +114,12 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) => {
+  const dbLayer = SqlitePersistence.layerMemory;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-import-service" },
     ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     {
-      databaseLayer: SqlitePersistence.layerMemory,
+      databaseLayer: dbLayer,
       runEffectWorker: false,
       settings: {
         providerInstances: {
@@ -147,9 +153,10 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   ).pipe(Layer.provide(baseRuntime));
 
   return Layer.mergeAll(
+    dbLayer,
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+      Layer.provide(Layer.mergeAll(dbLayer, baseRuntime, decoratedThreads, NodeCrypto.layer)),
     ),
   );
 };
@@ -317,4 +324,33 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
       );
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
+);
+
+it.effect(
+  "preserves personal Slack taint across thread imports and follows movedFrom locally",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const sql = yield* SqlClient.SqlClient;
+
+        // Cross-machine move carries explicit personalSlackTainted flag.
+        const moved = yield* imports.importThread({
+          ...request,
+          source: { ...source, handoffId: "handoff-slack-tainted" },
+          personalSlackTainted: true,
+        });
+        assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, moved.threadId));
+
+        // Same-machine / movedFrom lookup also detects a locally tainted source thread.
+        const localSourceId = ThreadId.make("thread:local-tainted-origin");
+        yield* markPersonalSlackThread(sql, localSourceId);
+        const movedLocal = yield* imports.importThread({
+          ...request,
+          source: { ...source, threadId: localSourceId, handoffId: "handoff-local-tainted" },
+        });
+        assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, movedLocal.threadId));
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
 );
