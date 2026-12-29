@@ -439,7 +439,13 @@ const sharesLoopback = DesktopIpc.makeIpcMethod({
   }),
 });
 
-class PasskeyStoreError extends Schema.TaggedError<PasskeyStoreError>()("PasskeyStoreError", {}) {}
+class PasskeyStoreError extends Schema.TaggedError<PasskeyStoreError>()("PasskeyStoreError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not access Touch ID passkeys.";
+  }
+}
 
 export const listBrowserPasskeys = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.LIST_BROWSER_PASSKEYS,
@@ -448,7 +454,10 @@ export const listBrowserPasskeys = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.preview.listBrowserPasskeys")(function* () {
     const { store } = yield* PreviewPasskeys;
     if (!store) return null;
-    return yield* Effect.tryPromise({ try: store.list, catch: () => new PasskeyStoreError() });
+    return yield* Effect.tryPromise({
+      try: store.list,
+      catch: (cause) => new PasskeyStoreError({ cause }),
+    });
   }),
 });
 
@@ -463,7 +472,7 @@ export const deleteBrowserPasskey = DesktopIpc.makeIpcMethod({
     if (!store || Option.isNone(main)) return false;
     return yield* Effect.tryPromise({
       try: () => store.confirmDelete(main.value, fingerprint),
-      catch: () => new PasskeyStoreError(),
+      catch: (cause) => new PasskeyStoreError({ cause }),
     });
   }),
 });

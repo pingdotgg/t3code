@@ -1,5 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Electron account selection is synchronous and IDs must stay in main.
 import * as NodeCrypto from "node:crypto";
+import * as Schema from "effect/Schema";
+
+const errSecItemNotFound = -25300;
+
+class KeychainError extends Schema.TaggedError<KeychainError>()("KeychainError", {
+  operation: Schema.Literals(["SecItemCopyMatching", "SecItemDelete"]),
+  status: Schema.UndefinedOr(Schema.Number),
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `${this.operation} failed (OSStatus ${this.status ?? "unavailable"}).`;
+  }
+}
 
 export const fingerprint = (id: Buffer) => NodeCrypto.createHash("sha256").update(id).digest("hex");
 
@@ -75,12 +88,13 @@ async function withKeychain<A>(
           kSecMatchLimit: constant("kSecMatchLimitAll"),
         });
         const status = await new Promise<number>((resolve, reject) => {
-          copy.async(request, out, (error: unknown, code: number) =>
-            error ? reject(error) : resolve(code),
-          );
+          copy.async(request, out, (cause: unknown, status: number) => {
+            if (cause || (status !== 0 && status !== errSecItemNotFound)) {
+              reject(new KeychainError({ operation: "SecItemCopyMatching", status, cause }));
+            } else resolve(status);
+          });
         });
-        if (status === -25300) return []; // errSecItemNotFound
-        if (status !== 0) throw new Error("Keychain unavailable");
+        if (status === errSecItemNotFound) return [];
         const rows = own(out[0]);
         const items = [];
         for (let i = 0; i < count(rows); i++) {
@@ -116,9 +130,10 @@ async function withKeychain<A>(
       async remove(id) {
         const request = query({ kSecAttrApplicationLabel: own(data(null, id, id.length)) });
         await new Promise<void>((resolve, reject) => {
-          remove.async(request, (error: unknown, status: number) => {
-            if (error || status !== 0) reject(new Error("Could not delete Touch ID passkey"));
-            else resolve();
+          remove.async(request, (cause: unknown, status: number) => {
+            if (cause || status !== 0) {
+              reject(new KeychainError({ operation: "SecItemDelete", status, cause }));
+            } else resolve();
           });
         });
       },

@@ -15,6 +15,7 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { readLocalApi } from "~/localApi";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
@@ -26,6 +27,7 @@ export function BrowserPasskeysSetting({
   readonly bridge: Pick<DesktopPreviewBridge, "listBrowserPasskeys" | "deleteBrowserPasskey">;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const searchableSetting = useSearchableSetting();
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<ReadonlyArray<BrowserPasskey> | null>();
@@ -173,7 +175,7 @@ export function BrowserPasskeysSetting({
                                 </div>
                               )}
                               {row.created !== null && (
-                                <div className="text-xs text-muted-foreground">{gt`Created ${{ date: new Date(row.created).toLocaleDateString(undefined, { dateStyle: "medium" }) }}`}</div>
+                                <div className="text-xs text-muted-foreground">{gt`Created ${{ date: new Date(row.created).toLocaleDateString(locale, { dateStyle: "medium" }) }}`}</div>
                               )}
                             </div>
                             <Menu>
