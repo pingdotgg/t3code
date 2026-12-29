@@ -1829,6 +1829,14 @@ it.each([
   ["\\<!-- literal", "p", "L1", "\\<!-- literal"],
   ["[^a]: Alpha\n\nAlpha[^a]", "p", "L3", "Alpha[^a]"],
   ["[^a]: Alpha\n\nAlpha[^a]", "[data-footnotes] p", "L1", "[^a]: Alpha"],
+  [
+    'Intro\n[ref]: https://example.com "Review this"\n\nReview this',
+    "p:last-child",
+    "L4",
+    "Review this",
+  ],
+  ["---\ntitle: Installation\n---\n\n# Installation", "h1", "L5", "# Installation"],
+  ["Review this\n\n~~~mermaid\ninvalid diagram\n~~~", "p", "L1", "Review this"],
   ["[ref]: /foo(bar", "p", "L1", "[ref]: /foo(bar"],
   [
     'Review this\n\n[a]: /foo "Review this"\n[b]: /foo\\(bar "Review this"\n[c]: /foo(bar) "Review this"',
@@ -1878,6 +1886,11 @@ it.each([
     expect(element).toBeTruthy();
     return element!;
   });
+  if (contents.includes("invalid diagram"))
+    await vi.waitFor(
+      () => expect(screen.container.textContent).toContain("Unable to render diagram"),
+      { timeout: 8000 },
+    );
   if (contents.includes("demo.mp3"))
     expect(screen.container.querySelector("[data-markdown-audio]")).toBeTruthy();
   window.getSelection()!.selectAllChildren(node);

@@ -304,7 +304,7 @@ function DiagramError({
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
-        <p className="m-0 text-xs text-destructive">
+        <p data-thread-find-ignore className="m-0 text-xs text-destructive">
           <T>
             Unable to render diagram: <Var>{message}</Var>
           </T>

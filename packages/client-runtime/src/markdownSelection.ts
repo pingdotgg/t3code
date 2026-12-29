@@ -1,4 +1,5 @@
 import { markdownDefinitionAt } from "@t3tools/shared/markdownChunks";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { inlineCodeRanges, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { scanRawHtmlAnchors } from "@t3tools/shared/markdownRawHtmlAnchors";
@@ -11,7 +12,7 @@ const literalTag =
 /** Decode prose only. Code displays entities literally and hidden comments
  * must not compete with visible text for a line number. */
 function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks: number[]) {
-  let markdown = text.replace(/\r\n?/g, "\n");
+  let markdown = maskMarkdownFrontmatter(text).replace(/\r\n?/g, "\n");
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
@@ -24,11 +25,14 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
   const spans = [...inlineCodeRanges(markdown, (_, start, end) => links.set(start, end))];
   const inCode = ascendingRangeLookup(spans);
   const continuations = new Map<number, number>();
+  const definitionStarts = new Set<number>();
   const blocks: MarkdownRange[] = [];
   const rows: MarkdownRange[] = [];
   visitMarkdownLines(
     markdown,
     (line, start, code, boundary, _, columns) => {
+      // A reference definition cannot interrupt a paragraph.
+      if (!code && boundary === "start" && /^ {0,3}\[/.test(line)) definitionStarts.add(start);
       // Fence metadata is invisible. Preserve offsets for the following token scan.
       if (boundary === "fence") {
         masked += markdown.slice(copied, start) + " ".repeat(line.length);
@@ -104,7 +108,13 @@ function markdownMatchSource(text: string, notes: MarkdownRange[], hiddenBreaks:
     if (match[1] !== undefined) {
       result += match[1];
     } else if (match[0].trimStart().startsWith("[")) {
-      const definition = markdownDefinitionAt(markdown, match.index);
+      // GFM footnotes, unlike ordinary references, can interrupt prose.
+      const definition =
+        definitionStarts.has(match.index) || match[0].trimStart().startsWith("[^")
+          ? markdownDefinitionAt(markdown, match.index)
+          : undefined;
+      // Consecutive definitions share a single paragraph in the line scanner.
+      if (definition?.type === "definition") definitionStarts.add(definition.end + 1);
       if (definition?.type === "footnoteDefinition") {
         note = { start: result.length, end: definition.end };
       } else if (definition?.type === "definition") {
