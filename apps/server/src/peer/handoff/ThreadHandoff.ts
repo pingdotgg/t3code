@@ -13,10 +13,12 @@ import {
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpImportedSender,
   type OrchestratorMcpThreadImportInput,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
@@ -237,6 +239,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   }
   return reports;
 };
+
+type MoveDestination = Pick<OrchestrationV2ThreadHandoff, "environmentId" | "label">;
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
@@ -534,9 +538,47 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** Who sent a prompt the user did not type, as `destination` can name them. */
+  const senderFor = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+    destination: MoveDestination,
+    titles: Map<ThreadId, string>,
+  ) {
+    const { createdBy, creationSource, scheduledTaskId, senderThreadId } = item;
+    if (createdBy === "user" && scheduledTaskId === undefined) return undefined;
+    let from = item.linkedSender;
+    if (from === undefined && senderThreadId !== undefined) {
+      let title = titles.get(senderThreadId);
+      if (title === undefined) {
+        // Only a label: clients show a generic name without it.
+        const shell = yield* threads
+          .getThreadShell(senderThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        title = shell?.title ?? "";
+        titles.set(senderThreadId, title);
+      }
+      from = { environmentId: hereId, threadId: senderThreadId, title };
+    }
+    const sender: OrchestratorMcpImportedSender = {
+      createdBy,
+      creationSource,
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+      ...(from === undefined
+        ? {}
+        : from.environmentId === destination.environmentId
+          ? { senderThreadId: from.threadId }
+          : { linkedSender: { ...from, receiverLabel: destination.label } }),
+    };
+    return sender;
+  });
+
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
-  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (threadId: ThreadId) {
+  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
+    threadId: ThreadId,
+    destination: MoveDestination,
+  ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
+    const titles = new Map<ThreadId, string>();
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
@@ -552,11 +594,14 @@ const make = Effect.gen(function* () {
         )
           continue;
         const context = item.type === "user_message" ? importableContext(item.context) : undefined;
+        const sender =
+          item.type === "user_message" ? yield* senderFor(item, destination, titles) : undefined;
         newestFirst.push({
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text.slice(0, 200_000),
           createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
           ...(context ? { context } : {}),
+          ...(sender ? { sender } : {}),
         });
       }
       if (!page.hasEarlier) break;
@@ -566,8 +611,12 @@ const make = Effect.gen(function* () {
   });
 
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
-    shownMessages(threadId).pipe(
+  const conversation = (
+    threadId: ThreadId,
+    destination: MoveDestination,
+    reports: ReadonlyArray<string>,
+  ) =>
+    shownMessages(threadId, destination).pipe(
       Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
         const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
           role: "assistant",
@@ -886,7 +935,11 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
-      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
+      const messagesToMove = yield* conversation(
+        threadId,
+        handoff,
+        subagentReports(subagents, extras),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,
