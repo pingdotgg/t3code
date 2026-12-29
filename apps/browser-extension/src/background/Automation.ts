@@ -800,20 +800,19 @@ export const layer = Layer.effect(
     const statusOf = Effect.fnUntraced(function* (tab: AgentTab) {
       const live = yield* browserTab(tab);
       const current = yield* state.get;
+      // The agent reads nothing of a tab the user has: a sign-in puts codes in its address.
+      const isUsers = current.tabs.some((known) => known.tabId === tab.tabId && withUser(known));
       return {
         available: true,
         visible: live.active,
         tabId: tab.tabId,
-        url: live.url ?? null,
-        title: live.title ?? null,
+        url: isUsers ? null : (live.url ?? null),
+        title: isUsers ? null : (live.title ?? null),
         loading: live.status === "loading",
-        // What a page asks the user while they have the tab is not the agent's to read.
-        dialog: current.tabs.some((known) => known.tabId === tab.tabId && withUser(known))
-          ? null
-          : Option.getOrNull(yield* engine.dialog(tab.browserTabId)),
+        dialog: isUsers ? null : Option.getOrNull(yield* engine.dialog(tab.browserTabId)),
         tabs: tabsOf(current, tab.environmentId, tab.threadId).map((other) => ({
           tabId: other.tabId,
-          url: other.url,
+          url: withUser(other) ? null : other.url,
           visible: other.active,
         })),
       };
@@ -1110,8 +1109,8 @@ export const layer = Layer.effect(
       return {
         resumed,
         tabId: tab.tabId,
-        url: live.url ?? null,
-        title: live.title ?? null,
+        url: resumed ? (live.url ?? null) : null,
+        title: resumed ? (live.title ?? null) : null,
         ...(resumed
           ? {}
           : {
