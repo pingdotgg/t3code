@@ -2668,17 +2668,15 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
+    // Over the size limit in a nested submodule, the whole capture is refused and leaves no ref.
     const crypto = yield* SecureRandom.SecureRandom;
     yield* fileSystem.writeFile(files[2]!, yield* crypto.randomBytes(32_768));
-    const refused = yield* Effect.result(
-      driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: copyRef }),
-    );
+    const refused = yield* driver.checkpoints
+      .captureCheckpoint({ cwd: root, checkpointRef: copyRef })
+      .pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "VcsCheckpointSizeLimitError");
     for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
       assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: copyRef }));
-    }
-    assert.strictEqual(refused._tag, "Failure");
-    if (refused._tag === "Failure") {
-      assert.strictEqual(refused.failure._tag, "VcsCheckpointSizeLimitError");
     }
 
     for (const file of files) {
