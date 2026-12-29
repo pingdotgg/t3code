@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/source-control-hosts";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { hostAccountsLocked } from "@t3tools/client-runtime/source-control-accounts";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -186,7 +186,7 @@ function SourceControlProviderSettings(props: {
           auth={item.auth}
           scanning={discovery.isPending}
           managed={
-            isManagedSettingPath(policy, "sourceControlHosts")
+            hostAccountsLocked(policy, definition.kind)
               ? gt`Managed by ${{ organization: policy?.organization }}.`
               : undefined
           }

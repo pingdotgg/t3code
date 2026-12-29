@@ -28,7 +28,7 @@ import {
 } from "@t3tools/client-runtime/source-control-hosts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { hostAccountsLocked } from "@t3tools/client-runtime/source-control-accounts";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type {
   SourceControlProviderKind,
@@ -241,7 +241,7 @@ function SourceControlProviderSettings(props: {
             auth={item.auth}
             scanning={discovery.isPending}
             managed={
-              isManagedSettingPath(policy, "sourceControlHosts")
+              hostAccountsLocked(policy, definition.kind)
                 ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
                 : undefined
             }

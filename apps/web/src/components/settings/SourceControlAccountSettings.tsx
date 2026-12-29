@@ -1,12 +1,12 @@
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   accountRuleChange,
   hostAccountSettings,
+  hostAccountsLocked,
   hostAccountsPatch,
   newOverrideAccount,
   projectAccountChoice,
@@ -277,7 +277,7 @@ export function SourceControlAccountSettings({
     hosts,
     auth,
     projects.filter((project) => project.environmentId === environmentId),
-    writable && !isManagedSettingPath(policy, "sourceControlHosts"),
+    writable && !hostAccountsLocked(policy, definition.kind),
   );
   const tracked = useAtomValue(
     sourceControlEnvironment.trackedRepositories(environmentId, settings.paths),

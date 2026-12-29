@@ -1,3 +1,4 @@
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { EnvironmentProject } from "./state/models.ts";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -245,6 +246,13 @@ export function hostAccountsNote(
   return stalePin
     ? resolve(msg`The chosen login is signed out, so the active ${{ cli: cliName }} login is used.`)
     : undefined;
+}
+
+export function hostAccountsLocked(
+  policy: ManagedPolicySummary | undefined,
+  kind: SourceControlProviderKind,
+) {
+  return isManagedSettingPath(policy, `sourceControlHosts.${kind}.hosts`);
 }
 
 export const hostAccountsPatch = (
