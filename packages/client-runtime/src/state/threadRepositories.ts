@@ -734,6 +734,8 @@ export interface RepositorySectionSummary {
   readonly changedFiles: number;
   readonly insertions: number;
   readonly deletions: number;
+  /** The server could not count new files, so the totals cover tracked files only. */
+  readonly untrackedLinesOmitted: boolean;
   /** The branch's pull request, from the last remote read anyone made of this folder. */
   readonly pullRequest: NonNullable<VcsStatusResult["pr"]> | null;
 }
@@ -748,6 +750,7 @@ export function repositorySectionSummary(
     changedFiles: status.workingTree.fileCount ?? status.workingTree.files.length,
     insertions: status.workingTree.insertions,
     deletions: status.workingTree.deletions,
+    untrackedLinesOmitted: status.workingTree.untrackedLinesOmitted === true,
     pullRequest: status.pr,
   };
 }

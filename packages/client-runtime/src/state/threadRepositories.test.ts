@@ -474,6 +474,7 @@ describe("repositorySectionSummary", () => {
       changedFiles: 1,
       insertions: 3,
       deletions: 1,
+      untrackedLinesOmitted: false,
       pullRequest: null,
     });
     expect(
@@ -485,6 +486,7 @@ describe("repositorySectionSummary", () => {
           fileCount: 7,
           insertions: 12,
           deletions: 4,
+          untrackedLinesOmitted: true,
         },
       }),
     ).toEqual({
@@ -493,6 +495,7 @@ describe("repositorySectionSummary", () => {
       changedFiles: 7,
       insertions: 12,
       deletions: 4,
+      untrackedLinesOmitted: true,
       pullRequest: null,
     });
   });

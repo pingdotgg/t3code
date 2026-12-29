@@ -145,6 +145,9 @@ const RepositorySection = memo(function RepositorySection(props: {
                 {detail}
               </span>
             ) : null}
+            {summary?.untrackedLinesOmitted ? (
+              <span className="text-muted-foreground">{gt`New files not counted`}</span>
+            ) : null}
           </div>
         }
       >
@@ -172,7 +175,11 @@ const RepositorySection = memo(function RepositorySection(props: {
               {summary.changedFiles > 0 ? (
                 <span
                   role="group"
-                  aria-label={gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`}
+                  aria-label={
+                    summary.untrackedLinesOmitted
+                      ? gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions, new files not counted`
+                      : gt`${{ additions: summary.insertions }} additions, ${{ deletions: summary.deletions }} deletions`
+                  }
                   className="flex items-baseline gap-2"
                 >
                   <span aria-hidden="true" className="text-diff-addition-foreground">
@@ -181,6 +188,14 @@ const RepositorySection = memo(function RepositorySection(props: {
                   <span aria-hidden="true" className="text-diff-deletion-foreground">
                     -{formatDiffTotal(summary.deletions)}
                   </span>
+                  {summary.untrackedLinesOmitted ? (
+                    <span
+                      aria-hidden="true"
+                      className="font-sans font-normal text-muted-foreground"
+                    >
+                      {gt({ context: "line count that leaves out new files" })`partial`}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
             </span>

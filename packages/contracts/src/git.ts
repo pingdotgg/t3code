@@ -253,6 +253,8 @@ const VcsStatusLocalShape = {
     filesDigest: Schema.optional(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
+    // Set when the server could not count new files, so the totals cover tracked files only.
+    untrackedLinesOmitted: Schema.optional(Schema.Literal(true)),
   }),
   branchChanges: Schema.optional(
     Schema.Struct({

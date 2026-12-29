@@ -6428,6 +6428,70 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("working tree totals match the uncommitted diff with and without branch totals", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const check = Effect.fnUntraced(function* (expected: readonly [number, number]) {
+          const preview = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+          const files = preview.sources.find((source) => source.kind === "working-tree")!.files!;
+          assert.deepStrictEqual(
+            [
+              files.reduce((sum, file) => sum + file.additions, 0),
+              files.reduce((sum, file) => sum + file.deletions, 0),
+            ],
+            expected,
+          );
+          for (const includeBranchChanges of [false, true]) {
+            const { workingTree } = yield* driver.statusDetailsLocal(cwd, {
+              includeDivergence: false,
+              includeBranchChanges,
+            });
+            assert.deepStrictEqual([workingTree.insertions, workingTree.deletions], expected);
+            assert.isUndefined(workingTree.untrackedLinesOmitted);
+          }
+        });
+
+        const moved = "a\nb\nc\nd\ne\nf\n";
+        yield* writeTextFile(cwd, "old.txt", moved);
+        yield* writeTextFile(cwd, "base.txt", "in the merge base\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "base files"]);
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "base.txt"]);
+        yield* writeTextFile(cwd, "committed.txt", "committed\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "feature work"]);
+
+        yield* writeTextFile(cwd, "README.md", "# test\nextra\n");
+        yield* writeTextFile(cwd, "folder/new.txt", "one\ntwo\n");
+        yield* check([3, 0]);
+        // Same as the merge base, so only the comparison with HEAD has these lines.
+        yield* writeTextFile(cwd, "base.txt", "in the merge base\n");
+        yield* check([4, 0]);
+        // Git pairs the deleted file with the new one.
+        yield* fileSystem.remove(path.join(cwd, "old.txt"));
+        yield* writeTextFile(cwd, "renamed.txt", `${moved}g\n`);
+        yield* check([5, 0]);
+      }),
+    );
+
+    it.effect("working tree totals count new files before the first commit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* git(cwd, ["init"]);
+        yield* writeTextFile(cwd, "new.txt", "one\ntwo\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        for (const includeBranchChanges of [false, true]) {
+          const { workingTree } = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges });
+          assert.strictEqual(workingTree.insertions, 2);
+        }
+      }),
+    );
+
     it.effect("Changes combines commits, uncommitted edits, and untracked files", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -12795,7 +12859,9 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       );
       const read = driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
 
-      assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
+      const first = yield* read;
+      assert.strictEqual(first.branchChanges, undefined, "too many files to count");
+      assert.strictEqual(first.workingTree.untrackedLinesOmitted, true);
       assert.strictEqual(listings, 1);
       assert.strictEqual(mergeBases, 1);
       yield* read;
@@ -12929,8 +12995,9 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* Deferred.succeed(releaseListing, undefined);
       assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
 
+      const listingsBefore = listings;
       const status = yield* read;
-      assert.strictEqual(listings, 2, "the returning folder is listed again");
+      assert.strictEqual(listings, listingsBefore + 1, "the returning folder is listed again");
       assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 3, deletions: 0 });
     }),
   );
