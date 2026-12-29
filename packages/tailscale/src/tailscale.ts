@@ -557,6 +557,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -696,7 +697,7 @@ export const readTailscaleServeRoutesTo = (target: {
 
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
-  | { readonly ours: true }
+  | { readonly ours: true; readonly host: string }
   | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
 
 /**
@@ -716,11 +717,13 @@ export const parseTailscaleServeRootHolders = (
   const web = Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
       const root = site.Handlers?.["/"];
-      if (Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) !== servePort || root === undefined)
-        return [];
+      const separator = hostPort.lastIndexOf(":");
+      if (Number(hostPort.slice(separator + 1)) !== servePort || root === undefined) return [];
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
-      if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
+      if (reachesTarget(url, target) !== undefined) {
+        return [{ ours: true, host: hostPort.slice(0, separator).toLowerCase() }];
+      }
       const dialed = dialedHostPort(url);
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
@@ -748,31 +751,69 @@ const readTailscaleServeRootHolders = (
     }),
   );
 
+// Read on every repair round, so it leaves out the peer list, which grows with the tailnet.
+const readCurrentMagicDnsName = readTailscaleOutput("status", [
+  "status",
+  "--json",
+  "--peers=false",
+]).pipe(
+  Effect.flatMap(parseTailscaleStatus),
+  Effect.map((status) => status.magicDnsName?.toLowerCase() ?? null),
+);
+
 /**
- * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
- * unclean exit leaves one), or another live server or app, whose route must be left alone.
+ * Who holds the root of `servePort`: nobody, the server at `target`, only dead routes (an unclean
+ * exit leaves one on a loopback port, a machine rename one under the old name), or another live
+ * server or app, whose route must be left alone.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
   function* (servePort: number, target: { readonly host: string; readonly port: number }) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
     if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
+    const ours = holders.flatMap((holder) => (holder.ours ? [holder.host] : []));
+    if (ours.length > 0) {
+      const currentName = yield* readCurrentMagicDnsName.pipe(Effect.orElseSucceed(() => null));
+      if (currentName === null || ours.includes(currentName)) return "ours" as const;
+    }
+    const live = yield* Effect.forEach(holders, (holder) => {
+      if (holder.ours) return Effect.succeed(false);
+      return holder.loopback === undefined
         ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
-    );
+        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host);
+    });
     return live.includes(true) ? ("other" as const) : ("dead" as const);
   },
 );
+
+/**
+ * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
+ * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
+ */
+export const readTailscaleServePortIsShareable = Effect.fn(
+  "tailscale.readTailscaleServePortIsShareable",
+)(function* (servePort: number) {
+  const status = decodeTailscaleServeStatusJson(
+    yield* readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+  );
+  if (Option.isNone(status)) {
+    return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
+  }
+  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
+  return (
+    Object.keys(status.value?.Web ?? {}).some(onPort) &&
+    !Object.entries(status.value?.AllowFunnel ?? {}).some(
+      ([hostPort, allowed]) => allowed && onPort(hostPort),
+    )
+  );
+});
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
- * scope, leaving another live server's route alone, claiming the port once it is empty or left on
- * a dead port, and turning off only the root route we still own on release. Returns whether
+ * scope, leaving another live server's route alone, claiming the port once it is empty or holds
+ * only dead routes, and turning off only the root route we still own on release. Returns whether
  * startup published the route.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
@@ -898,7 +939,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   if (configured === null) return false;
 
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or held by a dead port takes it.
+  // empty or holding only dead routes takes it.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
