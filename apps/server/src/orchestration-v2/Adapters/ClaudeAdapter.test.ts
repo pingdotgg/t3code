@@ -12191,6 +12191,26 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("offers a prompt suggestion when finished background work hands back to the user", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ promptSuggestions: Effect.succeed(true) });
+      yield* h.startTurn("Review this in the background, then ask me to approve the changes.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAll([wakeNotification, wakeResult]);
+      yield* h.awaitContinuation(1);
+      const wake = yield* h.startWakeTurn();
+      assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+      yield* h.claude.emitAndWait(F.promptSuggestion("accept all"));
+      assert.deepEqual(
+        h.harness.eventsOf("prompt_suggestion.updated").map((e) => [e.runId, e.text]),
+        [[wake.runId, "accept all"]],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("settles a continuation whose wake turn a user turn absorbed", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
