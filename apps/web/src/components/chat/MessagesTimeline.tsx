@@ -22,7 +22,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
-import { DisclosureToggleContext } from "./disclosureToggleContext";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
@@ -61,10 +60,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
-import {
-  followChatListEndAfterCollapse,
-  resolveChatListAnchoredEndSpace,
-} from "@t3tools/shared/chatList";
+import { createChatListFoldHold, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -609,18 +605,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
   });
-  const cancelCollapseFollowRef = useRef<(() => void) | null>(null);
-  const onToggleDisclosure = useStableCallback((trigger: HTMLElement, opening: boolean) => {
+  const [foldHold] = useState(createChatListFoldHold);
+  const onToggleMarkdownFold = useStableCallback((foldId: string, opening: boolean) => {
     const list = listRef.current;
-    const rowId = trigger.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-    if (!list || !rowId) return;
-    cancelCollapseFollowRef.current?.();
-    cancelCollapseFollowRef.current = null;
-    preserveDisclosurePosition(rowId, true);
+    if (!list) return;
+    const { isAtEnd } = list.getState();
+    const followsAgain = foldHold.toggle(list, foldId, opening);
     if (opening) return;
-    // The press released follow; without this, collapsing back to the end would not re-arm it.
-    if (!list.getState().isAtEnd) onIsAtEndChange(false);
-    cancelCollapseFollowRef.current = followChatListEndAfterCollapse(list, rowId);
+    // Pressing away from the end released follow, which only leaving and reaching the end re-arms.
+    if (!isAtEnd) onIsAtEndChange(false);
+    if (followsAgain) onIsAtEndChange(true);
   });
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
@@ -1588,6 +1582,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleAttemptFold,
     onToggleWorkGroup,
     onToggleWorkEntry,
+    onToggleMarkdownFold,
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
@@ -1713,6 +1708,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
+      if (
+        navigation.source === "pointer"
+          ? navigation.onScrollbar
+          : navigation.source !== "command" || navigation.releasesFollow
+      ) {
+        foldHold.readerScrolled();
+      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&
@@ -1874,9 +1876,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <DisclosureToggleContext value={onToggleDisclosure}>
-              <TimelineRowContent row={item} />
-            </DisclosureToggleContext>
+            <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
         </div>
       </div>

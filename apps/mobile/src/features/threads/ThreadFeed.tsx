@@ -159,7 +159,7 @@ import {
 } from "@t3tools/shared/codexMarkdownDirectives";
 import {
   CHAT_LIST_ANCHOR_OFFSET,
-  followChatListEndAfterCollapse,
+  createChatListFoldHold,
   resolveChatListAnchoredEndSpace,
 } from "@t3tools/shared/chatList";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -172,7 +172,6 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
-  createContext,
   memo,
   useCallback,
   useContext,
@@ -1391,6 +1390,8 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
+  /** A `<details>` fold calls this before it toggles, so its title stays in place. */
+  readonly onToggleFold: (foldId: string, opening: boolean) => void;
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
   /**
    * `checkpoints` are the latest of the thread that owns `reply` (the feed's own without one), for
@@ -1658,6 +1659,7 @@ function AssistantMarkdownBlocks(props: {
     | undefined;
 }) {
   const m = useMessages();
+  const { onToggleFold, ...linkHandlers } = props.linkHandlers;
   const { blocks, definitions } = useMemo(() => {
     const blocks = splitMarkdownDetails(props.markdown, m).map((block) =>
       block.kind === "details"
@@ -1679,6 +1681,7 @@ function AssistantMarkdownBlocks(props: {
           key={`details:${block.sourceOffset}`}
           summary={block.summary}
           initiallyOpen={block.open}
+          onToggle={onToggleFold}
         >
           <AssistantMarkdownBlocks
             {...props}
@@ -1713,7 +1716,7 @@ function AssistantMarkdownBlocks(props: {
           ? (text: string) =>
               props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
           : undefined,
-        ...props.linkHandlers,
+        ...linkHandlers,
         renderImage: props.renderImage,
       };
       return props.readAloud ? (
@@ -1729,16 +1732,14 @@ function AssistantMarkdownBlocks(props: {
   });
 }
 
-/** Holds the fold's feed row in place; a fold calls it before it toggles. */
-const MarkdownFoldToggleContext = createContext<((opening: boolean) => void) | null>(null);
-
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
+  readonly onToggle: (foldId: string, opening: boolean) => void;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
-  const holdPosition = useContext(MarkdownFoldToggleContext);
+  const foldId = useId();
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1750,7 +1751,7 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
-          holdPosition?.(!expanded);
+          props.onToggle(foldId, !expanded);
           setExpanded(!expanded);
         }}
       >
@@ -3649,15 +3650,10 @@ function DisclosureRow(props: {
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
-  onHoldPosition: (itemKey: string, opening: boolean) => void;
   dimmed: boolean;
   children: ReactNode;
 }) {
-  const { itemKey, layout, onHoldPosition } = props;
-  const holdPosition = useCallback(
-    (opening: boolean) => onHoldPosition(itemKey, opening),
-    [itemKey, onHoldPosition],
-  );
+  const { itemKey, layout } = props;
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -3713,7 +3709,7 @@ function DisclosureRow(props: {
             : undefined
       }
     >
-      <MarkdownFoldToggleContext value={holdPosition}>{props.children}</MarkdownFoldToggleContext>
+      {props.children}
     </Animated.View>
   );
 }
@@ -4269,7 +4265,33 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     workspaceRoot: props.workspaceRoot ?? null,
   });
   const { detailRef } = props;
+  const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
+  const viewportRef = useRef<ViewInstance>(null);
+  const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
+  const [foldHold] = useState(createChatListFoldHold);
+  // The blank space that bottom-aligns a short feed shrinks as a fold opens, which would lift the
+  // fold's title. The header takes over that space until the feed follows its end again.
+  const [heldLead, setHeldLead] = useState<{ threadKey: string; height: number } | null>(null);
+  const foldLead = heldLead?.threadKey === feedThreadKey ? heldLead.height : 0;
+  const onToggleFold = useStableCallback((foldId: string, opening: boolean) => {
+    const list = listRef.current;
+    if (!list) return;
+    foldHold.toggle(list, foldId, opening);
+    const viewport = viewportRef.current;
+    const state = list.getState();
+    const firstRow = state.elementAtIndex(0);
+    if (!opening || foldLead > 0 || !viewport || !firstRow) return;
+    const blank =
+      firstRow.getBoundingClientRect().top -
+      viewport.getBoundingClientRect().top -
+      (usesNativeAutomaticInsets ? anchorTopInset : 0) -
+      headerSizeRef.current -
+      FEED_PADDING_TOP;
+    // Below a point is rounding; a scrolled feed has none.
+    if (blank > 1) setHeldLead({ threadKey: feedThreadKey, height: blank });
+  });
   const markdownLinkHandlers: MarkdownLinkHandlers = {
+    onToggleFold,
     fileEmbedLabel: (href, standalone) =>
       markdownFileEmbedLabel(
         href,
@@ -4640,7 +4662,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     headerMaterialVisibleRef.current = visible;
     onHeaderMaterialVisibilityChange?.(visible);
   };
-  const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   const [landedListKey, setLandedListKey] = useState<string | null>(null);
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
@@ -4662,6 +4683,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    if (foldLead > 0 && state.isFollowingEnd) setHeldLead(null);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -4673,7 +4695,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
-  const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {
@@ -4868,7 +4889,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
   }, [jumpToMessageId, jumpIndex]);
 
-  const viewportRef = useRef<ViewInstance>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -5195,17 +5215,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   };
 
-  const cancelCollapseFollowRef = useRef<(() => void) | null>(null);
-  const holdRowPosition = useStableCallback((anchorKey: string, opening: boolean) => {
-    const list = listRef.current;
-    if (!list) return;
-    cancelCollapseFollowRef.current?.();
-    cancelCollapseFollowRef.current = null;
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-    if (!opening) cancelCollapseFollowRef.current = followChatListEndAfterCollapse(list, anchorKey);
-  });
-
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
 
@@ -5476,7 +5485,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       itemKey={info.item.id}
       index={info.index}
       layout={disclosureLayout}
-      onHoldPosition={holdRowPosition}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         props.syncing === true &&
@@ -5679,6 +5687,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              foldHold.readerScrolled();
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y
@@ -5699,6 +5708,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ListHeaderComponent={
               <>
                 {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {foldLead > 0 ? <View style={{ height: foldLead }} /> : null}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}

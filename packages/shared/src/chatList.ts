@@ -41,32 +41,61 @@ export function resolveChatListAnchoredEndSpace<Item, AnchorId>(
   return undefined;
 }
 
-export interface ChatListFollowHandle {
+export interface ChatListFoldHandle {
   getState(): {
     readonly isAtEnd: boolean;
+    readonly isFollowingEnd: boolean;
     readonly indexByKey: (key: string) => number | undefined;
   };
+  cancelScroll(): void;
+  anchorVisibleContent(): { readonly key: string } | undefined;
   scrollToEnd(options: { readonly animated: boolean }): Promise<void>;
 }
 
 // Longer than the web collapse animation (200 ms).
-const COLLAPSE_SETTLE_MS = 500;
+const COLLAPSE_SETTLE_MS = 300;
 
 /**
- * A held row keeps the list from following its end until the next scroll. Once a collapsed row
- * has shrunk back to the end, follow again. Returns a cancel for when the row toggles again.
+ * Keeps a fold's title in place while it toggles. Holding the list stops it from following its
+ * end, so a reader who was following when they opened folds follows again once those are closed,
+ * unless they scrolled in between. Output can arrive meanwhile, so being at the end is no test.
  */
-export function followChatListEndAfterCollapse(
-  list: ChatListFollowHandle,
-  rowKey: string,
-): () => void {
-  // oxlint-disable-next-line effecttsgo/global-timers -- Both clients call this from a press handler, outside an Effect runtime.
-  const timer = setTimeout(() => {
-    const state = list.getState();
-    // The same list can show another thread by now.
-    if (state.isAtEnd && state.indexByKey(rowKey) !== undefined) {
-      void list.scrollToEnd({ animated: false });
-    }
-  }, COLLAPSE_SETTLE_MS);
-  return () => clearTimeout(timer);
+export function createChatListFoldHold() {
+  const openFolds = new Set<string>();
+  let wasFollowing = false;
+  let heldKey: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const forget = () => {
+    wasFollowing = false;
+    openFolds.clear();
+  };
+  return {
+    readerScrolled: forget,
+    /** Call before the fold toggles. Returns whether the list will follow its end again. */
+    toggle: (list: ChatListFoldHandle, foldId: string, opening: boolean): boolean => {
+      clearTimeout(timer);
+      const state = list.getState();
+      // The same list shows other threads too.
+      const sameThread = heldKey !== undefined && state.indexByKey(heldKey) !== undefined;
+      if (state.isFollowingEnd || !sameThread) forget();
+      wasFollowing ||= state.isFollowingEnd;
+      list.cancelScroll();
+      const key = list.anchorVisibleContent()?.key;
+      heldKey = key;
+      if (opening) {
+        openFolds.add(foldId);
+        return false;
+      }
+      openFolds.delete(foldId);
+      // oxlint-disable-next-line effecttsgo/global-timers -- Both clients call this from a press handler, outside an Effect runtime.
+      timer = setTimeout(() => {
+        const settled = list.getState();
+        if (key === undefined || settled.indexByKey(key) === undefined) return;
+        if (!settled.isAtEnd && !(wasFollowing && openFolds.size === 0)) return;
+        forget();
+        void list.scrollToEnd({ animated: false });
+      }, COLLAPSE_SETTLE_MS);
+      return wasFollowing && openFolds.size === 0;
+    },
+  };
 }

@@ -552,17 +552,15 @@ describe("MessagesTimeline work rows", () => {
     });
     if (row.scrolledUp) return;
 
+    // Output that lands during the collapse must not stop the list from following its end.
     await summary.click();
-    await vi.waitFor(() => {
-      expect(viewport.scrollHeight).toBe(closedHeight);
-      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
-    });
     await screen.rerender(
       <MessagesTimeline
         {...props}
         timelineEntries={[...entries, message("Next\n\n".repeat(20), {}, "next")]}
       />,
     );
+    await expect.element(summary).toHaveAttribute("aria-expanded", "false");
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(closedHeight + 100);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
