@@ -135,11 +135,14 @@ export interface TimelineRowActivityState {
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
 
 /**
- * Keeps the rows on screen where they are while content inside one opens or closes. Its value
- * never changes, so Markdown reads it without rendering again with the row state. Null outside a
- * chat timeline.
+ * Keeps the rows on screen where they are while content inside one opens or closes. Given the
+ * height change about to happen, returns what to call once the content has that height, when the
+ * list should then follow its end again. Its value never changes, so Markdown reads it without
+ * rendering again with the row state. Null outside a chat timeline.
  */
-export const HoldTimelinePositionCtx = createContext<(() => void) | null>(null);
+export const HoldTimelinePositionCtx = createContext<
+  ((change?: number) => (() => void) | undefined) | null
+>(null);
 
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);
 

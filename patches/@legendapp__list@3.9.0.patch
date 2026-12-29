@@ -1,8 +1,42 @@
+diff --git a/react-native.d.ts b/react-native.d.ts
+index 4c3bc016daca018a1334bf42996254249bb66b15..59ad081411ce77b702e364dbe83cf357893acc61 100644
+--- a/react-native.d.ts
++++ b/react-native.d.ts
+@@ -636,6 +636,12 @@ type LegendListRef$1 = {
+         viewOffset?: number;
+         viewPosition?: number;
+     }): Promise<void>;
++    /**
++     * T3 patch: keeps the `alignItemsAtEnd` space above the rows as it is while content opens
++     * inside a row, so the rows grow past the end instead of moving up. Released when the rows or
++     * the viewport change.
++     */
++    holdLeadingSpace(): void;
+     /**
+      * Captures an item's key and viewport offset, holding it through layout changes by default.
+      * Omit key to use the first visible item; set hold to false to read without side effects.
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e03bd283e 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..782a030ca9a01310ce7f45275cf156cac9a5ec2a 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -601,7 +601,15 @@ function getRawContentLength(ctx) {
+ function getAlignItemsAtEndPadding(ctx) {
+   const { state } = ctx;
+   const shouldPad = !!state.props.alignItemsAtEndPaddingEnabled && !state.props.horizontal && state.props.data.length > 0 && state.scrollLength > 0;
+-  return shouldPad ? Math.max(0, state.scrollLength - getRawContentLength(ctx) - getContentInsetTop(ctx) - getContentInsetEnd(ctx)) : 0;
++  const padding = shouldPad ? Math.max(0, state.scrollLength - getRawContentLength(ctx) - getContentInsetTop(ctx) - getContentInsetEnd(ctx)) : 0;
++  // T3 patch: holdLeadingSpace keeps this space while a row opens, until the rows or the viewport change.
++  const held = state.heldLeadingSpace;
++  if (!held) return padding;
++  if (!shouldPad || held.data !== state.props.data || held.scrollLength !== state.scrollLength) {
++    state.heldLeadingSpace = void 0;
++    return padding;
++  }
++  return Math.max(padding, held.padding);
+ }
+ function updateContentMetricsState(ctx) {
+   var _a3;
+@@ -1344,7 +1352,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -12,7 +46,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3717,7 +3718,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3717,7 +3726,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -21,7 +55,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3812,7 +3813,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3812,7 +3821,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -35,7 +69,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5940,15 +5946,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5940,15 +5954,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -69,7 +103,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7486,6 +7506,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7486,6 +7514,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -80,7 +114,21 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8288,7 +8312,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8270,6 +8302,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       }
+       return { key: String(id), offset };
+     },
++    holdLeadingSpace: () => {
++      state.heldLeadingSpace = {
++        data: state.props.data,
++        padding: peek$(ctx, "alignItemsAtEndPadding") || 0,
++        scrollLength: state.scrollLength
++      };
++    },
+     cancelScroll: () => {
+       armAppScrollRearm(ctx);
+       cancelScroll(ctx);
+@@ -8288,7 +8327,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -93,10 +141,27 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..1aa45cf4caf821b7d50acda7b7b79e7e
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1834d2a82 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..80fa21d0690861961596200efc90247049dd5fd7 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -580,7 +580,15 @@ function getRawContentLength(ctx) {
+ function getAlignItemsAtEndPadding(ctx) {
+   const { state } = ctx;
+   const shouldPad = !!state.props.alignItemsAtEndPaddingEnabled && !state.props.horizontal && state.props.data.length > 0 && state.scrollLength > 0;
+-  return shouldPad ? Math.max(0, state.scrollLength - getRawContentLength(ctx) - getContentInsetTop(ctx) - getContentInsetEnd(ctx)) : 0;
++  const padding = shouldPad ? Math.max(0, state.scrollLength - getRawContentLength(ctx) - getContentInsetTop(ctx) - getContentInsetEnd(ctx)) : 0;
++  // T3 patch: holdLeadingSpace keeps this space while a row opens, until the rows or the viewport change.
++  const held = state.heldLeadingSpace;
++  if (!held) return padding;
++  if (!shouldPad || held.data !== state.props.data || held.scrollLength !== state.scrollLength) {
++    state.heldLeadingSpace = void 0;
++    return padding;
++  }
++  return Math.max(padding, held.padding);
+ }
+ function updateContentMetricsState(ctx) {
+   var _a3;
+@@ -1323,7 +1331,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -106,7 +171,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3696,7 +3697,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3696,7 +3705,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -115,7 +180,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3791,7 +3792,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3791,7 +3800,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -129,7 +194,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5919,15 +5925,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -5919,15 +5933,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -163,7 +228,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7465,6 +7485,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7465,6 +7493,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -174,7 +239,21 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..0a818dc8bcf75a3aed18e63dbec8fed1
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -8267,7 +8291,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8249,6 +8281,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       }
+       return { key: String(id), offset };
+     },
++    holdLeadingSpace: () => {
++      state.heldLeadingSpace = {
++        data: state.props.data,
++        padding: peek$(ctx, "alignItemsAtEndPadding") || 0,
++        scrollLength: state.scrollLength
++      };
++    },
+     cancelScroll: () => {
+       armAppScrollRearm(ctx);
+       cancelScroll(ctx);
+@@ -8267,7 +8306,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,

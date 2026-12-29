@@ -402,9 +402,6 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
-/** Longer than the 200 ms height animation of a collapsible panel. */
-const HOLD_SETTLE_MS = 300;
-
 export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
@@ -416,34 +413,13 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
-  const followAfterHold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // For content that does not know its row: the first row on screen is at or above whatever was
-  // clicked, so holding it holds the clicked control too.
-  const holdTimelinePosition = useStableCallback(() => {
-    const list = props.listRef.current;
-    if (!list) return;
-    list.cancelScroll();
-    list.anchorVisibleContent();
-    // The hold stops end follow. A block closed at the end leaves the list there, where the next
-    // reply has to be followed again.
-    clearTimeout(followAfterHold.current);
-    followAfterHold.current = setTimeout(() => {
-      const state = props.listRef.current?.getState();
-      if (!state || findOpen || !props.liveFollowEnabled) return;
-      if (!state.isFollowingEnd && state.distanceFromEnd <= 1) {
-        void props.listRef.current?.scrollToEnd({ animated: false });
-      }
-    }, HOLD_SETTLE_MS);
-  });
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <HoldTimelinePositionCtx value={holdTimelinePosition}>
-        <ConversationTimeline
-          {...props}
-          {...find}
-          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-        />
-      </HoldTimelinePositionCtx>
+      <ConversationTimeline
+        {...props}
+        {...find}
+        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+      />
     </McpServerIconsProvider>
   );
 }
@@ -1099,6 +1075,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
+  const followEnd = useStableCallback(() => void listRef.current?.scrollToEnd({ animated: false }));
+  // For content that does not know its row: the first row on screen is at or above whatever was
+  // clicked, so holding it holds the clicked control too.
+  const holdTimelinePosition = useStableCallback((change?: number) => {
+    const list = listRef.current;
+    if (!list) return undefined;
+    // The hold stops end follow. Content that leaves the list at its end at its new height
+    // follows again once it has that height, so a reply that arrives right after is not missed.
+    // An anchored new turn is not following the end.
+    const endsAtEnd =
+      change !== undefined &&
+      liveFollowEnabled &&
+      !anchoredEndSpace &&
+      list.getState().distanceFromEnd + change <= 1;
+    list.cancelScroll();
+    list.anchorVisibleContent();
+    return endsAtEnd ? followEnd : undefined;
+  });
   const maintainVisibleContentPosition = {
     data: true,
     size: true,
@@ -1960,7 +1954,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   }
 
-  return (
+  const timeline = (
     <TooltipProvider>
       {activityAnnouncer}
       <MarkdownFindContext value={findActive}>
@@ -2058,6 +2052,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </MarkdownFindContext>
     </TooltipProvider>
   );
+  return <HoldTimelinePositionCtx value={holdTimelinePosition}>{timeline}</HoldTimelinePositionCtx>;
 });
 
 function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {

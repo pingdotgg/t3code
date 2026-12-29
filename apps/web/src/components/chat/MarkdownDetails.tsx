@@ -5,6 +5,7 @@ import {
   Children,
   isValidElement,
   use,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -22,6 +23,9 @@ const focusOnMount = (element: HTMLElement | null) => {
 const armMode = (target: HTMLElement) =>
   target.ownerDocument.activeElement === target ? "focus" : "hover";
 
+/** The height the panel adds to its row when open, whatever its animation shows now. */
+const panelHeight = (body: HTMLElement | null) => body?.parentElement?.scrollHeight ?? 0;
+
 export function MarkdownDetails({
   children,
   open = false,
@@ -32,6 +36,22 @@ export function MarkdownDetails({
   const [armed, setArmed] = useState<"hover" | "focus" | null>(null);
   const searching = use(MarkdownFindContext);
   const holdTimelinePosition = use(HoldTimelinePositionCtx);
+  const body = useRef<HTMLDivElement | null>(null);
+  const openedByReader = useRef(false);
+  const followOnceClosed = useRef<(() => void) | undefined>(undefined);
+  // Created once: a new ref callback would detach and attach again on every render.
+  const [bodyRef] = useState(() => (element: HTMLDivElement) => {
+    body.current = element;
+    if (openedByReader.current) {
+      openedByReader.current = false;
+      holdTimelinePosition?.(panelHeight(element))?.();
+    }
+    return () => {
+      body.current = null;
+      followOnceClosed.current?.();
+      followOnceClosed.current = undefined;
+    };
+  });
   const expanded = isOpen;
   const revealForFind = () => setIsOpen(true);
   // Base UI only listens for `beforematch` on a panel mounted at its first
@@ -68,6 +88,7 @@ export function MarkdownDetails({
             }}
             onClick={(event) => {
               holdTimelinePosition?.();
+              openedByReader.current = true;
               setArmed(armMode(event.currentTarget));
               setIsOpen(true);
             }}
@@ -88,7 +109,10 @@ export function MarkdownDetails({
       <Collapsible
         open={expanded}
         onOpenChange={(nextOpen) => {
-          holdTimelinePosition?.();
+          openedByReader.current = nextOpen;
+          followOnceClosed.current = holdTimelinePosition?.(
+            nextOpen ? undefined : -panelHeight(body.current),
+          );
           setArmed((current) => current ?? "hover");
           setIsOpen(nextOpen);
         }}
@@ -111,6 +135,7 @@ export function MarkdownDetails({
           <div
             className="pb-3 ps-6 text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]"
             data-markdown-details-content=""
+            ref={bodyRef}
           >
             {content}
           </div>

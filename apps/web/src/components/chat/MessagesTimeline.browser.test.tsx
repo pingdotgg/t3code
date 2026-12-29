@@ -557,10 +557,8 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(panel()).toBeNull());
     expect(top()).toBe(closedTop);
 
-    // Closing a block at the end leaves the list there, so the next reply is followed.
+    // Closing a block at the end leaves the list there, so a reply right after it is followed.
     if (input.after.length > 0) return;
-    await vi.waitFor(() => expect(props.listRef.current!.getState().isFollowingEnd).toBe(true));
-    expect(top()).toBe(closedTop);
     await screen.rerender(
       <MessagesTimeline
         {...props}

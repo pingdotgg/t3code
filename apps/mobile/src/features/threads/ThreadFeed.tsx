@@ -1726,10 +1726,11 @@ function AssistantMarkdownBlocks(props: {
 }
 
 /**
- * Keeps the rows on screen where they are while content inside one opens or closes. Its value
- * never changes, so reading it does not render Markdown again with the feed.
+ * Keeps the rows on screen where they are while content inside one opens or closes. Takes the
+ * height the content is about to lose, when it closes. Its value never changes, so reading it does
+ * not render Markdown again with the feed.
  */
-const HoldFeedPositionContext = createContext<(() => void) | null>(null);
+const HoldFeedPositionContext = createContext<((closingHeight?: number) => void) | null>(null);
 
 function MarkdownDetailsFold(props: {
   readonly summary: string;
@@ -1738,6 +1739,7 @@ function MarkdownDetailsFold(props: {
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
   const holdFeedPosition = useContext(HoldFeedPositionContext);
+  const bodyHeight = useRef(0);
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -1749,7 +1751,7 @@ function MarkdownDetailsFold(props: {
         className="min-h-10 flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
-          holdFeedPosition?.();
+          holdFeedPosition?.(expanded ? bodyHeight.current : undefined);
           setExpanded((value) => !value);
         }}
       >
@@ -1763,7 +1765,16 @@ function MarkdownDetailsFold(props: {
           {props.summary}
         </Text>
       </Pressable>
-      {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
+      {expanded ? (
+        <View
+          className="pb-3 pl-5"
+          onLayout={(event) => {
+            bodyHeight.current = event.nativeEvent.layout.height;
+          }}
+        >
+          {props.children}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -3724,38 +3735,7 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
-/** By when a toggled details block has been measured at its new size. */
-const HOLD_SETTLE_MS = 300;
-
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
-  const { listRef } = props;
-  // For content that does not know its row: the first row on screen is at or above whatever was
-  // pressed, so holding it holds the pressed control too. Without the row slide of other folds,
-  // which would carry later rows across a body that shows all at once.
-  const followAfterHold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const holdFeedPosition = useStableCallback(() => {
-    const list = listRef.current;
-    if (!list) return;
-    list.cancelScroll();
-    list.anchorVisibleContent();
-    // The hold stops end follow. A block closed at the end leaves the feed there, where the next
-    // reply has to be followed again.
-    clearTimeout(followAfterHold.current);
-    followAfterHold.current = setTimeout(() => {
-      const state = listRef.current?.getState();
-      if (state?.isAtEnd && !state.isFollowingEnd) {
-        void listRef.current?.scrollToEnd({ animated: false });
-      }
-    }, HOLD_SETTLE_MS);
-  });
-  return (
-    <HoldFeedPositionContext value={holdFeedPosition}>
-      <ThreadFeedRows {...props} />
-    </HoldFeedPositionContext>
-  );
-});
-
-function ThreadFeedRows(props: ThreadFeedProps) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
@@ -5222,8 +5202,30 @@ function ThreadFeedRows(props: ThreadFeedProps) {
 
   // A cached row needs the current feed and motion preference when toggled.
   const preserveDisclosurePosition = useStableCallback(captureDisclosurePosition);
+  const followAfterResize = useRef(false);
+  // For content that does not know its row: the first row on screen is at or above whatever was
+  // pressed, so holding it holds the pressed control too. Without the row slide of other folds,
+  // which would carry later rows across a body that shows all at once.
+  const holdFeedPosition = useStableCallback((closingHeight?: number) => {
+    const list = listRef.current;
+    if (!list) return;
+    // The hold stops end follow. A close that brings the feed back to its end follows again as
+    // soon as the row is measured, so a reply that arrives right after it is not missed.
+    followAfterResize.current =
+      closingHeight !== undefined && list.getState().distanceFromEnd - closingHeight <= 2;
+    list.cancelScroll();
+    // A thread shorter than the screen sits at the bottom. Without this the space above it
+    // shrinks as the block opens, and the title moves up with no scroll offset to correct.
+    list.holdLeadingSpace();
+    list.anchorVisibleContent();
+  });
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
+    if (followAfterResize.current) {
+      followAfterResize.current = false;
+      // Positions update after this callback.
+      requestAnimationFrame(() => void listRef.current?.scrollToEnd({ animated: false }));
+    }
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
     if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
@@ -5605,7 +5607,7 @@ function ThreadFeedRows(props: ThreadFeedProps) {
     );
   }
 
-  return (
+  const feed = (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
@@ -5816,7 +5818,8 @@ function ThreadFeedRows(props: ThreadFeedProps) {
       </View>
     </PresentationSource>
   );
-}
+  return <HoldFeedPositionContext value={holdFeedPosition}>{feed}</HoldFeedPositionContext>;
+});
 
 function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<unknown> }) {
   const gt = useGT();
