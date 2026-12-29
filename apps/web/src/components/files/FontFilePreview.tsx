@@ -1,17 +1,12 @@
-import { lazy, Suspense } from "react";
-
+import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
-const FontViewer = lazy(() => import("./FontViewer"));
+const FontViewer = lazyPanel(() => import("./FontViewer"), <FileSurfaceLoading />);
 
 export function FontFilePreview(props: {
   readonly src: string;
   readonly name: string;
   readonly onLoad?: () => void;
 }) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <FontViewer key={props.src} {...props} />
-    </Suspense>
-  );
+  return <FontViewer key={props.src} {...props} />;
 }

@@ -470,7 +470,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   : dispatchFailure(error),
               ),
             );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+            const result = yield* threads
+              .dispatch({ ...command, keepContextLinks: true })
+              .pipe(Effect.mapError(dispatchFailure));
             return { sequence: result.sequence };
           }
           case "reorder": {

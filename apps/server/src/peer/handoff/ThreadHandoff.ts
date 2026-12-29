@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
   linkOriginIsFenced,
@@ -43,6 +44,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { importableContext } from "../../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -146,6 +148,9 @@ const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
 const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 
+const CONTEXT_LEFT_NOTICE =
+  " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
+
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {
   const slug = (from ?? "")
@@ -155,7 +160,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group or pin, but must not silently lose the branches.
+// An older peer can omit the group, pin or message context, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -370,13 +375,13 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     // The project's own identity reads blank while its cache is cold.
-    const key =
+    const identity =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    if (identity === null) {
       return {
         projectId: null,
         projectSelectionRequired: true,
@@ -395,7 +400,7 @@ const make = Effect.gen(function* () {
       for (const row of page.projects) rowsById.set(row.id, row);
       cursor = page.nextCursor;
     }
-    const matches = projectsWithRepository([...rowsById.values()], key).map(
+    const matches = projectsWithRepository([...rowsById.values()], identity).map(
       ({ id, title, workspaceRoot }): ThreadHandoffProjectChoice => ({ id, title, workspaceRoot }),
     );
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
@@ -404,7 +409,7 @@ const make = Effect.gen(function* () {
       projectSelectionRequired: true,
       reason:
         matches.length === 0
-          ? `No project there has this repository (${key}). Add it there first.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Add it there first.`
           : `Several projects there have this repository; pick one: ${matches.map((p) => p.title).join(", ")}.`,
       ...(matches.length > 1 ? { projectChoices: matches } : {}),
     } as const;
@@ -529,63 +534,85 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
+  /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
+  const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (threadId: ThreadId) {
+    const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
+    let beforePosition = Number.POSITIVE_INFINITY;
+    while (newestFirst.length < 2_000) {
+      const page = yield* threads.getTimelinePage(threadId, {
+        view: "messages",
+        beforePosition,
+        limit: 2_000,
+      });
+      for (const { item } of page.items.toReversed()) {
+        if (
+          (item.type !== "user_message" && item.type !== "assistant_message") ||
+          (item.type === "assistant_message" && item.streaming) ||
+          item.text.trim() === ""
+        )
+          continue;
+        const context = item.type === "user_message" ? importableContext(item.context) : undefined;
+        newestFirst.push({
+          role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+          text: item.text.slice(0, 200_000),
+          createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+          ...(context ? { context } : {}),
+        });
+      }
+      if (!page.hasEarlier) break;
+      beforePosition = page.items[0]!.position;
+    }
+    return newestFirst;
+  });
+
+  /** Picks the messages a move carries. Without context, its room goes to older messages. */
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
-    threads
-      .getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
-      })
-      .pipe(
-        Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
-              }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
-              let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                0,
-              );
-              for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
-                if (
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
-                )
-                  continue;
-                const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
-                };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
-              }
-              if (chunks.length > 0) {
-                // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
-                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-              }
-              return messages.reverse();
-            }),
-          ),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The conversation could not be read.",
-              cause,
-            }),
-        ),
-      );
+    shownMessages(threadId).pipe(
+      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+          role: "assistant",
+          text,
+          createdAt: DateTime.formatIso(now),
+        }));
+        const sizeOf = (message: OrchestratorMcpImportedMessage) =>
+          Buffer.byteLength(JSON.stringify(message)) + 1;
+        let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Newest first, so recent context outlasts old messages. The cap keeps it from
+        // taking the whole conversation's place.
+        let contextRoom = 2 * 1024 * 1024;
+        const messages: Array<OrchestratorMcpImportedMessage> = [];
+        for (const item of items) {
+          if (messages.length + chunks.length === 2_000) break;
+          const { context, ...textOnly } = item;
+          const textBytes = sizeOf(textOnly);
+          if (textBytes > room) break;
+          room -= textBytes;
+          const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
+          if (!withContext || contextBytes > Math.min(room, contextRoom)) {
+            messages.push(textOnly);
+            continue;
+          }
+          room -= contextBytes;
+          contextRoom -= contextBytes;
+          messages.push(item);
+        }
+        if (chunks.length > 0) {
+          // Both import budgets favor recent messages. Keep the last exchange after the reports.
+          const user = messages.findIndex((message) => message.role === "user");
+          const assistant = messages.findIndex((message) => message.role === "assistant");
+          messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+        }
+        return messages.reverse();
+      }),
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The conversation could not be read.",
+            cause,
+          }),
+      ),
+    );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -682,6 +709,8 @@ const make = Effect.gen(function* () {
       if (recovering.get(threadId) === recovery) recovering.delete(threadId);
     };
     let uncertain = handoff.confirmingImport === true;
+    // An earlier send got no answer, so the thread may already be there.
+    let mayHaveLanded = uncertain;
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     let replaceBundle = false;
@@ -855,6 +884,9 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const promptWith = (notice: string) =>
+        continuation.slice(0, 120_000 - notice.length) + notice;
+      const messagesToMove = yield* conversation(threadId, subagentReports(subagents, extras));
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -866,18 +898,19 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        messages: messagesToMove(true),
+        continuationPrompt: promptWith(lfsNotice),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
+      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
+        ...(importArgs.messages.some((message) => message.context) ? { messageContext: true } : {}),
       };
-      const importWith = (args: typeof importArgs & typeof placement) =>
+      const importWith = (args: typeof importArgs & typeof optional) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -886,17 +919,27 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const sendImport = importWith({ ...importArgs, ...placement }).pipe(
+      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            (refusesArgument(error, "group") ||
+              refusesArgument(error, "pin") ||
+              refusesArgument(error, "messageContext")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, pin, messageContext } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(refusesArgument(error, "messageContext")
+                ? {
+                    messages: messagesToMove(false),
+                    continuationPrompt: promptWith(lfsNotice + CONTEXT_LEFT_NOTICE),
+                  }
+                : messageContext
+                  ? { messageContext }
+                  : {}),
             });
           },
         ),
@@ -906,7 +949,7 @@ const make = Effect.gen(function* () {
       const importThere = sendImport.pipe(
         Effect.catchIf(
           (failure) =>
-            handoff.confirmingImport === true &&
+            mayHaveLanded &&
             failure.code === "invalid_request" &&
             !ALREADY_IMPORTED_REFUSAL.test(failure.message),
           (failure) =>
@@ -964,7 +1007,16 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      let reply = yield* Effect.result(importThere);
+      const sendOrResend = Effect.gen(function* () {
+        const first = yield* Effect.result(importThere);
+        if (first._tag === "Success" || first.failure.code !== "orchestration_error") return first;
+        mayHaveLanded = true;
+        const second = yield* Effect.result(importThere);
+        return second._tag === "Failure" && second.failure.code === "orchestration_error"
+          ? first
+          : second;
+      });
+      let reply = yield* sendOrResend;
       // The receiver forgets pending upload owners on restart. A lost reply alone
       // must still confirm the saved upload, even when the source folder is gone.
       if (
@@ -993,11 +1045,11 @@ const make = Effect.gen(function* () {
         }
         const replacement = yield* Effect.result(uploadScratch);
         if (replacement._tag === "Failure") {
-          uncertain = handoff.confirmingImport === true && !missing;
+          uncertain = mayHaveLanded && !missing;
           return yield* replacement.failure;
         }
         scratch = replacement.success;
-        reply = yield* Effect.result(importThere);
+        reply = yield* sendOrResend;
       }
       if (reply._tag === "Success") return reply.success;
       if (
@@ -1017,15 +1069,11 @@ const make = Effect.gen(function* () {
         replaceBundle = true;
         return yield* fromRemote(reply.failure);
       }
-      if (reply.failure.code !== "orchestration_error") {
-        // On retry even a peer's invalid_request can precede the import lookup.
-        uncertain =
-          ALREADY_IMPORTED_REFUSAL.test(reply.failure.message) ||
-          (handoff.confirmingImport === true && reply.failure.code !== "thread_not_found");
-        return yield* fromRemote(reply.failure);
-      }
-      uncertain = true;
-      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
+      // On retry even a peer's invalid_request can precede the import lookup.
+      uncertain =
+        ALREADY_IMPORTED_REFUSAL.test(reply.failure.message) ||
+        (mayHaveLanded && reply.failure.code !== "thread_not_found");
+      return yield* fromRemote(reply.failure);
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
@@ -1253,7 +1301,7 @@ const make = Effect.gen(function* () {
       }
       const threadId = scope.thread.threadId;
       const records = yield* threads
-        .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {

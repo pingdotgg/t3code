@@ -12,6 +12,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
@@ -67,6 +68,10 @@ export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentU
 ) {
   override get message(): string {
     return `\`${this.agent}\` is not installed or was not found on PATH.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

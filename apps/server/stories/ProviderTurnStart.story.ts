@@ -553,6 +553,52 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { answered: false, name: "hides the recovery row when no prompt reached the lost session" },
+    { answered: true, name: "shows the recovery row when the lost session held a conversation" },
+  ])("$name", ({ answered }) => {
+    const thread = Thread.ref(`stopped-start-lost-session-${answered}`);
+    return Story.make({
+      name: `stopped-start-lost-session-${answered}`,
+      providers: { codex: { driver: "claudeAgent", scriptResumeThread: true } },
+    })(
+      ...(answered
+        ? [
+            Story.runningTurn(thread, "Baseline"),
+            Story.emit(Provider.turnCompleted(thread)),
+            Story.emit(Provider.streamEnded(thread)),
+          ]
+        : [Story.when(Thread.create(thread))]),
+      Story.when(Thread.send(thread, "First stopped")),
+      ...(answered
+        ? [
+            Story.call(Provider.resumeThread, { threadId: thread }),
+            Story.succeed(Provider.resumeThread),
+          ]
+        : []),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+      Story.when(Thread.send(thread, "Second message")),
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(thread, /First stopped[\s\S]*Second message$/),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(
+          turnItems.some((item) => item.type === "handoff"),
+          answered,
+        );
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {

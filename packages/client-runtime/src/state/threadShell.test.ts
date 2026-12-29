@@ -564,16 +564,13 @@ describe("v2 thread shell lists", () => {
       latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
       latestRunPermissionDenied: true,
     };
-    const row = (
-      thread: Parameters<typeof resolveThreadListRowStatus>[0],
-      visited: string | null,
-    ) => resolveThreadListRowStatus({ ...thread, lastVisitedAt: visited });
-
-    // Neither background work nor a delegate on another machine hides it in Working.
+    // Neither background work nor a delegate on another machine hides it, and both show once seen.
     const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
     const pendingBackgroundTasks = [{ taskId: "build", kind: "subagent" as const }];
-    for (const thread of [shell, { ...shell, pendingBackgroundTasks }]) {
-      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [thread] });
+    for (const [thread, seen] of [
+      [shell, "working"],
+      [{ ...shell, pendingBackgroundTasks }, "waiting"],
+    ] as const) {
       registry.set(snapshotAtom(remoteEnvironmentId), {
         ...v2ShellSnapshot,
         threads: [
@@ -587,11 +584,20 @@ describe("v2 thread shell lists", () => {
           },
         ],
       });
-      const denied = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
-      expect(isThreadWorking(denied)).toBe(false);
-      expect(row(denied, null)).toBe("action");
-      expect(row(denied, "2026-12-07T11:00:00.000Z")).toBe("action");
-      expect(row(denied, "2026-12-07T12:00:00.000Z")).toBe("ready");
+      for (const [visited, status] of [
+        [null, "action"],
+        ["2026-12-07T11:00:00.000Z", "action"],
+        ["2026-12-07T12:00:00.000Z", seen],
+      ] as const) {
+        const lastVisitedAt = visited === null ? null : DateTime.makeUnsafe(visited);
+        registry.set(snapshotAtom(environmentId), {
+          ...v2ShellSnapshot,
+          threads: [{ ...thread, lastVisitedAt }],
+        });
+        const row = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+        expect(resolveThreadListRowStatus(row)).toBe(status);
+        expect(isThreadWorking(row)).toBe(status !== "action");
+      }
     }
   });
 
@@ -1349,6 +1355,17 @@ describe("filterVisibleThreadListThreads", () => {
       thread(there, "thread-continues"),
     ]);
     expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // The source went offline before this client heard of the move, so only the continuation tells.
+    const stale = thread(here, "thread-stale");
+    const continued = {
+      ...thread(there, "thread-continued"),
+      movedFrom: { environmentId: here, threadId: stale.id },
+    };
+    const ids = (environmentId?: EnvironmentId) =>
+      filterVisibleThreadListThreads([stale, continued], { environmentId }).map(({ id }) => id);
+    expect(ids()).toEqual(["thread-continued"]);
+    expect(ids(here)).toEqual(["thread-stale"]);
 
     // Without the destination's live list, an archived continuation is indistinguishable from an
     // offline one, so the copy left behind stays; display shell lists drop it when the destination
