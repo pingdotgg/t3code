@@ -12,11 +12,11 @@ If your agent is editing T3 Code on the same machine as your desktop app, paste 
 I want to see your UI edits live in my running T3 Code desktop app.
 Reuse the Vite server for the worktree you're editing, or start one
 with `vp run dev:web` from that worktree's root. Don't start a backend.
-Send me the exact Local URL as soon as Vite is ready, and keep Vite
-running while you work.
+As soon as Vite is ready, run `t3 frontend use <Local URL>` to switch
+my app to it, and keep Vite running while you work.
 ```
 
-**If you’re an agent following this guide**, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
+**If you’re an agent following this guide**, only switch the app when the user asks for it. If `t3 frontend` is missing or can’t reach the app, send the URL with instructions to open **View → Use Custom Frontend…** in the desktop app, paste the URL, and choose **Trust and Use** if the user trusts the checkout. For [Tailscale or LAN](#connect-over-tailscale-or-a-lan), also send the fingerprint when it appears in the server terminal so the user can compare it before confirming.
 
 ## Choose a frontend
 
@@ -26,6 +26,19 @@ Open **View → Use Custom Frontend…** in the desktop app. On Windows and Linu
 - **Built files** — Paste the full path to the folder containing `index.html`, such as `~/projects/t3code/apps/web/dist`, or choose **Browse…**. T3 Code watches the folder and reloads when the build changes.
 
 Use a checkout compatible with your desktop app and servers. The URL option requires T3 Code’s Vite plugin. For other build tools, use a build folder.
+
+## Switch from the command line
+
+Run these on the same machine as the desktop app, while it’s open. You can also ask an agent running there to do it for you.
+
+```sh
+t3 frontend use http://127.0.0.1:5733     # A development server
+t3 frontend use ~/projects/t3code/apps/web/dist   # A build folder
+t3 frontend status
+t3 frontend restore                       # Back to the bundled frontend
+```
+
+`t3 frontend use` switches right away for build folders and servers on this device. T3 Code still asks you to compare the fingerprint for a new server on another device, or when the server at your saved address has a new identity.
 
 ## Run your own fork
 
@@ -81,7 +94,7 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 ## Switch back or recover
 
-**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck.
+**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck. `t3 frontend restore` does the same from a terminal.
 
 If the current build disappears, the window reloads when `index.html` returns. You can also choose **Try again** after fixing a failed load. Both the load error page and the app’s crash screen offer **Use bundled frontend** to switch back.
 

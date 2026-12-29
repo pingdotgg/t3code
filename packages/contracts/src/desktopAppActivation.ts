@@ -16,6 +16,30 @@ export const DesktopAppActivationRequest = Schema.Struct({
 });
 export type DesktopAppActivationRequest = typeof DesktopAppActivationRequest.Type;
 
+const DesktopFrontendSource = Schema.Union([
+  Schema.Struct({ server: TrimmedNonEmptyString }),
+  Schema.Struct({ directory: TrimmedNonEmptyString }),
+]);
+export type DesktopFrontendSource = typeof DesktopFrontendSource.Type;
+
+export const DesktopFrontendRequest = Schema.Struct({
+  version: Schema.Literal(DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION),
+  requestId: TrimmedNonEmptyString,
+  type: Schema.Literal("frontend"),
+  action: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("use"), source: DesktopFrontendSource }),
+    Schema.Struct({ type: Schema.Literals(["status", "restore"]) }),
+  ]),
+});
+export type DesktopFrontendRequest = typeof DesktopFrontendRequest.Type;
+
+/** What the desktop app's local control socket accepts. Only activation requests reach the renderer. */
+export const DesktopAppControlRequest = Schema.Union([
+  DesktopAppActivationRequest,
+  DesktopFrontendRequest,
+]);
+export type DesktopAppControlRequest = typeof DesktopAppControlRequest.Type;
+
 export const DesktopAppActivationErrorCode = Schema.Literals([
   "invalid-request",
   "renderer-unavailable",
@@ -23,6 +47,8 @@ export const DesktopAppActivationErrorCode = Schema.Literals([
   "platform-mismatch",
   "project-create-failed",
   "thread-open-failed",
+  "frontend-unavailable",
+  "frontend-declined",
   "request-timeout",
   "internal-error",
 ]);
@@ -51,3 +77,16 @@ export const DesktopAppActivationResponse = Schema.Union([
   DesktopAppActivationFailure,
 ]);
 export type DesktopAppActivationResponse = typeof DesktopAppActivationResponse.Type;
+
+export const DesktopFrontendResponse = Schema.Union([
+  Schema.Struct({
+    version: Schema.Literal(DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION),
+    requestId: TrimmedNonEmptyString,
+    ok: Schema.Literal(true),
+    saved: Schema.NullOr(DesktopFrontendSource),
+    /** False with a saved source means it could not be opened, so the bundled frontend is showing. */
+    active: Schema.Boolean,
+  }),
+  DesktopAppActivationFailure,
+]);
+export type DesktopFrontendResponse = typeof DesktopFrontendResponse.Type;

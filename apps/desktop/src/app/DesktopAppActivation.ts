@@ -10,8 +10,11 @@ import * as NodeTimersPromises from "node:timers/promises";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-  DesktopAppActivationRequest,
+  DesktopAppControlRequest,
+  type DesktopAppActivationFailure,
   type DesktopAppActivationResponse,
+  type DesktopFrontendRequest,
+  type DesktopFrontendResponse,
 } from "@t3tools/contracts/desktopAppActivation";
 import {
   MACOS_SOCKET_RECLAIM_INTERVAL_MS,
@@ -28,16 +31,21 @@ import * as Scope from "effect/Scope";
 
 import type * as Electron from "electron";
 
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { approveFrontend } from "../window/DesktopFrontendPicker.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
+import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 15_000;
-const isDesktopAppActivationRequest = Schema.is(DesktopAppActivationRequest);
+const isDesktopAppControlRequest = Schema.is(DesktopAppControlRequest);
+type DesktopAppControlResponse = DesktopAppActivationResponse | DesktopFrontendResponse;
 
 export class DesktopAppActivationStartError extends Schema.TaggedError<DesktopAppActivationStartError>()(
   "DesktopAppActivationStartError",
@@ -56,7 +64,7 @@ interface RunningControlServer {
   readonly close: () => Promise<void>;
 }
 
-function invalidResponse(requestId: string, message: string): DesktopAppActivationResponse {
+function invalidResponse(requestId: string, message: string): DesktopAppControlResponse {
   return {
     version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
     requestId,
@@ -64,6 +72,14 @@ function invalidResponse(requestId: string, message: string): DesktopAppActivati
     code: "invalid-request",
     message,
   };
+}
+
+function frontendFailure(
+  requestId: string,
+  code: DesktopAppActivationFailure["code"],
+  message: string,
+): DesktopAppActivationFailure {
+  return { version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION, requestId, ok: false, code, message };
 }
 
 function requestIdFromUnknown(value: unknown): string {
@@ -114,7 +130,7 @@ export async function startDesktopAppControlServer(input: {
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
-  readonly handle: (request: DesktopAppActivationRequest) => Promise<DesktopAppActivationResponse>;
+  readonly handle: (request: DesktopAppControlRequest) => Promise<DesktopAppControlResponse>;
   readonly cancel: (requestId: string) => void;
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
@@ -129,7 +145,7 @@ export async function startDesktopAppControlServer(input: {
 
     socket.setTimeout(5_000, () => socket.destroy());
 
-    const finish = (response: DesktopAppActivationResponse) => {
+    const finish = (response: DesktopAppControlResponse) => {
       responseSent = true;
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     };
@@ -156,7 +172,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
 
-      if (!isDesktopAppActivationRequest(parsed)) {
+      if (!isDesktopAppControlRequest(parsed)) {
         Function.pipe(
           requestIdFromUnknown(parsed),
           (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
@@ -322,6 +338,9 @@ export const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const path = yield* Path.Path;
   const userId = yield* HostProcess.UserId;
+  const dialog = yield* ElectronDialog.ElectronDialog;
+  const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const address = resolveDesktopAppControlAddress({
     stateDir: path.resolve(desktopEnvironment.stateDir),
@@ -344,6 +363,54 @@ export const make = Effect.gen(function* () {
     },
   });
 
+  // Handled here, not in the renderer, so a broken custom page can still be replaced.
+  const handleFrontend = Effect.fn("DesktopAppActivation.handleFrontend")(
+    function* ({ action, requestId }: DesktopFrontendRequest) {
+      const getSaved = settings.get.pipe(Effect.map((current) => current.customFrontend));
+      if (action.type === "use") {
+        const owner = desktopWindow.activate.pipe(
+          Effect.andThen(electronWindow.main),
+          Effect.map(Option.getOrUndefined),
+        );
+        let declined = false;
+        const error = yield* frontend.choose(action.source, (candidate) =>
+          approveFrontend(candidate, getSaved, owner).pipe(
+            Effect.provideService(ElectronDialog.ElectronDialog, dialog),
+            Effect.tap((approved) => Effect.sync(() => (declined = !approved))),
+          ),
+        );
+        if (error !== undefined) return frontendFailure(requestId, "frontend-unavailable", error);
+        if (declined) {
+          return frontendFailure(
+            requestId,
+            "frontend-declined",
+            "The frontend server was not trusted in T3 Code. Nothing changed.",
+          );
+        }
+      } else if (action.type === "restore") {
+        yield* frontend.restore;
+      }
+      const saved = yield* getSaved;
+      return {
+        version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
+        requestId,
+        ok: true as const,
+        saved: saved && "server" in saved ? { server: saved.server } : saved,
+        active: frontend.current() !== undefined,
+      };
+    },
+    (effect, { requestId }) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          logWarning("failed to handle a frontend request", { cause }).pipe(
+            Effect.as(
+              frontendFailure(requestId, "internal-error", "T3 Code could not switch frontends."),
+            ),
+          ),
+        ),
+      ),
+  );
+
   const clearRegisteredRenderer = () => {
     detachRendererListeners?.();
     detachRendererListeners = null;
@@ -359,7 +426,10 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            handle: (request) => broker.request(request),
+            handle: (request) =>
+              request.type === "frontend"
+                ? runPromise(handleFrontend(request))
+                : broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),
             onReclaimError: (cause) =>
               void runPromise(
