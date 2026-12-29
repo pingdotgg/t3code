@@ -252,6 +252,7 @@ function mergeComposerDraftStates(
             ? { ...draft, attachments: savedImages }
             : draft;
         return saved !== undefined &&
+          !cleared.has(key) &&
           saved.messageKey === draft.messageKey &&
           Equal.equals(draft.files, previous.files) &&
           !Equal.equals(draft.files, saved.files)
@@ -287,6 +288,7 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     // A failed read can hide drafts saved by other tabs. Retry the merge on the next flush.
     return null;
   }
+  const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
   const { draftsByThreadKey, sendingDraftsByThreadKey } = value.state.capturedState;
   // While only the uploading message is saved, its clear stays pending for what replaces it.
   const cleared = new Set(
@@ -296,14 +298,18 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
         composerDraftHasUserContent(draftsByThreadKey[key]),
     ),
   );
-  const local = partializeComposerDraftStoreState(
-    value.state.capturedState,
-    baseline,
-    stored,
-    cleared,
-  );
   const merged =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
+  // After the merge, so that a restored draft still counts as unedited in it.
+  for (const key of cleared) {
+    const draft = local.draftsByThreadKey[key];
+    if (!draft?.messageKey) continue;
+    const next = { ...draft, messageKey: randomUUID() };
+    for (const { draftsByThreadKey: drafts } of [local, merged]) {
+      const saves: Record<string, PersistedComposerThreadDraftState> = drafts;
+      if (saves[key] === draft) saves[key] = next;
+    }
+  }
   const { state, images } = composerDraftImages.extract(merged);
   const text = JSON.stringify({ state, version: value.version });
   composerDraftPendingWrite = { text, local, merged, images, cleared };
@@ -2599,7 +2605,6 @@ export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
   baseline?: PersistedComposerDraftStoreState | null,
   stored = baseline,
-  cleared?: ReadonlySet<string>,
 ): PersistedComposerDraftStoreState {
   const mappedDraftKeys = new Set(
     Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
@@ -2744,13 +2749,14 @@ export function partializeComposerDraftStoreState(
     };
     if (persistedComposerDraftHasUserContent(persistedDraft)) {
       const previous = baseline?.draftsByThreadKey[threadKey];
-      const messageKey = baseline ? previous?.messageKey : draft.loadedMessageKey;
-      if (messageKey) persistedDraft.messageKey = messageKey;
       const startsMessage =
-        !previous ||
-        !persistedComposerDraftHasUserContent(previous) ||
-        (cleared?.has(threadKey) && !Equal.equals(persistedDraft, previous));
-      if (baseline && startsMessage) persistedDraft.messageKey = randomUUID();
+        baseline && !(previous && persistedComposerDraftHasUserContent(previous));
+      const messageKey = startsMessage
+        ? randomUUID()
+        : baseline
+          ? previous?.messageKey
+          : draft.loadedMessageKey;
+      if (messageKey) persistedDraft.messageKey = messageKey;
     }
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }

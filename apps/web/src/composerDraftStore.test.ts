@@ -798,15 +798,16 @@ describe("composerDraftStore context persistence", () => {
     });
 
     it.each([
-      ["with the send", 0],
-      ["after the send was saved", 300],
+      ["with the send", 0, "follow-up"],
+      ["after the send was saved", 300, "follow-up"],
+      ["with the send, repeating its text", 0, "draft"],
     ])(
       "keeps the other tab's old draft files out of a follow-up saved %s, and takes them once it shows the follow-up",
-      async (_name, pause) => {
+      async (_name, pause, followUp) => {
         const { uploader, editor } = await openTabs(seedText);
         editor.clearComposerContent(threadRef);
         await vi.advanceTimersByTimeAsync(pause);
-        editor.setPrompt(threadRef, "follow-up");
+        editor.setPrompt(threadRef, followUp);
         await vi.advanceTimersByTimeAsync(300);
         await saveFirstAttachments(uploader);
         editor.setPrompt(threadRef, "follow-up edited");
