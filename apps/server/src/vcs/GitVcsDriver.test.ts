@@ -2597,7 +2597,9 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape({
+      checkpointNewObjectsMaxBytes: 8_192,
+    });
     const git = (cwd: string, args: ReadonlyArray<string>) =>
       driver.execute({ operation: "test", cwd, args });
     const makeRepository = Effect.fn("makeRepository")(function* (prefix: string) {
@@ -2665,6 +2667,19 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     assert.isFalse(
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
+
+    const crypto = yield* SecureRandom.SecureRandom;
+    yield* fileSystem.writeFile(files[2]!, yield* crypto.randomBytes(32_768));
+    const refused = yield* Effect.result(
+      driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: copyRef }),
+    );
+    for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: copyRef }));
+    }
+    assert.strictEqual(refused._tag, "Failure");
+    if (refused._tag === "Failure") {
+      assert.strictEqual(refused.failure._tag, "VcsCheckpointSizeLimitError");
+    }
 
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
