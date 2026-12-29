@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher and module resolution to inspect electron-builder.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -434,6 +435,54 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         );
       }
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "starts Electron outside the launcher's session only for a direct GIO AppImage launch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const desktop = NodeModule.createRequire(
+          NodePath.join(import.meta.dirname, "../apps/desktop/package.json"),
+        );
+        const builder = NodeModule.createRequire(desktop.resolve("electron-builder"));
+        const { generateAppRunScript } = builder(
+          "app-builder-lib/out/targets/appimage/appImageUtil.js",
+        );
+        const appRun = generateAppRunScript({ ExecutableName: "t3code" });
+        yield* fs.writeFileString(
+          NodePath.join(dir, "t3code"),
+          [
+            "#!/bin/bash",
+            "read -r pid _ _ _ pgid sid _ < /proc/self/stat",
+            'echo "$pid $pgid $sid ${!#}"',
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        for (const gio of [true, false]) {
+          const result = NodeChildProcess.spawnSync(
+            "bash",
+            [
+              "-c",
+              `export GIO_LAUNCHED_DESKTOP_FILE_PID=${gio ? "$$" : "$PPID"}\n${appRun}`,
+              "AppRun",
+              "path with spaces",
+            ],
+            {
+              encoding: "utf8",
+              env: { APPDIR: dir, APPIMAGE: "/tmp/T3.AppImage", PATH: "/usr/bin:/bin" },
+            },
+          );
+          assert.ifError(result.error);
+          assert.equal(result.status, 0, result.stderr);
+          const [pid, pgid, sid, ...args] = result.stdout.trim().split(" ");
+          assert.equal(pid, String(result.pid));
+          assert.equal(pgid === pid, gio);
+          assert.equal(sid === pid, gio);
+          assert.equal(args.join(" "), "path with spaces");
+        }
+      }),
   );
 
   // StdUtils 1.14 frees msvcrt's argv at exit, so any installer or uninstaller that parses its

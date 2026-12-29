@@ -309,3 +309,17 @@ index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aace
  SetOutPath $INSTDIR
  
  !ifdef UNINSTALLER_ICON
+diff --git a/out/targets/appimage/appImageUtil.js b/out/targets/appimage/appImageUtil.js
+--- a/out/targets/appimage/appImageUtil.js
++++ b/out/targets/appimage/appImageUtil.js
+@@ -228,4 +228,10 @@
+ {
+   if [ $isEulaAccepted == 1 ] ; then
++    # A short-lived GIO launcher can signal its whole group. Start a new session before
++    # Electron spawns its zygotes. If already a group leader, setsid would fork and change PID.
++    if [[ "$GIO_LAUNCHED_DESKTOP_FILE_PID" == "$$" && -x /usr/bin/setsid ]] &&
++       read -r _ _ _ _ pgid _ < /proc/self/stat && [[ "$pgid" != "$$" ]]; then
++      exec /usr/bin/setsid "$BIN" "\${NO_SANDBOX[@]}" "\${args[@]}"
++    fi
+     if [ $NUMBER_OF_ARGS -eq 0 ] ; then
+       exec "$BIN" "\${NO_SANDBOX[@]}"
