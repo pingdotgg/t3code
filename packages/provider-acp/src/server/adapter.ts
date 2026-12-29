@@ -6392,6 +6392,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             if (context !== null) yield* syncNativeChildren(context);
+            else if (
+              root !== null &&
+              child.parentSessionId === root &&
+              child.subagent === undefined &&
+              child.delegationId !== null &&
+              (child.prompt !== "" || child.title !== null)
+            ) {
+              // Only a run can own a card, and the parent may never send output that starts one.
+              yield* offerContinuationRun(root);
+            }
             const owner = nativeChildOwner(event.childSessionId);
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
               const sessionId = owner.subagent.childSessionId;
@@ -13106,10 +13116,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.gen(function* () {
                     const liveWork = agentWork;
                     const liveBackgroundWork = agentBackgroundWork;
-                    yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
-                      discard: true,
-                    });
-                    agentWork = liveWork;
+                    const wake = yield* takeWakeBuffer;
+                    yield* Effect.forEach(wake, handleSessionUpdate, { discard: true });
+                    // Without root traffic, the last stop reason belongs to the turn before.
+                    agentWork =
+                      wake.length === 0 && liveWork?.state === "idle"
+                        ? { ...liveWork, stopReason: null, error: null }
+                        : liveWork;
                     agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
