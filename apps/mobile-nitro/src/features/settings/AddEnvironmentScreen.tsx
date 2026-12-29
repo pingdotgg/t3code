@@ -327,7 +327,7 @@ function T3ConnectSection() {
       <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ paddingLeft: 16 }}>
         {m(msg("Or use the managed relay"))}
       </Text>
-      <CloudEnvironmentRows connected={cloud} showHeader={false} />
+      <CloudEnvironmentRows connected={cloud} />
     </View>
   );
 }

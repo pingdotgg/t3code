@@ -164,7 +164,7 @@ export function connectionListStatus(
   }
   if (connection.error !== null && connection.awaitingApproval !== true) {
     if (connection.phase === "connecting" || connection.phase === "reconnecting") {
-      return resolve(msg("Can't connect · retrying"));
+      return resolve(msg("Can't connect · trying again"));
     }
     if (connection.phase === "error") return resolve(msg("Can't connect"));
   }
