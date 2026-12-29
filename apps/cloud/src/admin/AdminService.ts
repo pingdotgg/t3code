@@ -20,6 +20,7 @@ import type {
   CabriCodeAdminUserPage,
   CabriCodeAdminUserQuery,
   CabriCodeAuditLog,
+  CabriCodeAuditLogExportQuery,
   CabriCodeAuditLogPage,
   CabriCodeAuditLogQuery,
   CabriCodeEnvironmentGrant,
@@ -28,6 +29,7 @@ import type {
   CabriCodeOrgSettings,
   CabriCodeOrgSettingsUpdateInput,
 } from "@t3tools/contracts/cabricodeAdmin";
+import { CABRICODE_AUDIT_EXPORT_MAX_ROWS } from "@t3tools/contracts/cabricodeAdmin";
 import {
   type CabriCodeConflictError,
   CabriCodeForbiddenError,
@@ -58,8 +60,10 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -129,10 +133,13 @@ import {
   lockSuperadmin,
   lockSuperadmins,
   makeRequireOrg,
+  makeResolveScope,
   makeTransaction,
   managesOrg,
   notFound,
   requireSuperadmin,
+  type Scope,
+  within,
 } from "./guards.ts";
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -290,6 +297,14 @@ export class AdminService extends Context.Service<
       query: CabriCodeAuditLogQuery,
     ) => Effect.Effect<CabriCodeAuditLogPage, PagedError>;
 
+    readonly exportAuditLogs: (
+      caller: AdminCaller,
+      query: CabriCodeAuditLogExportQuery,
+    ) => Effect.Effect<
+      { readonly items: ReadonlyArray<CabriCodeAuditLog>; readonly truncated: boolean },
+      PagedError
+    >;
+
     // Never their content.
     readonly listSharedThreads: (
       caller: AdminCaller,
@@ -314,11 +329,6 @@ const UserCursor = Schema.fromJsonString(
 );
 const encodeUserCursor = encodeCursor(UserCursor);
 const encodeAuditCursor = encodeCursor(InstantCursor);
-
-/** Null means everywhere, which only a superadmin gets; an empty list matches nothing. */
-type Scope = ReadonlyArray<string> | null;
-const within = (column: SQLWrapper, scope: Scope) =>
-  scope === null ? undefined : inArray(column, [...scope]);
 
 const instant = (date: Date) => date.toISOString();
 const countMap = (rows: ReadonlyArray<{ readonly key: string; readonly total: number }>) => {
@@ -528,15 +538,25 @@ export const layer = Layer.effect(
     const transaction = makeTransaction(db);
     const requireOrg = makeRequireOrg(db);
 
-    const resolveScope = Effect.fnUntraced(function* (
+    const resolveScope = makeResolveScope(db);
+
+    const matchAuditLogs = Effect.fnUntraced(function* (
       caller: AdminCaller,
-      orgId: string | undefined,
+      query: Omit<CabriCodeAuditLogQuery, "limit" | "cursor">,
     ) {
-      if (orgId !== undefined) {
-        yield* requireOrg(caller, orgId);
-        return [orgId];
-      }
-      return isSuperadmin(caller.principal) ? null : managedOrgIds(caller.principal);
+      const scope = yield* resolveScope(caller, query.orgId);
+      const since = yield* parseInstant(query.since);
+      const until = yield* parseInstant(query.until);
+      const equals = (column: SQLWrapper, value: string | undefined) =>
+        value === undefined ? undefined : eq(column, value);
+      return and(
+        within(auditLogs.orgId, scope),
+        equals(auditLogs.action, query.action),
+        equals(auditLogs.actorUserId, query.actorUserId),
+        equals(auditLogs.targetType, query.targetType),
+        since === undefined ? undefined : sql`${auditLogs.createdAt} >= ${since}::timestamptz`,
+        until === undefined ? undefined : sql`${auditLogs.createdAt} < ${until}::timestamptz`,
+      );
     });
 
     /** An org's admins manage everyone in it but its owners. */
@@ -1582,20 +1602,15 @@ export const layer = Layer.effect(
       }, EnvironmentSessions.finishAfterHangup),
 
       listAuditLogs: Effect.fn("AdminService.listAuditLogs")(function* (caller, query) {
-        const scope = yield* resolveScope(caller, query.orgId);
+        const match = yield* matchAuditLogs(caller, query);
         const limit = query.limit ?? DEFAULT_PAGE_SIZE;
         const after =
           query.cursor === undefined ? undefined : yield* decodeCursor(InstantCursor, query.cursor);
-        const equals = (column: SQLWrapper, value: string | undefined) =>
-          value === undefined ? undefined : eq(column, value);
         const rows = yield* db.run("admin-list-audit-logs", (tx) =>
           selectAuditLogs(
             tx,
             and(
-              within(auditLogs.orgId, scope),
-              equals(auditLogs.action, query.action),
-              equals(auditLogs.actorUserId, query.actorUserId),
-              equals(auditLogs.targetType, query.targetType),
+              match,
               after &&
                 sql`(${auditLogs.createdAt}, ${auditLogs.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`,
             ),
@@ -1610,6 +1625,17 @@ export const layer = Layer.effect(
             rows.length > limit && last
               ? encodeAuditCursor({ v: 1, at: last.createdAt, id: last.id })
               : null,
+        };
+      }),
+
+      exportAuditLogs: Effect.fn("AdminService.exportAuditLogs")(function* (caller, query) {
+        const match = yield* matchAuditLogs(caller, query);
+        const rows = yield* db.run("admin-export-audit-logs", (tx) =>
+          selectAuditLogs(tx, match, CABRICODE_AUDIT_EXPORT_MAX_ROWS + 1),
+        );
+        return {
+          items: rows.slice(0, CABRICODE_AUDIT_EXPORT_MAX_ROWS),
+          truncated: rows.length > CABRICODE_AUDIT_EXPORT_MAX_ROWS,
         };
       }),
 
@@ -1660,6 +1686,16 @@ const passwordAccount = (userId: string, password: string) => ({
   password,
   updatedAt: CloudDb.utcNow,
 });
+
+const isInstantText = Schema.is(InstantText);
+/** Postgres refuses dates that do not exist, or that lie beyond its calendar. */
+const parseInstant = (text: string | undefined) => {
+  if (text === undefined) return Effect.undefined;
+  const instant = DateTime.make(text).pipe(Option.map(DateTime.formatIso), Option.getOrNull);
+  return isInstantText(instant)
+    ? Effect.succeed(instant)
+    : Effect.fail(invalid("`since` and `until` have to be ISO 8601 times."));
+};
 
 const parseAddress = (email: string) => {
   const address = email.toLowerCase();

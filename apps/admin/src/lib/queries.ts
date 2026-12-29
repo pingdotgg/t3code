@@ -16,6 +16,8 @@ import { callAdmin } from "./adminApi";
 const PAGE_SIZE = 50;
 /** Tunnels come and go without anyone touching the dashboard. */
 const LIVE_REFRESH_MS = 30_000;
+/** The server sends what is due about as often. */
+const DELIVERY_REFRESH_MS = 5_000;
 
 export const makeQueryClient = () => {
   const queryClient: QueryClient = new QueryClient({
@@ -160,4 +162,40 @@ export const auditLogsQuery = (filters: Omit<CabriCodeAuditLogQuery, "limit" | "
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
+  });
+
+export const webhooksQuery = (orgId: CabriCodeOrgId | undefined) =>
+  queryOptions({
+    queryKey: ["webhooks", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.webhooks.list({ query: { orgId } }), signal),
+    select: ({ webhooks }) => webhooks,
+  });
+
+export const webhookDeliveriesQuery = (webhookId: string) =>
+  infiniteQueryOptions({
+    queryKey: ["webhook-deliveries", webhookId],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.webhooks.listDeliveries({
+            params: { webhookId },
+            query: { limit: PAGE_SIZE, cursor: pageParam },
+          }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+    refetchInterval: ({ state }) =>
+      state.data?.pages.some(({ items }) => items.some(({ status }) => status === "pending"))
+        ? DELIVERY_REFRESH_MS
+        : false,
+  });
+
+export const adminTokensQuery = (orgId: CabriCodeOrgId | undefined) =>
+  queryOptions({
+    queryKey: ["admin-tokens", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.adminTokens.list({ query: { orgId } }), signal),
+    select: ({ tokens }) => tokens,
   });

@@ -14,6 +14,7 @@ import { AppShell } from "./components/AppShell";
 import { SessionGate } from "./components/SessionGate";
 import { AuditLogsPage } from "./pages/AuditLogs";
 import { EnvironmentsPage } from "./pages/Environments";
+import { IntegrationsPage } from "./pages/Integrations";
 import { IssuesPage } from "./pages/Issues";
 import { OrganizationsPage } from "./pages/Organizations";
 import { OverviewPage } from "./pages/Overview";
@@ -103,12 +104,19 @@ const auditLogsRoute = createRoute({
   path: "/audit-logs",
   validateSearch: (
     search,
-  ): Pick<CabriCodeAuditLogQuery, "action" | "targetType" | "actorUserId"> => ({
+  ): Pick<CabriCodeAuditLogQuery, "action" | "targetType" | "actorUserId" | "since" | "until"> => ({
     action: text(search.action),
     targetType: text(search.targetType),
     actorUserId: text(search.actorUserId),
+    since: text(search.since),
+    until: text(search.until),
   }),
   component: AuditLogsPage,
+});
+const integrationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/integrations",
+  component: IntegrationsPage,
 });
 const routeTree = rootRoute.addChildren([
   overviewRoute,
@@ -120,6 +128,7 @@ const routeTree = rootRoute.addChildren([
   usersRoute,
   ssoRoute,
   auditLogsRoute,
+  integrationsRoute,
 ]);
 
 export const makeRouter = (options: { readonly history?: RouterHistory } = {}) =>

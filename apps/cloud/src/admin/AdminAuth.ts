@@ -1,6 +1,13 @@
+// oxlint-disable effecttsgo/node-builtin-import -- hashes tokens for callers inside database transactions, which run outside Effect.
+import * as NodeCrypto from "node:crypto";
+
 import {
+  CABRICODE_ADMIN_TOKEN_PREFIX,
   CabriCodeAdminAuth,
   CabriCodeAdminPrincipal,
+  CabriCodeAdminReadAuth,
+  CabriCodeAdminTokenAccess,
+  type CabriCodeAdminTokenScope,
   type CabriCodeInstanceRole,
 } from "@t3tools/contracts/cabricodeAdmin";
 import {
@@ -8,7 +15,8 @@ import {
   CabriCodeForbiddenError,
   type CabriCodeOrgId,
 } from "@t3tools/contracts/cabricodeCloud";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -18,6 +26,7 @@ import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import { highestOrgRole, isActiveUser, parseRoles } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
+import { adminTokens } from "../persistence/schema.ts";
 
 export type AdminPrincipal = CabriCodeAdminPrincipal["Service"];
 
@@ -66,28 +75,114 @@ export const loadAdminPrincipal = async (
   };
 };
 
-export const layer = Layer.effect(
-  CabriCodeAdminAuth,
+export const hashAdminToken = (token: string) =>
+  NodeCrypto.createHash("sha256").update(token).digest("hex");
+
+/** The row changes at most this often, so that reading with a token stays a read. */
+const lastUsedIsStale = or(
+  isNull(adminTokens.lastUsedAt),
+  sql`${adminTokens.lastUsedAt} < now() - interval '1 minute'`,
+);
+
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
     const identity = yield* IdentityProvider.IdentityProvider;
+    const scope = yield* Effect.scope;
 
-    const resolve = Effect.fn("AdminAuth.resolvePrincipal")(function* (token: string) {
+    const resolveSession = Effect.fn("AdminAuth.resolveSession")(function* (token: string) {
       const caller = Option.getOrNull(yield* identity.verifySessionJwt(token));
-      if (!caller?.session) return null;
-      return yield* db.run("load-admin-principal", (tx) => loadAdminPrincipal(tx, caller.userId));
+      const principal =
+        caller?.session &&
+        (yield* db.run("load-admin-principal", (tx) => loadAdminPrincipal(tx, caller.userId)));
+      return principal || (yield* new CabriCodeAuthError({ detail: "Sign in to continue." }));
     });
 
-    return {
+    /** Reads as an administrator of its org would, or as a superadmin when it has none. */
+    const resolveToken = Effect.fn("AdminAuth.resolveToken")(function* (
+      token: string,
+      needed: CabriCodeAdminTokenScope | undefined,
+    ) {
+      const [found] = yield* db.run("find-admin-token", (tx) =>
+        tx
+          .select({
+            id: adminTokens.id,
+            orgId: adminTokens.orgId,
+            scopes: adminTokens.scopes,
+            stale: sql<boolean>`${lastUsedIsStale}`,
+            suspendedAt: organization.suspendedAt,
+          })
+          .from(adminTokens)
+          .leftJoin(organization, eq(organization.id, adminTokens.orgId))
+          .where(
+            and(
+              eq(adminTokens.tokenHash, hashAdminToken(token)),
+              isNull(adminTokens.revokedAt),
+              or(isNull(adminTokens.expiresAt), gt(adminTokens.expiresAt, sql`now()`)),
+            ),
+          ),
+      );
+      if (!found) {
+        return yield* new CabriCodeAuthError({
+          detail: "The compliance token is unknown, expired, or revoked.",
+        });
+      }
+      if (found.suspendedAt !== null) {
+        return yield* new CabriCodeForbiddenError({ detail: "The organization is suspended." });
+      }
+      if (needed === undefined || !found.scopes.includes(needed)) {
+        return yield* new CabriCodeForbiddenError({
+          detail: `The compliance token lacks the scope this needs${needed ? `: ${needed}` : ""}.`,
+        });
+      }
+      if (found.stale) {
+        yield* db
+          .run("touch-admin-token", (tx) =>
+            tx
+              .update(adminTokens)
+              .set({ lastUsedAt: sql`now()` })
+              .where(and(eq(adminTokens.id, found.id), lastUsedIsStale)),
+          )
+          .pipe(
+            Effect.catch((error) => Effect.logWarning("Noting a token's use failed", error)),
+            Effect.forkIn(scope),
+          );
+      }
+      const principal: AdminPrincipal = {
+        userId: `token:${found.id}`,
+        email: "",
+        instanceRole: found.orgId === null ? "superadmin" : "user",
+        orgMemberships:
+          found.orgId === null ? [] : [{ orgId: found.orgId as CabriCodeOrgId, role: "admin" }],
+      };
+      return principal;
+    });
+
+    const credentialText = (credential: Redacted.Redacted<string>) =>
+      Redacted.value(credential).trimStart();
+
+    const sessionAuth = CabriCodeAdminAuth.of({
       bearer: Effect.fn("AdminAuth.bearer")(function* (httpEffect, { credential }) {
-        const principal = yield* resolve(Redacted.value(credential).trimStart()).pipe(
+        const principal = yield* resolveSession(credentialText(credential)).pipe(
           CloudDb.dieOnDatabaseError,
         );
-        if (principal === null) {
-          return yield* new CabriCodeAuthError({ detail: "Sign in to continue." });
-        }
         return yield* httpEffect.pipe(Effect.provideService(CabriCodeAdminPrincipal, principal));
       }),
-    };
+    });
+    const readAuth = CabriCodeAdminReadAuth.of({
+      bearer: Effect.fn("AdminReadAuth.bearer")(function* (httpEffect, { credential, endpoint }) {
+        const token = credentialText(credential);
+        const needed = Context.getOption(endpoint.annotations, CabriCodeAdminTokenAccess);
+        const principal = yield* (
+          token.startsWith(CABRICODE_ADMIN_TOKEN_PREFIX)
+            ? resolveToken(token, Option.getOrUndefined(needed))
+            : resolveSession(token)
+        ).pipe(CloudDb.dieOnDatabaseError);
+        return yield* httpEffect.pipe(Effect.provideService(CabriCodeAdminPrincipal, principal));
+      }),
+    });
+    return Context.make(CabriCodeAdminAuth, sessionAuth).pipe(
+      Context.add(CabriCodeAdminReadAuth, readAuth),
+    );
   }),
 );

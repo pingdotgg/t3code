@@ -5,6 +5,7 @@ import {
   LayoutDashboardIcon,
   MessagesSquareIcon,
   MonitorIcon,
+  PlugIcon,
   ScrollTextIcon,
   ShieldCheckIcon,
   UsersIcon,
@@ -59,7 +60,18 @@ const PAGES = [
     keywords: "sso oidc openid providers",
     superadminOnly: true,
   },
-  { to: "/audit-logs", label: "Audit logs", icon: ScrollTextIcon, keywords: "history events" },
+  {
+    to: "/audit-logs",
+    label: "Audit logs",
+    icon: ScrollTextIcon,
+    keywords: "history events export csv json",
+  },
+  {
+    to: "/integrations",
+    label: "Integrations",
+    icon: PlugIcon,
+    keywords: "webhooks siem compliance api tokens deliveries",
+  },
 ] as const;
 
 /** The pages the signed-in admin may open. */
