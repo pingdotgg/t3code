@@ -23,19 +23,6 @@ export interface DeviceStreamConfiguration {
   };
 }
 
-export function deviceStreamBaseUrl(
-  viewerPlatform: string,
-  devicePlatform: DevicePlatform,
-  httpBase: string,
-): string {
-  if (viewerPlatform !== "android") return "file:///";
-  // Android targets stream through WebCodecs, which needs a secure context. iOS targets
-  // stream an MJPEG image from the environment, which a synthetic https document blocks as
-  // mixed content on plain-http environments.
-  if (devicePlatform === "android") return "https://localhost/";
-  return `${new URL(httpBase).origin}/`;
-}
-
 export function deviceStreamDocument(
   configuration: string,
   script: string,

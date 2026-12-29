@@ -1,3 +1,4 @@
+import { deviceStreamBaseUrl } from "@t3tools/client-runtime/device/hub-access";
 import { Button } from "../../components/ui/Button";
 import deviceStreamScript from "@t3tools/mobile-device-stream";
 import {
@@ -19,7 +20,6 @@ import { AppText } from "../../components/ui/AppText";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
-  deviceStreamBaseUrl,
   deviceStreamDocument,
   deviceStreamMessage,
   type DeviceStreamConfiguration,
@@ -75,7 +75,12 @@ export function DeviceStreamWebView({
       key={`${attempt}:${configuration}`}
       ref={ref}
       configuration={configuration}
-      baseUrl={deviceStreamBaseUrl(Platform.OS, props.platform, props.access.httpBase)}
+      baseUrl={deviceStreamBaseUrl(
+        Platform.OS,
+        props.platform,
+        props.access.httpBase,
+        props.serveSimOnly,
+      )}
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
       onInputConnected={props.onInputConnected}
