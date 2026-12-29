@@ -1926,23 +1926,45 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  /**
+   * Codex drops a thread's older audio to fit its combined limit only for a provider named
+   * "OpenAI". For any other it resends every clip and fails the turn once they exceed it.
+   */
+  readonly trimsAudio: boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
   defaultCompactLimit: false,
+  trimsAudio: true,
 };
+
+function codexTrimsAudio(config: {
+  readonly model_provider?: string | null;
+  readonly model_providers?: unknown;
+}) {
+  const id = config.model_provider ?? "openai";
+  const providers = config.model_providers;
+  const provider =
+    providers !== null && typeof providers === "object" ? Reflect.get(providers, id) : undefined;
+  const name =
+    provider !== null && typeof provider === "object" ? Reflect.get(provider, "name") : undefined;
+  return typeof name === "string" ? name === "OpenAI" : id === "openai";
+}
 
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
+  readonly model_provider?: string | null;
+  readonly model_providers?: unknown;
 }): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
+  const trimsAudio = codexTrimsAudio(config);
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, trimsAudio };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1962,6 +1984,7 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    trimsAudio,
   };
 }
 
@@ -3077,8 +3100,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            trimsAudio: boolean;
+            /**
+             * Decoded size of the clips this load sent and Codex resends with every turn. Audio
+             * from before the load is not counted; a rejection it causes recovers on the next turn.
+             */
+            audioBytes: number;
+          }
         >();
+        const sentAudioBytes = new WeakMap<ReadonlyArray<CodexSchema.V2UserInput>, number>();
+        const recordSentAudio = (id: string, input: ReadonlyArray<CodexSchema.V2UserInput>) => {
+          const loaded = loadedConfig.get(id);
+          if (loaded !== undefined) loaded.audioBytes += sentAudioBytes.get(input) ?? 0;
+        };
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
@@ -3094,6 +3132,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            trimsAudio: previous?.trimsAudio ?? names.trimsAudio,
+            audioBytes: previous?.audioBytes ?? 0,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -5097,6 +5137,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
+          nativeThreadId: string | null | undefined,
         ) {
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
@@ -5158,14 +5199,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             decodedAudioBytes += audio.decoded;
             inputItems.push({ type: "localAudio", path });
           }
+          const loaded = nativeThreadId == null ? undefined : loadedConfig.get(nativeThreadId);
+          const retainedAudioBytes = loaded?.trimsAudio === false ? loaded.audioBytes : 0;
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
           if (
             oversizedAudio ||
             audioBytes > codexEncodedAudioBudget ||
-            decodedAudioBytes > codexDecodedAudioBudget
+            retainedAudioBytes + decodedAudioBytes > codexDecodedAudioBudget
           ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
+          if (decodedAudioBytes > 0) sentAudioBytes.set(inputItems, decodedAudioBytes);
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }
@@ -7189,10 +7233,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
+            if (payload.item.type === "contextCompaction") {
+              // Compaction drops the audio before it.
+              const loaded = loadedConfig.get(payload.threadId);
+              if (loaded !== undefined) loaded.audioBytes = 0;
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
+            }
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -9710,6 +9758,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      threadId,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -9730,6 +9779,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? request
                   : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
               );
+            recordSentAudio(threadId, input);
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -10014,6 +10064,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    threadId,
                   )
                 : Effect.succeed([]),
             );
@@ -10568,7 +10619,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model, nativeThreadId),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10578,7 +10629,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      nativeThreadId,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -10647,6 +10702,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                threadId,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
@@ -10695,6 +10751,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : Effect.void,
                   ),
                 );
+              recordSentAudio(threadId, codexInput);
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
@@ -11776,6 +11833,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
               turnTokenUsageByThread.delete(threadId);
+              // The reverted turns may have held the audio.
+              const reverted = loadedConfig.get(threadId);
+              if (reverted !== undefined) reverted.audioBytes = 0;
               return {
                 providerThread: {
                   ...threadInput.providerThread,
