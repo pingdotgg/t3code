@@ -2,6 +2,9 @@ import { MenuButton, type NavigationFilter } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
+import { Icon } from "./Icon.tsx";
+import { useTheme } from "./theme.ts";
+
 const OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
 
 interface NativeProps extends SharedViewProps {
@@ -63,4 +66,9 @@ export function MenuOverlay(props: {
       ref={ref}
     />
   );
+}
+
+/** Marks a row that opens a menu. A page or sheet has `chevron.right`, a fold `chevron.down`. */
+export function MenuChevron() {
+  return <Icon name="chevron.up.chevron.down" size={12} color={useTheme().chevron} />;
 }
