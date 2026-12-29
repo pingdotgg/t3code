@@ -151,6 +151,8 @@ export interface AcpSessionRuntimeOptions {
   readonly sharedProcessPoolKey?: string;
   /** Idle timeout in milliseconds before a shared ACP process with zero leases exits. */
   readonly sharedProcessIdleMs?: number;
+  /** Maximum concurrent session leases per physical shared ACP process (default 5). */
+  readonly sharedProcessMaxSessions?: number;
   /** Optional hook invoked right before spawning a fresh physical shared ACP child process. */
   readonly onBeforeSharedSpawn?: () => Effect.Effect<void>;
 }
@@ -361,9 +363,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   EffectAcpErrors.AcpError,
   ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
 > {
+  const env = yield* HostProcess.Environment;
+  const sharedPoolFlag = env.T3CODE_ACP_SHARED_POOL?.trim().toLowerCase();
   if (
     options.sharedProcessPoolKey !== undefined &&
-    (yield* HostProcess.Environment).T3CODE_ACP_SHARED_POOL !== "0"
+    sharedPoolFlag !== "0" &&
+    sharedPoolFlag !== "false" &&
+    sharedPoolFlag !== "off"
   ) {
     const shared = yield* acquireSharedRuntime({
       ...options,

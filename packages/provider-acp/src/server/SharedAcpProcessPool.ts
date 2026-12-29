@@ -51,7 +51,24 @@ const startupRequestTimeout = Duration.seconds(90);
 const cancelTimeout = Duration.seconds(15);
 const closeSessionTimeout = Duration.seconds(3);
 const DEFAULT_SHARED_IDLE_CLOSE_MS = 15_000;
+// Cap concurrent leases per shared ACP child process to limit single-process crash blast radius
+// while still eliminating ~80% of ACP process duplication under 20+ active threads.
+const DEFAULT_MAX_SESSIONS_PER_PROCESS = 5;
 const maxStartupMetadataUpdates = 64;
+
+function parseMaxSessionsPerProcess(explicit: number | undefined, env: NodeJS.ProcessEnv): number {
+  if (explicit !== undefined && Number.isInteger(explicit) && explicit >= 1) {
+    return explicit;
+  }
+  const raw = env.T3CODE_ACP_MAX_SESSIONS_PER_PROCESS?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      return parsed;
+    }
+  }
+  return DEFAULT_MAX_SESSIONS_PER_PROCESS;
+}
 const maxLeaseSessionUpdateQueueSize = 16_384;
 const maxStderrChunkLength = 32_768;
 
@@ -347,6 +364,8 @@ interface SharedProcessSlot {
     EffectAcpErrors.AcpError
   >;
   process: SharedAcpProcess | undefined;
+  reservedLeases: number;
+  invalidated: boolean;
 }
 
 interface SharedAcpProcess {
@@ -379,7 +398,7 @@ interface SharedAcpProcess {
   readonly authLock: Semaphore.Semaphore;
 }
 
-const activeSlots = new Map<string, SharedProcessSlot>();
+const activeSlots = new Map<string, Array<SharedProcessSlot>>();
 const unshareableKeys = new Set<string>();
 
 const clearIdleFiber = Effect.fnUntraced(function* (proc: SharedAcpProcess) {
@@ -391,7 +410,13 @@ const clearIdleFiber = Effect.fnUntraced(function* (proc: SharedAcpProcess) {
 });
 
 function evictSlot(poolKey: string, slot: SharedProcessSlot): void {
-  if (activeSlots.get(poolKey) === slot) {
+  const bucket = activeSlots.get(poolKey);
+  if (bucket === undefined) return;
+  const index = bucket.indexOf(slot);
+  if (index !== -1) {
+    bucket.splice(index, 1);
+  }
+  if (bucket.length === 0) {
     activeSlots.delete(poolKey);
   }
 }
@@ -400,10 +425,15 @@ function evictSlot(poolKey: string, slot: SharedProcessSlot): void {
 export const closeSharedAcpProcesses = Effect.fn("SharedAcpProcessPool.closeSharedAcpProcesses")(
   function* (prefix = "") {
     const targets: Array<SharedAcpProcess> = [];
-    for (const [key, slot] of activeSlots) {
+    for (const [key, bucket] of Array.from(activeSlots.entries())) {
       if (prefix.length > 0 && !key.startsWith(prefix)) continue;
       activeSlots.delete(key);
-      if (slot.process !== undefined) targets.push(slot.process);
+      for (const slot of bucket) {
+        // Invalidate spawning shards too so any late-arriving spawn immediately closes itself.
+        slot.invalidated = true;
+        Deferred.doneUnsafe(slot.ready, Exit.succeed({ _tag: "Retry" as const }));
+        if (slot.process !== undefined) targets.push(slot.process);
+      }
     }
     yield* Effect.forEach(targets, (proc) => proc.closeProcess(), {
       concurrency: "unbounded",
@@ -948,25 +978,147 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
     if (unshareableKeys.has(poolKey)) {
       return Option.none();
     }
+    const maxSessions = parseMaxSessionsPerProcess(
+      options.sharedProcessMaxSessions,
+      yield* HostProcess.Environment,
+    );
+    const parentScope = yield* Scope.Scope;
 
-    let proc: SharedAcpProcess | undefined;
-    while (proc === undefined) {
+    let acquiredLease:
+      | {
+          readonly process: SharedAcpProcess;
+          readonly slot: SharedProcessSlot;
+          readonly leaseScope: Scope.Closeable;
+          readonly releasePendingAcquire: () => void;
+          readonly releaseSlotReservation: () => void;
+        }
+      | undefined;
+    while (acquiredLease === undefined) {
       const acquired = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          let slot = activeSlots.get(poolKey);
+          const bindLeaseScope = Effect.fn("SharedAcpProcessPool.bindLeaseScope")(function* (
+            slot: SharedProcessSlot,
+            process: SharedAcpProcess,
+          ) {
+            yield* clearIdleFiber(process);
+            process.pendingAcquires++;
+            let leaseRegistered = false;
+            let slotReservationReleased = false;
+            const scheduleIdleIfEmpty = Effect.gen(function* () {
+              if (
+                process.leases.size === 0 &&
+                process.pendingAcquires === 0 &&
+                slot.reservedLeases === 0 &&
+                !process.closed
+              ) {
+                yield* clearIdleFiber(process);
+                process.idleFiber = yield* Effect.sleep(Duration.millis(process.idleCloseMs)).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() => {
+                      process.idleFiber = undefined;
+                      return process.leases.size === 0 &&
+                        process.pendingAcquires === 0 &&
+                        slot.reservedLeases === 0 &&
+                        !process.closed
+                        ? process.closeProcess({ skipIdleInterrupt: true })
+                        : Effect.void;
+                    }),
+                  ),
+                  Effect.ignore,
+                  Effect.forkDetach,
+                );
+              }
+            });
+            const releasePendingAcquire = () => {
+              if (leaseRegistered) return;
+              leaseRegistered = true;
+              process.pendingAcquires = Math.max(0, process.pendingAcquires - 1);
+            };
+            const releaseSlotReservation = () => {
+              if (slotReservationReleased) return;
+              slotReservationReleased = true;
+              slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
+            };
+            // Fork leaseScope and attach the guaranteed counter/idle finalizer INSIDE the
+            // uninterruptible mask so interruption can never strand pendingAcquires or reservedLeases.
+            const leaseScope = yield* Scope.fork(parentScope).pipe(
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  releasePendingAcquire();
+                  releaseSlotReservation();
+                }).pipe(Effect.andThen(scheduleIdleIfEmpty)),
+              ),
+            );
+            yield* Scope.addFinalizer(
+              leaseScope,
+              Effect.sync(() => {
+                releasePendingAcquire();
+                releaseSlotReservation();
+              }).pipe(Effect.andThen(scheduleIdleIfEmpty)),
+            );
+            return {
+              _tag: "Ready" as const,
+              process,
+              slot,
+              leaseScope,
+              releasePendingAcquire,
+              releaseSlotReservation,
+            };
+          });
+
+          let bucket = activeSlots.get(poolKey);
+          if (bucket === undefined) {
+            bucket = [];
+            activeSlots.set(poolKey, bucket);
+          }
+          // Prune closed, invalidated, or terminated slots before picking a shard with available capacity.
+          for (let i = bucket.length - 1; i >= 0; i--) {
+            const candidate = bucket[i]!;
+            if (
+              candidate.invalidated ||
+              (candidate.process !== undefined &&
+                (candidate.process.closed ||
+                  Option.isSome(yield* Ref.get(candidate.process.terminationErrorRef))))
+            ) {
+              bucket.splice(i, 1);
+            }
+          }
+          // Prefer a ready slot with the lowest load below maxSessions; otherwise join an in-flight
+          // spawning slot with capacity so concurrent starts pack cleanly into ceil(N / maxSessions).
+          let slot: SharedProcessSlot | undefined;
+          for (const candidate of bucket) {
+            if (candidate.reservedLeases >= maxSessions) continue;
+            if (slot === undefined) {
+              slot = candidate;
+              continue;
+            }
+            const candidateReady = candidate.process !== undefined;
+            const slotReady = slot.process !== undefined;
+            if (
+              (candidateReady && !slotReady) ||
+              (candidateReady === slotReady && candidate.reservedLeases < slot.reservedLeases)
+            ) {
+              slot = candidate;
+            }
+          }
           let isCreator = false;
           if (slot === undefined) {
             slot = {
               poolKey,
               ready: Deferred.makeUnsafe(),
               process: undefined,
+              reservedLeases: 1,
+              invalidated: false,
             };
-            activeSlots.set(poolKey, slot);
+            bucket.push(slot);
             isCreator = true;
+          } else {
+            slot.reservedLeases++;
           }
           if (isCreator) {
             const outcome = yield* Effect.exit(restore(spawnSharedProcess(poolKey, slot, options)));
             if (Exit.isFailure(outcome)) {
+              slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
               evictSlot(poolKey, slot);
               if (Cause.hasInterruptsOnly(outcome.cause)) {
                 Deferred.doneUnsafe(slot.ready, Exit.succeed({ _tag: "Retry" as const }));
@@ -975,70 +1127,62 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
               }
               return yield* Effect.failCause(outcome.cause);
             }
-            Deferred.doneUnsafe(slot.ready, outcome);
             if (outcome.value._tag === "Unshareable") {
+              slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
+              evictSlot(poolKey, slot);
+              Deferred.doneUnsafe(slot.ready, outcome);
               return { _tag: "Unshareable" as const };
             }
-            yield* clearIdleFiber(outcome.value.process);
-            outcome.value.process.pendingAcquires++;
-            return { _tag: "Ready" as const, process: outcome.value.process };
+            if (slot.invalidated || outcome.value.process.closed) {
+              slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
+              evictSlot(poolKey, slot);
+              yield* outcome.value.process.closeProcess();
+              Deferred.doneUnsafe(slot.ready, Exit.succeed({ _tag: "Retry" as const }));
+              return { _tag: "Retry" as const };
+            }
+            Deferred.doneUnsafe(slot.ready, outcome);
+            return yield* bindLeaseScope(slot, outcome.value.process);
           }
-          const awaited = yield* restore(Deferred.await(slot.ready));
+          const awaitedExit = yield* Effect.exit(restore(Deferred.await(slot.ready)));
+          if (Exit.isFailure(awaitedExit)) {
+            slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
+            return yield* Effect.failCause(awaitedExit.cause);
+          }
+          const awaited = awaitedExit.value;
           if (awaited._tag === "Retry") {
+            slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
             return { _tag: "Retry" as const };
           }
           if (awaited._tag === "Unshareable") {
+            slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
             return { _tag: "Unshareable" as const };
           }
           if (
+            slot.invalidated ||
             awaited.process.closed ||
             Option.isSome(yield* Ref.get(awaited.process.terminationErrorRef))
           ) {
+            slot.reservedLeases = Math.max(0, slot.reservedLeases - 1);
             evictSlot(poolKey, slot);
             return { _tag: "Retry" as const };
           }
-          yield* clearIdleFiber(awaited.process);
-          awaited.process.pendingAcquires++;
-          return { _tag: "Ready" as const, process: awaited.process };
+          return yield* bindLeaseScope(slot, awaited.process);
         }),
       );
       if (acquired._tag === "Unshareable") {
         return Option.none();
       }
       if (acquired._tag === "Ready") {
-        proc = acquired.process;
+        acquiredLease = acquired;
       }
     }
 
-    const shared = proc;
-    let leaseRegistered = false;
-    const scheduleIdleIfEmpty = Effect.gen(function* () {
-      if (shared.leases.size === 0 && shared.pendingAcquires === 0 && !shared.closed) {
-        yield* clearIdleFiber(shared);
-        shared.idleFiber = yield* Effect.sleep(Duration.millis(shared.idleCloseMs)).pipe(
-          Effect.andThen(
-            Effect.suspend(() => {
-              shared.idleFiber = undefined;
-              return shared.leases.size === 0 && shared.pendingAcquires === 0 && !shared.closed
-                ? shared.closeProcess({ skipIdleInterrupt: true })
-                : Effect.void;
-            }),
-          ),
-          Effect.ignore,
-          Effect.forkDetach,
-        );
-      }
-    });
-    const releasePendingAcquire = () => {
-      if (leaseRegistered) return;
-      leaseRegistered = true;
-      shared.pendingAcquires = Math.max(0, shared.pendingAcquires - 1);
-    };
-    const leaseScope = yield* Scope.fork(yield* Scope.Scope).pipe(
-      Effect.onError(() =>
-        Effect.sync(releasePendingAcquire).pipe(Effect.andThen(scheduleIdleIfEmpty)),
-      ),
-    );
+    const {
+      process: shared,
+      leaseScope,
+      releasePendingAcquire,
+      releaseSlotReservation,
+    } = acquiredLease;
     const eventQueue = yield* Queue.unbounded<AcpSessionRuntimeEvent>();
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
     const configOptionsRef = yield* SubscriptionRef.make(sessionConfigOptionsFromSetup(undefined));
@@ -1379,7 +1523,7 @@ export const acquireSharedRuntime = Effect.fn("SharedAcpProcessPool.acquireShare
           if (owner === leaseHandlers) shared.requestOwners.delete(reqId);
         }
         shared.leases.delete(leaseHandlers);
-        yield* scheduleIdleIfEmpty;
+        releaseSlotReservation();
       }),
     );
 

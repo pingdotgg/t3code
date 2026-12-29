@@ -569,3 +569,120 @@ it.live(
       }
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.live(
+  "shards leases across physical processes according to sharedProcessMaxSessions, isolates SIGKILL blast radius, evicts crashed shards, and closes late-arriving spawns on shutdown",
+  () =>
+    Effect.gen(function* () {
+      const script = makeMockAgentScript(true);
+      // 6 leases capped at 3 per physical process fill 2 shards completely ([3, 3]) with zero spare
+      // capacity, proving recovery must evict the killed shard and spawn a fresh 3rd PID.
+      const scopes = yield* Effect.forEach(Array.from({ length: 6 }), () => Scope.make());
+      try {
+        const makeOpts = (idx: number): AcpSessionRuntime.AcpSessionRuntimeOptions => ({
+          spawn: { command: process.execPath, args: ["-e", script] },
+          cwd: `/tmp/shard-${idx}`,
+          clientInfo: { name: "t3-test", version: "0.0.1" },
+          sharedProcessPoolKey: "pool-shard-test",
+          sharedProcessIdleMs: 50,
+          sharedProcessMaxSessions: 3,
+        });
+
+        const runtimes = yield* Effect.forEach(
+          scopes,
+          (scope, idx) =>
+            AcpSessionRuntime.make(makeOpts(idx)).pipe(Effect.provideService(Scope.Scope, scope)),
+          { concurrency: "unbounded" },
+        );
+        const starts = yield* Effect.forEach(runtimes, (rt) => rt.start(), {
+          concurrency: "unbounded",
+        });
+
+        const byPid = new Map<number, Array<number>>();
+        for (let i = 0; i < starts.length; i++) {
+          const pid = Number(starts[i]!.initializeResult.agentInfo?.version);
+          assert.isTrue(Number.isInteger(pid) && pid > 0);
+          const list = byPid.get(pid) ?? [];
+          list.push(i);
+          byPid.set(pid, list);
+        }
+        assert.equal(byPid.size, 2);
+        const counts = Array.from(byPid.values())
+          .map((list) => list.length)
+          .toSorted((a, b) => a - b);
+        assert.deepEqual(counts, [3, 3]);
+
+        // Killing one full shard (3 sessions) leaves all 3 sessions on the other full shard healthy.
+        const [[killedPid, killedIndices], [survivingPid, survivingIndices]] = Array.from(
+          byPid.entries(),
+        ) as [[number, Array<number>], [number, Array<number>]];
+        process.kill(killedPid, "SIGKILL");
+
+        const survivorResults = yield* Effect.forEach(
+          survivingIndices,
+          (idx) => runtimes[idx]!.prompt({ prompt: [{ type: "text", text: `SURVIVE-${idx}` }] }),
+          { concurrency: "unbounded" },
+        );
+        assert.isTrue(survivorResults.every((res) => res.stopReason === "end_turn"));
+
+        // Surviving shard is full (3/3), so acquiring a new lease must evict the dead shard and
+        // spawn a fresh 3rd PID.
+        const recoveryScope = yield* Scope.make();
+        try {
+          const recovered = yield* AcpSessionRuntime.make(makeOpts(99)).pipe(
+            Effect.provideService(Scope.Scope, recoveryScope),
+          );
+          const recStart = yield* recovered.start();
+          const recPid = Number(recStart.initializeResult.agentInfo?.version);
+          assert.notEqual(recPid, killedPid);
+          assert.notEqual(recPid, survivingPid);
+          const recPrompt = yield* recovered.prompt({
+            prompt: [{ type: "text", text: "RECOVERED" }],
+          });
+          assert.equal(recPrompt.stopReason, "end_turn");
+        } finally {
+          yield* Scope.close(recoveryScope, Exit.void);
+        }
+        assert.equal(killedIndices.length, 3);
+
+        // Racing closeSharedAcpProcesses while a shard is still spawning must close the late spawn
+        // and let the caller cleanly retry on a fresh shard.
+        const spawnEntered = yield* Deferred.make<void>();
+        const releaseSpawn = yield* Deferred.make<void>();
+        let spawnAttempts = 0;
+        const raceScope = yield* Scope.make();
+        try {
+          const raceFiber = yield* AcpSessionRuntime.make({
+            ...makeOpts(100),
+            sharedProcessPoolKey: "pool-shard-shutdown-race",
+            onBeforeSharedSpawn: () =>
+              Effect.gen(function* () {
+                spawnAttempts++;
+                if (spawnAttempts === 1) {
+                  yield* Deferred.succeed(spawnEntered, undefined);
+                  yield* Deferred.await(releaseSpawn);
+                }
+              }),
+          }).pipe(Effect.provideService(Scope.Scope, raceScope), Effect.forkChild);
+
+          yield* Deferred.await(spawnEntered);
+          yield* closeSharedAcpProcesses("pool-shard-shutdown-race");
+          yield* Deferred.succeed(releaseSpawn, undefined);
+
+          const raceRt = yield* Fiber.join(raceFiber);
+          const raceStarted = yield* raceRt.start();
+          const racePid = Number(raceStarted.initializeResult.agentInfo?.version);
+          assert.isTrue(isPidAlive(racePid));
+          assert.isTrue(spawnAttempts >= 2);
+        } finally {
+          yield* Scope.close(raceScope, Exit.void);
+          yield* closeSharedAcpProcesses("pool-shard-shutdown-race");
+        }
+      } finally {
+        for (const scope of scopes) {
+          yield* Scope.close(scope, Exit.void);
+        }
+        yield* closeSharedAcpProcesses("pool-shard-test");
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
