@@ -132,9 +132,12 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly onMessageBox?: ElectronDialog.ElectronDialog["Service"]["showMessageBox"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly onCreateMainIfBackendReady?: Effect.Effect<void>;
+    readonly onQuit?: Effect.Effect<void>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopAppSettings.DesktopAppSettings> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -212,19 +215,20 @@ function layerPool(
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
-          showMessageBox: () => Effect.die("unexpected message box"),
+          showMessageBox: options.onMessageBox ?? (() => Effect.die("unexpected message box")),
           showMessageBoxSync: () => Effect.die("unexpected message box"),
           showErrorBox: options.onErrorBox ?? (() => Effect.void),
         } satisfies ElectronDialog.ElectronDialog["Service"]),
-        options.onErrorBox
-          ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
+        options.onErrorBox || options.onQuit
+          ? Layer.mock(ElectronApp.ElectronApp, { quit: options.onQuit ?? Effect.void })
           : ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
           ensureMain: Effect.die("unexpected window ensure"),
           revealOrCreateMain: Effect.die("unexpected window reveal"),
           activate: Effect.die("unexpected window activate"),
-          createMainIfBackendReady: Effect.die("unexpected window create"),
+          createMainIfBackendReady:
+            options.onCreateMainIfBackendReady ?? Effect.die("unexpected window create"),
           showConnectingSplash: Effect.void,
           handleBackendReady: () => options.onReady ?? Effect.void,
           handleBackendNotReady: Effect.void,
@@ -433,6 +437,85 @@ describe("DesktopBackendPool", () => {
         ),
       );
     }),
+  );
+
+  it.effect.each(["Turn off and open", "Quit"] as const)(
+    "offers to disable the local environment when a background service owns the home: %s",
+    (choice) =>
+      Effect.gen(function* () {
+        const done = yield* Deferred.make<void>();
+        const events: string[] = [];
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          yield* primary.start;
+          yield* Deferred.await(done);
+          const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+          const snapshot = yield* primary.snapshot;
+          assert.equal(settings.localEnvironmentEnabled, choice === "Quit");
+          assert.isFalse(snapshot.desiredRunning);
+          assert.isFalse(snapshot.restartScheduled);
+          assert.deepEqual(
+            events,
+            choice === "Turn off and open" ? ["reload", "createMainIfBackendReady"] : ["quit"],
+          );
+        }).pipe(
+          Effect.provide(
+            layerPool(Ref.makeUnsafe("Local"), {
+              config: runningConfig,
+              fileSystem: {
+                exists: () => Effect.succeed(true),
+                readFileString: (path) =>
+                  path === runtimePath
+                    ? Effect.succeed(
+                        JSON.stringify({ pid: process.pid, port: 3773, serviceManaged: true }),
+                      )
+                    : Effect.die(`unexpected read of ${path}`),
+              },
+              spawner: ChildProcessSpawner.make(() =>
+                Effect.succeed(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(123),
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    exitCode: Effect.succeed(
+                      ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                    ),
+                    exitStatus: Effect.succeed({
+                      _tag: "Exited",
+                      code: ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                    }),
+                    isRunning: Effect.succeed(false),
+                    kill: () => Effect.void,
+                    stdin: Sink.drain,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                    unref: Effect.succeed(Effect.void),
+                  }),
+                ),
+              ),
+              onMessageBox: ({ buttons = [] }) => {
+                assert.include(buttons, choice);
+                return Effect.succeed({
+                  response: buttons.indexOf(choice),
+                  checkboxChecked: false,
+                });
+              },
+              onErrorBox: () => Effect.die("unexpected error box"),
+              onMainContentsCommand: (command) =>
+                Effect.sync(() => {
+                  events.push(command);
+                }),
+              onCreateMainIfBackendReady: Effect.sync(() => {
+                events.push("createMainIfBackendReady");
+              }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid),
+              onQuit: Effect.sync(() => {
+                events.push("quit");
+              }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid),
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect("unregister stops the registered instance", () =>

@@ -249,6 +249,63 @@ export const layer = Layer.effect(
       },
     );
 
+    const handlePrimaryStateDirOwned = Effect.fn("desktop.backendPool.primaryStateDirOwned")(
+      function* (
+        run: Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+      ) {
+        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
+        const owner =
+          run.runningDistro === undefined
+            ? yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
+                Effect.provideContext(homeOwnerContext),
+              )
+            : Option.none<DesktopHomeOwner.HomeOwner>();
+        if (Option.isSome(owner) && owner.value.serviceManaged) {
+          const prompt = yield* electronDialog
+            .showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt())
+            .pipe(
+              Effect.catch((error) =>
+                logBackendPoolWarning("failed to show service-owned home prompt", {
+                  error: error.message,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          if (prompt !== null) {
+            if (prompt.response !== DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+              yield* electronApp.quit;
+              return;
+            }
+            const disabled = yield* appSettings.setLocalEnvironmentEnabled(false).pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                logBackendPoolWarning("failed to disable local environment", {
+                  error: error.message,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            if (disabled) {
+              yield* desktopWindow.runMainContentsCommand("reload");
+              yield* desktopWindow.createMainIfBackendReady.pipe(
+                Effect.catch((error) =>
+                  logBackendPoolWarning(
+                    "failed to open main window after disabling local environment",
+                    { error: error.message },
+                  ),
+                ),
+              );
+              return;
+            }
+          }
+        }
+        const message =
+          run.runningDistro === undefined
+            ? DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)
+            : DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null);
+        yield* electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message);
+        yield* electronApp.quit;
+      },
+    );
+
     const primary = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
@@ -285,20 +342,7 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: (run) =>
-        // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.
-        (run.runningDistro === undefined
-          ? DesktopHomeOwner.readLiveHomeOwner().pipe(
-              Effect.map((owner) => DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir)),
-              Effect.provideContext(homeOwnerContext),
-            )
-          : Effect.succeed(DesktopHomeOwner.unknownHomeOwnerMessage(run.wslT3Home ?? null))
-        ).pipe(
-          Effect.flatMap((message) =>
-            electronDialog.showErrorBox(m(msg("This T3 home is unavailable")), message),
-          ),
-          Effect.andThen(electronApp.quit),
-        ),
+      onStateDirOwned: handlePrimaryStateDirOwned,
     });
 
     const instancesRef = yield* SynchronizedRef.make<
