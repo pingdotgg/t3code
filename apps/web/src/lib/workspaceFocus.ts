@@ -41,6 +41,11 @@ function workspaceArea(element: Element): HTMLElement | null {
   return isShadowRootOfAnyWindow(root) ? workspaceArea(root.host) : null;
 }
 
+function computedStyleOf(element: HTMLElement): CSSStyleDeclaration | null {
+  const view = element.ownerDocument.defaultView;
+  return view && !view.closed ? view.getComputedStyle(element) : null;
+}
+
 function isWorkspaceElementVisible(element: HTMLElement): boolean {
   if (
     !element.isConnected ||
@@ -49,8 +54,8 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
     )
   )
     return false;
-  const style = getComputedStyle(element);
-  if (style.display === "none" || style.visibility === "hidden") return false;
+  const style = computedStyleOf(element);
+  if (!style || style.display === "none" || style.visibility === "hidden") return false;
   const root = element.getRootNode();
   if (
     isShadowRootOfAnyWindow(root) &&
@@ -64,7 +69,9 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
 function scrollingAncestors(target: HTMLElement) {
   const scrollers: HTMLElement[] = [];
   for (let element = target.parentElement; element; element = element.parentElement) {
-    const { overflowY } = getComputedStyle(element);
+    const style = computedStyleOf(element);
+    if (!style) break;
+    const { overflowY } = style;
     if (
       (overflowY === "auto" || overflowY === "scroll") &&
       element.scrollHeight > element.clientHeight
@@ -107,6 +114,22 @@ function revealInScrollers(target: HTMLElement) {
 
 /** Keeps area focus local, like VS Code's layout service focusPart/visible-neighbour actions. */
 export function createWorkspaceFocusController(doc: Document) {
+  const view = doc.defaultView ?? window;
+  let disposed = false;
+  let recoveryFrame: number | undefined;
+  const cancelRecoveryFrame = () => {
+    if (recoveryFrame === undefined) return;
+    view.cancelAnimationFrame(recoveryFrame);
+    recoveryFrame = undefined;
+  };
+  const scheduleRecovery = (callback: () => void) => {
+    if (disposed || view.closed) return;
+    cancelRecoveryFrame();
+    recoveryFrame = view.requestAnimationFrame(() => {
+      recoveryFrame = undefined;
+      if (!disposed) callback();
+    });
+  };
   const lastFocused = new Map<string, HTMLElement>();
   let lastArea: string | undefined;
   // An area that took focus itself from the keyboard, or the non-tabbable default (the
@@ -133,6 +156,7 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const remember = (event: FocusEvent) => {
     cancelBusyRecovery();
+    cancelRecoveryFrame();
     if (event.target !== keyboardArea) unmarkKeyboardArea();
     // Window activation refocuses the same element; only focus arriving from elsewhere counts.
     const arrived = event.target !== previousTarget;
@@ -339,6 +363,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostTop = lost.getBoundingClientRect().top;
     const busy = lost.closest<HTMLElement>('[inert][aria-busy="true"]');
     const attempt = () => {
+      if (disposed) return;
       // A requested area is still loading. Focus parked elsewhere would read as the user's
       // choice, so recovery waits for the request to give up.
       if (pending) {
@@ -400,10 +425,13 @@ export function createWorkspaceFocusController(doc: Document) {
         if (doc.activeElement !== dialog) focus("content");
       }
     };
+    cancelBusyRecovery();
+    cancelRecoveryFrame();
     if (!busy) {
-      requestAnimationFrame(attempt);
+      scheduleRecovery(attempt);
       return;
     }
+    if (disposed || view.closed) return;
 
     // Saving a queued edit makes the editor inert. Wait for the save or unmount
     // instead of focusing the wrapper and flashing its keyboard outline.
@@ -420,8 +448,8 @@ export function createWorkspaceFocusController(doc: Document) {
   // A request names a destination React has not committed yet, so it retries as the
   // DOM changes. User input cancels it, and it gives up after two seconds.
   let pending: WorkspaceFocusTarget | undefined;
-  let frame = 0;
-  let deadline = 0;
+  let frame: number | undefined;
+  let deadline: number | undefined;
   let cancelOnInput = false;
   let deferredRecovery: (() => void) | undefined;
   const observer = new MutationObserver(() => schedule());
@@ -430,23 +458,33 @@ export function createWorkspaceFocusController(doc: Document) {
     deferredRecovery = undefined;
     cancelOnInput = false;
     observer.disconnect();
-    cancelAnimationFrame(frame);
-    clearTimeout(deadline);
+    if (frame !== undefined) {
+      view.cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    if (deadline !== undefined) {
+      view.clearTimeout(deadline);
+      deadline = undefined;
+    }
   };
   const schedule = () => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+    if (disposed || view.closed) return;
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined;
+      if (!disposed && pending && focus(pending.area, pending.restore, pending.selector))
+        cancelRequest();
     });
   };
   const request = (target: WorkspaceFocusTarget) => {
+    if (disposed || view.closed) return;
     const recovery = deferredRecovery;
     cancelRequest();
     deferredRecovery = recovery;
     pending = target;
     // The key or click that made the request may still be propagating.
     queueMicrotask(() => {
-      if (pending === target) cancelOnInput = true;
+      if (!disposed && pending === target) cancelOnInput = true;
     });
     observer.observe(doc.body, {
       childList: true,
@@ -454,7 +492,9 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    deadline = window.setTimeout(() => {
+    deadline = view.setTimeout(() => {
+      deadline = undefined;
+      if (disposed) return;
       const recovery = deferredRecovery;
       cancelRequest();
       recovery?.();
@@ -467,7 +507,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const recovery = deferredRecovery;
     cancelRequest();
     // The key or click may move focus itself, and recovery must not get ahead of it.
-    if (recovery) requestAnimationFrame(recovery);
+    if (recovery) scheduleRecovery(recovery);
   };
   const onPointerDown = () => {
     unmarkKeyboardArea();
@@ -484,7 +524,10 @@ export function createWorkspaceFocusController(doc: Document) {
     focus,
     request,
     dispose: () => {
+      if (disposed) return;
+      disposed = true;
       cancelBusyRecovery();
+      cancelRecoveryFrame();
       cancelRequest();
       unmarkKeyboardArea();
       doc.removeEventListener("focusin", remember);

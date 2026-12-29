@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { fakeTimers } from "../../test/render";
-import { createWorkspaceFocusController } from "./workspaceFocus";
+import {
+  canReturnFocusTo,
+  createWorkspaceFocusController,
+  moveWorkspaceFocus,
+  requestWorkspaceFocus,
+  startWorkspaceFocusIn,
+} from "./workspaceFocus";
 
 function setup() {
   const root = document.createElement("div");
@@ -57,6 +63,68 @@ function moveElementToPopoutRealm(element: HTMLPreElement) {
   const view = frame.contentWindow as Window & typeof globalThis;
   Object.setPrototypeOf(element, view.HTMLPreElement.prototype);
   return { [Symbol.dispose]: () => frame.remove() };
+}
+
+function setupPopout() {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "width: 400px; height: 300px; border: 0;";
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  const doc = frame.contentDocument!;
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const stop = startWorkspaceFocusIn(doc);
+  const area = (name: string, order: number, parent: HTMLElement = root) => {
+    const element = doc.createElement("section");
+    element.dataset.workspaceArea = name;
+    element.dataset.workspaceOrder = String(order);
+    element.tabIndex = -1;
+    const button = doc.createElement("button");
+    button.textContent = name;
+    element.append(button);
+    parent.append(element);
+    return { element, button };
+  };
+  return {
+    frame,
+    view,
+    doc,
+    area,
+    stop,
+    [Symbol.dispose]() {
+      stop();
+      frame.remove();
+    },
+  };
+}
+
+function stubAnimationFrames(view: Window & typeof globalThis) {
+  let nextId = 1;
+  const pending = new Map<number, FrameRequestCallback>();
+  const request = vi
+    .spyOn(view, "requestAnimationFrame")
+    .mockImplementation((callback: FrameRequestCallback) => {
+      const id = nextId++;
+      pending.set(id, callback);
+      return id;
+    });
+  const cancel = vi.spyOn(view, "cancelAnimationFrame").mockImplementation((id: number) => {
+    pending.delete(id);
+  });
+  return {
+    pending,
+    request,
+    cancel,
+    flush() {
+      const callbacks = Array.from(pending.entries());
+      pending.clear();
+      for (const [, callback] of callbacks) callback(0);
+    },
+    [Symbol.dispose]() {
+      request.mockRestore();
+      cancel.mockRestore();
+    },
+  };
 }
 
 describe("workspace area focus", () => {
@@ -369,5 +437,116 @@ describe("workspace area focus", () => {
     fixture.controller.request({ area: "pull-requests" });
     const list = fixture.area("pull-requests", 1);
     await vi.waitFor(() => expect(document.activeElement).toBe(list.button));
+  });
+
+  it("reads styles and schedules focus requests on a pop-out's owning window", async () => {
+    using popout = setupPopout();
+    const conversation = popout.area("conversation", 1);
+    const scroller = popout.doc.createElement("div");
+    scroller.style.cssText = "height: 40px; overflow-y: auto;";
+    const tall = popout.doc.createElement("div");
+    tall.style.cssText = "height: 120px;";
+    const item = popout.doc.createElement("button");
+    item.textContent = "Item";
+    scroller.append(item, tall);
+    conversation.element.append(scroller);
+    const composer = popout.area("composer", 2);
+
+    using mainStyles = vi.spyOn(window, "getComputedStyle");
+    using popoutStyles = vi.spyOn(popout.view, "getComputedStyle");
+    using mainRaf = vi.spyOn(window, "requestAnimationFrame");
+    using popoutRaf = vi.spyOn(popout.view, "requestAnimationFrame");
+    using mainTimeout = vi.spyOn(window, "setTimeout");
+    using popoutTimeout = vi.spyOn(popout.view, "setTimeout");
+
+    item.focus();
+    expect(canReturnFocusTo(item)).toBe(true);
+    expect(moveWorkspaceFocus(1, undefined, popout.doc)).toBe(true);
+    expect(popout.doc.activeElement).toBe(composer.button);
+    expect(popoutStyles).toHaveBeenCalled();
+    expect(mainStyles).not.toHaveBeenCalled();
+
+    requestWorkspaceFocus({ area: "panel" }, popout.doc);
+    expect(popoutRaf).toHaveBeenCalled();
+    expect(popoutTimeout).toHaveBeenCalledWith(expect.any(Function), 2000);
+    expect(mainRaf).not.toHaveBeenCalled();
+    expect(mainTimeout).not.toHaveBeenCalled();
+
+    const panel = popout.area("panel", 3);
+    await vi.waitFor(() => expect(popout.doc.activeElement).toBe(panel.button));
+  });
+
+  it("cancels pending focus-loss recovery frames on dispose", () => {
+    using popout = setupPopout();
+    using frames = stubAnimationFrames(popout.view);
+    using mainRaf = vi.spyOn(window, "requestAnimationFrame");
+    const composer = popout.area("composer", 2);
+    const details = popout.area("details", 3);
+    const composerFocused = vi.fn();
+    composer.button.addEventListener("focus", composerFocused);
+
+    details.button.focus();
+    details.button.remove();
+    expect(frames.pending.size).toBe(1);
+    expect(mainRaf).not.toHaveBeenCalled();
+
+    popout.stop();
+    expect(frames.cancel).toHaveBeenCalledTimes(1);
+    expect(frames.pending.size).toBe(0);
+    frames.flush();
+    expect(composerFocused).not.toHaveBeenCalled();
+    expect(popout.doc.activeElement).toBe(popout.doc.body);
+  });
+
+  it("cancels pending input-triggered deferred recovery frames on dispose", async () => {
+    using popout = setupPopout();
+    using frames = stubAnimationFrames(popout.view);
+    using mainRaf = vi.spyOn(window, "requestAnimationFrame");
+    const composer = popout.area("composer", 2);
+    const details = popout.area("details", 3);
+    const composerFocused = vi.fn();
+    composer.button.addEventListener("focus", composerFocused);
+
+    details.button.focus();
+    requestWorkspaceFocus({ area: "panel" }, popout.doc);
+    await Promise.resolve();
+    details.button.remove();
+    // Run the initial recovery frame while the request is still pending so it defers recovery.
+    frames.flush();
+    expect(popout.doc.activeElement).toBe(popout.doc.body);
+
+    popout.doc.body.dispatchEvent(
+      new popout.view.KeyboardEvent("keydown", { key: "w", bubbles: true }),
+    );
+    expect(frames.pending.size).toBe(1);
+    expect(mainRaf).not.toHaveBeenCalled();
+
+    popout.stop();
+    expect(frames.pending.size).toBe(0);
+    frames.flush();
+    expect(composerFocused).not.toHaveBeenCalled();
+    expect(popout.doc.activeElement).toBe(popout.doc.body);
+  });
+
+  it("disposes cleanly after a pop-out window closes without cancelling main-window timers", () => {
+    using popout = setupPopout();
+    const details = popout.area("details", 3);
+    using mainStyles = vi.spyOn(window, "getComputedStyle");
+    using mainCancelRaf = vi.spyOn(window, "cancelAnimationFrame");
+    using mainClearTimeout = vi.spyOn(window, "clearTimeout");
+    using popoutCancelRaf = vi.spyOn(popout.view, "cancelAnimationFrame");
+    using popoutClearTimeout = vi.spyOn(popout.view, "clearTimeout");
+
+    requestWorkspaceFocus({ area: "panel" }, popout.doc);
+    popout.frame.remove();
+    expect(popout.doc.defaultView).toBeNull();
+    expect(canReturnFocusTo(details.button)).toBe(false);
+    expect(mainStyles).not.toHaveBeenCalled();
+
+    expect(() => popout.stop()).not.toThrow();
+    expect(popoutCancelRaf).toHaveBeenCalled();
+    expect(popoutClearTimeout).toHaveBeenCalled();
+    expect(mainCancelRaf).not.toHaveBeenCalled();
+    expect(mainClearTimeout).not.toHaveBeenCalled();
   });
 });
