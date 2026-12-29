@@ -99,6 +99,7 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
 
 export function adaptBrowseQueryForEnvironment(input: {
   readonly query: string;
+  readonly sourcePlatform: string;
   readonly targetPlatform: string;
   readonly targetInitialQuery: string;
 }): string {
@@ -109,10 +110,14 @@ export function adaptBrowseQueryForEnvironment(input: {
   if (isWindowsPlatform(input.targetPlatform)) {
     return trimmed.startsWith("/") && !/^\/\/(?!\/)/.test(trimmed) ? fallback : input.query;
   }
-  if (isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform)) {
+  const fromWindows = isWindowsPlatform(input.sourcePlatform);
+  if (
+    isUnsupportedWindowsProjectPath(trimmed, input.targetPlatform) ||
+    (fromWindows && /^\/\/(?!\/)/.test(trimmed))
+  ) {
     return fallback;
   }
-  if (trimmed.startsWith(".\\") || trimmed.startsWith("..\\")) {
+  if (fromWindows && (trimmed.startsWith(".\\") || trimmed.startsWith("..\\"))) {
     return input.query.replaceAll("\\", "/");
   }
   return input.query;

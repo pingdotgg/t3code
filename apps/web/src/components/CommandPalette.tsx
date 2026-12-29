@@ -2919,30 +2919,40 @@ function OpenCommandPaletteDialog(props: {
   );
 
   const switchBrowseEnvironment = (environmentId: EnvironmentId) => {
+    if (environmentId === browseEnvironmentId) {
+      return;
+    }
     const targetEnvironment = environments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
     const targetPlatform = getEnvironmentBrowsePlatform(
       targetEnvironment?.serverConfig?.environment.platform.os,
     );
+    const targetCwd = getBrowseCwdForEnvironment(environmentId);
     const rawInitialQuery = getAddProjectInitialQueryForEnvironment(environmentId);
     const targetInitialQuery =
-      isExplicitRelativeProjectPath(rawInitialQuery) &&
-      getBrowseCwdForEnvironment(environmentId) === null
+      isExplicitRelativeProjectPath(rawInitialQuery.trim()) && targetCwd === null
         ? "~/"
         : rawInitialQuery;
-    const nextQuery = adaptBrowseQueryForEnvironment({
+    const adaptedQuery = adaptBrowseQueryForEnvironment({
       query,
+      sourcePlatform: browseEnvironmentPlatform,
       targetPlatform,
       targetInitialQuery,
     });
+    const nextQuery =
+      isExplicitRelativeProjectPath(adaptedQuery.trim()) && targetCwd === null
+        ? targetInitialQuery
+        : adaptedQuery;
+    viewGeneration.current += 1;
+    if (addProjectSubmission.current !== null) {
+      addProjectSubmission.current = null;
+      latestProjectOpen.delete(addProjectDraftId);
+    }
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
     setAddProjectEnvironmentId(environmentId);
-    if (environmentId === browseEnvironmentId && nextQuery === query) {
-      return;
-    }
     if (nextQuery !== query) {
       setQuery(nextQuery);
     }

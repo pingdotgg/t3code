@@ -392,6 +392,32 @@ it("switches environments outside the folder listbox, adapts paths, keeps create
     .toHaveAttribute("aria-pressed", "true");
   await expect.element(page.getByRole("option", { name: "app" })).toBeVisible();
 
+  // Relative queries fall back when the target environment has no active project cwd.
+  await userEvent.fill(input, "./app/");
+  await switcher.getByRole("button", { name: "This device" }).click();
+  await expect.element(input).toHaveValue("C:\\work\\");
+
+  // Pending Add completion on the previous environment cannot open or close after switching.
+  const pendingAdd = Promise.withResolvers<void>();
+  scopes.addProject.mockImplementationOnce(async (command) => {
+    if (!command) throw new Error("Missing create command");
+    await pendingAdd.promise;
+    return { _tag: "Success", value: { id: command.input.projectId } };
+  });
+  await userEvent.fill(input, "C:\\brand-new");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  await switcher.getByRole("button", { name: "Build machine" }).click();
+  await expect.element(input).toHaveValue("/remote/");
+  await act(async () => {
+    pendingAdd.resolve();
+    await pendingAdd.promise;
+  });
+  expect(scopes.openDraft).not.toHaveBeenCalled();
+  await expect
+    .element(switcher.getByRole("button", { name: "Build machine" }))
+    .toHaveAttribute("aria-pressed", "true");
+
   // Clearing the input after switching shows Build machine's sources (no New project).
   await userEvent.fill(input, "");
   await expect.element(page.getByRole("option", { name: /Local folder/ })).toBeVisible();
@@ -405,7 +431,7 @@ it("switches environments outside the folder listbox, adapts paths, keeps create
   await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() =>
-    expect(scopes.addProject).toHaveBeenCalledWith(
+    expect(scopes.addProject).toHaveBeenLastCalledWith(
       expect.objectContaining({
         environmentId: EnvironmentId.make("remote"),
         input: expect.objectContaining({ workspaceRoot: "~/brand-new" }),

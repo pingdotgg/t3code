@@ -48,42 +48,85 @@ describe("adaptBrowseQueryForEnvironment", () => {
   it.each([
     {
       query: "/srv/app",
+      sourcePlatform: "Linux",
       targetPlatform: "Win32",
       targetInitialQuery: "C:\\work\\",
       expected: "C:\\work\\",
     },
     {
       query: "//server/share/repo/",
+      sourcePlatform: "Win32",
       targetPlatform: "win32",
       targetInitialQuery: "C:\\work\\",
       expected: "//server/share/repo/",
     },
     {
       query: "///srv/app",
+      sourcePlatform: "Linux",
       targetPlatform: "Win32",
       targetInitialQuery: "C:\\work\\",
       expected: "C:\\work\\",
     },
-    { query: "C:\\work\\app", targetPlatform: "Linux", targetInitialQuery: "~/", expected: "~/" },
+    {
+      query: "C:\\work\\app",
+      sourcePlatform: "Win32",
+      targetPlatform: "Linux",
+      targetInitialQuery: "~/",
+      expected: "~/",
+    },
+    {
+      query: "//server/share/repo/",
+      sourcePlatform: "Win32",
+      targetPlatform: "Linux",
+      targetInitialQuery: "/remote/",
+      expected: "/remote/",
+    },
+    {
+      query: "//srv/app",
+      sourcePlatform: "Linux",
+      targetPlatform: "Linux",
+      targetInitialQuery: "/remote/",
+      expected: "//srv/app",
+    },
     {
       query: ".\\sub\\app",
+      sourcePlatform: "Win32",
       targetPlatform: "Linux",
       targetInitialQuery: "~/",
       expected: "./sub/app",
     },
     {
+      query: ".\\foo",
+      sourcePlatform: "Linux",
+      targetPlatform: "Linux",
+      targetInitialQuery: "~/",
+      expected: ".\\foo",
+    },
+    {
       query: "~/apps",
+      sourcePlatform: "Linux",
       targetPlatform: "Win32",
       targetInitialQuery: "C:\\work\\",
       expected: "~/apps",
     },
-    { query: "/srv", targetPlatform: "Win32", targetInitialQuery: "", expected: "~/" },
+    {
+      query: "/srv",
+      sourcePlatform: "Linux",
+      targetPlatform: "Win32",
+      targetInitialQuery: "",
+      expected: "~/",
+    },
   ])(
-    "adapts $query for $targetPlatform",
-    ({ query, targetPlatform, targetInitialQuery, expected }) => {
-      expect(adaptBrowseQueryForEnvironment({ query, targetPlatform, targetInitialQuery })).toBe(
-        expected,
-      );
+    "adapts $query from $sourcePlatform for $targetPlatform",
+    ({ query, sourcePlatform, targetPlatform, targetInitialQuery, expected }) => {
+      expect(
+        adaptBrowseQueryForEnvironment({
+          query,
+          sourcePlatform,
+          targetPlatform,
+          targetInitialQuery,
+        }),
+      ).toBe(expected);
     },
   );
 });
