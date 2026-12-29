@@ -187,6 +187,54 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     for (const value of [" ", "Bearer ${TOKEN}", "${env:TOKEN}", "Bearer ", "Basic "]) {
       assert.strictEqual(yield* oauth.status(withAuth(value)), "signedOut", value);
     }
+    const withHeaders = (
+      headers: ReadonlyArray<{
+        readonly name: string;
+        readonly value: string;
+        readonly sensitive: boolean;
+        readonly valueRedacted?: boolean;
+      }>,
+    ): ResolvedMcpServer => ({
+      ...server,
+      transport: { type: "http", url: mock.url, headers },
+    });
+    // Duplicate Authorization rows follow last-wins request semantics, ignoring unmaterialized redacted rows.
+    assert.strictEqual(
+      yield* oauth.status(
+        withHeaders([
+          { name: "Authorization", value: "Bearer key", sensitive: true },
+          { name: "Authorization", value: "", sensitive: true },
+        ]),
+      ),
+      "signedOut",
+    );
+    assert.strictEqual(
+      yield* oauth.status(
+        withHeaders([
+          { name: "Authorization", value: "Bearer key", sensitive: true },
+          { name: "authorization", value: "Bearer ", sensitive: true },
+        ]),
+      ),
+      "signedOut",
+    );
+    assert.strictEqual(
+      yield* oauth.status(
+        withHeaders([
+          { name: "Authorization", value: "", sensitive: true },
+          { name: "Authorization", value: "Bearer key", sensitive: true },
+        ]),
+      ),
+      "noSignIn",
+    );
+    assert.strictEqual(
+      yield* oauth.status(
+        withHeaders([
+          { name: "Authorization", value: "Bearer key", sensitive: true },
+          { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+        ]),
+      ),
+      "noSignIn",
+    );
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);

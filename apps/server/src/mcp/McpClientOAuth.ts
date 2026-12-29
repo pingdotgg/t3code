@@ -165,12 +165,15 @@ const hasAuthorizationCredential = (value: string) => {
   const trimmed = value.trim();
   return trimmed !== "" && trimmed.search(REFERENCE) === -1 && !EMPTY_AUTH_SCHEME.test(trimmed);
 };
-const authorizesItself = (server: ResolvedMcpServer) =>
-  server.transport.type === "http" &&
-  server.transport.headers.some(
-    (header) =>
-      header.name.toLowerCase() === "authorization" && hasAuthorizationCredential(header.value),
-  );
+const authorizesItself = (server: ResolvedMcpServer) => {
+  if (server.transport.type !== "http") return false;
+  let effective: string | undefined;
+  for (const header of server.transport.headers) {
+    if (header.valueRedacted === true && header.value.length === 0) continue;
+    if (header.name.toLowerCase() === "authorization") effective = header.value;
+  }
+  return effective !== undefined && hasAuthorizationCredential(effective);
+};
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
