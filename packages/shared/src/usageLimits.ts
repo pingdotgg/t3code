@@ -236,13 +236,21 @@ function cursorUsageWindowRank(id: string): number {
   return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
 }
 
-function providersWithLimits(providers: readonly ServerProvider[]): readonly ServerProvider[] {
-  return providers.filter(
+interface LimitServerConfig {
+  readonly providers: readonly ServerProvider[];
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+  readonly settings?: Pick<ServerSettings, "providerInstances"> | undefined;
+}
+
+function providersWithLimits(config: LimitServerConfig | null): readonly ServerProvider[] {
+  if (!config) return [];
+  return config.providers.filter(
     (provider) =>
       provider.enabled &&
       provider.installed &&
       isProviderAvailable(provider) &&
-      provider.usageLimits !== undefined,
+      provider.usageLimits !== undefined &&
+      config.settings?.providerInstances[provider.instanceId]?.usageAccess !== "denied",
   );
 }
 
@@ -250,10 +258,7 @@ export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
     readonly entry: { readonly target: { readonly label: string } };
-    readonly serverConfig: {
-      readonly providers: readonly ServerProvider[];
-      readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
-    } | null;
+    readonly serverConfig: LimitServerConfig | null;
   }
 >;
 
@@ -272,7 +277,7 @@ export function collectExternalUsageLinks(
     }
   >();
   for (const presentation of presentations.values()) {
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of providersWithLimits(presentation.serverConfig)) {
       const external = provider.usageLimits?.externalUsage;
       if (external && provider.auth.status !== "unauthenticated") {
         const account = accountLabel(
@@ -506,7 +511,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of providersWithLimits(presentation.serverConfig)) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
@@ -569,7 +574,7 @@ export function unshownFailedHubAccounts(
   const resolveKey = limitAccountKeyResolver(presentations);
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of providersWithLimits(presentation.serverConfig)) {
       if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
         shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
       }
@@ -968,7 +973,7 @@ export function collectLimitNotices(
   const failedAccounts = unshownFailedHubAccounts(presentations);
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of providersWithLimits(presentation.serverConfig)) {
       const limits = provider.usageLimits;
       if (limits?.usageAccessDenied) continue;
       // A bare unsupported means the account has no limits; an external usage link shows its message.
@@ -1101,7 +1106,7 @@ export function hasProviderUsageLimits(
   sources: UsageLimitSourceSnapshots,
 ): boolean {
   return (
-    providersWithLimits(providers).some((provider) => provider.driver === driver) ||
+    providersWithLimits({ providers }).some((provider) => provider.driver === driver) ||
     sources.some(
       (source) =>
         source.accounts.some((account) => account.driver === driver) || unreadableHub(source),
@@ -1130,7 +1135,7 @@ export function withUsageLimitsCommands(
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
   const supportedDrivers = new Set([
-    ...providersWithLimits(providers).map((provider) => provider.driver),
+    ...providersWithLimits({ providers }).map((provider) => provider.driver),
     ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
   ]);
   const unreadableSource = sources.some(unreadableHub);
@@ -1227,7 +1232,7 @@ export function collectProviderUsageLimits(
     string,
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
-  for (const provider of providersWithLimits(providers)) {
+  for (const provider of providersWithLimits({ providers })) {
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;

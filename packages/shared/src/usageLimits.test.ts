@@ -737,6 +737,32 @@ describe("pools", () => {
     ).toEqual(["weekly", "weekly:secondary"]);
   });
 
+  it("excludes only the Codex instance turned off in Usage from the monthly pool", () => {
+    const driver = ProviderDriverKind.make("codex");
+    const monthly = (id: string, usedPercent: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "primary", kind: "monthly", label: "Monthly", usedPercent }],
+        },
+      });
+    const serverConfig = {
+      providers: [monthly("work", 20), monthly("personal", 90), monthly("other", 40)],
+      settings: {
+        providerInstances: {
+          work: { driver, usageAccess: "allowed" },
+          personal: { driver, usageAccess: "denied" },
+        },
+      },
+    } as const;
+    const accounts = collectLimitAccounts(
+      new Map([[EnvironmentId.make("local"), { ...laptop, serverConfig }]]),
+    );
+    expect(accounts.map((account) => account.key)).toEqual(["local:work", "local:other"]);
+    expect(collectLimitPools(accounts, now)[0]?.windows[0]?.usedPercent).toBe(30);
+  });
+
   it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
     const monthly = {
       id: "primary",
