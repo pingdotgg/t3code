@@ -2349,7 +2349,10 @@ export const layer: Layer.Layer<
               ? deliveredItemIds
               : new Set(
                   settledHandoffs
-                    .filter((handoff) => !compactedRunIds.has(handoff.targetRunId))
+                    .filter(
+                      (handoff) =>
+                        !compactedRunIds.has(handoff.delivery?.runId ?? handoff.targetRunId),
+                    )
                     .flatMap((handoff) => handoff.delivery?.itemIds ?? []),
                 );
           const nativeInputRunIds = new Set(
