@@ -40,8 +40,9 @@ export const layer = Layer.sync(ThreadViewers, () => {
           }),
       );
     }),
-    whenViewed: Effect.fn("ThreadViewers.whenViewed")((threadId) =>
-      Effect.callback<void>((resume) => {
+    // Untraced: the shared provider commit waits on this again for every snapshot it gathers.
+    whenViewed: Effect.fnUntraced(function* (threadId) {
+      yield* Effect.callback<void>((resume) => {
         if (viewers.has(threadId)) return resume(Effect.void);
         const listeners = waiting.get(threadId) ?? new Set<() => void>();
         waiting.set(threadId, listeners);
@@ -51,8 +52,8 @@ export const layer = Layer.sync(ThreadViewers, () => {
           listeners.delete(wake);
           if (listeners.size === 0 && waiting.get(threadId) === listeners) waiting.delete(threadId);
         });
-      }),
-    ),
+      });
+    }),
     isViewed: (threadId) => viewers.has(threadId),
     previewTheme: (threadId) => [...(previewThemes.get(threadId) ?? [])].at(-1),
     // Once a viewer leaves, use the previous viewer's palette without persisting device settings.

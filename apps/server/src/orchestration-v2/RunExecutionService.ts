@@ -2124,9 +2124,11 @@ export const layer: Layer.Layer<
         const routeEvent = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
-          const previous = yield* Ref.get(eventRouting);
-          const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
-          yield* Ref.set(eventRouting, routing);
+          // Atomic: a held token count is routed while the shared commit still runs snapshots.
+          const { previous, accepted, routing } = yield* Ref.modify(eventRouting, (previous) => {
+            const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
+            return [{ previous, accepted, routing }, routing];
+          });
           if (
             event.type === "subagent.updated" &&
             event.subagent.childThreadId !== null &&

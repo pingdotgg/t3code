@@ -275,6 +275,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     );
     return Deferred.await(reply);
   });
+  // A provider stream also carries the threads of its own subagents.
+  const isStreamViewed = (stream: StreamState) =>
+    (stream.priority !== undefined && isViewed(stream.priority.threadId)) ||
+    stream.jobs.some((job) => isViewed(job.threadId));
   const rank = (stream: StreamState, now: number) => {
     // A command must see preceding snapshots of its thread, even for an
     // unfocused agent. Advance those streams before unrelated work.
@@ -282,14 +286,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       if (priority === "command" && stream.jobs.some((job) => jobs.has(job)))
         return [-1, 0, stream.servedAt];
     }
-    const tier =
-      stream.priority === undefined
-        ? 1
-        : isViewed(stream.priority.threadId)
-          ? 0
-          : stream.priority.delegated
-            ? 2
-            : 1;
+    const tier = isStreamViewed(stream) ? 0 : stream.priority?.delegated ? 2 : 1;
     const starved = now - stream.jobs[0]!.queuedAt >= STARVATION_MILLIS;
     return [starved ? Math.min(tier, 1) : tier, stream.finishing ? 0 : 1, stream.servedAt];
   };
@@ -342,9 +339,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         pending.size >= MAX_EVENTS ||
         stream.finishing ||
         stream.priority === undefined ||
-        isViewed(stream.priority.threadId) ||
-        // A provider stream also carries the threads of its own subagents.
-        stream.jobs.some((job) => isViewed(job.threadId))
+        isStreamViewed(stream)
       )
         return 0;
       due = Math.min(due, oldest.queuedAt + gatherMillis);

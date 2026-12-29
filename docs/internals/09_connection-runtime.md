@@ -97,9 +97,10 @@ active connections stay manageable without extending the credential's lifetime.
   a backup hands out the same numbers again, so a number alone can name a history the server no
   longer has. Keep, save and send the two together; the server answers a pair it does not hold
   with a snapshot.
-- Loading a thread nobody is reading must not subscribe to it. The server counts each thread
-  subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
-  load fetches the bounded snapshot over HTTP
+- Loading a thread nobody is reading must not subscribe to it as a reader. The server counts each
+  thread subscriber as a viewer unless it sends `background`: it keeps a viewed thread's provider
+  session loaded and saves its progress at once. A keep-alive therefore subscribes as background,
+  and a one-time background load fetches the bounded snapshot over HTTP
   ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
 - A background load skips a thread that has a reader: the reader saves its own state without a
   sequence check when it leaves, so the page could be written over a newer copy or be overwritten.

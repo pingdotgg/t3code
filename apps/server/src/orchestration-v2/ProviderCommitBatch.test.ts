@@ -625,7 +625,10 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
 it.effect("orders a backlog by focus, thread kind and a finishing control", () =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
-    const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
+    const recorder = yield* recordBatches(
+      writer.block,
+      (threadId) => threadId === "focused" || threadId === "open child",
+    );
     const leading = yield* recorder
       .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
       .pipe(Effect.forkScoped({ startImmediately: true }));
@@ -635,15 +638,16 @@ it.effect("orders a backlog by focus, thread kind and a finishing control", () =
       { name: "main", delegated: false, finishing: false },
       { name: "finishing", delegated: false, finishing: true },
       { name: "focused", delegated: false, finishing: false },
+      { name: "parent", child: "open child", delegated: true, finishing: false },
     ];
     const pulled = yield* Deferred.make<void>();
     let arrivals = 0;
-    const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
+    const consumers = yield* Effect.forEach(streams, ({ name, child, delegated, finishing }) =>
       recorder
         .consume(
           // Open streams, so only the control marks a stream as finishing; EOF would too.
           Stream.concat(
-            Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
+            Stream.make(snapshot(name, name, child ?? name), ...(finishing ? [control] : [])),
             Stream.never,
           ).pipe(
             Stream.tap(() =>
@@ -663,10 +667,10 @@ it.effect("orders a backlog by focus, thread kind and a finishing control", () =
     yield* Fiber.join(leading);
     const outputs = yield* Queue.takeN(recorder.output, 3);
     yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-    const order = ["focused", "finishing", "main", "subagent"];
+    const order = ["focused", "parent", "finishing", "main", "subagent"];
     assert.deepEqual(Array.from(outputs), [
       [event(-1)],
-      order.map((name) => snapshot(name, name, name)),
+      order.map((name) => snapshot(name, name, name === "parent" ? "open child" : name)),
       [control],
     ]);
   }),
