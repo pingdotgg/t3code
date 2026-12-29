@@ -1,6 +1,7 @@
 import {
   canBecomeHexColor,
   COLOR_SWATCH_ROWS,
+  shortHexColor,
   typedHexColor,
 } from "@t3tools/client-runtime/color-picker";
 import { msg } from "gt-i18n";
@@ -120,7 +121,7 @@ function ColorSheetContent(props: Parameters<typeof ColorSheet>[0]) {
           verbatim
           onChange={(next) => {
             setText(next);
-            props.onChange(typedHexColor(next) ?? initial);
+            props.onChange(typedHexColor(next) ?? shortHexColor(next) ?? initial);
           }}
         />
         {props.canClear && initial !== undefined ? (
