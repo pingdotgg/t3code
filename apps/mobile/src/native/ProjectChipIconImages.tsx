@@ -161,14 +161,9 @@ function captureTile(svg: Svg, tile: PendingTile) {
 function GlyphCapture(props: { readonly tile: PendingTile }) {
   const capture = (svg: Svg | null) => {
     if (!svg) return;
-    let active = true;
-    const frame = requestAnimationFrame(() => {
-      if (active) captureTile(svg, props.tile);
-    });
-    return () => {
-      active = false;
-      cancelAnimationFrame(frame);
-    };
+    const frame = requestAnimationFrame(() => captureTile(svg, props.tile));
+    // The tile stays pending: when Android recreates the activity, the new root captures it.
+    return () => cancelAnimationFrame(frame);
   };
   return (
     <View
