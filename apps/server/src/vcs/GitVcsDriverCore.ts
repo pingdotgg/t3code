@@ -4065,24 +4065,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.orElseSucceed(() => false),
     );
 
-  // The status fetch does not prune, so the tracking ref outlives a branch deleted elsewhere.
-  // `ls-remote --exit-code` exits 2 only when the remote answers and has no such branch, and it
-  // writes no ref: an unreachable remote proves nothing.
-  const remoteBranchGone = Effect.fn("GitVcsDriver.pushCurrentBranch.remoteBranchGone")(
-    function* (cwd: string, remoteName: string, branchName: string) {
+  // A cached tracking ref can outlive a deletion or rewind. An unreachable remote or
+  // a commit we have not fetched gives no evidence of either.
+  const remoteBranchNeedsPush = Effect.fn("GitVcsDriver.pushCurrentBranch.remoteBranchNeedsPush")(
+    function* (
+      cwd: string,
+      { remoteName, branchName }: { remoteName: string; branchName: string },
+      source: string,
+    ) {
       const result = yield* executeGitWithStableDiagnostics(
-        "GitVcsDriver.pushCurrentBranch.remoteBranchGone",
+        "GitVcsDriver.pushCurrentBranch.remoteBranchNeedsPush",
         cwd,
         ["ls-remote", "--exit-code", "--heads", "--", remoteName, `refs/heads/${branchName}`],
         { timeoutMs: FETCH_REMOTE_TIMEOUT_MS, allowNonZeroExit: true },
       );
       if (result.exitCode === 2) return true;
+      if (result.exitCode !== 0 || result.stdoutTruncated) return false;
       // The pattern also matches a longer ref that ends with it.
-      return (
-        result.exitCode === 0 &&
-        !result.stdoutTruncated &&
-        !result.stdout.split("\n").some((line) => line.endsWith(`\trefs/heads/${branchName}`))
+      const tip = result.stdout
+        .split("\n")
+        .find((line) => line.endsWith(`\trefs/heads/${branchName}`))
+        ?.split("\t")[0];
+      if (tip === undefined) return true;
+      if (!/^[\da-f]+$/.test(tip)) return false;
+      const ancestry = yield* executeGit(
+        "GitVcsDriver.pushCurrentBranch.remoteBranchNeedsPush",
+        cwd,
+        ["merge-base", "--is-ancestor", source, tip],
+        { allowNonZeroExit: true },
       );
+      return ancestry.exitCode === 1;
     },
     Effect.orElseSucceed(() => false),
   );
@@ -7216,8 +7228,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (destination.upstream?.remoteName !== "." &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
             // A branch that tracks a base has no remote branch of its own yet: nothing was deleted.
-            (destination.publishes ||
-              !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))))
+            (destination.publishes || !(yield* remoteBranchNeedsPush(cwd, destination, source))))
         ) {
           return {
             status: "skipped_up_to_date" as const,
@@ -7268,7 +7279,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             source,
           )) &&
           (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-          !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))
+          !(yield* remoteBranchNeedsPush(cwd, destination, source))
         ) {
           return {
             status: "skipped_up_to_date" as const,

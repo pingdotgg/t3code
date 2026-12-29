@@ -11819,6 +11819,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           status: "skipped_up_to_date",
           branch: "feature/push",
         });
+
+        const ref = "refs/heads/feature/push";
+        yield* git(remote, ["--git-dir=.", "update-ref", ref, `${ref}^`]);
+        const retry = yield* driver.pushCurrentBranch(cwd, null);
+        assert.equal(retry.status, "pushed");
+        assert.equal(
+          yield* git(remote, ["--git-dir=.", "rev-parse", ref]),
+          yield* git(cwd, ["rev-parse", ref]),
+        );
+
+        const peer = yield* makeTmpDir();
+        yield* git(peer, ["clone", "-b", "feature/push", remote, "."]);
+        yield* git(peer, ["config", "user.email", "test@test.com"]);
+        yield* git(peer, ["config", "user.name", "Test"]);
+        yield* git(peer, ["commit", "--allow-empty", "-m", "Peer change"]);
+        yield* git(peer, ["push", "origin", "feature/push"]);
+        assert.equal((yield* driver.pushCurrentBranch(cwd, null)).status, "skipped_up_to_date");
       }),
     );
 
