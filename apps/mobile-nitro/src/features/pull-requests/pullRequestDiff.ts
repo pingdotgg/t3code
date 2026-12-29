@@ -3,6 +3,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useMemo, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -40,6 +41,18 @@ export function pullRequestTarget(params: PullRequestParams) {
 const NO_PAGES: ReadonlyArray<PullRequestDiffPage> = [];
 const NO_LOADS = new Map();
 
+const diffPage = (target: ReturnType<typeof pullRequestTarget>, cursor: string | null) =>
+  pullRequests.diff({
+    ...target,
+    input: { ...target.input, ...(cursor ? { cursor } : {}) },
+  });
+
+// The page queries are shared, so a refresh restarts every screen showing the diff and re-reads
+// the later pages any of them cached; otherwise one would join pages from two revisions.
+const diffReloads = Atom.family((_key: string) =>
+  Atom.make({ count: 0, cursors: new Set<string>() }).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+
 /**
  * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
  * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
@@ -49,23 +62,22 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const locale = useLocale();
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const key = JSON.stringify(target);
+  const reloads = useAtomValue(diffReloads(key));
   const [state, setState] = useState<{
     readonly key: string;
+    readonly reload: number;
     readonly cursor: string | null;
     readonly pages: ReadonlyArray<PullRequestDiffPage>;
-  }>({ key, cursor: null, pages: NO_PAGES });
-  const cursor = state.key === key ? state.cursor : null;
-  const pageAtom = pullRequests.diff({
-    ...target,
-    input: { ...target.input, ...(cursor ? { cursor } : {}) },
-  });
-  const result = useAtomValue(pageAtom);
+  }>({ key, reload: reloads.count, cursor: null, pages: NO_PAGES });
+  const isCurrent = state.key === key && state.reload === reloads.count;
+  const cursor = isCurrent ? state.cursor : null;
+  const result = useAtomValue(diffPage(target, cursor));
   const page = AsyncResult.getOrElse(result, () => null);
   const pages = useMemo(() => {
-    const loaded = state.key === key ? state.pages : NO_PAGES;
+    const loaded = isCurrent ? state.pages : NO_PAGES;
     return page ? retainPullRequestDiffPage(loaded, cursor, page) : loaded;
-  }, [cursor, key, page, state.key, state.pages]);
-  if (state.key !== key || state.pages !== pages) setState({ key, cursor, pages });
+  }, [cursor, isCurrent, page, state.pages]);
+  if (!isCurrent || state.pages !== pages) setState({ key, reload: reloads.count, cursor, pages });
   const parsed = useMemo(() => {
     const diff = getCachedPullRequestDiffPages(pages, key, m, locale);
     return withWithheldFiles(diff, NO_LOADS, false, key, m, locale);
@@ -75,11 +87,14 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const loadMore = useCallback(() => {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
-    setState({ key, cursor: nextCursor, pages });
-  }, [cursor, error, key, nextCursor, pages, pending]);
+    reloads.cursors.add(nextCursor);
+    setState({ key, reload: reloads.count, cursor: nextCursor, pages });
+  }, [cursor, error, key, nextCursor, pages, pending, reloads]);
   const refresh = useCallback(() => {
-    setState({ key, cursor: null, pages: NO_PAGES });
-    appAtomRegistry.refresh(pullRequests.diff(target));
+    const { count, cursors } = appAtomRegistry.get(diffReloads(key));
+    appAtomRegistry.set(diffReloads(key), { count: count + 1, cursors });
+    for (const pageCursor of [null, ...cursors])
+      appAtomRegistry.refresh(diffPage(target, pageCursor));
     // The viewed marks shown beside these files may predate the change being reloaded.
     appAtomRegistry.refresh(pullRequests.filesViewed(target));
   }, [key, target]);
