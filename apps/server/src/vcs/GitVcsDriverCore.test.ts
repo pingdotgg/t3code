@@ -11059,6 +11059,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
           assert.equal(yield* git(cwd, ["show", ":b.txt"]), "committed");
           assert.equal(yield* git(cwd, ["show", ":c.txt"]), "concurrent");
+
+          // A different Git client holds the lock when the failed commit tries to roll back.
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            "#!/bin/sh\nset -C\nprintf held > .git/index.lock\nexit 1\n",
+          );
+          const failed = yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+          assert.equal(yield* fs.readFileString(path.join(cwd, ".git/index.lock")), "held");
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+          assert.isDefined(backup);
+          assert.equal(
+            yield* git(cwd, ["show", ":a.txt"], { GIT_INDEX_FILE: backup }),
+            "staged only",
+          );
         }),
     );
 

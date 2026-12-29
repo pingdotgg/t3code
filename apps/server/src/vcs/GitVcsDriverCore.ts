@@ -6372,6 +6372,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.gen(function* () {
             // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
             if ((yield* readHead) !== head) return;
+            let toInstall = backup;
             // If add failed after reset, we have no staged copy. Changes outside the selection
             // still belong to other clients and must survive rollback.
             const affected =
@@ -6409,18 +6410,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     return;
                   }
                 }
+                // Keep the original snapshot intact if replay or the final rename fails.
+                toInstall = path.join(directory, "merged");
+                yield* copyIndexFile(backup, toInstall);
                 yield* runGit(
                   "GitVcsDriver.commit.snapshotIndex",
                   root,
                   ["-c", "core.splitIndex=false", "update-index", "-z", "--index-info"],
-                  { env: { GIT_INDEX_FILE: backup }, stdin: records.join("") },
+                  { env: { GIT_INDEX_FILE: toInstall }, stdin: records.join("") },
                 );
               }
             }
-            yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
+            yield* fileSystem.rename(toInstall, indexPath).pipe(Effect.uninterruptible);
           }),
         () => releaseIndexLock(lockPath),
-      ).pipe(Effect.ignore({ log: true }));
+      ).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            recoveryIndex = backup;
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
       return {
         // Only a rollback compares entries, so save the index file instead of listing every path.
         recordStaged: copyIndexFile(indexPath, stagedCopy).pipe(
@@ -6661,7 +6672,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               operation: error.operation,
               command: error._tag === "GitCommandError" ? error.command : "git commit",
               cwd,
-              detail: `${error.detail} Concurrent staging conflicts with the original index. To inspect the original staged changes, run git diff --cached with GIT_INDEX_FILE set to ${recoveryIndex}`,
+              detail: `${error.detail} Could not restore the Git index. To inspect the original staged changes, run git diff --cached with GIT_INDEX_FILE set to ${recoveryIndex}`,
               cause: error,
             });
           }),
