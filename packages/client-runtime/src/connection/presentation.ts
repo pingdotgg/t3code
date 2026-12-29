@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -219,4 +220,88 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
   }
+}
+
+export interface EnvironmentLabelTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+}
+
+export function environmentDisplayAddress(environment: EnvironmentLabelTarget): string {
+  if (!environment.displayUrl) return environment.environmentId;
+  try {
+    return new URL(environment.displayUrl).host || environment.displayUrl;
+  } catch {
+    return environment.displayUrl;
+  }
+}
+
+export function environmentDisplayLabels(
+  environment: EnvironmentLabelTarget,
+  environments: ReadonlyArray<EnvironmentLabelTarget>,
+): { readonly primary: string; readonly secondary: string } {
+  const duplicates = environments.filter(
+    (other) =>
+      other.environmentId !== environment.environmentId && other.label === environment.label,
+  );
+  if (duplicates.length === 0) return { primary: environment.label, secondary: "" };
+  const address = environmentDisplayAddress(environment);
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => environmentDisplayAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
+  return { primary: environment.label, secondary };
+}
+
+export function environmentDisplayLabel(
+  environment: EnvironmentLabelTarget,
+  environments: ReadonlyArray<EnvironmentLabelTarget>,
+): string {
+  const { primary, secondary } = environmentDisplayLabels(environment, environments);
+  return secondary ? `${primary} · ${secondary}` : primary;
+}
+
+type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
+
+// Every environment of a settings list asks about the same map, so it is walked once.
+const addressesCache = new WeakMap<Presentations, ReadonlyMap<EnvironmentId, string>>();
+
+function duplicateNameAddresses(presentations: Presentations): ReadonlyMap<EnvironmentId, string> {
+  const cached = addressesCache.get(presentations);
+  if (cached !== undefined) return cached;
+  const byName = new Map<string, EnvironmentLabelTarget[]>();
+  for (const [environmentId, { entry }] of presentations) {
+    const { label } = entry.target;
+    const target = { environmentId, label, displayUrl: connectionCatalogDisplayUrl(entry) };
+    const same = byName.get(label);
+    if (same === undefined) byName.set(label, [target]);
+    else same.push(target);
+  }
+  const addresses = new Map<EnvironmentId, string>();
+  for (const same of byName.values()) {
+    if (same.length === 1) continue;
+    for (const target of same) {
+      addresses.set(target.environmentId, environmentDisplayLabels(target, same).secondary);
+    }
+  }
+  addressesCache.set(presentations, addresses);
+  return addresses;
+}
+
+/** What tells an environment from another saved one with the same name: its address, or its ID. */
+export const environmentDistinctAddress = (
+  presentations: Presentations,
+  environmentId: EnvironmentId,
+): string | undefined => duplicateNameAddresses(presentations).get(environmentId);
+
+/** An environment's name, with what tells it apart when another saved environment shares it. */
+export function environmentPresentationLabel(
+  presentations: Presentations,
+  environmentId: EnvironmentId,
+): string {
+  const name = presentations.get(environmentId)?.entry.target.label ?? environmentId;
+  const address = environmentDistinctAddress(presentations, environmentId);
+  return address === undefined ? name : `${name} · ${address}`;
 }

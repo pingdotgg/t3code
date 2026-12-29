@@ -11,6 +11,7 @@ import {
   otherClientsTargets,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
+import { labelAddsAddress } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -81,7 +82,9 @@ export function SettingsAccessRouteScreen({
       title={gt`Sharing & access`}
       subtitle={
         selectedTargets.length === 1 && availableTargets.length > 1
-          ? selectedTargets[0]!.label
+          ? (environments.find(
+              ({ environmentId }) => environmentId === selectedTargets[0]!.environmentId,
+            )?.label ?? selectedTargets[0]!.label)
           : null
       }
       menus={[menu]}
@@ -255,7 +258,7 @@ function RevokeOthers(props: {
         tone="danger"
         label={gt`Sign out all other clients`}
         description={busy ? gt`Signing out…` : messages(otherClientsScope(targets))}
-        oneLine
+        oneLine={!targets.some(labelAddsAddress)}
         loading={busy}
         onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />

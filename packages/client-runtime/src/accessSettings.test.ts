@@ -34,6 +34,7 @@ const PHONE: ReadonlyArray<AuthEnvironmentScope> = [AuthRelayReadScope, AuthRela
 const environment = (label: string, scopes = PHONE): AccessSettingsEnvironment["environment"] => ({
   environmentId: EnvironmentId.make(label),
   label,
+  name: label,
   machine: "server",
   online: true,
   read: "ready",
@@ -47,6 +48,26 @@ const environment = (label: string, scopes = PHONE): AccessSettingsEnvironment["
 });
 
 describe("scopedSwitch", () => {
+  it("keeps a note whole only when it names an environment by its address", () => {
+    const at = (label: string, name: string, on: boolean) => ({
+      environment: { ...environment(label), name },
+      on,
+      blocked: { on: null, off: null },
+    });
+    const note = (...targets: ReturnType<typeof at>[]) => {
+      const state = scopedSwitch(targets, mSource);
+      return [state.note, state.noteWraps];
+    };
+    expect(note(at("devbox · a.test", "devbox", false), at("mac", "mac", true))).toEqual([
+      "Mixed · off on devbox · a.test",
+      true,
+    ]);
+    expect(note(at("devbox · a.test", "devbox", true), at("mac", "mac", false))).toEqual([
+      "Mixed · off on mac",
+      false,
+    ]);
+  });
+
   const target = (
     label: string,
     on: boolean,

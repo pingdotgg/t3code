@@ -25,7 +25,10 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, part, plural, type Msg } from "gt-i18n";
 
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  type EnvironmentPresentation,
+  environmentPresentationLabel,
+} from "./connection/presentation.ts";
 import { type EnvironmentFormChoice, environmentFormTargets } from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
@@ -119,7 +122,8 @@ export function createToolsEnvironmentsAtom(input: {
   const { serverEnvironment } = input;
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ToolsEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined) return null;
       const online = presentation.connection.phase === "connected";
       const config = online ? presentation.serverConfig : null;
@@ -131,7 +135,8 @@ export function createToolsEnvironmentsAtom(input: {
       const grant = session === null ? null : AsyncResult.getOrElse(session, () => null);
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        label: environmentPresentationLabel(presentations, environmentId),
+        name: presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(presentation.serverConfig),
         online,
         settings,

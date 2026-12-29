@@ -215,7 +215,7 @@ export function ScopedToggleRow(props: {
       busy={slow}
       title={title}
       {...(description === undefined ? {} : { description })}
-      oneLine
+      oneLine={state.note === null || !state.noteWraps}
       trailing={
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {details === null ? null : (

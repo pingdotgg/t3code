@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentConnectionPhase,
-  EnvironmentServerConfig,
+import {
+  type EnvironmentConnectionPhase,
+  environmentPresentationLabel,
+  type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -189,6 +190,7 @@ export function useSettingsEnvironmentMenu({
     selectProject,
   } = useSettingsScopeFilter();
 
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const symbolOf = useEnvironmentSymbol();
   const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
@@ -208,7 +210,7 @@ export function useSettingsEnvironmentMenu({
     for (const entry of availableTargets) {
       items.push({
         id: `env:${entry.environmentId}`,
-        title: entry.label,
+        title: environmentPresentationLabel(presentations, entry.environmentId),
         systemImage: symbolOf(entry.environmentId),
         group: envGroup,
         on: selectedIds === null || selectedIds.has(entry.environmentId),
@@ -242,7 +244,7 @@ export function useSettingsEnvironmentMenu({
     ...(!narrowed
       ? []
       : selectedTargets.length === 1
-        ? [selectedTargets[0]!.label]
+        ? [environmentPresentationLabel(presentations, selectedTargets[0]!.environmentId)]
         : [
             m(
               msg`${plural(

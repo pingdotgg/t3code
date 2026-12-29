@@ -19,9 +19,10 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
-import type {
-  EnvironmentPresentation,
-  EnvironmentServerConfig,
+import {
+  type EnvironmentPresentation,
+  environmentPresentationLabel,
+  type EnvironmentServerConfig,
 } from "./connection/presentation.ts";
 import {
   type MatrixAside,
@@ -75,7 +76,8 @@ export function createProvidersEnvironmentsAtom(input: {
 }): (ids: string) => Atom.Atom<ReadonlyArray<ProvidersEnvironment>> {
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ProvidersEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined) return null;
       const online = presentation.connection.phase === "connected";
       const session = online ? get(input.sessionStateAtom(environmentId)) : null;
@@ -85,7 +87,8 @@ export function createProvidersEnvironmentsAtom(input: {
           : AsyncResult.getOrElse(session, () => null);
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        label: environmentPresentationLabel(presentations, environmentId),
+        name: presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(presentation.serverConfig),
         online,
         config: online ? presentation.serverConfig : null,

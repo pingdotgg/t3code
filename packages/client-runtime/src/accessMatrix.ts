@@ -20,7 +20,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  environmentPresentationLabel,
+  type EnvironmentPresentation,
+} from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
 import {
   type AccessClientSession,
@@ -104,7 +107,8 @@ export function createAccessEnvironmentsAtom(
   );
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): AccessEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined || !presentation.entry.enabled) return null;
       const online = presentation.connection.phase === "connected";
       const config = presentation.serverConfig;
@@ -127,7 +131,8 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        label: environmentPresentationLabel(presentations, environmentId),
+        name: presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:
@@ -568,7 +573,7 @@ export function buildAccessClientRows(
       machine:
         linked === null
           ? null
-          : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
+          : (environments.find(({ name }) => name === linked)?.machine ?? "server"),
       proofKey,
       places,
       states: statesOf((environment) => {

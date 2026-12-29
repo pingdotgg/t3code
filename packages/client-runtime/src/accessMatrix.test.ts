@@ -25,6 +25,11 @@ import {
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
+import {
+  BearerConnectionTarget,
+  type ConnectionTarget,
+  RelayConnectionTarget,
+} from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
@@ -59,6 +64,7 @@ const environment = (
 ): AccessEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
+  name: id,
   machine: "server",
   online: true,
   read: "ready",
@@ -139,7 +145,7 @@ describe("access clients", () => {
         session("phone-with-that-name", undefined, { client }),
       ]),
       environment("vps", [session("link-2", undefined, { subject: "mcp-client", client })]),
-      environment("cups", [], { machine: "laptop" }),
+      environment("cups", [], { machine: "laptop", label: "cups · first.test" }),
     ];
     const rows = rowsOf(environments).filter(({ kind }) => kind === "sessions");
     expect(
@@ -294,6 +300,55 @@ describe("access clients", () => {
     ];
     const ipad = rowsOf(environments).find(({ kind }) => kind === "device")!;
     expect(deviceRevocation(ipad, environments, OWN)?.targets.map(({ label }) => label)).toEqual([
+      "mac",
+    ]);
+  });
+
+  it("tells apart environments with the same name, by address or by ID without one", () => {
+    const presentation = (target: ConnectionTarget, httpBaseUrl?: string) =>
+      ({
+        entry: {
+          enabled: true,
+          target,
+          profile:
+            httpBaseUrl === undefined
+              ? Option.none()
+              : Option.some({ _tag: "BearerConnectionProfile", httpBaseUrl }),
+        },
+        connection: { phase: "offline" },
+        serverConfig: null,
+      }) as unknown as EnvironmentPresentation;
+    const bearer = (id: string, label: string) =>
+      new BearerConnectionTarget({
+        environmentId: EnvironmentId.make(id),
+        label,
+        connectionId: id,
+      });
+    const relay = (id: string, label: string) =>
+      new RelayConnectionTarget({ environmentId: EnvironmentId.make(id), label });
+    const presentations = [
+      presentation(bearer("a", "devbox"), "https://first.test"),
+      presentation(bearer("b", "devbox"), "https://second.test"),
+      presentation(relay("r1", "relaybox")),
+      presentation(relay("r2", "relaybox")),
+      presentation(relay("m", "mac")),
+    ];
+    const atom = createAccessEnvironmentsAtom({
+      presentationsAtom: Atom.make(
+        new Map(presentations.map((entry) => [entry.entry.target.environmentId, entry])),
+      ),
+      sessionStateAtom: () => Atom.make(AsyncResult.initial()),
+      accessChanges: () => Atom.make(AsyncResult.initial()),
+    });
+    expect(
+      AtomRegistry.make()
+        .get(atom)
+        .map(({ label }) => label),
+    ).toEqual([
+      "devbox · first.test",
+      "devbox · second.test",
+      "relaybox · r1",
+      "relaybox · r2",
       "mac",
     ]);
   });
