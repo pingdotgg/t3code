@@ -77,7 +77,7 @@ export function pullRequestComposerContext(
     headBranch: pullRequest.headBranch.slice(0, 2048),
     baseBranch: pullRequest.baseBranch.slice(0, 2048),
   };
-  const path = filePath?.trim().slice(0, 2048).trim();
+  const path = filePath?.slice(0, 2048);
   const { singular } = (
     sourceControlClients.findByChangeRequestUrl(metadata.url) ?? sourceControlClients.get(undefined)
   ).changeRequest;
