@@ -61,7 +61,7 @@ const fakePool = (
     readonly failOpen?: unknown;
     /** What `GET /v1/status` answers; no enrolled phones by default. */
     readonly status?: unknown;
-    /** What `GET /v1/leases` answers. */
+    /** What `GET /v1/leases/<id>` answers; the `GET /v1/leases` list carries no `udid`. */
     readonly leases?: ReadonlyArray<{ readonly id: string; readonly udid: string }>;
   } = {},
 ) =>
@@ -84,8 +84,6 @@ const fakePool = (
         if (url.pathname === "/v1/catalog") return json(CATALOG);
         if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
         if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
-        if (request.method === "GET" && url.pathname === "/v1/leases")
-          return json({ leases: options.leases ?? [] });
         const lease = options.leases?.find(({ id }) => url.pathname === `/v1/leases/${id}`);
         if (request.method === "GET" && lease) return json({ lease });
         if (request.method === "DELETE") return json({}, 202);
