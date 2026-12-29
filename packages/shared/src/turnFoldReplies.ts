@@ -66,7 +66,8 @@ const MIN_ANSWER_LENGTH = 180;
 // replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
-function isShortInterimNarration(text: string): boolean {
+/** Expects trimmed text. A long or structured reply that opens like narration is an answer. */
+export function isShortInterimNarration(text: string): boolean {
   return (
     text.length < 320 &&
     !text.includes("\n\n") &&

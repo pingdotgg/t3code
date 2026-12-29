@@ -53,7 +53,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import { isShortInterimNarration, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -2017,7 +2017,14 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
+  // Unnamed code can stay open across a tool, and named messages can reopen after one.
+  textAtLastTool?: string;
   finalAnswer?: boolean;
+}
+
+function hasReplyAfterTool({ text, textAtLastTool }: ActiveTextSegment): boolean {
+  if (textAtLastTool === undefined) return true;
+  return /\S/u.test(text.startsWith(textAtLastTool) ? text.slice(textAtLastTool.length) : text);
 }
 
 interface ActiveTextStream {
@@ -4683,7 +4690,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* closeTextStream(context, "assistant");
         });
 
-        const finalizePreSteerReply = Effect.fnUntraced(function* (
+        const finalizeAssistantReply = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
@@ -4759,7 +4766,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (preSteerStep.reply === null) {
             yield* closeTextStreams(context);
           } else {
-            yield* finalizePreSteerReply(context, preSteerStep.reply);
+            yield* finalizeAssistantReply(context, preSteerStep.reply);
           }
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
@@ -4800,7 +4807,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ? reply.text.trim().length > 0
                 : isSubstantiveReply(reply))
             ) {
-              yield* finalizePreSteerReply(context, reply);
+              yield* finalizeAssistantReply(context, reply);
             }
           }
         });
@@ -4842,7 +4849,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true) continue;
+            if (segment.finalAnswer === true || !hasReplyAfterTool(segment)) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
             if (
@@ -4864,9 +4871,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text))
             ) {
               yield* closeTextStream(context, kind);
+            } else if (kind === "assistant" && segment !== null) {
+              segment.textAtLastTool = segment.text;
             }
           }
           yield* closeTextStream(context, "user");
+          // A named message closed by reasoning can also be replayed unchanged after the tool.
+          for (const segment of context.closingAssistantSegments) {
+            if (segment.sourceMessageId !== null) segment.textAtLastTool = segment.text;
+          }
           context.closingAssistantSegments.length = 0;
         });
 
@@ -11215,7 +11228,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
-          yield* closeTextStreams(context);
+          const reply = settledStatus === "completed" ? lastAssistantReply(context) : null;
+          if (
+            reply !== null &&
+            hasReplyAfterTool(reply) &&
+            !isShortInterimNarration(reply.text.trim())
+          ) {
+            yield* finalizeAssistantReply(context, reply);
+          } else {
+            yield* closeTextStreams(context);
+          }
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
@@ -13349,7 +13371,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     if (decision === "finalize_prior_reply" && existingReply !== null) {
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
-                      yield* finalizePreSteerReply(context, existingReply);
+                      yield* finalizeAssistantReply(context, existingReply);
                     } else if (decision === "defer") {
                       pendingSteer = {
                         messageId: turnInput.message.messageId,
