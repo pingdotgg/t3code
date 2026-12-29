@@ -204,6 +204,7 @@ import {
   useThreadLifecycle,
 } from "./ThreadLifecycleRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { ThreadTandemTasksRow } from "./ThreadTandemTasksRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -1321,6 +1322,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
+        {shell ? <ThreadTandemTasksRow key={`tandem-${shell.id}`} thread={shell} /> : null}
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}

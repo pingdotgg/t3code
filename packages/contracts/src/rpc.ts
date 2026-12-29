@@ -1,7 +1,7 @@
 import {
   DesktopControlUnavailableError,
   TandemTaskListInput,
-  TandemTaskListResult,
+  TandemTasksSnapshot,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
   TandemUseThreadResult,
@@ -1255,7 +1255,7 @@ const WsDesktopUseThreadRpc = Rpc.make(WS_METHODS.desktopUseThread, {
 
 const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
   payload: TandemTaskListInput,
-  success: TandemTaskListResult,
+  success: TandemTasksSnapshot,
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 

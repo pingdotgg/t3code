@@ -4855,6 +4855,105 @@ it.effect.each<{
   },
 );
 
+it.effect(
+  "gives the agent a message's note, stores only its words, and keeps the note on edit",
+  () => {
+    const prompts: Array<string> = [];
+    const layer = makeTestLayer(undefined, {
+      ...liveSessionAdapter,
+      openSession: (input) =>
+        liveSessionAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            ensureThread: (native) =>
+              Effect.succeed({
+                id: ProviderThreadId.make("provider-thread:agent-note"),
+                driver: adapter.driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId: native.threadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver: adapter.driver,
+                  nativeId: "native:agent-note",
+                  strength: "strong" as const,
+                },
+                nativeConversationHeadRef: null,
+                status: "idle" as const,
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                pendingBackgroundTasks: [],
+                contextUsage: null,
+                nativeMetadata: null,
+                goal: null,
+                createdAt: session.providerSession.createdAt,
+                updatedAt: session.providerSession.createdAt,
+              }),
+            startTurn: (turn) => Effect.sync(() => void prompts.push(turn.message.text)),
+          })),
+        ),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:agent-note");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-agent-note"),
+        threadId,
+        projectId: ProjectId.make("project:agent-note"),
+        title: "Agent note",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (
+        id: string,
+        dispatchMode: { type: "start_immediately" | "queue_after_active" },
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          messageId: MessageId.make(id),
+          text: "Open my calendar",
+          context: { version: 1, records: [], agentNote: "[Tandem u-1 · draft 1]" },
+          attachments: [],
+          dispatchMode,
+          createdBy: "user",
+          creationSource: "server",
+        });
+      yield* send("agent-note-1", { type: "start_immediately" });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(prompts, ["[Tandem u-1 · draft 1]\n\nOpen my calendar"]);
+
+      yield* send("agent-note-2", { type: "queue_after_active" });
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("agent-note-edit"),
+        threadId,
+        runId: runs.at(-1)!.id,
+        text: "Open my mail",
+        context: { version: 1, records: [] },
+      });
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        messages.map(({ text, context }) => [text, context?.agentNote]),
+        [
+          ["Open my calendar", "[Tandem u-1 · draft 1]"],
+          ["Open my mail", "[Tandem u-1 · draft 1]"],
+        ],
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("starts an agent pull request watch without reading runs Stop cannot have reached", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

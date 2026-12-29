@@ -460,6 +460,13 @@ export const TandemTaskListResult = Schema.Struct({
 });
 export type TandemTaskListResult = typeof TandemTaskListResult.Type;
 
+/** The task list as clients read it, with the thread the pill talks to, which shows them. */
+export const TandemTasksSnapshot = Schema.Struct({
+  ...TandemTaskListResult.fields,
+  pillThreadId: Schema.optional(ThreadId),
+});
+export type TandemTasksSnapshot = typeof TandemTasksSnapshot.Type;
+
 export const TandemShowInput = Schema.Struct({
   title: Schema.String.annotate({
     description: "Short heading shown at the top of the scrollable reader card, e.g. 'PR summary'.",

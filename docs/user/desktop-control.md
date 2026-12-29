@@ -79,7 +79,9 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 With **Settings → Tandem → Task ledger & reader card** on (the default), Tandem keeps a to-do list across conversations (turn it off there at any time). When a thread Tandem handed work to finishes, fails or needs you, Tandem hears about it. Replies under the pill stay short, and longer answers open in a card you can scroll.
 
-To see the list, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
+The thread the pill is talking to also lists the open tasks, with their threads and pull requests: in its thread details on the web and desktop, and above the composer on a phone.
+
+To see the list from anywhere, use the tasks button next to **Ask Tandem** at the bottom of the sidebar, where you can mark tasks done, reopen or remove them. On a phone, **Settings → Tandem** lists each Mac's open tasks; tap one to mark it done.
 
 ## Routines and screen capture
 

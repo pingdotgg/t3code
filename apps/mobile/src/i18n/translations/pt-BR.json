@@ -2631,6 +2631,8 @@
   "6b6c65f2ed1d5b86": "Peça ao agente para inspecionar o repositório, executar um comando ou continuar a thread ativa.",
   "f3867dc4375508d8": "Chats paralelos",
   "45c215da3febd92d": "Excluir chat paralelo",
+  "4c60664cd6df236d": "Tandem tasks",
+  "bac56533f3bd70a5": ["Tandem tasks: ", ["count"], " open"],
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "16b4c53c12aac779": "Escolher pasta",
   "82bae19370780d87": "Verificar novamente",

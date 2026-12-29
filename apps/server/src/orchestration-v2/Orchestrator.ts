@@ -15743,6 +15743,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
+    const agentNote = queuedMessage.context?.agentNote;
+    const editedContext = command.context
+      ? { context: { ...command.context, ...(agentNote === undefined ? {} : { agentNote }) } }
+      : {};
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -15757,7 +15761,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...editedContext,
         updatedAt: now,
       }),
     });
@@ -15773,7 +15777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...editedContext,
           updatedAt: now,
         }),
       });

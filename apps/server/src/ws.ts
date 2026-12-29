@@ -2623,7 +2623,13 @@ export const layerServerConfigWsRpc = (options: {
         [WS_METHODS.desktopUseThread]: ({ threadId }) =>
           DesktopControl.useThread(desktopLauncher, threadId),
         [WS_METHODS.desktopTandemTasksList]: (input) =>
-          TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.list(input)),
+          TandemTaskLedger.fromOption(tandemTasks, (ledger) =>
+            Effect.all([ledger.list(input), DesktopControl.pillThread(desktopLauncher)]).pipe(
+              Effect.map(([found, pillThreadId]) =>
+                pillThreadId === undefined ? found : { ...found, pillThreadId },
+              ),
+            ),
+          ),
         [WS_METHODS.desktopTandemTasksUpdate]: (input) =>
           TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.update(input)),
         [WS_METHODS.serverRefreshProviders]:

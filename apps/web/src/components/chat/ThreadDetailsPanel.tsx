@@ -27,6 +27,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadDetailsTandemTasks } from "../tandem/ThreadDetailsTandemTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -347,6 +348,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
               />
+            ) : null,
+          tandemTasks:
+            density !== "essential" && !props.draftId && visible.tandemTasks ? (
+              <ThreadDetailsTandemTasks threadRef={activeThreadRef} />
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (

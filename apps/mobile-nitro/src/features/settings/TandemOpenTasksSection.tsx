@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { sortTandemTasks, TANDEM_TASK_STATUS_LABELS } from "@t3tools/client-runtime/tandem-tasks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TandemTask, TandemTaskStatus } from "@t3tools/contracts/desktopControl";
-import { msg, type Msg } from "gt-i18n";
+import type { TandemTask } from "@t3tools/contracts/desktopControl";
+import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -10,25 +11,6 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { tandemTasksList, tandemTasksUpdate } from "../../state/tandemTasks.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ActionRow, Note } from "./controls.tsx";
-
-const STATUS_LABELS: Record<TandemTaskStatus, string | Msg> = {
-  "waiting-on-user": msg("Waiting on you"),
-  "waiting-on-thread": msg("Waiting on a thread"),
-  open: msg({ context: "task status" })`Open`,
-  blocked: msg("Blocked"),
-  done: msg("Done"),
-};
-
-const isWaiting = (task: TandemTask) =>
-  task.status === "waiting-on-user" || task.status === "waiting-on-thread";
-
-/** Waiting tasks first, each longest-untouched first. */
-const sortTasks = (tasks: ReadonlyArray<TandemTask>) =>
-  [...tasks].sort(
-    (left, right) =>
-      Number(isWaiting(right)) - Number(isWaiting(left)) ||
-      left.updatedAt.localeCompare(right.updatedAt),
-  );
 
 /** One Mac's unfinished Tandem tasks. Ones marked done stay until the next load, to reopen. */
 export function TandemOpenTasksSection(props: {
@@ -47,7 +29,7 @@ export function TandemOpenTasksSection(props: {
   const showTasks = (result: Awaited<ReturnType<typeof fetchTasks>>) => {
     setLoading(false);
     setFailed(result._tag !== "Success");
-    if (result._tag === "Success") setTasks(sortTasks(result.value.tasks));
+    if (result._tag === "Success") setTasks(sortTandemTasks(result.value.tasks));
   };
   const load = () => fetchTasks().then(showTasks);
   const refresh = () => {
@@ -89,7 +71,7 @@ export function TandemOpenTasksSection(props: {
           key={task.id}
           icon={task.status === "done" ? "checkmark.circle" : "circle"}
           title={task.title}
-          line={m(STATUS_LABELS[task.status]) ?? undefined}
+          line={m(TANDEM_TASK_STATUS_LABELS[task.status]) ?? undefined}
           disabled={!canWrite}
           onPress={() => void toggle(task)}
         />

@@ -53,7 +53,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as ClickFinder from "./ClickFinder.ts";
 import { contextEpoch } from "./ContextEpoch.ts";
-import { ANSWER_CALLOUT, classifyPillRequest, pillTitle } from "./PillAnswer.ts";
+import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
+import { openTasks, pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -145,11 +146,6 @@ export type StreamEvent =
   | { readonly kind: "frame"; readonly frame: ClickFinder.StreamFrame }
   | { readonly kind: "stopped" };
 export type UtteranceAckOutcome = "dispatched" | "duplicate" | "superseded" | "dropped";
-export interface UtteranceRevision {
-  readonly id: string;
-  readonly rev: number;
-  readonly final: boolean;
-}
 /** From the pill: the user opening it, a request they typed or said, or closing it, which ends its session. */
 export type PillEvent =
   | { readonly kind: "opened" }
@@ -540,8 +536,6 @@ const SPOKEN_REPLY_MAX_LENGTH = 600;
 
 const LEDGER_RULES = ` Put your answer in tandem_speak_reply (up to ${SPOKEN_REPLY_MAX_LENGTH} characters): it shows in full on the callout or bubble, never cut. Send only a longer answer through tandem_show_answer(title, text), and track multi-step work with tandem_create_task, tandem_update_task and tandem_list_tasks.`;
 
-const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;
-
 /** `ledger` is set while the task ledger is on, with its open tasks if there are any. */
 const pillRules = (
   patient: boolean,
@@ -564,23 +558,6 @@ const pillRules = (
     ledger === undefined ? "" : LEDGER_RULES
   }${routines ? ROUTINES_RULES : ""}]${ledger?.summary === undefined ? "" : `\n\n${openTasks(ledger.summary)}`}`;
 
-const requestMarker = (request: string) => `[Tandem · ${classifyPillRequest(request)}]`;
-
-const fromPill = (text: string, rules: string | undefined, preface = "") =>
-  `${rules ?? "[From the Tandem pill.]"}\n\n${requestMarker(text)}\n\n${preface}${text}`;
-
-const utteranceFromPill = (
-  text: string,
-  utterance: UtteranceRevision,
-  rules: string | undefined,
-) => {
-  const marker = utterance.final
-    ? `[Tandem ${utterance.id} · finished: you may now send, delete, buy or change roles]`
-    : `[Tandem ${utterance.id} · draft ${utterance.rev}]`;
-  const header = `${marker} ${requestMarker(text)}`;
-  return `${rules === undefined ? header : `${rules}\n\n${header}`}\n\n${text}`;
-};
-
 const utteranceMessageId = (utterance: UtteranceRevision) =>
   MessageId.make(
     `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
@@ -589,14 +566,6 @@ const utteranceMessageId = (utterance: UtteranceRevision) =>
 const utteranceCommandId = (utterance: UtteranceRevision) =>
   CommandId.make(
     `${utterance.final ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${utterance.id}:${utterance.rev}`,
-  );
-
-// Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string, rules: string | undefined) =>
-  fromPill(
-    text,
-    rules,
-    "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n",
   );
 
 const CLARIFY =
@@ -713,19 +682,12 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           utterance === undefined
             ? CommandId.make(`desktop-pill:${id}`)
             : utteranceCommandId(utterance);
-        const summary = yield* ledger.summaryForPrompt;
-        const body =
-          utterance !== undefined
-            ? utteranceFromPill(text, utterance, undefined)
-            : revises === true
-              ? revisedFromPill(text, undefined)
-              : fromPill(text, undefined);
         yield* threads.sendToThread({
           projectId: shell.projectId,
           commandId,
           threadId,
           messageId,
-          text: summary === undefined ? body : `${openTasks(summary)}\n\n${body}`,
+          ...pillMessage({ text, utterance, revises, tasks: yield* ledger.summaryForPrompt }),
           attachments: [],
           mode,
           createdBy: "user",
@@ -839,10 +801,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
-            text:
-              utterance === undefined
-                ? fromPill(text, rules)
-                : utteranceFromPill(text, utterance, rules),
+            ...pillMessage({ text, utterance, rules }),
             attachments: [],
           },
           createdBy: "user",
@@ -957,6 +916,8 @@ export class DesktopControl extends Context.Service<
     readonly useThread: (
       threadId: ThreadId | undefined,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlError>;
+    /** The thread the pill talks to, or last talked to since the server started. */
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
     /** Puts a long answer in the reader card; empty text dismisses it. */
@@ -2361,6 +2322,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     speakReply,
     setListening,
     useThread,
+    pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
   });
@@ -2692,6 +2654,7 @@ export class DesktopLauncher extends Context.Service<
     readonly useThread: (
       threadId: ThreadId,
     ) => Effect.Effect<TandemUseThreadResult, DesktopControlUnavailableError>;
+    readonly pillThread: Effect.Effect<ThreadId | undefined>;
   }
 >()("t3/desktopControl/DesktopControl/DesktopLauncher") {}
 
@@ -2718,6 +2681,12 @@ export const useThread = (
     onSome: (found) => found.useThread(threadId),
   });
 
+export const pillThread = (launcher: Option.Option<DesktopLauncher["Service"]>) =>
+  Option.match(launcher, {
+    onNone: () => Effect.undefined,
+    onSome: (found) => found.pillThread,
+  });
+
 /** Built at startup, so the helper and its pill are up whenever desktop control is on. */
 export const layerLauncher = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -2727,6 +2696,7 @@ export const layerLauncher = Layer.unwrap(
           Effect.map(DesktopControl, (desktop) =>
             DesktopLauncher.of({
               open: desktop.openLauncher.pipe(Effect.mapError(toUnavailable)),
+              pillThread: desktop.pillThread,
               useThread: Effect.fn("DesktopLauncher.useThread")(function* (threadId) {
                 return yield* desktop.useThread(threadId).pipe(Effect.mapError(toUnavailable));
               }),
@@ -2737,6 +2707,7 @@ export const layerLauncher = Layer.unwrap(
           DesktopLauncher,
           DesktopLauncher.of({
             open: Effect.fail(launcherOff()),
+            pillThread: Effect.undefined,
             useThread: Effect.fn("DesktopLauncher.useThread")(function* () {
               return yield* launcherOff();
             }),

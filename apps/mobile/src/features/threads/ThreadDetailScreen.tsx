@@ -216,6 +216,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { hasTandemTasks } from "@t3tools/client-runtime/tandem-tasks";
 import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
 import { pendingThreadCreationMessage } from "../../state/pending-thread-creation";
 import {
@@ -266,6 +267,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { ThreadTandemTasksRow } from "./ThreadTandemTasksRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -2132,6 +2134,12 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
                     />
+                    {!props.draftMode && hasTandemTasks(props.serverConfig) ? (
+                      <ThreadTandemTasksRow
+                        key={props.selectedThread.id}
+                        thread={props.selectedThread}
+                      />
+                    ) : null}
                     {props.sideChats?.length ? (
                       <ThreadSideChatsRow
                         sideChats={props.sideChats}

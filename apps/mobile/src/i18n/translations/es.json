@@ -2631,6 +2631,8 @@
   "6b6c65f2ed1d5b86": "Pide al agente que inspeccione el repositorio, ejecute un comando o continúe el hilo activo.",
   "f3867dc4375508d8": "Chats laterales",
   "45c215da3febd92d": "Eliminar chat lateral",
+  "4c60664cd6df236d": "Tandem tasks",
+  "bac56533f3bd70a5": ["Tandem tasks: ", ["count"], " open"],
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "16b4c53c12aac779": "Elegir carpeta",
   "82bae19370780d87": "Volver a comprobar",

@@ -2631,6 +2631,8 @@
   "6b6c65f2ed1d5b86": "Ask the agent to inspect the repo, run a command, or continue the active thread.",
   "f3867dc4375508d8": "Side chats",
   "45c215da3febd92d": "Delete side chat",
+  "4c60664cd6df236d": "Tandem tasks",
+  "bac56533f3bd70a5": ["Tandem tasks: ", ["count"], " open"],
   "4cf9f622f256004d": "Workspace folder missing",
   "16b4c53c12aac779": "Choose folder",
   "82bae19370780d87": "Check again",

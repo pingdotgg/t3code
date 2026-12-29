@@ -51,6 +51,7 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    pillThread: Effect.undefined,
     setListening: () =>
       Effect.fail(
         new DesktopControlUnavailableError({ reason: "Steps never use the microphone." }),
