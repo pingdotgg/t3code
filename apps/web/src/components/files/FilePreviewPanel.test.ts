@@ -1310,6 +1310,46 @@ describe("document preview contents", () => {
     );
   });
 
+  it("marks ODT lists that number aa, bb, cc after z", async () => {
+    // Word saves its lettered lists with style:num-letter-sync="true": z is followed by aa, bb, cc.
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="LFO1">
+          <text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a" style:num-letter-sync="true"/>
+          <text:list-level-style-number text:level="2" style:num-prefix="(" style:num-suffix=")" style:num-format="A" style:num-letter-sync="true"/>
+          <text:list-level-style-number text:level="3" style:num-suffix="." style:num-format="i" style:num-letter-sync="true"/>
+        </text:list-style>
+        <text:list-style style:name="Plain">
+          <text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="a"/>
+          <text:list-level-style-number text:level="2" style:num-suffix=")" style:num-format="a" style:num-letter-sync="false"/>
+        </text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="LFO1"><text:list-item text:start-value="27"><text:p>One</text:p>
+          <text:list><text:list-item><text:p>Two</text:p>
+            <text:list><text:list-item><text:p>Three</text:p></text:list-item></text:list>
+          </text:list-item></text:list>
+        </text:list-item></text:list>
+        <text:p>Note</text:p>
+        <text:list text:style-name="LFO1" text:continue-numbering="true"><text:list-item><text:p>Four</text:p></text:list-item></text:list>
+        <text:list text:style-name="Plain"><text:list-item><text:p>Five</text:p>
+          <text:list><text:list-item><text:p>Six</text:p></text:list-item></text:list>
+        </text:list-item></text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ol type="a" data-odf-format="aa"><li value="27"><p>One</p>' +
+        '<ol type="A" data-odf-format="AA"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="A"><p>Two</p>' +
+        '<ol type="i"><li><p>Three</p></li></ol></li></ol></li></ol><p>Note</p>' +
+        '<ol start="28" type="a" data-odf-format="aa"><li><p>Four</p></li></ol>' +
+        '<ol type="a"><li><p>Five</p><ol type="a"><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="a"><p>Six</p></li></ol></li></ol>',
+    );
+  });
+
   it("keeps an ODP slide's indented bullets at their own levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
