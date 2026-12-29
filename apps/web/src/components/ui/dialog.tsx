@@ -52,6 +52,19 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
   );
 }
 
+function ignoreHeldEscape(
+  onOpenChange: DialogPrimitive.Root.Props["onOpenChange"],
+): NonNullable<DialogPrimitive.Root.Props["onOpenChange"]> {
+  return (open, details) => {
+    // A nested popup may have closed on the first keydown of this same press.
+    if (!open && details.reason === "escape-key" && details.event.repeat) {
+      details.cancel();
+      return;
+    }
+    onOpenChange?.(open, details);
+  };
+}
+
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
   const portalContainer = usePortalContainer();
@@ -76,13 +89,7 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
           <DialogPrimitive.Root
             {...props}
             actionsRef={actionsRef}
-            onOpenChange={(open, details) => {
-              // A nested popup may have closed on the first keydown of this same press.
-              if (!open && details.reason === "escape-key" && details.event.repeat) {
-                return details.cancel();
-              }
-              props.onOpenChange?.(open, details);
-            }}
+            onOpenChange={ignoreHeldEscape(props.onOpenChange)}
           />
         </PopupActionsProvider>
       </DialogOpenerContext>
@@ -324,6 +331,7 @@ function DialogPanel({
 
 export {
   ControlledOpenContext,
+  ignoreHeldEscape,
   renderRetainedPopup,
   Dialog,
   DialogTrigger,
