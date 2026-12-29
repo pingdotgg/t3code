@@ -72,7 +72,6 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerPasteContext by EventDispatcher()
   private val onComposerPasteText by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
-  private var applyingNativeValue = false
   private var desiredLineHeightPx = 0
   private var lastContentHeight = 0
   private var lastContentWidth = 0
@@ -98,6 +97,26 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var nativeEventCount = 0
   private var dictationId = 0
   private var lastPasteEventCount = 0
+  private val editTracker = ComposerEditTracker(
+    editor = editor,
+    onTextChange = { nextValue, start, end ->
+      nativeEventCount += 1
+      onComposerChange(
+        mapOf(
+          "value" to nextValue,
+          "dictationId" to dictationId,
+          "selection" to mapOf("start" to start, "end" to end),
+          "eventCount" to nativeEventCount,
+        ),
+      )
+      emitContentSizeIfNeeded()
+    },
+    onSelectionMove = { start, end -> emitSelectionChange(start, end) },
+    updateImeSelection = { start, end ->
+      val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+      imm?.updateSelection(editor, start, end, -1, -1)
+    },
+  )
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -116,14 +135,14 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     editor.setPadding(0, 0, 0, 0)
     editor.filters = arrayOf(
       InputFilter { _, _, _, dest, start, end ->
-        if (editor.readOnly && !applyingNativeValue) dest.subSequence(start, end) else null
+        if (editor.readOnly && !editTracker.applyingNativeValue) {
+          dest.subSequence(start, end)
+        } else {
+          null
+        }
       }
     )
-    editor.selectionListener = { start, end ->
-      if (!applyingNativeValue) {
-        emitSelectionChange(start, end)
-      }
-    }
+    editTracker.attach()
     editor.pasteImagesListener = { uris ->
       onComposerPasteImages(mapOf("uris" to uris))
     }
@@ -197,34 +216,6 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         onComposerBlur(emptyMap<String, Any>())
       }
     }
-    editor.addTextChangedListener(
-      object : TextWatcher {
-        override fun beforeTextChanged(
-          text: CharSequence?,
-          start: Int,
-          count: Int,
-          after: Int
-        ) = Unit
-
-        override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
-
-        override fun afterTextChanged(editable: Editable?) {
-          if (applyingNativeValue) return
-          val nextValue = editable.toString()
-          val selection = currentSelectionPayload()
-          nativeEventCount += 1
-          onComposerChange(
-            mapOf(
-              "value" to nextValue,
-              "dictationId" to dictationId,
-              "selection" to selection,
-              "eventCount" to nativeEventCount,
-            ),
-          )
-          emitContentSizeIfNeeded()
-        }
-      },
-    )
     editor.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
       if (right - left != oldRight - oldLeft) applyTokenSpans()
       emitContentSizeIfNeeded()
@@ -256,8 +247,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
     val valueChanged = editor.text.toString() != value
 
-    applyingNativeValue = true
-    try {
+    editTracker.runApplying {
       if (valueChanged) {
         editor.setText(value)
       }
@@ -272,8 +262,6 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       } else if (valueChanged) {
         applySelection(previousSelectionStart, previousSelectionEnd)
       }
-    } finally {
-      applyingNativeValue = false
     }
     emitContentSizeIfNeeded()
   }
@@ -664,6 +652,86 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
+internal class ComposerEditTracker(
+  private val editor: SelectionAwareEditText,
+  private val onTextChange: (value: String, start: Int, end: Int) -> Unit,
+  private val onSelectionMove: (start: Int, end: Int) -> Unit,
+  private val updateImeSelection: (start: Int, end: Int) -> Unit
+) {
+  var applyingNativeValue = false
+    private set
+  private var lastReportedSelectionStart = 0
+  private var lastReportedSelectionEnd = 0
+
+  fun attach() {
+    editor.selectionListener = { start, end ->
+      val safeStart = minOf(start, end).coerceAtLeast(0)
+      val safeEnd = maxOf(start, end).coerceAtLeast(0)
+      val selectionChanged =
+        safeStart != lastReportedSelectionStart || safeEnd != lastReportedSelectionEnd
+      // Android reports the edit's caret right after afterTextChanged, which already
+      // sent it; skip that duplicate so only pure caret moves emit here.
+      if (!applyingNativeValue && selectionChanged) {
+        lastReportedSelectionStart = safeStart
+        lastReportedSelectionEnd = safeEnd
+        onSelectionMove(safeStart, safeEnd)
+      }
+    }
+    editor.addTextChangedListener(
+      object : TextWatcher {
+        private var wasEmpty = true
+
+        override fun beforeTextChanged(
+          text: CharSequence?,
+          start: Int,
+          count: Int,
+          after: Int
+        ) {
+          wasEmpty = text.isNullOrEmpty()
+        }
+
+        override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+        override fun afterTextChanged(editable: Editable?) {
+          if (applyingNativeValue) return
+          val fallback =
+            if (editable != null && wasEmpty) {
+              editor.suggestedPromptForLeadingSpace(editable)
+            } else {
+              null
+            }
+          if (fallback != null && editable != null) {
+            runApplying {
+              editable.replace(0, editable.length, fallback)
+              editor.setSelection(fallback.length)
+            }
+            updateImeSelection(fallback.length, fallback.length)
+          }
+          syncLastReportedSelection()
+          onTextChange(editable.toString(), lastReportedSelectionStart, lastReportedSelectionEnd)
+        }
+      },
+    )
+  }
+
+  fun runApplying(block: () -> Unit) {
+    applyingNativeValue = true
+    try {
+      block()
+      syncLastReportedSelection()
+    } finally {
+      applyingNativeValue = false
+    }
+  }
+
+  private fun syncLastReportedSelection() {
+    val start = editor.selectionStart
+    val end = editor.selectionEnd
+    lastReportedSelectionStart = minOf(start, end).coerceAtLeast(0)
+    lastReportedSelectionEnd = maxOf(start, end).coerceAtLeast(0)
+  }
+}
+
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
@@ -799,6 +867,31 @@ internal class SelectionAwareEditText(
       device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
   }
 
+  internal fun suggestedPromptForLeadingSpace(input: CharSequence?): String? {
+    val canAccept = !readOnly && isEnabled
+    val hasSuggestion = placeholderHint.isNotEmpty() && placeholder.isNotEmpty()
+    val raw = input?.toString()
+    val isSpace = raw == " " || raw == "\u3000"
+    return if (canAccept && hasSuggestion && isSpace) placeholder else null
+  }
+
+  private fun suggestedPromptForEmptySpace(input: CharSequence?): String? =
+    if (text.isNullOrEmpty()) suggestedPromptForLeadingSpace(input) else null
+
+  private fun acceptSuggestionOnSpace(event: KeyEvent): Boolean {
+    val suggestion =
+      if (event.hasNoModifiers() && event.repeatCount == 0) {
+        suggestedPromptForEmptySpace(" ")
+      } else {
+        null
+      }
+    if (suggestion != null) {
+      editableText.replace(0, length(), suggestion)
+      setSelection(suggestion.length)
+    }
+    return suggestion != null
+  }
+
   override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
     val alternate = returnSubmission(keyCode, event)
     if (alternate != null) {
@@ -807,6 +900,7 @@ internal class SelectionAwareEditText(
       return true
     }
     val handled = when (keyCode) {
+      KeyEvent.KEYCODE_SPACE -> acceptSuggestionOnSpace(event)
       KeyEvent.KEYCODE_DEL -> deleteChip(true)
       KeyEvent.KEYCODE_FORWARD_DEL -> deleteChip(false)
       else -> false
@@ -822,43 +916,85 @@ internal class SelectionAwareEditText(
 
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val connection = super.onCreateInputConnection(outAttrs) ?: return null
-    return object : InputConnectionWrapper(connection, false) {
-      override fun deleteSurroundingText(
-        beforeLength: Int,
-        afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
-        super.deleteSurroundingText(beforeLength, afterLength)
+    return ComposerInputConnection(connection)
+  }
 
-      override fun deleteSurroundingTextInCodePoints(
-        beforeLength: Int,
-        afterLength: Int
-      ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
-        super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+  private inner class ComposerInputConnection(
+    target: InputConnection
+  ) : InputConnectionWrapper(target, false) {
+    override fun deleteSurroundingText(
+      beforeLength: Int,
+      afterLength: Int
+    ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
+      super.deleteSurroundingText(beforeLength, afterLength)
 
-      override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
-        commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
+    override fun deleteSurroundingTextInCodePoints(
+      beforeLength: Int,
+      afterLength: Int
+    ): Boolean = deleteAdjacentChip(beforeLength, afterLength) ||
+      super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
 
-      // InputConnectionWrapper sends this overload straight to its target, not through the
-      // two-argument commitText.
-      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-      override fun commitText(
-        text: CharSequence,
-        newCursorPosition: Int,
-        textAttribute: TextAttribute?
-      ): Boolean = commitUnlessPasted(text) {
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      // Accept prompt suggestions before BaseInputConnection places the caret at offset 1.
+      val suggestion = suggestedPromptForEmptySpace(text)
+      if (suggestion != null) return super.commitText(suggestion, 1)
+      return commitUnlessPasted(text) { super.commitText(text, newCursorPosition) }
+    }
+
+    // InputConnectionWrapper sends this overload straight to its target, not through the
+    // two-argument commitText.
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun commitText(
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      val suggestion = suggestedPromptForEmptySpace(text)
+      if (suggestion != null) return super.commitText(suggestion, 1, null)
+      return commitUnlessPasted(text) {
         super.commitText(text, newCursorPosition, textAttribute)
       }
-
-      private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
-        if (interceptKeyboardPaste(text)) {
-          // The keyboard now treats its composing text as replaced; a span left behind would
-          // let its next word overwrite text the paste did not remove.
-          finishComposingText()
-          true
-        } else {
-          commit()
-        }
     }
+
+    override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+      val suggestion = suggestedPromptForEmptySpace(text)
+      if (suggestion != null) return super.commitText(suggestion, 1)
+      return super.setComposingText(text, newCursorPosition)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun setComposingText(
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      val suggestion = suggestedPromptForEmptySpace(text)
+      if (suggestion != null) return super.commitText(suggestion, 1, null)
+      return super.setComposingText(text, newCursorPosition, textAttribute)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun replaceText(
+      start: Int,
+      end: Int,
+      text: CharSequence,
+      newCursorPosition: Int,
+      textAttribute: TextAttribute?
+    ): Boolean {
+      val suggestion = if (start == 0 && end == 0) suggestedPromptForEmptySpace(text) else null
+      if (suggestion != null) return super.replaceText(0, 0, suggestion, 1, null)
+      return super.replaceText(start, end, text, newCursorPosition, textAttribute)
+    }
+
+    private fun commitUnlessPasted(text: CharSequence?, commit: () -> Boolean): Boolean =
+      if (interceptKeyboardPaste(text)) {
+        // The keyboard now treats its composing text as replaced; a span left behind would
+        // let its next word overwrite text the paste did not remove.
+        finishComposingText()
+        true
+      } else {
+        commit()
+      }
   }
 
   // IME clipboard inserts replace the composing range, just like native commitText.
