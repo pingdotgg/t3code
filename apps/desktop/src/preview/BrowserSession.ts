@@ -230,21 +230,18 @@ const ensureSystemMediaAccess = async (
   return devices.filter((_device, index) => !results[index]);
 };
 
-/** The camera and microphone answers given in one preview Session. */
-interface MediaConsent {
+type OriginPermission = "clipboard-read" | "geolocation";
+type SessionPermission = OriginPermission | MediaDevice;
+
+/** The site permission answers given in one preview Session. */
+interface SessionPermissionConsent {
   readonly decisions: Map<string, boolean>;
   /** Bumped by each reset, so an answer to an older prompt cannot restore a decision. */
   resets: number;
 }
 
-type OriginPermission = "clipboard-read" | "geolocation";
-
-/** The clipboard and location answers given in one preview Session. */
-interface OriginPermissionConsent {
-  readonly decisions: Readonly<Record<OriginPermission, Map<string, boolean>>>;
-  /** Bumped by each reset, so an answer to an older prompt cannot restore a decision. */
-  resets: number;
-}
+const sessionPermissionKey = (permission: SessionPermission, origin: string): string =>
+  `${permission} ${origin}`;
 
 export class BrowserSessionPartitionDerivationError extends Schema.TaggedError<BrowserSessionPartitionDerivationError>()(
   "BrowserSessionPartitionDerivationError",
@@ -375,6 +372,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       readonly buttons: readonly [allow: string, deny: string];
       readonly message: string;
       readonly detail?: string;
+      readonly dismissOnNavigate?: boolean;
     },
     callback: (answer: boolean | undefined) => void,
   ): void => {
@@ -385,19 +383,14 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     permissionPromptOpen = true;
     const dismiss = new AbortController();
     const abandon = () => dismiss.abort();
-    const navigated = (
-      event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-    ) => {
-      if (event.isMainFrame && !event.isSameDocument) abandon();
-    };
     requester?.once("destroyed", abandon);
-    requester?.on("did-start-navigation", navigated);
+    if (prompt.dismissOnNavigate) requester?.on("did-navigate", abandon);
     const settle = (answer: boolean | undefined) =>
       Effect.sync(() => {
         permissionPromptOpen = false;
         if (requester && !requester.isDestroyed()) {
           requester.off("destroyed", abandon);
-          requester.off("did-start-navigation", navigated);
+          if (prompt.dismissOnNavigate) requester.off("did-navigate", abandon);
         }
         callback(dismiss.signal.aborted || requester?.isDestroyed() ? undefined : answer);
       });
@@ -683,19 +676,10 @@ ${{ url: truncateForPrompt(url) }}`),
     }
   });
 
-  /** Clipboard and location answers by Session; clearing a profile's cookies forgets them too. */
-  const originPermissionsBySession = new WeakMap<Session, OriginPermissionConsent>();
-  const forgetOriginPermissionDecisions = (browserSession: Session): void => {
-    const consent = originPermissionsBySession.get(browserSession);
-    if (consent === undefined) return;
-    consent.resets += 1;
-    for (const decisions of Object.values(consent.decisions)) decisions.clear();
-  };
-
-  /** Camera and microphone answers by Session; clearing a profile's cookies forgets them too. */
-  const mediaConsentBySession = new WeakMap<Session, MediaConsent>();
-  const forgetMediaDecisions = (browserSession: Session): void => {
-    const consent = mediaConsentBySession.get(browserSession);
+  /** Site permission answers by Session; clearing a profile's cookies forgets them too. */
+  const sessionPermissionsBySession = new WeakMap<Session, SessionPermissionConsent>();
+  const forgetSessionPermissions = (browserSession: Session): void => {
+    const consent = sessionPermissionsBySession.get(browserSession);
     if (consent === undefined) return;
     consent.resets += 1;
     consent.decisions.clear();
@@ -753,16 +737,13 @@ ${{ url: truncateForPrompt(url) }}`),
             if (spellCheckerLanguages)
               browserSession.setSpellCheckerLanguages(spellCheckerLanguages);
           }
-          // Location and clipboard decisions are remembered separately for each origin.
-          const originPermissionConsent: OriginPermissionConsent = {
-            decisions: {
-              "clipboard-read": new Map(),
-              geolocation: new Map(),
-            },
+          // Location, clipboard, camera, and microphone decisions are remembered per origin.
+          const permissionConsent: SessionPermissionConsent = {
+            decisions: new Map(),
             resets: 0,
           };
-          originPermissionsBySession.set(browserSession, originPermissionConsent);
-          const permissionDecisions = originPermissionConsent.decisions;
+          sessionPermissionsBySession.set(browserSession, permissionConsent);
+          const permissionDecisions = permissionConsent.decisions;
           const confirmOriginPermission = (
             requester: WebContents,
             permission: OriginPermission,
@@ -775,15 +756,13 @@ ${{ url: truncateForPrompt(url) }}`),
               callback(false);
               return;
             }
-            const decisions = permissionDecisions[permission];
-            const remembered = decisions.get(origin);
+            const key = sessionPermissionKey(permission, origin);
+            const remembered = permissionDecisions.get(key);
             if (remembered !== undefined) {
               callback(remembered);
               return;
             }
-            const resetBefore = originPermissionConsent.resets;
-            const isStale = () =>
-              originPermissionConsent.resets !== resetBefore || requester?.isDestroyed() === true;
+            const resetBefore = permissionConsent.resets;
             promptPermission(
               requester,
               {
@@ -797,22 +776,18 @@ ${{ url: truncateForPrompt(url) }}`),
                     : m(
                         msg`${{ origin: truncateForPrompt(origin) }} wants to see text and images copied to the clipboard`,
                       ),
+                dismissOnNavigate: true,
               },
               (answer) => {
-                if (isStale()) {
+                if (permissionConsent.resets !== resetBefore) {
                   callback(false);
                   return;
                 }
-                if (answer !== undefined) decisions.set(origin, answer);
+                if (answer !== undefined) permissionDecisions.set(key, answer);
                 callback(answer === true);
               },
             );
           };
-          // Camera and microphone ask once per origin and device, like clipboard reads.
-          const mediaConsent: MediaConsent = { decisions: new Map(), resets: 0 };
-          mediaConsentBySession.set(browserSession, mediaConsent);
-          const mediaDecisions = mediaConsent.decisions;
-          const mediaKey = (origin: string, device: MediaDevice) => `${device} ${origin}`;
           const confirmMedia = (
             requester: WebContents,
             rawUrl: string | undefined,
@@ -828,9 +803,9 @@ ${{ url: truncateForPrompt(url) }}`),
               return;
             }
             // A reset while a prompt or the macOS check is pending must not grant or remember.
-            const resets = mediaConsent.resets;
+            const resets = permissionConsent.resets;
             const isStale = () =>
-              mediaConsent.resets !== resets || requester?.isDestroyed() === true;
+              permissionConsent.resets !== resets || requester?.isDestroyed() === true;
             const finish = (granted: boolean) => {
               if (!granted || isStale()) {
                 callback(false);
@@ -876,7 +851,7 @@ ${{ url: truncateForPrompt(url) }}`),
               );
             };
             const remembered = devices.map((device) =>
-              mediaDecisions.get(mediaKey(origin, device)),
+              permissionDecisions.get(sessionPermissionKey(device, origin)),
             );
             if (remembered.some((answer) => answer === false)) {
               callback(false);
@@ -887,7 +862,7 @@ ${{ url: truncateForPrompt(url) }}`),
               return;
             }
             const undecided = devices.filter(
-              (device) => !mediaDecisions.has(mediaKey(origin, device)),
+              (device) => !permissionDecisions.has(sessionPermissionKey(device, origin)),
             );
             promptPermission(
               requester,
@@ -897,11 +872,12 @@ ${{ url: truncateForPrompt(url) }}`),
                   m(msg({ context: "button, denies a site permission" })`Block`),
                 ],
                 message: mediaRequestMessage(undecided, truncateForPrompt(origin)),
+                dismissOnNavigate: true,
               },
               (answer) => {
                 if (answer !== undefined && !isStale()) {
                   for (const device of undecided)
-                    mediaDecisions.set(mediaKey(origin, device), answer);
+                    permissionDecisions.set(sessionPermissionKey(device, origin), answer);
                 }
                 finish(answer === true);
               },
@@ -942,9 +918,10 @@ ${{ url: truncateForPrompt(url) }}`),
           browserSession.setPermissionCheckHandler(
             (_webContents, permission, requestingOrigin, details) => {
               if (permission === "clipboard-read" || permission === "geolocation") {
+                const origin = permissionOrigin(requestingOrigin);
                 return (
-                  permissionDecisions[permission].get(permissionOrigin(requestingOrigin) ?? "") ===
-                  true
+                  origin !== null &&
+                  permissionDecisions.get(sessionPermissionKey(permission, origin)) === true
                 );
               }
               if (permission === "media") {
@@ -953,7 +930,7 @@ ${{ url: truncateForPrompt(url) }}`),
                 return (
                   origin !== null &&
                   device !== null &&
-                  mediaDecisions.get(mediaKey(origin, device)) === true &&
+                  permissionDecisions.get(sessionPermissionKey(device, origin)) === true &&
                   (platform !== "darwin" ||
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
@@ -1014,10 +991,7 @@ ${{ url: truncateForPrompt(url) }}`),
     clearCookies: Effect.fn("BrowserSession.clearCookies")(function* (partitions?) {
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       const selected = selectSessions(sessions, partitions);
-      for (const [, browserSession] of selected) {
-        forgetOriginPermissionDecisions(browserSession);
-        forgetMediaDecisions(browserSession);
-      }
+      for (const [, browserSession] of selected) forgetSessionPermissions(browserSession);
       yield* Effect.forEach(
         selected,
         ([partition, browserSession]) =>
@@ -1050,8 +1024,7 @@ ${{ url: truncateForPrompt(url) }}`),
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       for (const [partition, candidate] of sessions) {
         if (candidate !== browserSession) continue;
-        forgetOriginPermissionDecisions(browserSession);
-        forgetMediaDecisions(browserSession);
+        forgetSessionPermissions(browserSession);
         yield* revokeCertificates(partition, browserSession);
       }
     }),
