@@ -116,6 +116,70 @@ describe("project favicon URLs", () => {
       ),
     );
   });
+
+  it.effect("preserves leading and trailing spaces in asset paths across the RPC wire", () => {
+    const remote = Story.Host.define("remote-edge-space", {
+      label: "Remote",
+      httpBaseUrl: "https://remote.example.test",
+    });
+    const received: Array<AssetResource> = [];
+    const threadId = ThreadId.make("thread-edge-space");
+
+    return Story.make({ name: "asset-url-edge-space-paths", hosts: [remote] })(
+      Story.do("record assetsCreateUrl payloads", (state) =>
+        Effect.sync(() => {
+          state.host(remote).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
+            Effect.sync(() => {
+              const payload = request.payload as { readonly resource: AssetResource };
+              received.push(payload.resource);
+              socket.sendExitSuccess(request.id, {
+                relativeUrl: "/api/assets/token.sig/%20report.png%20",
+                expiresAt: 4e12,
+              });
+            }),
+          );
+        }),
+      ),
+      Story.Client.registerBearer(remote),
+      Story.Client.awaitConnected(remote),
+      Story.do("send workspace, media, and draft resources with edge spaces", (state) =>
+        Effect.gen(function* () {
+          const atomRuntime = yield* makeAtomRuntime(state);
+          const atoms = createAssetEnvironmentAtoms(atomRuntime);
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const resources: ReadonlyArray<AssetResource> = [
+            { _tag: "workspace-file", threadId, path: " report.png" },
+            {
+              _tag: "media-file",
+              threadId,
+              path: "/tmp/project/ report.png ",
+              disposition: "attachment",
+            },
+            {
+              _tag: "draft-workspace-file",
+              cwd: "/tmp/project ",
+              path: " dir /report.png ",
+              disposition: "attachment",
+            },
+          ];
+
+          for (const resource of resources) {
+            const result = yield* Stream.runHead(
+              AtomRegistry.toStream(
+                registry,
+                atoms.createUrl({ environmentId: remote.environmentId, input: { resource } }),
+              ).pipe(Stream.filter(AsyncResult.isSuccess)),
+            );
+            expect(Option.isSome(result)).toBe(true);
+          }
+
+          expect(received).toEqual(resources);
+        }),
+      ),
+    );
+  });
 });
 
 /**
