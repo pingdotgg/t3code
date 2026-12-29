@@ -15,6 +15,8 @@ import { ensureLocalApi } from "~/localApi";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
+import truSphereWordmarkDark from "../../assets/trusphere-wordmark-dark.png";
+import truSphereWordmarkLight from "../../assets/trusphere-wordmark-light.png";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { newClientSessionId, truSphereSignInTransport } from "./truSphereSignIn.logic";
@@ -183,8 +185,26 @@ export function TruSphereSignIn({
     return (
       <div className="flex flex-col gap-2">
         <div>
-          <Button size={size} disabled={!canStart || busy} onClick={signIn}>
-            {truSphereOnly ? <T>Connect to TruSphere</T> : <T>Sign in with TruSphere</T>}
+          <Button
+            size={size}
+            variant="outline"
+            aria-label={truSphereOnly ? gt`Connect to TruSphere` : gt`Sign in with TruSphere`}
+            disabled={!canStart || busy}
+            onClick={signIn}
+          >
+            <span>{truSphereOnly ? <T>Connect to</T> : <T>Sign in with</T>}</span>
+            <img
+              src={truSphereWordmarkLight}
+              alt=""
+              aria-hidden
+              className="h-3.5 w-auto object-contain dark:hidden"
+            />
+            <img
+              src={truSphereWordmarkDark}
+              alt=""
+              aria-hidden
+              className="hidden h-3.5 w-auto object-contain dark:inline-block"
+            />
           </Button>
         </div>
         {failure ? (

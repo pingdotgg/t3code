@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   createTeamRelayEnvironmentAtoms,
   teamRelayFailure,
@@ -7,9 +8,11 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { useEnvironments } from "../../state/environments";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { environmentServerConfigsAtom } from "../../state/server";
 
 export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime);
 
@@ -17,15 +20,29 @@ export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAt
  * The environment whose server talks to the relay for this phone: the first connected one with
  * a relay URL, as on web. Chat goes through that server's own key.
  */
+export const messagingEnvironmentIdAtom = Atom.make<EnvironmentId | null>((get) => {
+  const connectedIds = get(connectedEnvironmentIdsAtom);
+  const configs = get(environmentServerConfigsAtom);
+  for (const environmentId of connectedIds) {
+    if ((configs.get(environmentId)?.settings.teamRelayUrl?.trim() ?? "") !== "") {
+      return environmentId;
+    }
+  }
+  return null;
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:messaging-environment-id"));
+
+/** True when at least one connected machine has Messaging configured. */
+export const hasMessagingAccessAtom = Atom.map(
+  messagingEnvironmentIdAtom,
+  (environmentId) => environmentId !== null,
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:has-messaging-access"));
+
 export function useMessagingEnvironmentId(): EnvironmentId | null {
-  const { environments } = useEnvironments();
-  return (
-    environments.find(
-      (environment) =>
-        environment.connection.phase === "connected" &&
-        (environment.serverConfig?.settings.teamRelayUrl?.trim() ?? "") !== "",
-    )?.environmentId ?? null
-  );
+  return useAtomValue(messagingEnvironmentIdAtom);
+}
+
+export function useHasMessagingAccess(): boolean {
+  return useAtomValue(hasMessagingAccessAtom);
 }
 
 /** The relay's own words for a failed command, or `fallback`. */

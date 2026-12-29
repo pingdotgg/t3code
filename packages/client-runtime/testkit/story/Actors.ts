@@ -193,11 +193,12 @@ export const Relay = {
     });
   },
 
-  signOut(): StoryStep {
+  signOut(options?: { readonly cleanupFails: true }): StoryStep {
     return doStep("cloud sign out", (state) =>
       Effect.gen(function* () {
         state.platform.signOutCloud();
-        yield* state.registry().removeRelayEnvironments();
+        const cleanup = state.registry().removeRelayEnvironments();
+        yield* options?.cleanupFails ? Effect.flip(cleanup) : cleanup;
       }),
     );
   },

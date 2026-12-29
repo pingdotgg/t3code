@@ -53,7 +53,11 @@ import {
   updateLinkedEnvironmentLiveActivityPreference,
 } from "../cloud/linkEnvironment";
 import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
-import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
+import {
+  hasClerkCloudConfig,
+  isTeamRelayAccountBuild,
+  resolveRelayClerkTokenOptions,
+} from "../cloud/publicConfig";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -189,7 +193,10 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) {
+  if (isTeamRelayAccountBuild()) {
+    return <TeamRelayNotificationsRouteScreen />;
+  }
+  if (!hasClerkCloudConfig()) {
     return (
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
@@ -205,6 +212,73 @@ export function SettingsNotificationsRouteScreen() {
   }
 
   return <ConfiguredSettingsNotificationsRouteScreen />;
+}
+
+function TeamRelayNotificationsRouteScreen() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const notificationStatus = useAtomValue(notificationStatusAtom);
+  const setNotificationStatus = useAtomSet(notificationStatusAtom);
+  const [requesting, setRequesting] = useState(false);
+  const granted = notificationStatus === "enabled";
+
+  const handleToggle = async (next: boolean) => {
+    if (!next) {
+      void Linking.openSettings();
+      return;
+    }
+    setRequesting(true);
+    const exit = await runtime.runPromiseExit(requestAgentNotificationPermission);
+    setRequesting(false);
+    if (Exit.isSuccess(exit)) {
+      if (exit.value.type === "granted") {
+        setNotificationStatus("enabled");
+      } else if (exit.value.type === "denied" && !exit.value.canAskAgain) {
+        Dialog.alert(
+          gt`Notifications are turned off`,
+          gt`Turn on notifications for The Hub in system Settings to get alerts for direct messages and mentions.`,
+          [
+            { text: gt`Cancel`, style: "cancel" },
+            { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
+          ],
+        );
+      }
+    }
+  };
+
+  return (
+    <SettingsScreen title={gt`Notifications`}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{
+          gap: 16,
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: Math.max(insets.bottom, 20) + 20,
+        }}
+      >
+        <SettingsSection
+          title={gt`Ping`}
+          footer={gt`Alerts for incoming direct messages and mentions while a computer is connected.`}
+        >
+          <SettingsSwitchRow
+            icon="bell.badge"
+            label={gt`Allow notifications`}
+            value={granted}
+            disabled={requesting}
+            onValueChange={(next) => void handleToggle(next)}
+          />
+          {!granted ? (
+            <SettingsRow
+              icon="arrow.up.right"
+              label={gt`Open system Settings`}
+              onPress={() => void Linking.openSettings()}
+            />
+          ) : null}
+        </SettingsSection>
+      </ScrollView>
+    </SettingsScreen>
+  );
 }
 
 function ConfiguredSettingsNotificationsRouteScreen() {

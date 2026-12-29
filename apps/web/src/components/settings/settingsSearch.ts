@@ -884,6 +884,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem planner model pill requests default model desktop control")],
   },
   {
+    id: "tandem-click-finder-trusphere",
+    title: msg("Use TruSphere click finder"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem click finder trusphere proxy signed in holo remote")],
+  },
+  {
     id: "tandem-click-finder-url",
     title: msg("Click finder URL"),
     to: "/settings/tandem",
@@ -2160,7 +2168,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   "tandem-click-finder": {
     title: msg("Click finder"),
-    rows: ["tandem-click-finder-url", "tandem-click-finder-key", "tandem-stream-fps"],
+    rows: [
+      "tandem-click-finder-trusphere",
+      "tandem-click-finder-url",
+      "tandem-click-finder-key",
+      "tandem-stream-fps",
+    ],
   },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {

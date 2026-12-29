@@ -4,6 +4,7 @@ import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Wire contract shared with the team-relay repo: docs/internals/23_mobile-account.md. */
 export const TEAM_RELAY_TUNNEL_HOST_PATH = "/tunnel/host";
+export const TEAM_RELAY_TUNNEL_ENVIRONMENTS_PATH = "/tunnel/environments";
 export const TEAM_RELAY_CONNECT_PATH = "/api/team-relay/connect";
 
 export const TUNNEL_FRAME = {

@@ -44,6 +44,12 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("trucode://messaging/env%201/g%3Aeng?message=m1&thread=r1")).toEqual({
+      kind: "conversation",
+      environmentId: "env 1",
+      conversationKey: "g:eng",
+      thread: "r1",
+    });
     expect(parseAppLink("t3nitro://wrapped")).toEqual({ kind: "wrapped" });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({

@@ -152,6 +152,16 @@ final class Session {
 
   func say(_ status: String) { if active { launcher.say(status) } }
 
+  /// Why a step is held up, said between commands, where the pill otherwise reads "Thinking".
+  func notice(_ words: String) {
+    if active {
+      launcher.say(words.isEmpty ? "Thinking" : words)
+    } else if !words.isEmpty {
+      begin(words)
+      end()
+    }
+  }
+
   func end() {
     running = max(0, running - 1)
     guard active, running == 0 else { return }
@@ -541,6 +551,10 @@ func handle(_ line: String) async {
     let working = request["working"] as? Bool ?? false
     let text = request["text"] as? String ?? (working ? "Thinking" : "Done")
     onMain { session.track(working: working, text: text) }
+    answer([:])
+  case "notice":
+    let text = request["text"] as? String ?? ""
+    onMain { session.notice(text) }
     answer([:])
   case "reply":
     let text = request["text"] as? String ?? ""

@@ -25,7 +25,7 @@ tunnel end-to-end encrypted would be a separate change on both ends.
 1. The phone makes a new Nostr key, `state`, `clientSessionId` and an S256 PKCE verifier, and opens
    `{truSphere}/api/v1/auth/relay/start` in the system browser with `purpose=bind`,
    `transport=mobile_scheme`, `envId=phone`, `pubkey`, `nonce`, `state`, `clientSessionId`,
-   `code_challenge`, `code_challenge_method=S256` and `return=<app scheme>://trusphere-sign-in`.
+   `code_challenge`, `code_challenge_method=S256` and `return=<app scheme>://auth/trusphere-return`.
 2. TruSphere returns a single-use code to that link. Only a code is ever in a URL.
 3. The phone posts `{code, state, clientSessionId, code_verifier}` to `/auth/relay/exchange`, signed
    with NIP-98 by the new key, and gets a Google ID token whose nonce names that key.
@@ -35,9 +35,17 @@ tunnel end-to-end encrypted would be a separate change on both ends.
 The code is bound twice: to the verifier, and to a signature by the phone's key.
 
 There is no refresh token. The key is the credential and stays valid until it is revoked. Signing
-out calls `teamrelay.revokemykey`, deletes both keys, and removes every environment the account
+out calls `teamrelay.revokemykey`, deletes the Nostr key, and removes every environment the account
 added. Each sign-in uses a new key, because the relay never re-enables a revoked one. Any relay
 answer that says the key is unknown, revoked or inactive signs the phone out the same way.
+
+The DPoP key stays. It names the installation, not the account: computers paired by link bind their
+sessions to it too, and deleting it would lock the phone out of them.
+
+The phone saves whose data it holds before that person's first sign-in finishes, and forgets it only
+once cleanup has succeeded. Nobody else can sign in until then, and cleanup runs again at the next
+launch. A phone nobody signed in on has no owner, so opening the app signed out must not clean up:
+someone who only pairs by link still has Messaging choices and drafts there.
 
 ## Relay endpoints
 
@@ -106,8 +114,9 @@ the phone's DPoP key, follows `requireConnectDeviceApproval`, and shows up in th
 list, where it can be revoked.
 
 The server remembers which key opened which phone's access and asks the relay about it again every
-few minutes. A key the relay disowns, another account or relay, or turning phone access off ends
-those sessions. A session the same phone got from a pairing link is a separate grant and stays.
+few minutes. A key the relay disowns, the relay turning away the server's own key, another account or
+relay, or turning phone access off ends those sessions. A session the same phone got from a pairing
+link is a separate grant and stays.
 
 Whoever chooses the relay, the TruSphere address or the account chooses whose phones get in. Those
 settings, the sign-in calls, key rotation and adding a key therefore need `access:write`, not

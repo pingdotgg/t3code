@@ -42,6 +42,7 @@
     "desktopControlCarefulVoice": { "value": true, "locked": true },
     "desktopControlClickFinderKey": { "value": "", "locked": true },
     "desktopControlClickFinderUrl": { "value": "", "locked": true },
+    "desktopControlClickFinderViaTruSphere": { "value": true, "locked": true },
     "desktopControlPlannerModelSelection": { "value": null, "locked": true },
     "desktopControlRealtimeVoice": { "value": false, "locked": true },
     "desktopControlStreamFps": { "value": 2, "locked": true },

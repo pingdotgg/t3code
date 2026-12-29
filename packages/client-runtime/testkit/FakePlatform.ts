@@ -87,6 +87,11 @@ export interface InMemoryStorage {
   beforeLoadThread?:
     | ((environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>)
     | undefined;
+  beforeCacheClear?:
+    | ((
+        environmentId: EnvironmentId,
+      ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
+    | undefined;
   beforeSaveShell?:
     | ((
         environmentId: EnvironmentId,
@@ -475,7 +480,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               }
             }),
           clear: (environmentId) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              if (storage.beforeCacheClear !== undefined) {
+                yield* storage.beforeCacheClear(environmentId);
+              }
               shellCache.delete(environmentId);
               serverConfigCache.delete(environmentId);
               const prefix = `${environmentId}::`;

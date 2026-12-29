@@ -1697,8 +1697,16 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   /**
-   * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
-   * off clicking by description. See docs/internals/19_desktop-control.md.
+   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
+   * On by default so signed-in Hub users outside the office network can click by description.
+   */
+  desktopControlClickFinderViaTruSphere: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  /**
+   * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty falls
+   * back to TruSphere when signed in and `desktopControlClickFinderViaTruSphere` is on. See
+   * docs/internals/19_desktop-control.md.
    */
   desktopControlClickFinderUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   desktopControlClickFinderKey: SettingsSecretValue.pipe(
@@ -2618,6 +2626,7 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlRealtimeVoice: Schema.optionalKey(Schema.Boolean),
+  desktopControlClickFinderViaTruSphere: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   desktopControlStreamFps: Schema.optionalKey(Schema.Literals([0, 1, 2])),

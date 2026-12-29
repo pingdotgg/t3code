@@ -3,6 +3,7 @@
  * its Nostr key, the relay says whether that key is this server's own person, and the phone gets a
  * one-use credential bound to its DPoP key.
  */
+import type { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   TeamRelayConnectRequest,
   type TeamRelayConnectResponse,
@@ -119,6 +120,8 @@ const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(TeamRelay
 const KeyAnswer = Schema.Struct({ mine: Schema.Boolean, phone: Schema.Boolean });
 const isKeyAnswer = Schema.is(KeyAnswer);
 const isMyPhone = (answer: unknown) => isKeyAnswer(answer) && answer.mine && answer.phone;
+/** This server's own key was turned away: its person was deactivated, or the key was revoked. */
+const isTurnedAway = (error: TeamRelayError) => error.reason === "refused" && error.status === 403;
 
 /**
  * The phones let in lately, so losing the account ends the sessions it opened. Kept on disk:
@@ -205,10 +208,15 @@ const make = Effect.gen(function* () {
     const { phones } = yield* readPhones;
     const disowned = new Set<string>();
     for (const pubkey of new Set(phones.map((phone) => phone.pubkey))) {
-      const answer = yield* teamRelay.call("teamrelay.ismykey", [pubkey]).pipe(Effect.option);
+      const answer = yield* teamRelay
+        .call("teamrelay.ismykey", [pubkey])
+        .pipe(
+          Effect.catch((error) =>
+            Effect.succeed(isTurnedAway(error) ? { mine: false, phone: false } : null),
+          ),
+        );
       // No answer isn't a no: the sessions end by themselves within the hour.
-      if (Option.isSome(answer) && isKeyAnswer(answer.value) && !isMyPhone(answer.value))
-        disowned.add(pubkey);
+      if (isKeyAnswer(answer) && !isMyPhone(answer)) disowned.add(pubkey);
     }
     yield* Effect.gen(function* () {
       // Also finishes what a failed attempt left when access was turned off or the relay changed.

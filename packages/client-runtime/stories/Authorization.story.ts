@@ -245,6 +245,28 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  it.effect("keeps an account environment until its cached threads are really gone", () => {
+    const relayBox = Story.Host.define("env-stuck-cache", {
+      label: "Stuck Cache Box",
+      httpBaseUrl: "https://stuck-cache.example.test",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "relay-signout-retries-cache-cleanup",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relayBox],
+    })(
+      Story.Relay.linkHost(relayBox),
+      Story.Client.registerRelay(relayBox),
+      Story.Client.awaitConnected(relayBox, { minGeneration: 1 }),
+      Story.Connection.injectStorageFault({ hook: "cacheClear", message: "disk error" }),
+      Story.Relay.signOut({ cleanupFails: true }),
+      Auth.expectRegistryState({ present: [relayBox] }),
+      Story.Relay.signOut(),
+      Auth.expectRegistryState({ absent: [relayBox] }),
+    );
+  });
+
   it.effect(
     "adopts discovered relay environments, respects removal tombstones, and resets tombstones on sign-out",
     () => {

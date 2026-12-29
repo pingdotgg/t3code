@@ -40,7 +40,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as NodeHttp from "node:http";
 
 import { layerTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
-import { makeFakeRelay } from "../../testkit/TeamRelayTunnelFixtures.ts";
+import { KEY_TURNED_AWAY, makeFakeRelay } from "../../testkit/TeamRelayTunnelFixtures.ts";
 import * as AuthHttp from "../auth/http.ts";
 import { makeDpopKey } from "../auth/dpop.testkit.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -394,6 +394,7 @@ describe("Team Relay tunnel", () => {
       readonly teamRelay: TeamRelay.TeamRelay["Service"];
       readonly connect: TeamRelayConnect.TeamRelayConnect["Service"];
       readonly disown: () => void;
+      readonly turnAway: () => void;
     }) => Effect.Effect<unknown>;
   }>([
     {
@@ -409,6 +410,11 @@ describe("Team Relay tunnel", () => {
       name: "the relay disowns the phone",
       end: ({ connect, disown }) =>
         Effect.sync(disown).pipe(Effect.andThen(connect.recheckPhones), Effect.orDie),
+    },
+    {
+      name: "the relay turns this server's own key away",
+      end: ({ connect, turnAway }) =>
+        Effect.sync(turnAway).pipe(Effect.andThen(connect.recheckPhones), Effect.orDie),
     },
   ])("ends a phone's sessions when $name, but not one it got from a pairing link", ({ end }) =>
     Effect.gen(function* () {
@@ -457,6 +463,7 @@ describe("Team Relay tunnel", () => {
         teamRelay,
         connect,
         disown: () => (answer = { mine: false, phone: false }),
+        turnAway: () => (answer = KEY_TURNED_AWAY),
       });
       yield* Fiber.join(removed);
       expect(yield* subjects).toEqual(

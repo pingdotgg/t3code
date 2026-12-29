@@ -43,9 +43,12 @@ vi.mock("../../state/use-composer-drafts", () => ({
 }));
 
 vi.mock("./publicConfig", () => ({
+  resolveAccountMode: vi.fn(() => "none"),
   resolveCloudPublicConfig: vi.fn(() => ({
-    clerk: { publishableKey: null },
+    clerk: { publishableKey: null, jwtTemplate: null },
     relay: { url: null },
+    truCode: { scheme: null, teamRelayUrl: null, trusphereUrl: null },
+    observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
   })),
   resolveRelayClerkTokenOptions: vi.fn(),
 }));

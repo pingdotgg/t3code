@@ -36,6 +36,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
 import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -770,9 +771,7 @@ const layerTeamRelay = TeamRelay.layer.pipe(
 const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
 // Work feed tokens, fetched from TruSphere with the same binding.
-const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(
-  Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
-);
+const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(Layer.provide(layerTruSphereSignedHttp));
 const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
   Layer.provide(layerWorkUpdateToken),
 );
@@ -1706,7 +1705,8 @@ export const layerApplication = Layer.unwrap(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
-      Layer.provideMerge(TandemTaskLedger.layer),
+      Layer.provideMerge(Layer.merge(TandemTaskLedger.layer, ClickFinder.layer)),
+      Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

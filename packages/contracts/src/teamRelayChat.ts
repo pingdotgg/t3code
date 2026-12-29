@@ -384,6 +384,11 @@ export const TeamRelayChatHistoryInput = Schema.Struct({
   before: Schema.optionalKey(Schema.Number),
   /** Messages strictly older than this cursor; wins over `before` on servers that send `nextCursor`. */
   cursor: Schema.optionalKey(TeamRelayChatCursor),
+  /**
+   * Only this thread: its first message and a page of its replies. Older servers ignore it and
+   * send the conversation's page.
+   */
+  threadRootId: Schema.optionalKey(EventId),
 });
 export type TeamRelayChatHistoryInput = typeof TeamRelayChatHistoryInput.Type;
 

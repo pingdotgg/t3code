@@ -7,7 +7,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -69,6 +72,12 @@ const setup = (options: {
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
+  /** How many people the click finder says hold each click up; unset means it is not busy. */
+  readonly busyWith?: number;
+  /** Runs while the click finder is looking, as things can happen before it answers. */
+  readonly whileFinding?: () => Effect.Effect<void>;
+  /** Runs while the helper is carrying out a batch. */
+  readonly whileActing?: () => Effect.Effect<void>;
   /** Frame payloads returned in turn; unset yields a distinct string per capture. */
   readonly frames?: ReadonlyArray<string>;
   /** Listening stream events from the helper. */
@@ -81,6 +90,7 @@ const setup = (options: {
 }) => {
   const captures: Array<DesktopControl.CaptureOptions | undefined> = [];
   const asked: Array<{ readonly width: number; readonly description: string }> = [];
+  const directOnlys: Array<boolean> = [];
   const askedCached: Array<{
     readonly tileId: string;
     readonly frameId: string;
@@ -93,6 +103,8 @@ const setup = (options: {
   const cachedAnswers = [...(options.cachedFound ?? [])];
   const finder = ClickFinder.ClickFinder.of({
     configured: Effect.succeed(options.found !== undefined || options.cachedTiles !== undefined),
+    streams: Effect.succeed(options.found !== undefined || options.cachedTiles !== undefined),
+    status: Effect.succeed({ state: "off" }),
     prefetch: (source) =>
       Effect.sync(() => void prefetched.push("data" in source ? source.data : source.frameId)),
     upload: (frame) => Effect.sync(() => void uploaded.push(frame)),
@@ -107,13 +119,16 @@ const setup = (options: {
         const answer = cachedAnswers.shift();
         return answer === undefined ? Option.none() : Option.some(answer);
       }),
-    locate: (frame, description) =>
-      Effect.suspend(() => {
+    locate: (frame, description, onBusy, directOnly) =>
+      Effect.gen(function* () {
+        directOnlys.push(directOnly ?? false);
+        if (options.whileFinding !== undefined) yield* options.whileFinding();
+        if (options.busyWith !== undefined) yield* onBusy?.(options.busyWith) ?? Effect.void;
         asked.push({ width: frame.width, description });
         const answer = answers.shift();
         return options.found === undefined || answer === undefined
-          ? Effect.fail(new ClickFinder.ClickFinderError({ reason: "No click finder." }))
-          : Effect.succeed(answer);
+          ? yield* new ClickFinder.ClickFinderError({ reason: "No click finder." })
+          : answer;
       }),
   });
   const streamedFps: Array<number> = [];
@@ -144,6 +159,7 @@ const setup = (options: {
   }> = [];
   const saved = options.saved ?? { threadId: undefined };
   const statuses: Array<{ working: boolean; text: string }> = [];
+  const notices: Array<string> = [];
   const replies: Array<string> = [];
   const answered: Array<string> = [];
   const spoken: Array<string> = [];
@@ -170,6 +186,7 @@ const setup = (options: {
     stream: (fps) => Effect.sync(() => void streamedFps.push(fps)),
     status: (working, text) =>
       Effect.sync(() => void statuses.push({ working, text })).pipe(Effect.andThen(call("status"))),
+    notice: (text) => Effect.sync(() => void notices.push(text)),
     reply: (text) => Effect.sync(() => void replies.push(text)),
     answer: (text) => Effect.sync(() => void answered.push(text)),
     speak: (text) => Effect.sync(() => void spoken.push(text)),
@@ -184,7 +201,8 @@ const setup = (options: {
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        if (options.whileActing !== undefined) yield* options.whileActing();
         // As StopSignal.begin does: a batch from before the newest request posts nothing.
         if (generation < pill.newest) return { results: [], stopped: "steer" as const };
         sent.push(steps);
@@ -267,6 +285,7 @@ const setup = (options: {
     pill,
     captures,
     asked,
+    directOnlys,
     askedCached,
     uploaded,
     prefetched,
@@ -275,6 +294,7 @@ const setup = (options: {
     sentTo,
     launched,
     statuses,
+    notices,
     replies,
     answered,
     spoken,
@@ -904,6 +924,240 @@ describe("DesktopControl", () => {
         expect(retry.results[0]!.status).toBe("done");
       }).pipe(Effect.provide(layer));
     },
+  );
+
+  it.effect("has the pill say when other people's clicks hold one up, until it is found", () => {
+    const { notices, layer } = setup({ found: [{ x: 500, y: 500 }], busyWith: 3 });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* desktop.act({ display: 1, commands: 'click "the Send button"' }, thread);
+      expect(notices).toEqual(["3 people clicking, slower than usual", ""]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  const other = { threadId: ThreadId.make("thread-b") };
+  const acting = (times: number, found: ReadonlyArray<{ x: number; y: number }>) => {
+    let left = times;
+    let desktop: DesktopControl.DesktopControl["Service"] | undefined;
+    const made = setup({
+      found,
+      whileFinding: () =>
+        Effect.gen(function* () {
+          if (left-- <= 0 || desktop === undefined) return;
+          yield* TestClock.adjust("2 seconds");
+          yield* desktop.act({ commands: "press cmd+n" }, other).pipe(Effect.orDie);
+          yield* TestClock.adjust("1 second");
+        }),
+    });
+    const click = Effect.gen(function* () {
+      desktop = yield* DesktopControl.DesktopControl;
+      return yield* desktop.act({ display: 1, commands: 'click "Send"' }, thread);
+    }).pipe(Effect.provide(made.layer));
+    return { ...made, click };
+  };
+
+  it.effect("looks again when something acted on the screen before the answer came", () => {
+    const { sent, asked, click } = acting(1, [
+      { x: 100, y: 100 },
+      { x: 500, y: 500 },
+      { x: 500, y: 500 },
+    ]);
+    return Effect.gen(function* () {
+      const result = yield* click;
+      expect(result.results[0]!.status).toBe("done");
+      expect(asked.length).toBeGreaterThan(1);
+      const step = sent.at(-1)![0]!;
+      // The first answer, from before the other agent acted, would be far left of the middle.
+      expect(step.kind === "click" && step.at!.x).toBeGreaterThan(-2000);
+    });
+  });
+
+  it.effect("fails the click when the screen keeps being acted on", () => {
+    const { sent, click } = acting(
+      9,
+      Array.from({ length: 9 }, () => ({ x: 500, y: 500 })),
+    );
+    return Effect.gen(function* () {
+      const result = yield* click;
+      expect(result.results[0]).toMatchObject({ status: "failed" });
+      expect(result.results[0]!.detail).toContain("screen changed");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    });
+  });
+
+  it.effect("does not click when the user stopped Tandem while the finder was looking", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const { sent, layer } = setup({
+        stops,
+        found: [{ x: 500, y: 500 }],
+        whileFinding: () =>
+          Queue.offer(stops, "escape").pipe(
+            Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 20 }))),
+          ),
+      });
+      const error = yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Effect.yieldNow;
+        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+      }).pipe(Effect.provide(layer));
+      expect(error.message).toContain("stopped Tandem");
+      expect(sent).toEqual([]);
+    }),
+  );
+
+  it.effect("does not click on an answer that came while another agent's batch was running", () =>
+    Effect.gen(function* () {
+      const began = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let looks = 0;
+      let desktop: DesktopControl.DesktopControl["Service"] | undefined;
+      const { sent, layer } = setup({
+        found: Array.from({ length: 4 }, () => ({ x: 500, y: 500 })),
+        whileActing: () =>
+          Deferred.succeed(began, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        whileFinding: () =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            if (looks++ > 0 || desktop === undefined) return;
+            yield* Effect.forkDetach(desktop.act({ commands: "press cmd+n" }, other));
+            yield* Deferred.await(began);
+          }),
+      });
+      const result = yield* Effect.gen(function* () {
+        desktop = yield* DesktopControl.DesktopControl;
+        const click = yield* desktop
+          .act({ display: 1, commands: 'click "Send"' }, thread)
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 200 }));
+        yield* Deferred.succeed(release, undefined);
+        return yield* Fiber.join(click);
+      }).pipe(Effect.provide(layer));
+      expect(result.results[0]).toMatchObject({ status: "failed" });
+      expect(result.results[0]!.detail).toContain("screen changed");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    }),
+  );
+
+  /** Clicks a description while the user presses Escape twice, then `after` runs. */
+  const stoppedWhileFinding = (
+    options: Partial<Parameters<typeof setup>[0]>,
+    after: (
+      made: ReturnType<typeof setup>,
+      desktop: DesktopControl.DesktopControl["Service"],
+    ) => Effect.Effect<void> = () => Effect.void,
+  ) =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      let running: DesktopControl.DesktopControl["Service"] | undefined;
+      const made: ReturnType<typeof setup> = setup({
+        found: Array.from({ length: 4 }, () => ({ x: 500, y: 500 })),
+        ...options,
+        stops,
+        whileFinding: () =>
+          Queue.offer(stops, "escape").pipe(
+            Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 20 }))),
+            Effect.andThen(Effect.suspend(() => after(made, running!))),
+          ),
+      });
+      const error = yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        running = desktop;
+        yield* Effect.yieldNow;
+        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+      }).pipe(Effect.provide(made.layer));
+      return { ...made, error };
+    });
+
+  it.effect("sends no closer look and says nothing in the pill once the user stopped Tandem", () =>
+    Effect.gen(function* () {
+      const { asked, notices, error } = yield* stoppedWhileFinding({
+        busyWith: 3,
+        info: {
+          ...info,
+          displays: [
+            info.displays[0]!,
+            { id: 2, x: 0, y: 0, width: 5120, height: 1440, main: false },
+          ],
+        },
+      });
+      expect(error.message).toContain("stopped Tandem");
+      expect(asked).toHaveLength(1);
+      expect(notices).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a stopped click stopped when a new run starts before its answer", () =>
+    Effect.gen(function* () {
+      const { sent, error } = yield* stoppedWhileFinding({}, (made, desktop) =>
+        Effect.gen(function* () {
+          made.shell.run = RunId.make("run-2");
+          yield* desktop.act({ commands: "press cmd+n" }, thread).pipe(Effect.orDie);
+        }),
+      );
+      expect(error.message).toContain("stopped Tandem");
+      expect(sent.flat().some((step) => step.kind === "click")).toBe(false);
+    }),
+  );
+
+  it.effect("asks only the user's own click finder where to move", () => {
+    const { directOnlys, layer } = setup({
+      found: Array.from({ length: 2 }, () => ({ x: 500, y: 500 })),
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* desktop.act({ display: 1, commands: 'move "the Send button"' }, thread);
+      yield* desktop.act({ display: 1, commands: 'click "the File menu"' }, thread);
+      expect(directOnlys).toEqual([true, false]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.live("keeps the Mac helper when a pill notice is cut short", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // Answers in order, a notice late; `front.pid` tells whether the same process is still running.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+let last = Promise.resolve();
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, op } = JSON.parse(line);
+  const reply = { id, ok: true, displays: [], front: { pid: process.pid, name: "x" }, pointer: { x: 0, y: 0 }, accessibility: true, screenRecording: true, ink: [] };
+  if (op === "notice") console.log(JSON.stringify({ event: "opened" }));
+  last = last.then(() => new Promise((done) => setTimeout(() => {
+    console.log(JSON.stringify(reply));
+    done();
+  }, op === "notice" ? 150 : 0)));
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const before = yield* mac.info;
+        const received = yield* mac.prompts.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const notice = yield* mac.notice("3 people clicking").pipe(Effect.forkChild);
+        yield* Fiber.join(received);
+        yield* Fiber.interrupt(notice);
+        expect((yield* mac.info).front).toEqual(before.front);
+      }).pipe(
+        Effect.provide(
+          DesktopControl.layerMacHelper.pipe(
+            Layer.provide(
+              Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: helper }),
+            ),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("zooms to 800x600 immediately when display shrink is at least 2.5x", () => {

@@ -68,6 +68,9 @@ const pump = (source: NodeStream.Readable, id: number, socket: WebSocket) => {
   };
 };
 
+/** As `answer`: the relay turns the calling key away, as it does once its person is deactivated. */
+export const KEY_TURNED_AWAY = Symbol("key turned away");
+
 /**
  * A Team Relay with one phone route, forwarding real HTTP and upgrades over the tunnel frames. It
  * has no TLS, so a phone here connects over http and signs the https URL the listener is told.
@@ -116,6 +119,10 @@ export const makeFakeRelay = (options: {
           // No answer at all, as from a relay that went away.
           if (result === undefined) return void request.socket.destroy();
           response.setHeader("content-type", "application/json");
+          if (result === KEY_TURNED_AWAY)
+            return void response
+              .writeHead(403)
+              .end(JSON.stringify({ error: "this key doesn't belong to an active person" }));
           response.end(JSON.stringify({ result }));
         });
         return;

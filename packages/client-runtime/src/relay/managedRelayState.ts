@@ -78,6 +78,24 @@ export const managedRelaySessionAtom = Atom.make<ManagedRelaySession | null>(nul
   Atom.withLabel("managed-relay:session"),
 );
 
+/**
+ * True once a TruSphere account is known to be signed out, so leftover relay-only computers
+ * from a failed cleanup stay hidden without hiding computers during startup or in Clerk builds.
+ */
+export const relayEnvironmentsHiddenAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("managed-relay:environments-hidden"),
+);
+
+export function setRelayEnvironmentsHidden(
+  registry: AtomRegistry.AtomRegistry,
+  hidden: boolean,
+): void {
+  if (registry.get(relayEnvironmentsHiddenAtom) !== hidden) {
+    registry.set(relayEnvironmentsHiddenAtom, hidden);
+  }
+}
+
 const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRelaySessionControl>();
 
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {

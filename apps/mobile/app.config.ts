@@ -608,7 +608,8 @@ const config: ExpoConfig = {
     appVariant: APP_VARIANT,
     truCode: {
       scheme: TRUCODE_SCHEME,
-      // Release builds bake in the org's TruSphere; dev builds leave it unset.
+      // Release builds bake in the org's relay and TruSphere; dev builds leave them unset.
+      teamRelayUrl: repoEnv.TRUCODE_TEAM_RELAY_URL ?? null,
       trusphereUrl: repoEnv.TRUCODE_TEAM_RELAY_TRUSPHERE_URL ?? null,
     },
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
