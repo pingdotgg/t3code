@@ -10321,6 +10321,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         readonly renameAny?: (from: string, to: string) => void;
         readonly chmod?: (target: string, mode: number) => void;
         readonly unlink?: (target: string) => void;
+        readonly rmdir?: (target: string) => void;
         readonly open?: (target: string, flags: number) => number;
         readonly rm?: (target: string, opts?: Parameters<typeof fs.rmSync>[1]) => void;
       } = {},
@@ -10334,6 +10335,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         readFileSync,
         realpathSync,
         renameSync,
+        rmdirSync,
         rmSync,
         statSync,
         unlinkSync,
@@ -10418,6 +10420,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const path = logicalOf(String(target));
           if (isInside(path)) options.unlink?.(path);
           unlinkSync(target);
+        }),
+        vi.spyOn(fs, "rmdirSync").mockImplementation((target) => {
+          const path = logicalOf(String(target));
+          rmdirSync(target);
+          if (isInside(path)) options.rmdir?.(path);
         }),
         vi.spyOn(fs, "rmSync").mockImplementation((target, opts) => {
           options.rm?.(String(target), opts);
@@ -10734,16 +10741,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const worktreePath = pathService.join(root, "my tree");
           const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
           yield* seedSnapshotWorktree(worktreePath);
-          const { renameSync, symlinkSync } = fs;
+          const { readdirSync, renameSync, symlinkSync } = fs;
           let swapped = false;
           const restore = mockBtrfsSnapshot(fs, pathService, {
-            unlink: (target) => {
-              if (!swapped) {
+            rmdir: (target) => {
+              if (swapped) return;
+              const snapRoot = target.slice(
+                0,
+                target.indexOf("node_modules") + "node_modules".length,
+              );
+              if (target !== snapRoot && readdirSync(snapRoot).length === 0) {
                 swapped = true;
-                const snapRoot = target.slice(
-                  0,
-                  target.indexOf("node_modules") + "node_modules".length,
-                );
                 const parentDir = pathService.dirname(snapRoot);
                 renameSync(parentDir, `${parentDir}.real`);
                 symlinkSync(outside, parentDir);
@@ -10754,8 +10762,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.throws(
             () => removeWorktreeContents(worktreePath, mark, process.pid),
-            /ELOOP|ENOTDIR|changed before deletion|The rest was not deleted/,
+            /ELOOP|ENOTDIR|changed before deletion/,
           );
+          assert.isTrue(swapped);
           assert.isTrue(fs.existsSync(outsideTarget));
         }),
     );
