@@ -3242,6 +3242,8 @@ const make = Effect.gen(function* () {
                       desktopChannel.awaitShown(
                         tab,
                         Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                        // The desktop answers only for itself; another client may still show the tab.
+                        manager.eventReaders() <= 1,
                       ),
                     ),
                   );

@@ -244,7 +244,11 @@ export class DesktopBrowserHost extends Context.Service<
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
-    readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
+    readonly setShown: (
+      key: DesktopBrowserTabKey,
+      shown: boolean | undefined,
+      answersReveal?: boolean,
+    ) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
@@ -1076,15 +1080,23 @@ export const make = Effect.gen(function* () {
     webContents.on("did-fail-load", onFailLoad);
   };
 
-  const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
+  const setShown = (
+    key: DesktopBrowserTabKey,
+    shown: boolean | undefined,
+    answersReveal = false,
+  ) => {
     const id = keyOf(key);
     if (shown === undefined) {
       shownTabs.delete(id);
       return;
     }
-    if (shownTabs.get(id) === shown) return;
+    const current = shownTabs.get(id);
+    // Picture-in-picture shows a tab whose thread is closed; an answer must not mark it hidden.
+    if (answersReveal ? current === true : current === shown) return;
     shownTabs.set(id, shown);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+    if (tabs.get(id)?.stopWaiting === null) {
+      emit({ type: "shown", ...key, shown, ...(answersReveal ? { answersReveal } : {}) });
+    }
   };
 
   const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {

@@ -1037,6 +1037,7 @@ export const DesktopPreviewSetAudioMutedInputSchema = Schema.Struct({
 export const DesktopPreviewSetShownInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   shown: Schema.Boolean,
+  answersReveal: Schema.optional(Schema.Boolean),
 });
 
 export const DesktopPreviewSetCaptureDrawnInputSchema = Schema.Struct({
@@ -1393,8 +1394,8 @@ export interface DesktopPreviewBridge {
     options: { forward: boolean; newSession: boolean },
   ) => Promise<void>;
   stopFindInPage: (tabId: string) => Promise<void>;
-  /** Tells the tab's server whether its webview is on screen. */
-  setShown: (tabId: string, shown: boolean) => Promise<void>;
+  /** Tells the tab's server whether its webview is on screen, or that a forced reveal leaves it hidden. */
+  setShown: (tabId: string, shown: boolean, answersReveal?: boolean) => Promise<void>;
   /** Tells the tab's server whether its webview is drawn at full detail for a capture. */
   setCaptureDrawn: (tabId: string, drawn: boolean) => Promise<void>;
   /** Closes DevTools when they are already open. */

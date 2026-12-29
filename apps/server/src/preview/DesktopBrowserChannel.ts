@@ -49,8 +49,15 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isShown: (key: DesktopTabKey, ifUnknown?: boolean) => boolean;
     /** Whether the desktop app itself records the tab, which it can do while the tab is hidden. */
     readonly isRecording: (key: DesktopTabKey) => boolean;
-    /** Resolves true once the tab is shown, or false on timeout. */
-    readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
+    /**
+     * Resolves true once the tab is shown, or false on timeout. `orAnswered` also resolves false
+     * once the desktop answers the reveal without showing the tab.
+     */
+    readonly awaitShown: (
+      key: DesktopTabKey,
+      timeout: Duration.Input,
+      orAnswered: boolean,
+    ) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
@@ -76,7 +83,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
   const recordingTabs = new Set<string>();
-  const shownReports = yield* PubSub.unbounded<string>();
+  const shownReports = yield* PubSub.unbounded<{ id: string; shown: boolean }>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
@@ -126,7 +133,10 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         }
         case "shown":
           shownTabs.set(id, event.shown);
-          return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
+          // Any other hidden report can precede the shown one of a tab being revealed.
+          return event.shown || event.answersReveal
+            ? PubSub.publish(shownReports, { id, shown: event.shown })
+            : Effect.void;
         case "recording":
           if (event.recording) recordingTabs.add(id);
           else recordingTabs.delete(id);
@@ -238,15 +248,15 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     }),
     isShown,
     isRecording: (key) => recordingTabs.has(keyOf(key)),
-    awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout) {
+    awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout, orAnswered) {
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(shownReports);
           if (isShown(key, false)) return true;
           return yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter((id) => id === keyOf(key)),
+            Stream.filter((report) => report.id === keyOf(key) && (report.shown || orAnswered)),
             Stream.runHead,
-            Effect.map(Option.isSome),
+            Effect.map(Option.exists((report) => report.shown)),
             Effect.timeoutOption(timeout),
             Effect.map((result) => Option.getOrElse(result, () => false)),
           );

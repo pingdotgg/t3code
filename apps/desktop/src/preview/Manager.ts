@@ -2799,10 +2799,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* applyColorScheme(tabId, wc, colorScheme);
   });
 
-  const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
+  const setShown = Effect.fn("PreviewManager.setShown")(function* (
+    tabId: string,
+    shown: boolean,
+    answersReveal?: boolean,
+  ) {
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
     if (!serverTab) return;
-    browserHost.setShown(serverTab, shown);
+    browserHost.setShown(serverTab, shown, answersReveal);
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
@@ -4217,7 +4221,11 @@ export class PreviewManager extends Context.Service<
       tabId: string,
       audioMuted: boolean,
     ) => Effect.Effect<void, PreviewManagerError>;
-    readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
+    readonly setShown: (
+      tabId: string,
+      shown: boolean,
+      answersReveal?: boolean,
+    ) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
     /** Closes DevTools when they are already open. */
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;

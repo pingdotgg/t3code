@@ -24,7 +24,13 @@ export const DesktopBrowserEvent = Schema.Union([
     description: Schema.String,
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
-  Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  Schema.Struct({
+    type: Schema.Literal("shown"),
+    ...TabKey,
+    shown: Schema.Boolean,
+    /** Answers a forced reveal: no window has the thread open, so the tab stays hidden. */
+    answersReveal: Schema.optional(Schema.Boolean),
+  }),
   /** The desktop app's own recorder, which can film a tab that is not on screen, started or stopped. */
   Schema.Struct({ type: Schema.Literal("recording"), ...TabKey, recording: Schema.Boolean }),
 ]);

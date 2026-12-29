@@ -10,6 +10,7 @@ import type { PreviewEvent, PreviewListResult } from "@t3tools/contracts/preview
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useEffect } from "react";
 
 import {
   applyPreviewServerEvent,
@@ -109,8 +110,24 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
 
 const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
+const openThreadViews = new Map<string, number>();
+
+/** Whether a mounted chat or browser panel can show the thread's tabs. */
+export const hasOpenPreviewThread = (threadRef: ScopedThreadRef): boolean =>
+  openThreadViews.has(scopedThreadKey(threadRef));
+
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
-  useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+  const threadKey = scopedThreadKey(threadRef);
+  useAtomValue(previewSessionSyncAtom(threadKey));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this mounted view for reveals, which run outside React
+  useEffect(() => {
+    openThreadViews.set(threadKey, (openThreadViews.get(threadKey) ?? 0) + 1);
+    return () => {
+      const remaining = (openThreadViews.get(threadKey) ?? 1) - 1;
+      if (remaining > 0) openThreadViews.set(threadKey, remaining);
+      else openThreadViews.delete(threadKey);
+    };
+  }, [threadKey]);
 }
 
 const inactiveAtom = Atom.make(() => undefined);

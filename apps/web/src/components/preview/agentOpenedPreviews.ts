@@ -12,6 +12,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { withDesktopTab } from "../../browser/desktopTabLifetime";
+import { rendersServerTabNatively } from "../../browser/previewRuntime";
+import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -38,7 +41,10 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { previewBridge } from "./previewBridge";
+import { hasOpenPreviewThread } from "./usePreviewSession";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
@@ -73,6 +79,24 @@ export function revealServerTabs(
     } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
+  }
+}
+
+/** Ends the server's wait for a forced reveal when no open thread here can show the tab. */
+function answerHiddenReveals(
+  threadRef: ScopedThreadRef,
+  sessions: ReadonlyArray<PreviewSessionSnapshot>,
+  serverEpoch: string | null,
+): void {
+  const bridge = previewBridge;
+  if (!bridge) return;
+  if (hasOpenPreviewThread(threadRef) || hasOpenPreviewThread(rightPanelHostRef(threadRef))) return;
+  const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  for (const session of sessions) {
+    if (session.revealRequest?.force !== true) continue;
+    if (!rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, session)) continue;
+    const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, session.tabId);
+    withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false, true));
   }
 }
 
@@ -186,6 +210,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       revealServerTabs(threadRef, revealed, {
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
+      answerHiddenReveals(threadRef, revealed, next.serverEpoch);
     }
     if (
       before.sessions !== next.sessions ||

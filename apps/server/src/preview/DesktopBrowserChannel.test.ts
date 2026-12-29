@@ -27,7 +27,17 @@ it.effect("protects unknown desktop visibility until an explicit hidden report a
       expect(channel.isShown(key)).toBe(false);
       expect(channel.isRecording(key)).toBe(true);
 
-      const shown = yield* channel.awaitShown(key, "5 seconds").pipe(Effect.forkChild);
+      const answered = yield* channel
+        .awaitShown(key, "5 seconds", true)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* send({ type: "shown", ...key, shown: false, answersReveal: true });
+      expect(yield* Fiber.join(answered)).toBe(false);
+
+      // Only a tab that is shown ends this wait, whatever hidden reports come first.
+      const shown = yield* channel
+        .awaitShown(key, "5 seconds", false)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* send({ type: "shown", ...key, shown: false, answersReveal: true });
       yield* send({ type: "shown", ...key, shown: true });
       expect(yield* Fiber.join(shown)).toBe(true);
       expect(channel.isShown(key)).toBe(true);
