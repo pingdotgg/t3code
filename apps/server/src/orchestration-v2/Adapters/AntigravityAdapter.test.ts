@@ -3966,6 +3966,52 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #68670 a blank tail must end the turn without costing a running command its grace
+  it.effect(
+    "keeps an earlier turn's running command alive for the inactivity timeout after a blank reply tail",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-blank-tail-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) => send(u.msg("On it.")).pipe(Effect.as(undefined)),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "assistant_message" &&
+            e.turnItem.text.includes("render once the fetch finishes"),
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const turn2 = yield* agy.thread.startTurn("turn 2");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.includes("On it."),
+        );
+        for (let second = 0; second < 40; second += 1) {
+          yield* agy.send(u.msg(" ".repeat(200)));
+          yield* TestClock.adjust("1 second");
+        }
+        // 15m38s after "On it.": past the timeout, inside the grace main gave the blank tail.
+        yield* TestClock.adjust("898 seconds");
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.send(u.msg("Fetched."));
+        yield* agy.releaseSteer;
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
   it.effect("stops awaiting a detached command that never reports again", () =>
     Effect.gen(function* () {

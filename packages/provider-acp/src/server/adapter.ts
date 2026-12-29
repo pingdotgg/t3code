@@ -2184,6 +2184,8 @@ interface ActiveAcpTurn {
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress. */
   lastProgressAt: number;
+  /** Clock millis of the latest whitespace-only reply chunk, which is not progress. */
+  lastBlankReplyAt: number;
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
@@ -2231,6 +2233,14 @@ function acpRootSessionUpdateIngestsOutput(
       return false;
   }
 }
+
+/** Bounds the search of a reply chunk for visible text, so a huge blank chunk costs no more. */
+const ACP_BLANK_REPLY_CHUNK_SCAN_LIMIT = 4096;
+
+const acpIsBlankReplyChunk = (update: EffectAcpSchema.SessionUpdate) =>
+  update.sessionUpdate === "agent_message_chunk" &&
+  update.content.type === "text" &&
+  !/\S/.test(update.content.text.slice(0, ACP_BLANK_REPLY_CHUNK_SCAN_LIMIT));
 
 /** Monitor wakes arrive as their own chunk led by a tagged `<monitor-event task_id=…>`; bare mentions are content. */
 const acpIsMonitorChatter = (text: string) =>
@@ -4109,7 +4119,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               return;
             }
-            context.lastProgressAt = yield* Clock.currentTimeMillis;
+            const now = yield* Clock.currentTimeMillis;
+            if (
+              promptInactivityTimeoutMillis !== undefined &&
+              notification !== undefined &&
+              acpIsBlankReplyChunk(notification.update)
+            ) {
+              context.lastBlankReplyAt = now;
+              return;
+            }
+            context.lastProgressAt = now;
           });
         const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
           Effect.suspend(() =>
@@ -11864,6 +11883,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : Effect.succeed(true);
 
         /**
+         * A reply that trails whitespace forever must still end, so blank chunks do not move the
+         * deadline. They do while an earlier turn's command still runs, which retirement would
+         * kill, and then for one more timeout at most.
+         */
+        const promptInactivityDeadline = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          timeoutMillis: number,
+        ) {
+          const deadline = context.lastProgressAt + timeoutMillis;
+          if (context.lastBlankReplyAt <= context.lastProgressAt) return deadline;
+          if (!(yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId))) {
+            return deadline;
+          }
+          return Math.min(context.lastBlankReplyAt, deadline) + timeoutMillis;
+        });
+
+        /**
          * Holds the transition permit from the deadline check through process teardown,
          * so Stop and the next turn see either a running prompt or a replaced runtime.
          */
@@ -11886,7 +11922,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if ((yield* Ref.get(activeTurn)) !== context) return "done" as const;
               if (yield* Deferred.isDone(context.promptWireSettled)) return "done" as const;
               const now = yield* Clock.currentTimeMillis;
-              if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
+              if ((yield* promptInactivityDeadline(context, timeoutMillis)) > now) {
+                return "rearm" as const;
+              }
               const previousTokens = context.lastBackgroundProgressTokens;
               context.lastBackgroundProgressTokens = activity?.progressTokens;
               const backgroundAdvanced =
@@ -11969,7 +12007,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.lastProgressAt = dispatchedAt;
           while (context.promptDispatched === dispatched) {
             const sliceStartedAt = yield* Clock.currentTimeMillis;
-            const remaining = context.lastProgressAt + timeoutMillis - sliceStartedAt;
+            const remaining =
+              (yield* promptInactivityDeadline(context, timeoutMillis)) - sliceStartedAt;
             if (remaining > 0) {
               const slice = Math.min(remaining, ACP_PROMPT_INACTIVITY_SLICE_MILLIS);
               yield* Effect.sleep(Duration.millis(slice));
@@ -12967,6 +13006,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               replyOpen: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
+              lastBlankReplyAt: 0,
               lastBackgroundProgressTokens: undefined,
               inactivityWatchdog: undefined,
               inactivityOutcomeCheck: undefined,
