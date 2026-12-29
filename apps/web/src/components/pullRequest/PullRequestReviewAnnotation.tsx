@@ -32,7 +32,6 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
-import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
@@ -97,9 +96,17 @@ function submitKeys(input: {
       input.onCancel();
       return;
     }
-    if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
       event.preventDefault();
-      if (!event.repeat) input.onSubmit();
+      event.stopPropagation();
+      if (!event.repeat && !input.pending && (input.allowEmpty || input.value.trim().length > 0)) {
+        input.onSubmit();
+      }
     }
   };
 }
