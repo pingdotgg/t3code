@@ -61,6 +61,22 @@ it.effect("keeps only the folders T3 installed at the version the server ships",
         (yield* fileSystem.readDirectory(path.join(baseDir, "browser-extension"))).toSorted(),
         ["chromium", "firefox"],
       );
+
+      // Asked to install there: a build from before markers is T3's own, anything else is not.
+      yield* installer.install("firefox");
+      assert.strictEqual(yield* installed("firefox", "background.js"), "0.2.0-new");
+      yield* fileSystem.remove(path.join(userFolder, ".t3-installed.json"));
+      for (const theirs of [JSON.stringify({ name: "Mine", version: "1" }), null]) {
+        yield* fileSystem.remove(userFolder, { recursive: true });
+        yield* fileSystem.makeDirectory(userFolder);
+        yield* fileSystem.writeFileString(path.join(userFolder, "notes.txt"), "keep");
+        if (theirs !== null) {
+          yield* fileSystem.writeFileString(path.join(userFolder, "manifest.json"), theirs);
+        }
+        const refused = yield* Effect.flip(installer.install("firefox"));
+        assert.strictEqual(refused.reason, "folderInUse");
+        assert.strictEqual(yield* installed("firefox", "notes.txt"), "keep");
+      }
     });
     yield* run.pipe(Effect.provide(ExternalBrowserInstaller.layerTest(shipped)));
   }).pipe(
