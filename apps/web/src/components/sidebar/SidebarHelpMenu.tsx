@@ -22,6 +22,7 @@ import { readRouteEnvironmentId, resolveTriageTarget, supportsTriage } from "~/s
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
 
 export function SidebarHelpMenu({ onNavigate }: { onNavigate: () => void }) {
   const gt = useGT();
@@ -78,6 +79,11 @@ function DebugMenuItem({ onNavigate }: { onNavigate: () => void }) {
       failureMessage: msg("Failed to copy command to the clipboard."),
     },
     onCopy: () => announce(gt`Command copied`),
+    onError: () =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy. Type ${{ command: TRIAGE_CLI_COMMAND }} instead.`,
+      }),
   });
   const connected = target?.connection.phase === "connected";
 
