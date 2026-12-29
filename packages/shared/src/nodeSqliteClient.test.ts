@@ -1040,10 +1040,14 @@ it.effect.each([false, true])(
             }),
           )
           .pipe(Effect.exit);
-        assert.deepEqual(yield* sql`SELECT id FROM saved`.values, []);
+        // Rows as objects: Node 23.11 cannot return arrays.
+        const saved = Effect.map(sql<{ id: number }>`SELECT id FROM saved`, (rows) =>
+          rows.map((row) => row.id),
+        );
+        assert.deepEqual(yield* saved, []);
         assert.isTrue(Exit.hasFails(exit), String(exit));
         yield* sql.withTransaction(sql`INSERT INTO saved VALUES (4)`);
-        assert.deepEqual(yield* sql`SELECT id FROM saved`.values, [[4]]);
+        assert.deepEqual(yield* saved, [4]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
