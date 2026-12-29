@@ -39,7 +39,9 @@ import {
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
 import { Button, InlineButton, LucideIcon, Spinner, Tooltip } from "../../ui/index.ts";
 import { MarkClippedNotice } from "./noticeOverflow.ts";
+import { CODEX_CLI_SWITCH } from "../settings/codexCliSwitchCopy.ts";
 import type {
+  CodexCliNoticeTarget,
   ComposerEnvironmentNotices,
   LimitRecoveryNotice,
   ProjectCloneNotice,
@@ -840,6 +842,26 @@ const feedbackItem = (
   };
 };
 
+/** apps/web's useCodexCliNotice: a ChatGPT connection points to its provider's page to switch. */
+const codexCliItem = (h: H, notice: CodexCliNoticeTarget, m: M): ComposerBannerItem => ({
+  id: `codex-cli-switch:${notice.environmentId}:${notice.instanceId}`,
+  variant: "warning",
+  icon: LucideIcon(h, TriangleAlert, { size: 12 }),
+  title: m(CODEX_CLI_SWITCH.title),
+  description: m(CODEX_CLI_SWITCH.body),
+  actions: [
+    BannerAction(
+      h,
+      m(CODEX_CLI_SWITCH.action),
+      ComposerMessage.PressedOpenProviderSetup({ instanceId: notice.instanceId }),
+    ),
+  ],
+  dismiss: {
+    label: m(CODEX_CLI_SWITCH.dismiss),
+    message: ComposerMessage.DismissedCodexCliNotice(),
+  },
+});
+
 /** apps/web's heldComposerSendBannerItem: a send waiting for its images. */
 const heldSendItem = (h: H, model: ComposerView, m: M): ComposerBannerItem => {
   const preparing = model.pending.filter(
@@ -876,6 +898,8 @@ export const composerBannerItems = (
     readonly model: ComposerView;
     /** Provider status keys dismissed this session, from `DismissedProviderStatuses`. */
     readonly dismissedProviderStatus: ReadonlyArray<string>;
+    /** apps/web's useCodexCliNotice, null once this device dismissed it. */
+    readonly codexCliNotice: CodexCliNoticeTarget | null;
     /** The server update banner only shows on a started thread, as in apps/web. */
     readonly onThread: boolean;
     /** A disconnect is on its way, so its action is disabled. */
@@ -895,10 +919,16 @@ export const composerBannerItems = (
 ): ReadonlyArray<ComposerBannerItem<Component.Requirements<typeof AutoBalanceUpdateBanner>>> => {
   const { model, m, props } = input;
   const items: Array<ComposerBannerItem<Component.Requirements<typeof AutoBalanceUpdateBanner>>> =
-    input.feedback.flatMap((submission) => {
-      const item = feedbackItem(h, submission, m);
-      return item === null ? [] : [item];
-    });
+    [];
+  // apps/web lists it first, and holds it back while a limit recovery or an approval waits.
+  const codexCli = input.codexCliNotice;
+  if (codexCli !== null && model.limitRecovery === null && props.awaitsApproval !== true) {
+    items.push(codexCliItem(h, codexCli, m));
+  }
+  for (const submission of input.feedback) {
+    const item = feedbackItem(h, submission, m);
+    if (item !== null) items.push(item);
+  }
   const fallback = props.modelFallback ?? null;
   if (fallback !== null && model.dismissedFallback !== fallback.key) {
     items.push(modelFallbackItem(h, model, fallback, m));

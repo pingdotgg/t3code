@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { type ServerProvider } from "@t3tools/contracts/server";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -332,6 +333,68 @@ it.effect(
             interactions: { githubCopilot: { type: "plaintextStorage", id: "copilot-storage" } },
           },
         }),
+      ),
+    ),
+);
+
+const signedOutChatGpt = (runtimePaths: ServerProvider["runtimePaths"]) =>
+  provider({
+    instanceId: "codex",
+    displayName: "Codex",
+    status: "error",
+    auth: { status: "unauthenticated" },
+    setup: { canInstall: true, canAuthenticate: true },
+    ...(runtimePaths === undefined ? {} : { runtimePaths }),
+  });
+
+const chatGptSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  providerInstances: {
+    [ProviderInstanceId.make("codex")]: {
+      driver: ProviderDriverKind.make("codex"),
+      config: { setupMode: "managed" },
+    },
+  },
+};
+
+it.effect(
+  "Set up moves a signed-out ChatGPT connection to the Codex CLI in its own folder, as apps/web (#67562)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      const host = server.host;
+      yield* play.click(HtmlLocator.role("button", { name: "Set up Codex" }));
+      // The CLI's own sign-in follows.
+      yield* play.expect(Locator.text("Sign in at auth.openai.com", { exact: false })).toExist();
+      assert.lengthOf(server.providerAuth.starts, 1);
+      assert.deepStrictEqual(
+        host.serverConfig.settings.providerInstances[ProviderInstanceId.make("codex")]?.config,
+        { setupMode: "existing", switchedFromChatGpt: true, homePath: "/home/me/.codex" },
+      );
+    }).pipe(
+      Effect.provide(
+        welcomeApp(
+          "/welcome",
+          [signedOutChatGpt({ homePath: "/home/me/.codex", shadowHomePath: null })],
+          {
+            serverConfig: {
+              providers: [signedOutChatGpt({ homePath: "/home/me/.codex", shadowHomePath: null })],
+              settings: chatGptSettings,
+            },
+            providerAuth: {
+              interactions: {
+                codex: {
+                  type: "browser",
+                  id: "interaction-codex",
+                  url: "https://auth.openai.com/authorize?cli=1",
+                  requiresConsent: false,
+                  acceptsCallback: true,
+                },
+              },
+            },
+          },
+        ),
       ),
     ),
 );

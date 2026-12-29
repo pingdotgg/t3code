@@ -5360,6 +5360,8 @@ const ThreadViewBase = Html.component({
                               (meta?.queued.length ?? 0) > 0 ||
                               h.props.fallbackThread?.status === "waiting",
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
+                            awaitsApproval:
+                              snapshot?.rows.some((row) => row._tag === "ApprovalRequest") === true,
                             answeringQuestion:
                               h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),
                             rewinding: h.isRunning(RewindThread),

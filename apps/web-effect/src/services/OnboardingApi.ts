@@ -1,3 +1,4 @@
+import { codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import { AgentSessionScanResult, AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import {
   AuthMcpApprovalDecisionRequest,
@@ -94,8 +95,8 @@ export interface WelcomeEnvironment {
   readonly cwd: string;
   /** How each Codex instance is set up: T3 Code's own runtime, or the CLI already there. */
   readonly codexModes: Readonly<Record<string, "managed" | "existing">>;
-  /** The drivers whose setup mode the organization's policy holds. */
-  readonly setupModeLocked: ReadonlyArray<string>;
+  /** apps/web's onCodexCli: the ChatGPT connections Set up moves to the Codex CLI. */
+  readonly codexCliReady: ReadonlyArray<string>;
   /** Whether this session may turn agents on, install them and sign them in. */
   readonly canManageProviders: boolean;
   readonly canOperateTerminal: boolean;
@@ -296,10 +297,9 @@ export class OnboardingApi extends Context.Service<
     readonly turnOnProvider: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<void, OnboardingError>;
-    /** apps/web's setUpInstance: turned on, and out of ChatGPT account mode unless policy holds it. */
+    /** apps/web's Set up: turned on, and a ChatGPT connection moved to the Codex CLI where it can be. */
     readonly setUpProvider: (
       instanceId: ProviderInstanceId,
-      setupModeLocked: boolean,
     ) => Effect.Effect<void, OnboardingError>;
     readonly installUpdates: (
       instanceId: ProviderInstanceId,
@@ -404,6 +404,23 @@ const turnedOn = (instance: ProviderInstanceConfig): ProviderInstanceConfig => {
     enabled: true,
     ...(configOff ? { config: { ...config, enabled: true } } : {}),
   };
+};
+
+/** apps/web's onCodexCli: a ChatGPT connection's instance on the Codex CLI; null where it stays. */
+const codexCliOf = (
+  config: ServerConfigValue,
+  instanceId: ProviderInstanceId,
+): ProviderInstanceConfig | null => {
+  const instance = config.settings.providerInstances[instanceId];
+  const offer =
+    instance &&
+    codexCliSwitch({
+      instanceId,
+      instance,
+      provider: config.providers.find((provider) => provider.instanceId === instanceId),
+      policy: config.managedPolicy,
+    });
+  return offer?.kind === "ready" ? offer.next : null;
 };
 
 export const codexModes = (
@@ -519,7 +536,6 @@ const make = Effect.gen(function* () {
   );
   const welcomeOf = (config: ServerConfigValue, granted: ReadonlyArray<string>) => {
     const policy = config.managedPolicy;
-    const locked = policy?.limits?.providers?.lockedInstanceFields ?? {};
     return {
       label: config.environment.label,
       os: config.environment.platform.os,
@@ -529,8 +545,8 @@ const make = Effect.gen(function* () {
       binaryPaths: providerBinaryPaths(config.settings),
       cwd: config.cwd,
       codexModes: codexModes(config.settings),
-      setupModeLocked: Object.entries(locked).flatMap(([driver, paths]) =>
-        paths?.includes("config.setupMode") ? [driver] : [],
+      codexCliReady: config.providers.flatMap((provider) =>
+        codexCliOf(config, provider.instanceId) === null ? [] : [provider.instanceId],
       ),
       canManageProviders: granted.includes(AuthProvidersManageScope),
       canOperateTerminal: granted.includes(AuthTerminalOperateScope),
@@ -551,7 +567,7 @@ const make = Effect.gen(function* () {
 
   const upsertInstance = Effect.fn("OnboardingApi.upsertInstance")(function* (
     instanceId: ProviderInstanceId,
-    change: (instance: ProviderInstanceConfig) => ProviderInstanceConfig,
+    change: (instance: ProviderInstanceConfig, config: ServerConfigValue) => ProviderInstanceConfig,
   ) {
     const client = yield* rpc.client;
     const config = yield* client[WS_METHODS.serverGetConfig]({}).pipe(
@@ -570,7 +586,7 @@ const make = Effect.gen(function* () {
       providerInstanceMutation: {
         operation: "upsert",
         instanceId: id,
-        instance: change(current),
+        instance: change(current, config),
       },
     }).pipe(
       Effect.mapError(
@@ -839,15 +855,10 @@ const make = Effect.gen(function* () {
     }),
     setUpProvider: Effect.fn("OnboardingApi.setUpProvider")(function* (
       instanceId: ProviderInstanceId,
-      setupModeLocked: boolean,
     ) {
-      yield* upsertInstance(instanceId, (instance) => {
-        const on = turnedOn(instance);
-        const config = isRecord(on.config) ? on.config : {};
-        return setupModeLocked || config.setupMode !== "managed"
-          ? on
-          : { ...on, config: { ...config, setupMode: "existing" } };
-      });
+      yield* upsertInstance(instanceId, (instance, config) =>
+        turnedOn(codexCliOf(config, instanceId) ?? instance),
+      );
     }),
     installUpdates: (instanceId) =>
       updates("install", (client) => client[WS_METHODS.providerInstallSubscribe]({ instanceId })),

@@ -158,6 +158,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     removal: null,
     confirmSignOut: null,
     confirmRemoveRuntime: null,
+    confirmCodexCliSwitch: null,
     removingRuntime: null,
     variableDraft: { instanceId, name: "API_KEY", value: FAKE_SECRET, sensitive: true },
     customModelDraft: null,

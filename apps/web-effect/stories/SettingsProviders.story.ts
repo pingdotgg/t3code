@@ -84,7 +84,7 @@ it.effect(
       // apps/web's two steps: Codex, then its Details, which ask how it runs.
       yield* play.click(Locator.text("Next", { exact: false }));
       yield* play
-        .expect(HtmlLocator.role("radio", { name: /^Codex CLI/, checked: true }))
+        .expect(HtmlLocator.role("button", { name: "Connect a ChatGPT account instead" }))
         .toExist();
       yield* play.expect(HtmlLocator.role("textbox", { name: "Instance ID" })).toHaveCount(0);
       yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Work");
@@ -661,7 +661,7 @@ it.effect(
       yield* play
         .expect(
           Locator.text(
-            "The switch applies to this project. Everything below applies to the whole environment.",
+            "Turning it on or off applies to this project. Everything below applies to the whole environment.",
           ),
         )
         .toExist();
