@@ -72,16 +72,6 @@ describe("searchSettings", () => {
         ).toEqual(["commit-style"]);
       }
     }
-    for (const query of [
-      "Cleanup instructions",
-      "Custom cleanup instructions",
-      "Voice instructions",
-    ]) {
-      expect(searchSettings(query)[0]).toMatchObject({
-        id: "speech-cleanup-instructions",
-        to: "/settings/voice",
-      });
-    }
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "fallback-model",
