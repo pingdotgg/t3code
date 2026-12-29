@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -25,6 +26,7 @@ import {
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -35,8 +37,10 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
+  environmentSession,
   readEnvironmentScope,
   serverEnvironment,
+  sessionHasScope,
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -192,6 +196,26 @@ const BRANCH_NAMING_MODES: Readonly<
 };
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+const writableEnvironmentsAtom = Atom.family((environmentIdsKey: string) => {
+  const environmentIds = JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>;
+  return Atom.make(
+    (get): ReadonlySet<EnvironmentId> =>
+      new Set(
+        environmentIds.filter((environmentId) =>
+          sessionHasScope(
+            get(environmentSession.sessionStateAtom(environmentId)),
+            AuthSettingsWriteScope,
+          ),
+        ),
+      ),
+  ).pipe(
+    Atom.withEquality<ReadonlySet<EnvironmentId>>(
+      (left, right) => left.size === right.size && [...left].every((id) => right.has(id)),
+    ),
+    Atom.withLabel(`nitro:server-settings:writable:${environmentIdsKey}`),
+  );
+});
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -468,11 +492,13 @@ export function ServerSettingsScreen() {
 
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const reference = displayTargets[0] ?? null;
+  const writableKey = JSON.stringify(
+    [...new Set(targets.map((target) => target.environment.environmentId))].sort(),
+  );
+  const writableEnvironments = useAtomValue(writableEnvironmentsAtom(writableKey));
   const canWrite =
     targets.length > 0 &&
-    targets.every((target) =>
-      readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
-    );
+    targets.every((target) => writableEnvironments.has(target.environment.environmentId));
   const pending = pendingWrites > 0;
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
@@ -853,9 +879,7 @@ export function ServerSettingsScreen() {
                         <Button
                           label={m(msg("Revoke"))}
                           tone="secondary"
-                          disabled={
-                            pending || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
-                          }
+                          disabled={pending || !writableEnvironments.has(environmentId)}
                           onPress={() => executeWrites(revokeToolApprovalWrites([entry]))}
                         />
                       }
@@ -870,7 +894,7 @@ export function ServerSettingsScreen() {
                 disabled={
                   pending ||
                   !rememberedApprovals.every(({ environmentId }) =>
-                    readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+                    writableEnvironments.has(environmentId),
                   )
                 }
                 onPress={() => executeWrites(revokeToolApprovalWrites(rememberedApprovals))}
