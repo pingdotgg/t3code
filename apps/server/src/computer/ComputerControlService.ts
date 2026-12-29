@@ -85,6 +85,11 @@ const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Setting
 const SDK_CALL_TIMEOUT = "8 seconds";
 const SDK_SHUTDOWN_TIMEOUT = "2 seconds";
 const APPROVAL_TIMEOUT = "5 minutes";
+/** On Wayland the desktop itself asks before the first capture or input, and the call waits for it. */
+const desktopMayBeAsking = (error: ComputerControlError, platform: NodeJS.Platform): boolean =>
+  error.code === "timeout" && platform === "linux" && Boolean(process.env.WAYLAND_DISPLAY?.trim());
+const DESKTOP_ASKING =
+  "The desktop may be asking for permission to share the screen or control this computer. Answer its dialog to continue.";
 /** How long a caller without a thread here, which has no turn end, keeps control between calls. */
 const THREADLESS_LEASE_IDLE = "2 minutes";
 const WAITING_FOR_CLIENT_APPROVAL = "Waiting for approval.";
@@ -1522,6 +1527,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const captureWakeup = yield* Queue.sliding<void>(1);
   let captureFiber: Fiber.Fiber<void, never> | null = null;
   let lastFrameBase64: string | null = null;
+  let desktopAsking = false;
   // The viewer sends takeover input in its frame's logical points; the driver reads frame pixels.
   let viewerFrameScale = { x: 1, y: 1 };
   let lastAgentSafeFrameThreadId: ThreadId | null = null;
@@ -2625,15 +2631,23 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       },
       undefined,
       "viewer",
-    ).pipe(Effect.orElseSucceed(() => null));
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          desktopAsking ||= desktopMayBeAsking(error, platform);
+          return null;
+        }),
+      ),
+    );
 
     if (frame === null) {
       lastFrameBase64 = null;
       unchangedFrameStreak += 1;
-      yield* publishMediaStatusIfChanged({
-        state: "idle",
-        detail: "Waiting for an active window.",
-      });
+      yield* publishMediaStatusIfChanged(
+        desktopAsking
+          ? { state: "unavailable", detail: DESKTOP_ASKING }
+          : { state: "idle", detail: "Waiting for an active window." },
+      );
       return;
     }
 
@@ -2713,11 +2727,16 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       },
       bytes,
     );
+    // Capture can work while the first takeover input still waits for the desktop's dialog.
+    const inputWaits = desktopAsking && controlState.controller === "you";
+    if (!inputWaits) desktopAsking = false;
     yield* publishMediaStatusIfChanged({
-      state: controlState.pausedByHandoff ? "paused" : "live",
-      ...(controlState.pausedByHandoff && controlState.handoffReason
-        ? { detail: controlState.handoffReason }
-        : {}),
+      state: inputWaits ? "unavailable" : controlState.pausedByHandoff ? "paused" : "live",
+      ...(inputWaits
+        ? { detail: DESKTOP_ASKING }
+        : controlState.pausedByHandoff && controlState.handoffReason
+          ? { detail: controlState.handoffReason }
+          : {}),
       activeApp: frame.appName,
       activeWindowTitle: frame.windowTitle,
     });
@@ -2948,6 +2967,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
         undefined,
         "viewer",
       ).pipe(Effect.result);
+      if (toolResult._tag === "Failure") {
+        desktopAsking = desktopMayBeAsking(toolResult.failure, platform);
+      } else if (toolResult.success !== undefined) {
+        desktopAsking = false;
+      }
       if (toolResult._tag === "Success" && toolResult.success?.isError) {
         yield* Effect.logWarning("Human takeover input failed in Cua driver", {
           kind: event.kind,
@@ -2961,6 +2985,16 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     }),
   );
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribeInput));
+
+  const explainDesktopDialog = Effect.mapError((error: ComputerControlError) =>
+    desktopMayBeAsking(error, platform)
+      ? new ComputerControlError({
+          code: "timeout",
+          detail:
+            "The screenshot did not arrive in time. The desktop may be showing a permission dialog for it: ask the user to answer it, then take the computer_snapshot again.",
+        })
+      : error,
+  );
 
   const takeSnapshot: ComputerControlService["Service"]["takeSnapshot"] = Effect.fn(
     "ComputerControlService.takeSnapshot",
@@ -3025,7 +3059,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
             maxImageDimension,
           }),
         () => checkAgentMayOperateSync(caller, generation),
-      );
+      ).pipe(explainDesktopDialog);
 
       const img = includeImage ? state.images[0] : undefined;
       let captureDiagnostic: ComputerCaptureDiagnostic = "ok";
@@ -3147,7 +3181,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     const desktop = yield* withDriverClient(
       (client) => client.getDesktopState({ maxImageDimension }),
       () => checkAgentMayOperateSync(caller, generation),
-    );
+    ).pipe(explainDesktopDialog);
     const img = includeImage ? desktop.images[0] : undefined;
     let width = maxImageDimension;
     let height = Math.round((maxImageDimension * 9) / 16);
