@@ -299,9 +299,10 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
-  const handleSavedBackendSshFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const handleSavedBackendFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && savedBackendSshHost.trim().length > 0) {
+    if (savedBackendMode === "ssh" && !savedBackendSshHost.trim()) return;
+    if (event.key === "Enter") {
       event.preventDefault();
       void handleAddSavedBackend();
     }
@@ -438,6 +439,7 @@ export function AddEnvironmentDialog({
             dir="ltr"
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+            onKeyDown={handleSavedBackendFieldKeyDown}
             placeholder="backend.example.com"
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -451,6 +453,7 @@ export function AddEnvironmentDialog({
             data-broadcast-field
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+            onKeyDown={handleSavedBackendFieldKeyDown}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -624,7 +627,7 @@ export function AddEnvironmentDialog({
             <Input
               value={savedBackendSshUsername}
               onChange={(event) => setSavedBackendSshUsername(event.target.value)}
-              onKeyDown={handleSavedBackendSshFieldKeyDown}
+              onKeyDown={handleSavedBackendFieldKeyDown}
               placeholder="root"
               disabled={isAddingSavedBackend}
               spellCheck={false}
@@ -637,7 +640,7 @@ export function AddEnvironmentDialog({
             <Input
               value={savedBackendSshPort}
               onChange={(event) => setSavedBackendSshPort(event.target.value)}
-              onKeyDown={handleSavedBackendSshFieldKeyDown}
+              onKeyDown={handleSavedBackendFieldKeyDown}
               placeholder="22"
               inputMode="numeric"
               disabled={isAddingSavedBackend}
