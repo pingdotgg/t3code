@@ -126,12 +126,14 @@ describe("parseElicitationForm", () => {
       message,
     );
     assert(form !== undefined);
-    // The first question also carries the message as context.
-    assert.include(form.questions[0]?.question, message);
-    assert.include(form.questions[0]?.question, "Which changes should I make?");
+    // The message follows the first title, so a long one cannot push the question out of view.
     assert.deepStrictEqual(
-      form.questions.slice(1).map((question) => question.question),
-      ["Can you reach the provider console?", "Maintenance window"],
+      form.questions.map((question) => question.question),
+      [
+        `Which changes should I make?\n\n${message}`,
+        "Can you reach the provider console?",
+        "Maintenance window",
+      ],
     );
   });
 
