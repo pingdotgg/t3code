@@ -593,11 +593,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The web suite is the largest outside the server. In the shared Test job it
-  # started last and ran alone for about 40s after everything else finished.
-  # Browser tests are bound by the Vite server transforming modules for each
-  # file, not by Chromium, so a second runner (and Vite server) halves the job
-  # that gated every run. release.yml mirrors this test, test_web, and test_server split.
+  # Give the browser tests four Vite servers for module transforms while
+  # keeping the same 16 vCPUs across the matrix. Each shard runs both projects.
   test_web:
     permissions:
       contents: read
@@ -605,12 +602,12 @@ jobs:
     name: Test Web ${{ matrix.shard }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -625,6 +622,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          # Lint saves the full store; avoid four more uploads on a miss.
+          save-pnpm-store: false
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
@@ -662,7 +661,7 @@ jobs:
         uses: ./.github/actions/fork-test-results
         with:
           mode: restore
-          suite: web-${{ matrix.shard }}
+          suite: web-${{ matrix.shard }}-of-${{ strategy.job-total }}
 
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -671,7 +670,7 @@ jobs:
         uses: ./.github/actions/fork-test-results
         with:
           mode: save
-          suite: web-${{ matrix.shard }}
+          suite: web-${{ matrix.shard }}-of-${{ strategy.job-total }}
 
   # Gate the matrix before allocating eight runners. Changes already resolved
   # the diff, so each shard needs only the commit under test.
