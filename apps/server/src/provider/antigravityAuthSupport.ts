@@ -581,7 +581,8 @@ export const inspectAntigravityMcpOAuthLink = Effect.fn("inspectAntigravityMcpOA
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fileName = "mcp_oauth_tokens.json";
-    const target = path.join(input.userHome, ".gemini", "antigravity-cli", fileName);
+    // The "/./" marks the link as T3's, so a link the user made to the same file is never retired.
+    const target = `${path.join(input.userHome, ".gemini", "antigravity-cli")}/./${fileName}`;
     const parentDir = path.join(input.profileDirectory, "antigravity-acp");
     const link = path.join(parentDir, fileName);
     const warn = (error: PlatformError.PlatformError) =>
@@ -591,13 +592,15 @@ export const inspectAntigravityMcpOAuthLink = Effect.fn("inspectAntigravityMcpOA
         error,
       });
     const state = yield* Effect.gen(function* () {
-      if (yield* isSymlink(fs, parentDir)) return "unmanaged" as const;
       const existing = yield* fs.readLink(link).pipe(Effect.option);
       if (Option.isSome(existing)) {
         return existing.value === target ? ("linked" as const) : ("unmanaged" as const);
       }
-      if (yield* fs.exists(link)) return "unmanaged" as const;
-      return (yield* fs.exists(target)) ? ("linkable" as const) : ("unmanaged" as const);
+      if (!(yield* fs.exists(target))) return "unmanaged" as const;
+      if ((yield* isSymlink(fs, parentDir)) || (yield* fs.exists(link))) {
+        return "unmanaged" as const;
+      }
+      return "linkable" as const;
     }).pipe(Effect.catch((error) => warn(error).pipe(Effect.as("unmanaged" as const))));
 
     return (enabled: boolean): Effect.Effect<void> => {
