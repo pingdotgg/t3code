@@ -76,6 +76,7 @@ import {
   PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
+import { CHANGE_REQUEST_EXTENSIONS } from "../pullRequest/pullRequestMarkdown.logic";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -542,7 +543,10 @@ export function IssueDetailPanel({
   }
 
   const markdownContext = {
-    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    extensions: {
+      ...CHANGE_REQUEST_EXTENSIONS,
+      mediaPage: { provider: detail.tracker, url: detail.url },
+    },
     lineBreaks: false,
     threadRef,
     repository: null,

@@ -285,6 +285,21 @@ describe("IssueDetailPanel", () => {
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
   });
 
+  it("strikes single-tilde runs in the description as GitHub does", async () => {
+    setComments([]);
+    (detail as { body: string }).body = "~obsolete~ and current";
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      const struck = page.getByText("obsolete", { exact: true });
+      await expect.element(struck).toBeVisible();
+      expect(struck.element().tagName).toBe("DEL");
+    } finally {
+      (detail as { body: string }).body = "";
+    }
+  });
+
   it("offers the issue on GitHub when it fails to load", async () => {
     await using _screen = await render(
       <IssueDetailPanel
