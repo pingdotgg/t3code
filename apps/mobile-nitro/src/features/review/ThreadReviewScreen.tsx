@@ -257,10 +257,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
   const fileKeys = useMemo(() => reviewFileKeys(data.files, sectionKey), [data.files, sectionKey]);
-  const collapsedIds = resolveReviewFileIds(data.files, fileKeys, collapsed);
-  const viewedIds = resolveReviewFileIds(data.files, fileKeys, viewed);
-  const viewedIdSet = new Set(viewedIds);
-  const fileKey = (fileId: string) => fileKeys[data.files.findIndex((file) => file.id === fileId)];
+  const collapsedIds = useMemo(
+    () => resolveReviewFileIds(fileKeys, collapsed),
+    [fileKeys, collapsed],
+  );
+  const viewedIds = useMemo(() => resolveReviewFileIds(fileKeys, viewed), [fileKeys, viewed]);
   const handle = useRef<ReviewDiffHandle | null>(null);
 
   const scope =
@@ -387,18 +388,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
   const selectedFileId =
-    selectedFileKey === null
-      ? null
-      : (data.files.find((_, index) => fileKeys[index] === selectedFileKey)?.id ?? null);
+    data.files.find((file) => fileKeys.get(file.id) === selectedFileKey)?.id ?? null;
   const scrollToChangedFile = (fileId: string) => {
-    const key = fileKey(fileId);
-    setSelectedFileKey(key ?? null);
-    setCollapsed((current) => {
-      if (key === undefined || !current.has(key)) return current;
-      const next = new Set(current);
-      next.delete(key);
-      return next;
-    });
+    const key = fileKeys.get(fileId);
+    if (key === undefined) return;
+    setSelectedFileKey(key);
+    setCollapsed((current) => (current.has(key) ? toggled(current, key) : current));
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -411,7 +406,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       m(msg("Jump to file")),
       data.files.map((file) => ({
         title: `${file.path}  +${file.additions} −${file.deletions}`,
-        selected: viewedIdSet.has(file.id),
+        selected: viewedIds.includes(file.id),
       })),
     ).then((index) => {
       const file = data.files[index];
@@ -419,7 +414,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       scrollToChangedFile(file.id);
     });
   };
-  const filesRevision = `${sectionKey}:${data.files.map((file) => file.id).join(",")}:${viewedIds.join(",")}:${selectedFileId ?? ""}`;
+  // Ids are scoped to one diff text, so the first one changes with the diff.
+  const filesRevision = `${sectionKey}:${data.files[0]?.id ?? ""}:${data.files.length}:${viewed.size}:${selectedFileId ?? ""}`;
   const inspectorConfig: SplitInspectorConfig | null =
     !canUseInspector || data.files.length === 0
       ? null
@@ -434,7 +430,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               render: () => (
                 <ChangedFilesInspectorPane
                   files={data.files}
-                  viewedIds={viewedIdSet}
+                  viewedIds={new Set(viewedIds)}
                   selectedFileId={selectedFileId}
                   onSelectFile={scrollToChangedFile}
                 />
@@ -551,9 +547,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           onToggleComment={(commentId) =>
             setCollapsedComments((current) => toggled(current, commentId))
           }
-          onToggleFile={(fileId) => setCollapsed((current) => toggled(current, fileKey(fileId)))}
+          onToggleFile={(fileId) => {
+            const key = fileKeys.get(fileId);
+            if (key !== undefined) setCollapsed((current) => toggled(current, key));
+          }}
           onToggleViewedFile={(fileId) => {
-            const key = fileKey(fileId);
+            const key = fileKeys.get(fileId);
             if (key === undefined) return;
             const marking = !viewed.has(key);
             setViewed((current) => toggled(current, key));
@@ -647,8 +646,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   );
 }
 
-function toggled(set: ReadonlySet<string>, id: string | undefined): ReadonlySet<string> {
-  if (id === undefined) return set;
+function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(set);
   if (!next.delete(id)) next.add(id);
   return next;

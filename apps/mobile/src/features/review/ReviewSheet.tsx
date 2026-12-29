@@ -2,6 +2,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { reviewFileKeys } from "@t3tools/client-runtime/review-diff-reuse";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
@@ -66,7 +67,6 @@ import {
   useReviewCommentSelectionController,
 } from "./useReviewCommentSelectionController";
 import { resolveReviewAvailability } from "./reviewAvailability";
-import { resolveSelectedReviewFileId } from "./reviewPaneSelection";
 import { buildReviewSectionMenu } from "./review-section-menu";
 import { reportShowcaseSceneRendered } from "../showcase/showcaseRenderSignal";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -407,37 +407,24 @@ interface ReviewFileNavigatorProps {
 }
 
 function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFileNavigatorProps) {
-  const [fileSelection, setFileSelection] = useState<{
-    readonly sectionId: string | null;
-    readonly fileId: string | null;
-  }>({ sectionId: null, fileId: null });
-  const availableFileIds = files.map((file) => file.id);
-  const selectedFileId = resolveSelectedReviewFileId({
-    selection: fileSelection,
-    sectionId,
-    availableFileIds,
-  });
+  const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
+  const fileKeys = reviewFileKeys(files, sectionId ?? "");
+  const selectedFileId =
+    files.find((file) => fileKeys.get(file.id) === selectedFileKey)?.id ?? null;
 
   useImperativeHandle(
     ref,
     () => ({
       setVisibleFile: (fileId) => {
-        if (fileId !== null && !availableFileIds.includes(fileId)) {
-          return;
-        }
-        setFileSelection((current) => {
-          if (current.sectionId === sectionId && current.fileId === fileId) {
-            return current;
-          }
-          return { sectionId, fileId };
-        });
+        const key = fileId === null ? null : fileKeys.get(fileId);
+        if (key !== undefined) setSelectedFileKey(key);
       },
     }),
-    [availableFileIds, sectionId],
+    [fileKeys],
   );
 
   const handleSelectFile = (fileId: string | null) => {
-    setFileSelection({ sectionId, fileId });
+    setSelectedFileKey(fileId === null ? null : (fileKeys.get(fileId) ?? null));
     onSelectFile(fileId);
   };
   const gt = useGT();

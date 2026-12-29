@@ -57,15 +57,14 @@ function visibility(
   return result!;
 }
 
-it("keeps files the reader left open expanded when the section's diff changes", () => {
+it("keeps files expanded and viewed as the reader left them when the section's diff changes", () => {
   stored.expanded = undefined;
+  stored.viewed = undefined;
   const before = files(patch("a.ts", "one") + patch("b.ts", "two"));
-  visibility(before).toggleExpandedFile(before[0]!.id);
+  visibility(before).toggleViewedFile(before[0]!.id);
   expect(visibility(before).collapsedFileIds).toEqual([before[0]!.id]);
 
   const after = files(patch("a.ts", "changed") + patch("b.ts", "two"));
-  const collapsedPaths = visibility(after).collapsedFileIds.map(
-    (id) => after.find((file) => file.id === id)!.path,
-  );
-  expect(collapsedPaths).not.toContain("b.ts");
+  expect(visibility(after).collapsedFileIds).toEqual([after[0]!.id]);
+  expect(visibility(after).viewedFileIds).toEqual([after[0]!.id]);
 });

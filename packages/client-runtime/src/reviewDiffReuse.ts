@@ -76,23 +76,30 @@ export function createReviewMetadataCache<Diff extends object>() {
   };
 }
 
-// File ids are scoped to one diff text, so a refresh renames every file. The occurrence index
-// keeps apart entries that share a path, such as the deletion and addition of a symlink swap.
-export function reviewFileKeys(files: ReadonlyArray<{ readonly path: string }>, scope = "") {
+/**
+ * A key per file id that survives a refresh, which renames every file: ids are scoped to one diff
+ * text. The occurrence index keeps apart entries that share a path, such as the deletion and
+ * addition of a file that changed type.
+ */
+export function reviewFileKeys(
+  files: ReadonlyArray<{ readonly id: string; readonly path: string }>,
+  scope = "",
+): ReadonlyMap<string, string> {
   const seen = new Map<string, number>();
-  const prefix = scope ? `${scope}\0` : "";
-  return files.map((file) => {
-    const occurrence = seen.get(file.path) ?? 0;
-    seen.set(file.path, occurrence + 1);
-    return `${prefix}${occurrence}:${file.path}`;
-  });
+  return new Map(
+    files.map((file) => {
+      const occurrence = seen.get(file.path) ?? 0;
+      seen.set(file.path, occurrence + 1);
+      return [file.id, `${scope}\0${occurrence}:${file.path}`];
+    }),
+  );
 }
 
+/** The ids, in file order, that stored keys have in the current diff. */
 export function resolveReviewFileIds(
-  files: ReadonlyArray<{ readonly id: string }>,
-  keys: ReadonlyArray<string>,
+  keys: ReadonlyMap<string, string>,
   storedKeys: Iterable<string> | undefined,
-) {
+): ReadonlyArray<string> {
   const stored = new Set(storedKeys);
-  return files.filter((_, index) => stored.has(keys[index]!)).map((file) => file.id);
+  return [...keys].flatMap(([id, key]) => (stored.has(key) ? [id] : []));
 }

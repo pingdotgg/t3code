@@ -18,6 +18,7 @@ import { T, useGT, useMessages, useLocale, plural, part, select } from "gt-react
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { Chip } from "../../components/ui/Chip";
 import { pullRequestTabOffset } from "./pullRequestTabScroll";
+import { reviewFileKeys } from "@t3tools/client-runtime/review-diff-reuse";
 import { guideFocusedRows, type GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestGuideContent } from "./guide/PullRequestGuideScreen";
 import { useReviewGuidesEnabled } from "./guide/useReviewGuide";
@@ -1416,25 +1417,41 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         }
       : undefined);
   const focusedRows = guideFocusedRows(data.rows, targetFile?.id, focus);
+  const diffScope = `${scopeKey}:${commit ?? "all"}`;
+  const fileKeys = reviewFileKeys(data.files, diffScope);
   const [foldChoices, setFoldChoices] = useState<FileDiffFoldChoices>(() => new Map());
-  const [foldScope, setFoldScope] = useState(`${scopeKey}:${commit ?? "all"}`);
-  const [revealedFileId, setRevealedFileId] = useState<string | null>(null);
-  if (foldScope !== `${scopeKey}:${commit ?? "all"}`) {
-    setFoldScope(`${scopeKey}:${commit ?? "all"}`);
+  const setFileFold = (fileId: string, collapsed: boolean | undefined) => {
+    const key = fileKeys.get(fileId);
+    if (key !== undefined) setFoldChoices((current) => withFileDiffFold(current, key, collapsed));
+  };
+  const [foldScope, setFoldScope] = useState(diffScope);
+  const [revealedFileKey, setRevealedFileKey] = useState<string | null>(null);
+  if (foldScope !== diffScope) {
+    setFoldScope(diffScope);
     setFoldChoices(new Map());
-    setRevealedFileId(null);
+    setRevealedFileKey(null);
   }
-  const requestedFileId =
-    (jumpPath ? data.files.find((file) => file.path === jumpPath)?.id : null) ?? null;
-  // A linked file must stay open if its Viewed response arrives after the first native draw.
-  if (requestedFileId !== revealedFileId) {
-    setRevealedFileId(requestedFileId);
-    if (requestedFileId)
-      setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
+  const requestedFileId = jumpPath
+    ? data.files.find((file) => file.path === jumpPath)?.id
+    : undefined;
+  const requestedFileKey =
+    requestedFileId === undefined ? undefined : fileKeys.get(requestedFileId);
+  // A linked file must stay open if its Viewed response arrives after the first native draw. A
+  // reload has no files for a moment, which must not open a file the reader folded since.
+  if (requestedFileKey !== undefined && requestedFileKey !== revealedFileKey) {
+    setRevealedFileKey(requestedFileKey);
+    setFoldChoices((current) => withFileDiffFold(current, requestedFileKey, false));
   }
   const viewedIdSet = new Set(viewedIds);
   const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(
+        fileKeys.get(file.id) ?? file.id,
+        null,
+        foldChoices,
+        viewedIdSet.has(file.id),
+      ),
+    )
     .map((file) => file.id);
   // Android counts only the rows it draws, iOS every row.
   const countedRows =
@@ -1448,7 +1465,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   // arrives, so it is dropped once the reader scrolls, folds or marks a file, or once iOS has shown
   // it. Android keeps it until then: a late Viewed answer folds files above and moves the line.
   const [focusShown, setFocusShown] = useState(false);
-  const [visibleFileId, setVisibleFileId] = useState<string | null>(null);
+  const [visibleFileKey, setVisibleFileKey] = useState<string | null>(null);
   const nativeView = useRef<NativeReviewDiffViewHandle>(null);
   // The filters the current jump was made under. Hiding or showing files replaces the rows,
   // so a jump made under other filters has to run again. Native applies the entry
@@ -1479,7 +1496,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     jumpedUnder.current = null;
     const file = data.files.find((entry) => entry.path === path);
     if (!file) return;
-    setFoldChoices((current) => withFileDiffFold(current, file.id, false));
+    setFileFold(file.id, false);
     scrollToFile(file.id);
   });
   // Subscribed for the whole screen, so a pick made while the diff is still loading is kept for
@@ -1526,11 +1543,10 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     const id = event.nativeEvent.fileId;
     if (!id) return;
     setFocusShown(true);
-    setFoldChoices((current) =>
-      withFileDiffFold(current, id, !isFileDiffCollapsed(id, null, current, viewedIdSet.has(id))),
-    );
+    setFileFold(id, !collapsedIds.includes(id));
   };
-  const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
+  const visibleFile =
+    data.files.find((file) => fileKeys.get(file.id) === visibleFileKey) ?? targetFile;
   const keepVisibleFile = () => {
     setJumpPath(visibleFile?.path ?? route.params.path);
     setSelectedRowId(null);
@@ -1706,7 +1722,6 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 setDiffHead({ scopeKey, sha: head ?? null });
                 jumpedUnder.current = null;
                 setSelectedRowId(null);
-                setFoldChoices(new Map());
               });
             }}
           />
@@ -1759,7 +1774,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
                   if (!file || (!commit && !viewed.canToggle)) return;
                   setFocusShown(true);
-                  setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
+                  setFileFold(file.id, undefined);
                   if (commit)
                     setCommitViewedPaths((current) => {
                       const next = new Set(current);
@@ -1795,7 +1810,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 onToggleFile={onToggleFile}
                 onVisibleFileChange={(event) => {
                   const fileId = event.nativeEvent.fileId ?? null;
-                  setVisibleFileId(fileId);
+                  setVisibleFileKey(fileId === null ? null : (fileKeys.get(fileId) ?? null));
                   if (Platform.OS === "ios" && fileId !== null) setFocusShown(true);
                 }}
                 appearanceScheme={themeAppearance}

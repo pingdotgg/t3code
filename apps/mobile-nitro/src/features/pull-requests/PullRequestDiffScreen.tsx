@@ -8,6 +8,7 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { reviewFileKeys } from "@t3tools/client-runtime/review-diff-reuse";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -71,14 +72,14 @@ export function PullRequestDiffScreen() {
     setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [folds, setFolds] = useState<FileDiffFoldChoices>(() => new Map());
   // The file the diff was opened at stays open, even if its Viewed mark loads late, until marked here.
-  const [markedTargetId, setMarkedTargetId] = useState<string | null>(null);
+  const [markedTargetKey, setMarkedTargetKey] = useState<string | null>(null);
   // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
   const scopeKey = pullRequestReviewKey(params);
   const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail?.headSha ?? null });
   if (diffHead.scopeKey !== scopeKey) {
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
     setFolds(new Map());
-    setMarkedTargetId(null);
+    setMarkedTargetKey(null);
   } else if (diffHead.sha === null && detail?.headSha) {
     setDiffHead({ scopeKey, sha: detail.headSha });
   }
@@ -100,6 +101,11 @@ export function PullRequestDiffScreen() {
       ),
     [baseData, staleDiff, reviewThreads, reviewDraft.draft.comments, diffHead.sha, m],
   );
+  const fileKeys = useMemo(() => reviewFileKeys(data.files, scopeKey), [data.files, scopeKey]);
+  const setFileFold = (fileId: string, collapsed: boolean | undefined) => {
+    const key = fileKeys.get(fileId);
+    if (key !== undefined) setFolds((current) => withFileDiffFold(current, key, collapsed));
+  };
   const handle = useRef<ReviewDiffHandle | null>(null);
   const { draftId: replacingDraftId, resetOnReload } = reviewDraftReplacement(
     reviewDraft.draft,
@@ -174,7 +180,8 @@ export function PullRequestDiffScreen() {
 
   const targetPath = params.path || null;
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
-  const heldOpenId = target?.id === markedTargetId ? null : target?.id;
+  const targetKey = target && fileKeys.get(target.id);
+  const heldOpenId = targetKey === markedTargetKey ? null : target?.id;
   const needsTargetPage =
     targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
@@ -188,7 +195,7 @@ export function PullRequestDiffScreen() {
   const collapsedIds = data.files
     .filter((file) =>
       isFileDiffCollapsed(
-        file.id,
+        fileKeys.get(file.id) ?? file.id,
         null,
         folds,
         file.id !== heldOpenId && viewedIds.includes(file.id),
@@ -227,11 +234,13 @@ export function PullRequestDiffScreen() {
   };
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
-  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [selectedFileKey, setSelectedFileKey] = useState<string | null>(null);
+  const selectedFileId =
+    data.files.find((file) => fileKeys.get(file.id) === selectedFileKey)?.id ?? null;
   const scrollToChangedFile = (fileId: string) => {
-    setSelectedFileId(fileId);
+    setSelectedFileKey(fileKeys.get(fileId) ?? null);
     setFocusShown(true);
-    setFolds((current) => withFileDiffFold(current, fileId, false));
+    setFileFold(fileId, false);
     handle.current?.scrollToFile(fileId);
   };
   const jumpToFile = () => {
@@ -354,15 +363,14 @@ export function PullRequestDiffScreen() {
           wordWrap={wordWrap}
           handle={handle}
           onVisibleFileChange={(fileId) => {
-            if (fileId !== null) setSelectedFileId(fileId);
+            const key = fileId === null ? undefined : fileKeys.get(fileId);
+            if (key !== undefined) setSelectedFileKey(key);
             loadMoreNearEnd(fileId);
           }}
           onVisibleRowRange={dropFocusOnScroll}
           onToggleFile={(fileId) => {
             if (focusIndex >= 0) setFocusShown(true);
-            setFolds((current) =>
-              withFileDiffFold(current, fileId, !collapsedIds.includes(fileId)),
-            );
+            setFileFold(fileId, !collapsedIds.includes(fileId));
           }}
           {...(viewed.supported
             ? {
@@ -371,8 +379,9 @@ export function PullRequestDiffScreen() {
                   if (file === undefined || !viewed.canToggle) return;
                   if (focusIndex >= 0) setFocusShown(true);
                   // Marking a file viewed closes it, as on the host.
-                  setFolds((current) => withFileDiffFold(current, fileId, undefined));
-                  if (fileId === target?.id) setMarkedTargetId(fileId);
+                  setFileFold(fileId, undefined);
+                  if (targetKey !== undefined && fileId === target?.id)
+                    setMarkedTargetKey(targetKey);
                   void viewed.toggle(file.path);
                 },
               }

@@ -24,19 +24,19 @@ export function useReviewFileVisibility(input: {
   const { cachedExpandedFileIds, cachedViewedFileIds, files, sectionFiles, sectionId, threadKey } =
     input;
 
-  const expansionKeys = useMemo(() => reviewFileKeys(files), [files]);
+  const fileKeys = useMemo(() => reviewFileKeys(files), [files]);
   // Nothing stored means every file is expanded, which the first change has to write down.
-  const sectionExpansionKeys = useMemo(() => reviewFileKeys(sectionFiles), [sectionFiles]);
+  const sectionFileKeys = useMemo(() => [...reviewFileKeys(sectionFiles).values()], [sectionFiles]);
   const expandedFileIds = useMemo(
     () =>
       cachedExpandedFileIds === undefined
         ? files.map((file) => file.id)
-        : resolveReviewFileIds(files, expansionKeys, cachedExpandedFileIds),
-    [cachedExpandedFileIds, expansionKeys, files],
+        : resolveReviewFileIds(fileKeys, cachedExpandedFileIds),
+    [cachedExpandedFileIds, fileKeys, files],
   );
   const viewedFileIds = useMemo(
-    () => resolveReviewFileIds(files, expansionKeys, cachedViewedFileIds),
-    [cachedViewedFileIds, expansionKeys, files],
+    () => resolveReviewFileIds(fileKeys, cachedViewedFileIds),
+    [cachedViewedFileIds, fileKeys],
   );
   const collapsedFileIds = useMemo(() => {
     const expandedFileIdSet = new Set(expandedFileIds);
@@ -54,15 +54,15 @@ export function useReviewFileVisibility(input: {
         return;
       }
 
-      const key = expansionKeys[files.findIndex((file) => file.id === fileId)];
+      const key = fileKeys.get(fileId);
       if (key === undefined) {
         return;
       }
-      updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionExpansionKeys) =>
+      updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionFileKeys) =>
         toggleReviewFileId(existing, key),
       );
     },
-    [expansionKeys, files, sectionExpansionKeys, sectionId, threadKey],
+    [fileKeys, sectionFileKeys, sectionId, threadKey],
   );
 
   const toggleViewedFile = useCallback(
@@ -71,7 +71,7 @@ export function useReviewFileVisibility(input: {
         return;
       }
 
-      const key = expansionKeys[files.findIndex((file) => file.id === fileId)];
+      const key = fileKeys.get(fileId);
       if (key === undefined) return;
 
       const shouldCollapse = !viewedFileIds.includes(fileId);
@@ -80,12 +80,12 @@ export function useReviewFileVisibility(input: {
       );
 
       if (shouldCollapse) {
-        updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionExpansionKeys) =>
+        updateReviewExpandedFileIds(threadKey, sectionId, (existing = sectionFileKeys) =>
           removeReviewFileId(existing, key),
         );
       }
     },
-    [expansionKeys, files, sectionExpansionKeys, sectionId, threadKey, viewedFileIds],
+    [fileKeys, sectionFileKeys, sectionId, threadKey, viewedFileIds],
   );
 
   return {
