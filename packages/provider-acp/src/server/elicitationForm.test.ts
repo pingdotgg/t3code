@@ -126,7 +126,8 @@ describe("parseElicitationForm", () => {
       message,
     );
     assert(form !== undefined);
-    // The first question may also carry the message as context.
+    // The first question also carries the message as context.
+    assert.include(form.questions[0]?.question, message);
     assert.include(form.questions[0]?.question, "Which changes should I make?");
     assert.deepStrictEqual(
       form.questions.slice(1).map((question) => question.question),
