@@ -887,3 +887,24 @@ it.live("a plain worktree's rewind restores a submodule its own records missed a
     }),
   ),
 );
+
+it.live("a plain worktree's rewind is refused while a submodule it would restore is locked", () =>
+  withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const child = path.join(folders.shop, "child");
+      const files = [path.join(folders.shop, "a.txt"), path.join(child, "a.txt")] as const;
+      const edit = (contents: string) =>
+        Effect.forEach(files, (file) => write(file, contents), { discard: true });
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+      const lock = yield* thread.run(child, "rev-parse", "--git-path", "index.lock");
+      yield* write(path.resolve(child, lock), "");
+
+      yield* thread.rewind(1).pipe(Effect.flip);
+
+      assert.deepEqual(yield* Effect.forEach(files, read), ["2", "2"]);
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+    }),
+  ),
+);

@@ -434,14 +434,15 @@ export const layer: Layer.Layer<
               (candidate.status === "ready" || candidate.runId !== null),
           ),
       );
-      const unrestorable =
+      const restoredWithWorktree =
         taskFolder !== null
-          ? changedWithoutTarget
+          ? []
           : yield* Effect.filter(changedWithoutTarget, (submodule) =>
-              checkpoints
-                .hasSnapshot({ cwd: submodule.cwd, checkpointRef: checkpoint.ref })
-                .pipe(Effect.map((restorable) => !restorable)),
+              checkpoints.hasSnapshot({ cwd: submodule.cwd, checkpointRef: checkpoint.ref }),
             );
+      const unrestorable = changedWithoutTarget.filter(
+        (repository) => !restoredWithWorktree.includes(repository),
+      );
       if (unrestorable.length > 0) {
         yield* Effect.logWarning("Edit from here cannot restore repositories without a snapshot", {
           threadId: input.threadId,
@@ -455,7 +456,12 @@ export const layer: Layer.Layer<
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
-        yield* checkpoints.validateRestore({ targets: restoreTargets });
+        yield* checkpoints.validateRestore({
+          targets: [
+            ...restoreTargets,
+            ...restoredWithWorktree.map((submodule) => ({ scope: submodule, checkpoint })),
+          ],
+        });
       }
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
