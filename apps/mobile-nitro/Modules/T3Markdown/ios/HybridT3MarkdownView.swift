@@ -73,6 +73,9 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var mathJson: String = ""
+  var mathScrollKey: String = ""
+
   var literalMath: Bool = false {
     didSet {
       guard literalMath != oldValue else { return }
@@ -143,7 +146,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
-  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {
+  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double, mathJson: String) throws {
     T3NitroMarkdownView.prewarm(
       markdown: markdown,
       styleJSON: styleJson,

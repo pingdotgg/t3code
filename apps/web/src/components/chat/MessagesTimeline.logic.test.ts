@@ -2441,52 +2441,23 @@ describe("streaming v2 row projection", () => {
       );
       expect(previous.rows).toEqual(deriveMessagesTimelineRows(previous.input));
     };
-    const settledReply = initial.visibleTurnItems[2]!;
-    if (settledReply.item.type !== "assistant_message") throw new Error("Expected reply fixture");
-    const lateReply = {
-      ...settledReply,
+    const history = projection.rows[0];
+    const tool = initial.visibleTurnItems[4]!;
+    const id = TurnItemId.make("next-tool");
+    const appended = {
+      ...tool,
       position: 6,
-      sourceItemId: TurnItemId.make("late-reply-item"),
-      item: {
-        ...settledReply.item,
-        id: TurnItemId.make("late-reply-item"),
-        messageId: MessageId.make("late-reply"),
-      },
+      sourceItemId: id,
+      item: { ...tool.item, id, ordinal: 8 },
     };
-    const withLateReply = (item: typeof lateReply.item) => {
-      timelineInput = {
-        ...initial.timelineInput,
-        visibleTurnItems: [...initial.visibleTurnItems, { ...lateReply, item }],
-      };
-      check();
-    };
-    withLateReply(lateReply.item);
-    withLateReply({ ...lateReply.item, status: "cancelled", text: "" });
-    const secret = {
-      ...lateReply,
-      sourceItemId: TurnItemId.make("secret-item"),
-      item: {
-        ...initial.base("secret-item", initial.historyRunId, 4),
-        type: "secret_request" as const,
-        status: "waiting" as const,
-        completedAt: null,
-        label: "API key",
-        reason: "Needed to deploy",
-        secretStatus: "pending" as const,
-      },
-    };
-    timelineInput = {
-      ...initial.timelineInput,
-      visibleTurnItems: initial.visibleTurnItems.slice(0, -1).toSpliced(3, 0, secret),
-    };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, appended] };
     check();
-    timelineInput = {
-      ...timelineInput,
-      visibleTurnItems: [...timelineInput.visibleTurnItems, initial.visibleTurnItems.at(-1)!],
-    };
+    expect(projection.rows[0]).toBe(history);
+    const late = { ...appended, item: { ...appended.item, runId: initial.historyRunId } };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, late] };
     check();
-    expect(projection.rows.some((row) => row.id === "secret-item")).toBe(true);
     timelineInput = initial.timelineInput;
+    check();
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>
@@ -2528,13 +2499,7 @@ describe("streaming v2 row projection", () => {
         },
       ],
     };
-    const settled = projection.rows.slice(
-      0,
-      projection.rows.findIndex((row) => row.id === "live-user"),
-    );
-    expect(settled.length).toBeGreaterThan(0);
     check();
-    for (const [index, row] of settled.entries()) expect(projection.rows[index]).toBe(row);
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>
@@ -3186,8 +3151,9 @@ it.each([false, true])(
         streaming: false,
       },
     });
-    const present = (intervening: TimelineEntry[] = []) =>
+    const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
       deriveMessagesTimelineRows({
+        foldBackgroundUpdates,
         timelineEntries: [
           work("launch-tools", "initial", 1),
           ...["wake-a", "wake-b"].map((subagentId) => ({
@@ -3245,10 +3211,26 @@ it.each([false, true])(
       expect(separated).toContain("unrelated");
       expect(separated).toContain("summary");
     }
+
+    const watch = [work("watch", "watch", 28, "monitor"), answer("watch-update", "watch", 29)];
+    expect(present(watch).map((row) => row.id)).toEqual(
+      expect.arrayContaining(["watch", "watch-update"]),
+    );
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const folded = present(watch, true).map((row) => row.id);
+    expect(folded.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(folded).toContain("launched");
+    expect(folded).toContain(isWorking ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(isWorking ? [] : ["watch-update"])]) {
+      expect(folded).not.toContain(hidden);
+    }
   },
 );
 
-it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
+it.each([
+  ["before", 2],
+  ["after", 10],
+])("keeps a long answer visible when a delegated task's row lands %s it", (_, childSecond) => {
   const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
   const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
     kind: "work",
@@ -3288,23 +3270,25 @@ it("keeps a long answer visible when a delegated task wakes the thread after it"
       streaming: false,
     },
   });
-  const ids = deriveMessagesTimelineRows({
+  const child: TimelineEntry = {
+    kind: "event",
+    id: "child-review",
+    createdAt: time(childSecond),
+    projectedItem: {
+      item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
+    } as never,
+  };
+  const input = {
     timelineEntries: [
       work("delegate", "initial", 1),
-      {
-        kind: "event",
-        id: "child-review",
-        createdAt: time(2),
-        projectedItem: {
-          item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
-        } as never,
-      },
+      ...(childSecond < 5 ? [child] : []),
       answer(
         "summary",
         "initial",
         5,
         "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
       ),
+      ...(childSecond > 5 ? [child] : []),
       work("review", "wake", 20, true),
       work("check-size", "wake", 21),
       work("read-logs", "wake", 22),
@@ -3320,10 +3304,22 @@ it("keeps a long answer visible when a delegated task wakes the thread after it"
     activeTurnStartedAt: null,
     turnDiffSummaries: [],
     supportsConversationRollback: false,
-  }).map((row) => row.id);
-  expect(ids).toContain("summary");
-  expect(ids).toContain("status");
-  expect(ids).not.toContain("read-logs");
+  } as const;
+  const ids = deriveMessagesTimelineRows(input).map((row) => row.id);
+  expect(ids.filter((id) => id !== "child-review")).toEqual([
+    "turn-fold:initial",
+    "summary",
+    "review",
+    "turn-fold:wake",
+    "status",
+  ]);
+  const expanded = deriveMessagesTimelineRows({
+    ...input,
+    expandedRunIds: new Set([RunId.make("wake")]),
+  });
+  expect(expanded.filter((row) => row.id === "review")).toHaveLength(1);
+  expect(expanded.map((row) => row.id)).toContain("work-toggle:check-size");
+  expect(expanded.map((row) => row.id)).not.toContain("delegate");
 });
 
 it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {

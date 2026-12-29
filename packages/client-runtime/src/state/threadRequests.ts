@@ -640,12 +640,10 @@ export function createQuestionHistoryProjector<
     cache.set(row, { request, row: next });
     return next;
   };
-  const projectRows = (rows: Rows, sameRequests: boolean): Rows => {
+  const projectRows = (rows: Rows): Rows => {
     let result: Row[] | undefined;
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index]!;
-      const next =
-        sameRequests && row === previousRows?.[index] ? previousResult![index]! : projectRow(row);
+    for (const [index, row] of rows.entries()) {
+      const next = projectRow(row);
       if (next !== row) result ??= rows.slice(0, index);
       result?.push(next);
     }
@@ -679,9 +677,9 @@ export function createQuestionHistoryProjector<
       previousResult = result;
       return result;
     }
-    previousResult = projectRows(rows, sameRequests);
     previousRows = rows;
     previousRequests = requests;
+    previousResult = projectRows(rows);
     return previousResult;
   };
 }

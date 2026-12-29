@@ -83,8 +83,15 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environments":
     case "Environment":
     case "AddEnvironment":
+    case "LinkEnvironment":
+    case "LinkedEnvironments":
+    case "EnvironmentRoute":
+    case "EnvironmentDiagnosis":
+    case "PullRequestRouting":
       return "environments";
     case "Access":
+    case "AccessPermissions":
+    case "AccessClient":
     case "PairingLink":
       return "access";
     case "Notifications":
@@ -107,11 +114,31 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderEnvironments":
     case "Provider":
+    case "ProviderModels":
+    case "CustomModel":
+    case "CustomModelOption":
+    case "CustomModelChoice":
+    case "CustomModelCopy":
     case "ProviderSecret":
+    case "ProviderSessions":
     case "ProviderVariable":
-    case "ClaudeAccount":
+    case "UsageSource":
+    case "UsageSourceForm":
+    case "TextGenerator":
+    case "TextGeneratorForm":
+    case "TextGeneratorModels":
+    case "AddProvider":
+    case "AddProviderEnvironments":
+    case "AddProviderAgent":
+    case "AddProviderDetails":
+    case "AddProviderVariable":
+    case "AddProviderSecret":
+    case "AddProviderSignIn":
       return "providers";
+    case "TextSetting":
+      return "threads";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -127,6 +154,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
       return "projects";
+    case "Diffs":
+      return "diffs";
     case "Labs":
       return "labs";
     case "About":
@@ -236,6 +265,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`devices`,
             msg({ context: "settings search keyword" })`revoke`,
             msg({ context: "settings search keyword" })`permissions`,
+            msg("Shared threads"),
+            msg({ context: "settings search keyword" })`guest link`,
+            msg({ context: "settings search keyword" })`stop sharing`,
           ],
           open: openPage("Access"),
         },
@@ -277,6 +309,9 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({
+              context: "settings row for the typeface of code, diffs, and the terminal",
+            })`Monospace font`,
             msg("Color scheme"),
             msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
@@ -387,6 +422,8 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
@@ -408,16 +445,28 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Show in Usage"),
+            msg("Native sessions"),
+            msg({ context: "settings field, the program a provider runs" })`Command`,
+            msg("Display name"),
+            msg("Config folder"),
+            msg("Account folder"),
+            msg("Name"),
+            msg("Automatic updates"),
+            msg("Status checks"),
+            msg("Compact idle threads"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
             msg({ context: "settings search keyword" })`environment variables`,
             msg({ context: "settings search keyword" })`API key`,
             msg({ context: "settings search keyword" })`binary path`,
+            msg({ context: "settings search keyword" })`models`,
           ],
           open: openPage("Providers"),
         },
@@ -427,15 +476,23 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
+            msg("Auto-settle"),
+            msg("Usage limits"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
+            msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`default model`,
+            msg({ context: "settings search keyword" })`fallback model`,
+            msg({ context: "settings search keyword" })`thread titles`,
+            msg({ context: "settings search keyword" })`new projects`,
+            msg("Base folder"),
           ],
           open: serverPage("threads"),
         },
@@ -458,6 +515,7 @@ function settingsSections(input: {
           title: m(msg("Tools")),
           disabled: noServer,
           terms: [
+            msg("Found in your agents"),
             "mcp",
             msg({ context: "settings search keyword" })`MCP servers`,
             msg({ context: "settings search keyword" })`sign in`,
@@ -489,8 +547,11 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`overview`,
             msg({ context: "settings search keyword" })`checkouts`,
             msg({ context: "settings search keyword" })`delete project`,
+            msg("Remove project"),
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
+            msg("Archive project"),
+            msg("Unarchive project"),
           ],
           open: openPage("Projects"),
         },
@@ -500,8 +561,18 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
+            msg("Commits & pull requests"),
+            msg("Conventional Commits"),
+            msg("PR templates"),
+            msg("Writing model"),
+            msg("Review guides"),
+            msg({ context: "settings search keyword" })`merge method`,
             msg({ context: "settings search keyword" })`agent credits`,
             msg({ context: "settings search keyword" })`default branch`,
             msg({ context: "settings search keyword" })`automatically pull`,
@@ -514,13 +585,32 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Worktree branch naming"),
+            msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`worktree cleanup`,
+            msg({ context: "settings search keyword" })`delete worktrees`,
+            msg("Worktree location"),
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "diffs",
+          icon: "file.diff",
+          title: m(msg("Diffs")),
+          terms: [
+            msg({ context: "settings search keyword" })`diffs`,
+            msg({ context: "settings search keyword" })`whitespace`,
+            msg({ context: "settings search keyword" })`collapse files`,
+            msg({ context: "settings search keyword" })`colorblind`,
+            msg({ context: "settings search keyword" })`review`,
+            msg("Diff colors"),
+          ],
+          open: openPage("Diffs"),
         },
       ],
     },
@@ -555,6 +645,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
+            msg("Fold background updates"),
             msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),

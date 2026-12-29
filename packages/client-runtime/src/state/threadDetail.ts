@@ -1,8 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ThreadProjection,
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -49,7 +48,6 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
-import { makeRowIndexes } from "./rowIndexes.ts";
 import {
   getProjectionArrayReplacementIndex,
   replaceProjectionArrayItem,
@@ -63,19 +61,6 @@ const EMPTY_THREAD_STRUCTURE_TURN_ITEMS: ReadonlyArray<ThreadStructureVisibleTur
   Object.freeze([]);
 const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Object.freeze([]);
 
-function mayChangeWorkspace({ item }: ThreadStructureVisibleTurnItem): boolean {
-  return (
-    item.type === "command_execution" ||
-    item.type === "file_change" ||
-    item.type === "dynamic_tool" ||
-    item.type === "subagent"
-  );
-}
-
-const unsettledMutationIndexes = makeRowIndexes<ThreadStructureVisibleTurnItem>(
-  (row) => mayChangeWorkspace(row) && isOrchestrationV2WorkActive(row.item.status),
-);
-
 /**
  * Changes when the agent may have changed the workspace, so file views and host images refresh.
  * File tools are explicit; commands, MCP or dynamic tools and subagents are included because
@@ -86,18 +71,25 @@ export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   latestCheckpointCompletedAt: string | null,
 ) {
-  let settledIndex = visibleTurnItems.length - 1;
-  while (
-    settledIndex >= 0 &&
-    (!mayChangeWorkspace(visibleTurnItems[settledIndex]!) ||
-      isOrchestrationV2WorkActive(visibleTurnItems[settledIndex]!.item.status))
-  ) {
-    settledIndex -= 1;
+  let itemId: string | null = null;
+  let unsettledBefore = 0;
+  for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
+    const item = visibleTurnItems[index]?.item;
+    if (!item) continue;
+    if (
+      item.type !== "command_execution" &&
+      item.type !== "file_change" &&
+      item.type !== "dynamic_tool" &&
+      item.type !== "subagent"
+    ) {
+      continue;
+    }
+    if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
+      if (itemId !== null) unsettledBefore += 1;
+      continue;
+    }
+    itemId ??= item.id;
   }
-  const itemId = visibleTurnItems[settledIndex]?.item.id ?? null;
-  const unsettledBefore = unsettledMutationIndexes(visibleTurnItems).filter(
-    (index) => index < settledIndex,
-  ).length;
   if (itemId === null && latestCheckpointCompletedAt === null) return null;
   return JSON.stringify(
     unsettledBefore === 0
@@ -220,12 +212,9 @@ function toStructureArray<T, S>(
   if (previousSource === undefined || held === undefined) return source.map(convert);
   if (source === previousSource) return held;
   const index = getProjectionArrayReplacementIndex(previousSource, source);
-  if (index !== undefined) return replaceProjectionArrayItem(held, index, convert(source[index]!));
-  const next = held.slice(0, source.length);
-  for (let position = 0; position < source.length; position += 1) {
-    if (source[position] !== previousSource[position]) next[position] = convert(source[position]!);
-  }
-  return next;
+  return index === undefined
+    ? source.map(convert)
+    : replaceProjectionArrayItem(held, index, convert(source[index]!));
 }
 
 function toThreadStructure(
@@ -624,10 +613,7 @@ export function makeQueueWorkflowSelector() {
         (value === null ||
           !isNonWorkflowMessageReplacement(previous.messages, projection.messages, value)))
     ) {
-      const next = deriveThreadQueueWorkflowState({
-        ...projection,
-        turnItems: structure?.projection.turnItems ?? projection.turnItems,
-      });
+      const next = deriveThreadQueueWorkflowState(projection);
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
         projection;
@@ -724,27 +710,6 @@ export function makeTurnSubagentsSelector() {
   };
 }
 
-function appendsOnlyUncheckpointedMessages(
-  previous: ThreadStructure["messages"],
-  next: ThreadStructure["messages"],
-  summaries: ReadonlyArray<ThreadCheckpointSummary>,
-): boolean {
-  if (next.length < previous.length) return false;
-  for (let index = 0; index < next.length; index += 1) {
-    const before = previous[index];
-    const after = next[index]!;
-    if (before === after) continue;
-    if (
-      before === undefined
-        ? after.role === "assistant" && summaries.some(({ runId }) => runId === after.runId)
-        : before.id !== after.id || before.role !== after.role || before.runId !== after.runId
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /** @public */
 export function makeCheckpointSummariesSelector() {
   let previous: Pick<ThreadStructure, "checkpoints" | "checkpointScopes" | "messages"> | null =
@@ -762,14 +727,6 @@ export function makeCheckpointSummariesSelector() {
       projection.messages !== previous?.messages
     ) {
       const { checkpoints, checkpointScopes, messages } = projection;
-      if (
-        checkpoints === previous?.checkpoints &&
-        checkpointScopes === previous.checkpointScopes &&
-        appendsOnlyUncheckpointedMessages(previous.messages, messages, value)
-      ) {
-        previous = { checkpoints, checkpointScopes, messages };
-        return value;
-      }
       const next = deriveThreadCheckpointSummaries({ checkpoints, checkpointScopes, messages });
       // The same checkpoints give the same summaries; messages only pick each assistant message.
       if (
