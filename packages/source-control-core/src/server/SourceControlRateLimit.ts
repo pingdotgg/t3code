@@ -135,14 +135,16 @@ export const make = Effect.gen(function* () {
     const updated = yield* Ref.updateAndGet(entries, (current) => {
       const previous = current.get(key);
       if (previous !== undefined && previous.generation > input.lease) {
-        if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
-          return current;
+        let retryAt = input.retryAt;
+        if (
+          retryAt === undefined &&
+          previous.retryAt <= now &&
+          input.initialCooldown !== undefined
+        ) {
+          // Concurrent refusals share an attempt, even if the first pause has expired.
+          retryAt = now + fallbackCooldownMs(previous.attempt, input.initialCooldown);
         }
-        const retryAt =
-          input.retryAt !== undefined && input.retryAt > previous.retryAt
-            ? input.retryAt
-            : previous.retryAt;
-        if (retryAt === previous.retryAt) return current;
+        if (retryAt === undefined || retryAt <= now || retryAt <= previous.retryAt) return current;
         const next = new Map(current);
         next.set(key, { ...previous, retryAt });
         return next;
