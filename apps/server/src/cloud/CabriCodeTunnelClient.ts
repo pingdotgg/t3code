@@ -488,6 +488,14 @@ interface TunnelClientShape {
   >;
 }
 
+/**
+ * Does nothing where `CabriCodeUsageReporter` provides no layer. Declared here because the provider
+ * drivers import this module, and that one needs them loaded.
+ */
+export class CabriCodeUsageReporting extends Context.Reference<{
+  readonly keepReporting: Effect.Effect<void>;
+}>("t3/cloud/CabriCodeUsageReporting", { defaultValue: () => ({ keepReporting: Effect.void }) }) {}
+
 /** Null where nothing wires a tunnel client, such as tests of the `cloudflared` connector. */
 export class CabriCodeTunnelClient extends Context.Reference<TunnelClientShape | null>(
   "t3/cloud/CabriCodeTunnelClient",
@@ -523,6 +531,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const posture = yield* CabriCodePosture.CabriCodePosture;
+  const usage = yield* CabriCodeUsageReporting;
 
   // Only the address this server bound: never one from the cloud, the config or a caller.
   const loopbackOrigin = Effect.suspend(() => {
@@ -617,6 +626,7 @@ const make = Effect.gen(function* () {
         yield* Effect.logInfo("Tunnel connected", { tunnelId });
         yield* events.connected;
         yield* Effect.forkScoped(posture.keepReporting);
+        yield* Effect.forkScoped(usage.keepReporting);
         yield* Effect.gen(function* () {
           for (let silentIntervals = 0; silentIntervals < 2;) {
             yield* Effect.sleep(Duration.millis(welcome.heartbeatMs));

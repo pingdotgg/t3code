@@ -241,6 +241,8 @@ const SCOPED_ROUTES = [
   "GET /v1/admin/environments",
   "GET /v1/admin/audit-logs",
   "GET /v1/admin/audit-logs/export?format=csv",
+  "GET /v1/admin/analytics/summary",
+  "GET /v1/admin/analytics/export?format=csv",
   "GET /v1/admin/shared-threads",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/tokens",
@@ -625,6 +627,41 @@ describe("the admin API", () => {
       });
     }
     await done(owner.api("PATCH", path, { defaultGrantMaxHours: null }));
+  });
+
+  it("opens an org's usage to a token that may read it, and to no other", async () => {
+    const reader = async (by: CloudUser, orgId: string | null, scopes: ReadonlyArray<string>) => {
+      const input = { ...TOKEN, orgId, scopes };
+      const { token } = (await done(by.api("POST", "/v1/admin/tokens", input))).json;
+      return cloud.client({ authorization: `Bearer ${token}` });
+    };
+    const usage = await reader(owner, ours.orgId, ["usage:read"]);
+    const other = await reader(owner, ours.orgId, [
+      "audit:read",
+      "environments:read",
+      "members:read",
+      "policies:read",
+    ]);
+    const everywhere = await reader(root, null, ["usage:read"]);
+    for (const path of ["summary?days=7", "export?format=csv", "export?format=json"]) {
+      const at = `/v1/admin/analytics/${path}`;
+      const named = (orgId: string) => `${at}&orgId=${orgId}`;
+      expect((await usage("GET", at)).status, path).toBe(200);
+      expect((await usage("GET", named(ours.orgId))).status, path).toBe(200);
+      expect((await usage("GET", named(theirs.orgId))).status, path).toBe(404);
+      expect((await other("GET", at)).status, path).toBe(403);
+      expect((await everywhere("GET", named(theirs.orgId))).status, path).toBe(200);
+    }
+    // It names the org's people alone, and opens nothing else.
+    const { scope, members } = (await done(usage("GET", "/v1/admin/analytics/summary"))).json;
+    expect(scope).toBe("org");
+    expect(members).toHaveLength(4);
+    expect(JSON.stringify(members)).not.toContain(outsider.email);
+    expect((await done(everywhere("GET", "/v1/admin/analytics/summary"))).json.scope).toBe(
+      "instance",
+    );
+    expect((await usage("GET", "/v1/admin/audit-logs")).status).toBe(403);
+    expect((await usage("POST", "/v1/usage/report", { buckets: [] })).status).toBe(401);
   });
 
   it("shows no manager the instance's audit log, or another org's", async () => {

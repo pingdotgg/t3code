@@ -26,17 +26,22 @@ const cell = (value: string | null) => {
   return /[",\r\n]/.test(inert) ? `"${inert.replaceAll('"', '""')}"` : inert;
 };
 
-/** RFC 4180, with a header line. */
-export const auditLogsCsv = (items: ReadonlyArray<CabriCodeAuditLog>): string =>
+/** RFC 4180, with a header line. A column that a row lacks stays empty. */
+export const toCsv = <Column extends string>(
+  columns: ReadonlyArray<Column>,
+  rows: ReadonlyArray<{ readonly [Name in Column]?: string | null }>,
+): string =>
   [
-    COLUMNS.join(","),
-    ...items.map((item) =>
-      COLUMNS.map((column) =>
-        cell(column === "metadata" ? JSON.stringify(item.metadata) : item[column]),
-      ).join(","),
-    ),
+    columns.join(","),
+    ...rows.map((row) => columns.map((column) => cell(row[column] ?? null)).join(",")),
     "",
   ].join("\r\n");
+
+export const auditLogsCsv = (items: ReadonlyArray<CabriCodeAuditLog>): string =>
+  toCsv(
+    COLUMNS,
+    items.map((item) => ({ ...item, metadata: JSON.stringify(item.metadata) })),
+  );
 
 export const auditLogsDownload =
   (format: CabriCodeAuditLogExportQuery["format"]) =>

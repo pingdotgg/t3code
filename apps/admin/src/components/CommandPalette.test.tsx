@@ -40,6 +40,7 @@ describe("the command palette", () => {
     vi.stubEnv("VITE_CABRICODE_WEB_URL", "https://app.example.test");
     expect(await optionsFor(asSuperadmin)).toEqual([
       "Overview",
+      "Analytics",
       "Organizations",
       "Environments",
       "Shared threads",

@@ -118,7 +118,7 @@ describe("a compliance token", () => {
         );
       }
     }
-    expect(read).toBe(8);
+    expect(read).toBe(10);
     expect(
       await instance.rows(
         `select count(*) from cabricode_audit_logs where action not like 'session%'`,
@@ -135,6 +135,8 @@ describe("a compliance token", () => {
     for (const path of [
       `audit-logs?orgId=${outsider.orgId}`,
       `audit-logs/export?format=json&orgId=${outsider.orgId}`,
+      `analytics/summary?orgId=${outsider.orgId}`,
+      `analytics/export?format=csv&orgId=${outsider.orgId}`,
       `environments?orgId=${outsider.orgId}`,
       `orgs/${outsider.orgId}/members`,
       `orgs/${outsider.orgId}/policy`,
@@ -217,7 +219,11 @@ describe("a compliance token", () => {
     ]);
 
     await done(root.api("POST", `/v1/admin/orgs/${owner.orgId}/suspend`, {}));
-    expect((await read("GET", "/v1/admin/audit-logs")).status).toBe(403);
+    for (const path of ["audit-logs", "analytics/summary", "analytics/export?format=csv"]) {
+      expect((await read("GET", `/v1/admin/${path}`)).status, path).toBe(403);
+    }
+    // Unlike what happened in it, what a suspended org uses is nobody's to read.
+    expect(await all.status(`analytics/summary?orgId=${owner.orgId}`)).toBe(403);
     expect(await all.status(`audit-logs?orgId=${owner.orgId}`)).toBe(200);
     // Nothing new for the org meanwhile, but what it has can still be taken away.
     const token = { orgId: owner.orgId, name: "Late", scopes: ["audit:read"] };

@@ -166,6 +166,18 @@ A machine belongs to whoever linked it, and stops working in the organization wh
 - To pair devices with the machine or change its link, its new owner has to link it again from their own account.
 - Update CabriCode on the machine first. Otherwise, whoever linked it can't connect with access that you give them later.
 
+## See how your team uses its agents
+
+**Analytics** in the dashboard shows active and dormant seats, turns, tokens, and estimated cost per day, model, and person. It is off until an owner or admin of the organization turns on **Enable privacy-preserving usage analytics** under **Organizations → Settings**.
+
+- Linked machines then report counts per day and model, starting with the last 7 days. They never report prompts, code, file paths, or thread titles.
+- Only agents that have [**Show in Usage**](./usage.md) turned on are counted, including sessions run outside CabriCode. Tell your team before you turn this on.
+- All usage of a machine counts for its owner, also when someone else uses it through a grant.
+- A machine can take an hour to notice that you turned it on. It reports every 15 minutes while it is connected.
+- Costs are estimates at list prices, not what your provider bills you.
+
+Turning it off stops new reports and keeps what is there. **Export CSV** and **Export JSON** download the period you see.
+
 ## Send audit events to your own tools
 
 An organization's owners and admins find these in the dashboard under **Integrations**. A superadmin can also set them up for the whole instance.
@@ -183,7 +195,7 @@ Your receiver should check each request before it trusts it:
 
 A delivery that fails is tried five times in about 13 minutes. After that, choose **Replay** within 30 days.
 
-**A compliance token** lets a tool read the audit log, environments, members, or policies, and change nothing:
+**A compliance token** lets a tool read the audit log, environments, members, policies, or usage, and change nothing:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \

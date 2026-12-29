@@ -1,4 +1,5 @@
 import {
+  BarChart3Icon,
   Building2Icon,
   CircleDotIcon,
   KeyRoundIcon,
@@ -16,6 +17,12 @@ import { useAdmin } from "../lib/admin";
 /** `keywords` are what else someone may type to find the page. */
 const PAGES = [
   { to: "/", label: "Overview", icon: LayoutDashboardIcon, keywords: "home dashboard" },
+  {
+    to: "/analytics",
+    label: "Analytics",
+    icon: BarChart3Icon,
+    keywords: "usage adoption seats tokens cost spend models export csv json",
+  },
   {
     to: "/organizations",
     label: "Organizations",

@@ -26,7 +26,7 @@ const READS: Record<CabriCodeAdminTokenScope, string> = {
   "environments:read": "Environments",
   "members:read": "Organizations and members",
   "policies:read": "Managed policies",
-  "usage:read": "Usage (reserved: nothing reports it yet)",
+  "usage:read": "Usage analytics and their export",
 };
 
 export const createToken = async (fields: FormData) => {
