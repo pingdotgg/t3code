@@ -209,6 +209,7 @@
     "./state/provider-instance-display": "./src/state/providerInstanceDisplay.ts",
     "./state/issues": "./src/state/issues.ts",
     "./state/pull-requests": "./src/state/pullRequests.ts",
+    "./state/pull-request-observations": "./src/state/pullRequestObservations.ts",
     "./state/project-grouping": "./src/state/projectGrouping.ts",
     "./state/scratch-project-title": "./src/state/scratchProjectTitle.ts",
     "./state/relay": "./src/state/relayDiscovery.ts",
