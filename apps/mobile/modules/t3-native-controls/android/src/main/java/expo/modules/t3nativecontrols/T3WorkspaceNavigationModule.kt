@@ -6,10 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -348,14 +350,18 @@ class T3WorkspaceNavigationView(
           expanded = false
           onNewThread(emptyMap<String, Any>())
         }
-        Spacer(Modifier.weight(1f))
-        tabs.forEach { tab ->
-          railItem(tab, fraction) {
-            expanded = false
-            onTabSelected(mapOf("tab" to tab))
+        // Centered while they fit; a keyboard on a short window leaves less room than they need.
+        Column(
+          Modifier.weight(1f).verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.Center,
+        ) {
+          tabs.forEach { tab ->
+            railItem(tab, fraction) {
+              expanded = false
+              onTabSelected(mapOf("tab" to tab))
+            }
           }
         }
-        Spacer(Modifier.weight(1f))
       }
     }
   }
