@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -123,6 +124,12 @@ void AppendUtf8(std::vector<uint8_t>* output, uint32_t codepoint) {
 void OnWritePty(GhosttyTerminal, void* userdata, const uint8_t* data, size_t len) {
   auto* session = static_cast<Session*>(userdata);
   if (session == nullptr || data == nullptr || len == 0) return;
+  // The answer to the modifyOtherKeys query (CSI ? 4 m). Terminal history keeps that query, so an
+  // answer would be typed into the shell each time the history is replayed. Sent to no program,
+  // as before libghostty-vt 1.1.0, which is the first version to answer it.
+  constexpr std::string_view kModifyOtherKeysReport = "\x1b[>4;";
+  const std::string_view reply(reinterpret_cast<const char*>(data), len);
+  if (reply.substr(0, kModifyOtherKeysReport.size()) == kModifyOtherKeysReport) return;
   session->responses.insert(session->responses.end(), data, data + len);
 }
 

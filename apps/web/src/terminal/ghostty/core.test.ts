@@ -647,6 +647,16 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(replies.join("")).toMatch(/^\x1b\]11;rgb:ffff\/ffff\/ffff(\x07|\x1b\\)$/);
   });
 
+  it("leaves the modifyOtherKeys query unanswered, as history replays it", async () => {
+    const replies: string[] = [];
+    const core = await createCore((data) => replies.push(data));
+    // The live writer, which also appends the history of an incremental reconnect.
+    core.write("\x1b[?4m\x1b[?\t4m\x1b[?4\r\nm\x1b[>4;2m\x1b[?4m");
+    expect(replies).toEqual([]);
+    core.write("\x1b[c");
+    expect(replies.join("")).toMatch(/^\x1b\[\?[\d;]+c$/);
+  });
+
   it("pastes Windows CRLF clipboard text as one Enter per line", async () => {
     const core = await createCore();
     expect(core.encodePaste("echo one \\\r\n  two\r\n")).toBe("echo one \\\r  two\r");

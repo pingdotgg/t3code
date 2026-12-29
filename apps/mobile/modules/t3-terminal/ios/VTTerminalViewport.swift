@@ -76,6 +76,10 @@ final class VTTerminalViewport: UIView {
       guard let text = String(bytes: UnsafeBufferPointer(start: bytes, count: count), encoding: .utf8) else {
         return
       }
+      // The answer to the modifyOtherKeys query (CSI ? 4 m). Terminal history keeps that query, so
+      // an answer would be typed into the shell each time the history is replayed. Sent to no
+      // program, as before libghostty-vt 1.1.0, which is the first version to answer it.
+      if text.hasPrefix("\u{1B}[>4;") { return }
       viewport.onReply?(text)
     }
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, unsafeBitCast(reply, to: UnsafeRawPointer.self))

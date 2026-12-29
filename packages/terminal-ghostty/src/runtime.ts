@@ -20,6 +20,10 @@ type TypeLayouts = Readonly<Record<string, TypeLayout>>;
 
 const TERMINAL_OPT_USERDATA = 1;
 const TERMINAL_OPT_WRITE_PTY = 2;
+// The answer to the modifyOtherKeys query (CSI ? 4 m). Terminal history keeps that query, so an
+// answer would be typed into the shell each time the history is replayed. Sent to no program,
+// as before libghostty-vt 1.1.0, which is the first version to answer it.
+const MODIFY_OTHER_KEYS_REPORT = "\u001b[>4;";
 
 const textDecoder = new TextDecoder();
 
@@ -265,7 +269,9 @@ export class GhosttyRuntime {
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata);
           if (!writer || length === 0) return;
-          writer(textDecoder.decode(new Uint8Array(this.memory.buffer, pointer, length)));
+          const reply = textDecoder.decode(new Uint8Array(this.memory.buffer, pointer, length));
+          if (reply.startsWith(MODIFY_OTHER_KEYS_REPORT)) return;
+          writer(reply);
         },
       },
     });
