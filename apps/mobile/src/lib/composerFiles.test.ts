@@ -268,6 +268,26 @@ describe("composer file attachments", () => {
         expect(imageFiles.get(`${STORED}-${name}`)).toBe(original.base64);
       },
     );
+
+    it("deletes ImagePicker cache copies after import or refusal and keeps external originals", async () => {
+      const staged = "file:///caches/ImagePicker/11111111-1111-4111-8111-111111111111.png";
+      const external = "file:///picker/keep.png";
+      imageFiles.set(staged, ONE_PIXEL_PNG);
+      imageFiles.set(external, ONE_PIXEL_PNG);
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [staged, external].map((uri) => ({ ...photo, uri, mimeType: "image/png" })),
+      });
+
+      const accepted = await pickComposerMedia({ existingCount: 0 });
+      expect(accepted.attachments).toHaveLength(2);
+      expect(mocks.copy).toHaveBeenCalledBefore(mocks.delete);
+      expect(mocks.delete.mock.calls).toEqual([[staged]]);
+
+      mocks.delete.mockClear();
+      await pickComposerMedia({ existingCount: 0, acceptSelection: () => false });
+      expect(mocks.delete.mock.calls).toEqual([[staged]]);
+    });
   });
 
   describe("composer videos", () => {
@@ -514,7 +534,7 @@ describe("composer file attachments", () => {
       expect(mocks.delete.mock.calls).toEqual([[stagedPdf]]);
     });
 
-    it.each([false])("fits a large PNG with oversized output: %s", async (oversized) => {
+    it("fits a large PNG when the resized image is within the limit", async () => {
       const header = Buffer.alloc(24);
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
       header.write("IHDR", 12);
@@ -529,9 +549,7 @@ describe("composer file attachments", () => {
         height: 3000,
         release: vi.fn(),
         saveAsync: vi.fn(async () => {
-          const base64 = oversized
-            ? Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1).toString("base64")
-            : "YWJj";
+          const base64 = "YWJj";
           imageFiles.set("file:///cache/fitted.png", base64);
           return { uri: "file:///cache/fitted.png", base64 };
         }),
@@ -560,13 +578,14 @@ describe("composer file attachments", () => {
           expect.objectContaining({
             type: "image",
             mimeType: "image/png",
-            sizeBytes: oversized ? header.length : 3,
+            sizeBytes: 3,
             fileUri: `${STORED}-photo.png`,
           }),
         ],
         error: null,
       });
-      expect(imageFiles.get(`${STORED}-photo.png`)).toBe(oversized ? original : "YWJj");
+      expect(imageFiles.get(`${STORED}-photo.png`)).toBe("YWJj");
+      expect(mocks.delete).toHaveBeenCalledWith("file:///cache/fitted.png");
     });
   });
 
