@@ -1,5 +1,6 @@
 import type { PullRequestOmittedFileStat } from "@t3tools/contracts/pullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -13,27 +14,52 @@ export const INLINE_PATCH_MAX_CHARS = 16_000;
 
 const PATCH_FILE_MAX_AGE = Duration.days(1);
 
-/** `git diff --numstat` lines for a patch, then the files the host left out of it. */
+/** One annotated numstat line per file, with the host's counts for withheld hunks. */
 export function patchFiles(
   patch: string,
   omitted: ReadonlyArray<PullRequestOmittedFileStat> = [],
 ): string {
   const lines: string[] = [];
-  for (const section of patch.split(/^(?=diff --git )/m)) {
-    const hunks = section.search(/^@@ /m);
-    const [file] = parseDiffFilePaths(hunks === -1 ? section : section.slice(0, hunks));
+  const remaining = new Map(omitted.map((stat) => [stat.path, stat]));
+  const omittedLine = (stat: PullRequestOmittedFileStat, path = quoteGitPatchPath(stat.path)) => {
+    // GitHub also sends 0/0 when it withheld the counts.
+    const counts =
+      stat.additions || stat.deletions ? `${stat.additions}\t${stat.deletions}` : "?\t?";
+    return `${counts}\t${path} (not in the patch)`;
+  };
+  // Git splits lines only at LF. A bare CR or Unicode line separator can be file content.
+  for (const section of patch.split(/\n(?=diff --git )/)) {
+    const hunks = section.indexOf("\n@@ ");
+    const header = hunks === -1 ? section : section.slice(0, hunks);
+    const [file] = parseDiffFilePaths(header);
     if (file === undefined) continue;
     const { oldPath, newPath } = file;
-    const path =
-      oldPath !== null && newPath !== null && oldPath !== newPath
-        ? `${oldPath} => ${newPath}`
-        : (newPath ?? oldPath);
+    const path = newPath ?? oldPath;
+    if (path === null) continue;
+    let name = quoteGitPatchPath(path);
+    if (oldPath !== null && oldPath !== path) {
+      name = `${quoteGitPatchPath(oldPath)} => ${name}`;
+      if (header.includes("\ncopy from ")) name += " (copied)";
+    }
+    if (oldPath === null || header.includes("\nnew file mode ")) name += " (created)";
+    if (newPath === null || header.includes("\ndeleted file mode ")) name += " (deleted)";
+    const modes = /\nold mode ([0-7]+)\r?\nnew mode ([0-7]+)\r?(?:\n|$)/.exec(header);
+    if (modes) name += ` (mode ${modes[1]} => ${modes[2]})`;
+    // GitHub and GitCafe keep a withheld file's header in the patch.
+    const stat = remaining.get(path);
+    remaining.delete(path);
+    if (/\n(?:Binary files [^\n]* differ|GIT binary patch)\r?(?:\n|$)/.test(header)) {
+      lines.push(`-\t-\t${name} (binary)`);
+      continue;
+    }
+    if (hunks === -1 && stat !== undefined) {
+      lines.push(omittedLine(stat, name));
+      continue;
+    }
     const body = hunks === -1 ? "" : section.slice(hunks);
-    lines.push(`${body.match(/^\+/gm)?.length ?? 0}\t${body.match(/^-/gm)?.length ?? 0}\t${path}`);
+    lines.push(`${body.match(/\n\+/g)?.length ?? 0}\t${body.match(/\n-/g)?.length ?? 0}\t${name}`);
   }
-  for (const { additions, deletions, path } of omitted) {
-    lines.push(`${additions}\t${deletions}\t${path} (not in the patch)`);
-  }
+  for (const stat of remaining.values()) lines.push(omittedLine(stat));
   return lines.join("\n");
 }
 

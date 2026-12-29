@@ -3534,6 +3534,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
+      // So does a worker that a member launches, and its first message does not wake it.
+      const launchWorker = (id: string) =>
+        orchestrator
+          .dispatch({
+            ...create,
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`${id}-c`),
+            threadId: ThreadId.make(id),
+            launchedFrom: { threadId: ThreadId.make("lifecycle-sleeper-20") },
+            initialMessage: {
+              messageId: MessageId.make(`${id}-message`),
+              text: "Start the work.",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
+          })
+          .pipe(Effect.andThen(orchestrator.getThreadProjection(ThreadId.make(id))));
+      const worker = yield* launchWorker("lifecycle-sleeper-worker");
+      assert.lengthOf(worker.runs, 1);
+      assert.deepEqual(worker.thread.group, sleepers);
+      assert.equal(DateTime.formatIso(worker.thread.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
         ThreadId.make("lifecycle-sleeper-20"),
@@ -3613,6 +3635,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
+      const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");
+      assert.isNull(workerWhileOff.thread.group ?? null);
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
@@ -4647,13 +4671,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const dispatcher = yield* queueTestThread(dispatcherId);
       const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
       yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("issue", "agent", false);
+      yield* dispatcher.send("/compact", "agent", false);
       yield* dispatcher.end("setup", "failed", "", {
         workspacePreparation: { type: "worktree", baseRef: "main" },
         startedAt: null,
       });
-      yield* dispatcher.awaitHeld("issue");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      yield* dispatcher.awaitHeld("/compact");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       yield* dispatcher.send("tick", "agent", true);
       assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
       yield* witness.send("active", "agent", true);
@@ -4676,7 +4700,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // means the tick's completion was handled too.
       yield* witness.end("active", "completed");
       assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       const resume = yield* orchestrator
         .dispatch({
           type: "queue.resume",
@@ -4685,7 +4709,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(String(resume.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      const sendNow = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(`${dispatcherId}:send-now`),
+          threadId: dispatcherId,
+          queuedRunId: (yield* dispatcher.runFor("/compact")).id,
+          targetRunId: (yield* dispatcher.runFor("tick")).id,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(sendNow.cause), "Retry worktree setup");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
     }),
   );
 

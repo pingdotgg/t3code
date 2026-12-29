@@ -2,12 +2,12 @@
 export async function loadFileAncestors(
   selectedPath: string,
   load: (directoryPath: string) => Promise<void>,
-  options: { readonly signal: AbortSignal },
+  options?: { readonly signal: AbortSignal },
 ) {
   const segments = selectedPath.split("/");
   let next = 0;
   const worker = async () => {
-    while (next < segments.length && !options.signal.aborted) {
+    while (next < segments.length && !options?.signal.aborted) {
       await load(segments.slice(0, next++).join("/"));
     }
   };

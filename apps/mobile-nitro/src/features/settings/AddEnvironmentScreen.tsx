@@ -12,7 +12,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
+import {
+  connectExpectedPairingUrl,
+  connectPairingUrl,
+  environmentPresentations,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -62,7 +66,8 @@ export function AddEnvironmentScreen() {
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
-  const showSignIn = !signedIn && params?.mode !== "direct";
+  const routeFor = params?.routeFor;
+  const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
@@ -128,18 +133,24 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    const pairingUrl = buildPairingUrl(host, code);
+    const paired =
+      routeFor === undefined
+        ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)
+        : runAtomCommand(appAtomRegistry, connectExpectedPairingUrl, {
+            pairingUrl,
+            expectedEnvironmentId: routeFor,
+          });
+    void paired.then((result) => {
+      if (!mountedRef.current) return;
+      setConnecting(false);
+      if (result._tag !== "Success") {
+        setError(firstError(result.cause));
+        return;
+      }
+      if (!navigation.isFocused()) return;
+      navigation.goBack();
+    });
   };
 
   const cameraActive = cameraGranted && !scannerPaused;
@@ -179,7 +190,9 @@ export function AddEnvironmentScreen() {
               id: "add",
               title: connecting
                 ? m(msg({ context: "connection status" })`Connecting`)
-                : m(msg("Add environment")),
+                : routeFor === undefined
+                  ? m(msg("Add environment"))
+                  : m(msg("Add route")),
               systemImage: "checkmark",
             },
           ],
@@ -308,7 +321,7 @@ export function AddEnvironmentScreen() {
           </Text>
         </View>
 
-        {signedIn ? <T3ConnectSection key="connect" /> : null}
+        {signedIn && routeFor === undefined ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
     </View>
@@ -327,7 +340,7 @@ function T3ConnectSection() {
       <Text fontSize={14} fontWeight="medium" color={theme.secondary} layout={{ paddingLeft: 16 }}>
         {m(msg("Or use the managed relay"))}
       </Text>
-      <CloudEnvironmentRows connected={cloud} showHeader={false} />
+      <CloudEnvironmentRows connected={cloud} />
     </View>
   );
 }
