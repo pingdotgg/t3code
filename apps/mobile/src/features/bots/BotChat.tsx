@@ -88,7 +88,12 @@ function BotTitle(props: {
 
 const renderTitle = (props: Parameters<typeof BotTitle>[0]) => () => <BotTitle {...props} />;
 
-export function BotChatHeader(props: ChatParams) {
+export function BotChatHeader(
+  props: ChatParams & {
+    readonly showWork?: boolean;
+    readonly onToggleShowWork?: () => void;
+  },
+) {
   const gt = useGT();
   const navigation = useNavigation();
   const { bot, environmentId } = useBot(props);
@@ -96,13 +101,27 @@ export function BotChatHeader(props: ChatParams) {
   const open = () =>
     navigation.dispatch(StackActions.push("BotDetail", { environmentId, botId: props.botId }));
   const title = { name: bot?.name ?? gt`Bot`, status: label, onPress: open };
+  const actions = [
+    ...(props.onToggleShowWork
+      ? [
+          {
+            accessibilityLabel: props.showWork
+              ? gt`Hide internal bot work`
+              : gt`Show internal bot work`,
+            icon: (props.showWork ? "eye.slash" : "eye") as "eye" | "eye.slash",
+            onPress: props.onToggleShowWork,
+          },
+        ]
+      : []),
+    { accessibilityLabel: gt`Bot settings`, icon: "gearshape" as const, onPress: open },
+  ];
   return (
     <>
       <AppBar
         title={title.name}
         titleContent={<BotTitle {...title} />}
         onBack={() => navigation.goBack()}
-        actions={[{ accessibilityLabel: gt`Bot settings`, icon: "gearshape", onPress: open }]}
+        actions={actions}
       />
       {Platform.OS === "ios" ? (
         <NativeStackScreenOptions

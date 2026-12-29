@@ -6,7 +6,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botsFolderRoot } from "../bots/BotWorkspace.ts";
-import { botToolAllowed } from "../bots/toolPolicy.ts";
+import { BOT_CREATE_THREADS_TOOL, botToolAllowed } from "../bots/toolPolicy.ts";
+import { assertBotPersonalOwnerAccess } from "./botOrchestrationAccess.ts";
 import { mcpToolName } from "../bots/toolPolicy.ts";
 import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
 import { T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
@@ -3928,6 +3929,7 @@ const make = Effect.gen(function* () {
         bot !== undefined &&
         botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"));
       let botIsOwnerTurn = false;
+      let botIsDirectOwnerTurn = false;
       if (bot !== undefined && parent !== undefined && scope.thread !== undefined) {
         const parentWithRuns = yield* loadCallerRecords(parent.thread.id, ["runs"]).pipe(
           Effect.orElseSucceed(() => undefined),
@@ -3948,6 +3950,7 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.orElseSucceed(() => undefined))
             : undefined;
         botIsOwnerTurn = BotThreads.canRunUnfenced(bot.kind, asker);
+        botIsDirectOwnerTurn = BotThreads.isDirectPersonalOwnerTurn(bot.kind, asker);
       }
       const crossProject =
         parent !== undefined &&
@@ -4239,6 +4242,15 @@ const make = Effect.gen(function* () {
               isRuntimeModeAbove(bot.runtimeMode, scope.runtimeModeCeiling)
             ? scope.runtimeModeCeiling
             : bot.runtimeMode;
+      const botBatchThreadCreation =
+        bot !== undefined &&
+        bot.enabled &&
+        bot.kind === "personal" &&
+        !isBotHelper &&
+        botIsDirectOwnerTurn &&
+        bot.brainPath === undefined &&
+        implicitWorkspaceBlocker === undefined &&
+        botToolAllowed(bot.toolPolicy, BOT_CREATE_THREADS_TOOL);
       const features =
         bot === undefined
           ? {
@@ -4266,7 +4278,7 @@ const make = Effect.gen(function* () {
               cancellation:
                 bot.enabled &&
                 botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "task_cancel")),
-              batchThreadCreation: false,
+              batchThreadCreation: botBatchThreadCreation,
               threadManagement:
                 bot.enabled &&
                 (botToolAllowed(
@@ -4281,7 +4293,7 @@ const make = Effect.gen(function* () {
                 bot.enabled &&
                 botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_read")),
               scheduledTasks: false,
-              maxBatchThreads: 0,
+              maxBatchThreads: botBatchThreadCreation ? 20 : 0,
             };
       return {
         parentThreadId: parent?.thread.id ?? null,
@@ -4870,6 +4882,9 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        const botAccess = yield* assertBotPersonalOwnerAccess(scope, {
+          requireDirectOwnerTurn: true,
+        });
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -4884,6 +4899,25 @@ const make = Effect.gen(function* () {
         const parentNodeId = parentRun.rootNodeId;
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
+        if (
+          botAccess.status === "allowed" &&
+          (botAccess.bot.brainPath !== undefined ||
+            (cwd !== undefined && (yield* isPrivateBrainPath(cwd, botAccess.bot.brainPath))))
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "This bot runs in its brain workspace, not a Code project. Use t3_thread_launch with projectId (from t3_project_list) or scratch: true to create top-level Code threads.",
+          );
+        }
+        const effectiveParentRuntimeMode =
+          botAccess.status === "allowed" &&
+          isRuntimeModeAbove(parent.thread.runtimeMode, botAccess.bot.runtimeMode)
+            ? botAccess.bot.runtimeMode
+            : parent.thread.runtimeMode;
+        const effectiveParent =
+          effectiveParentRuntimeMode === parent.thread.runtimeMode
+            ? parent
+            : { ...parent, thread: { ...parent.thread, runtimeMode: effectiveParentRuntimeMode } };
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
           input.threads,
@@ -4905,13 +4939,13 @@ const make = Effect.gen(function* () {
               const target = isRetryOfAcceptedCreation
                 ? undefined
                 : yield* resolveTargetRechecking({
-                    parent,
+                    parent: effectiveParent,
                     target: request.target,
                     providers,
                     cwd,
                   });
               const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
+                effectiveParentRuntimeMode,
                 request.runtimeMode,
                 target,
               );
@@ -5010,12 +5044,20 @@ const make = Effect.gen(function* () {
                     skipAgentModeRefusal: true,
                   });
                   yield* resolveRuntimeMode(
-                    parent.thread.runtimeMode,
+                    effectiveParentRuntimeMode,
                     request.runtimeMode,
                     dispatchTarget,
                   );
                 }
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
+                const currentBotAccess = yield* assertBotPersonalOwnerAccess(scope, {
+                  requireDirectOwnerTurn: true,
+                });
+                const effectiveCurrentRuntimeMode =
+                  currentBotAccess.status === "allowed" &&
+                  isRuntimeModeAbove(currentParent.runtimeMode, currentBotAccess.bot.runtimeMode)
+                    ? currentBotAccess.bot.runtimeMode
+                    : currentParent.runtimeMode;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
                 yield* threadManagement
                   .dispatch({
@@ -5030,7 +5072,7 @@ const make = Effect.gen(function* () {
                   })
                   .pipe(
                     Effect.provideService(DispatchModeLimit, {
-                      runtimeMode: currentParent.runtimeMode,
+                      runtimeMode: effectiveCurrentRuntimeMode,
                       interactionMode: currentParent.interactionMode,
                       refused,
                     }),

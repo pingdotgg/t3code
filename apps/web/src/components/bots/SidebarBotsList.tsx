@@ -261,6 +261,11 @@ function EnvironmentBotsList({
               className="px-2 py-1 text-xs text-sidebar-muted-foreground"
             >{gt`Search failed`}</li>
           ) : null}
+          {chatHits.length > 0 ? (
+            <li className="px-2 pt-2 pb-0.5 text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+              <T>Chats</T>
+            </li>
+          ) : null}
           {chatHits.map(({ bot, match }) => {
             const ref = scopeThreadRef(environmentId, match.threadId);
             // The bot hub may be displaying a new draft. Always address the exact hit.
@@ -300,10 +305,13 @@ function EnvironmentBotsList({
                   }}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-medium">{bot.name}</span>
+                    <BotAvatar {...botAvatarProps(bot, environmentId)} size="xs" animated={false} />
+                    <span dir="auto" className="truncate text-sm leading-5 font-medium">
+                      {bot.name}
+                    </span>
                     {match.messageCreatedAt ? (
                       <time
-                        className="ml-auto shrink-0 text-2xs text-sidebar-muted-foreground"
+                        className="ml-auto shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground"
                         dateTime={match.messageCreatedAt}
                       >
                         {formatRelativeTimeLabel(match.messageCreatedAt, messages)}
@@ -355,9 +363,6 @@ function SidebarBotRow({
     threadShell === null
       ? undefined
       : resolveThreadLastVisitedAt(threadShell.lastVisitedAt, localLastVisitedAt);
-  const subagentsExpanded = useUiStateStore(
-    (store) => store.botSubagentsExpandedByKey[botKey] ?? true,
-  );
   const setBotSubagentsExpanded = useUiStateStore((store) => store.setBotSubagentsExpanded);
   const unread =
     threadShell !== null && !isActive && hasUnseenCompletion({ ...threadShell, lastVisitedAt });
@@ -370,6 +375,9 @@ function SidebarBotRow({
         !hiddenThreadKeys.has(scopedThreadKey(scopeThreadRef(environmentId, child.id))),
     )
     .toSorted((left, right) => {
+      const leftPending = subagentRequest(left) !== null;
+      const rightPending = subagentRequest(right) !== null;
+      if (leftPending !== rightPending) return leftPending ? -1 : 1;
       const leftActive = isSubagentShellActive(left);
       const rightActive = isSubagentShellActive(right);
       if (leftActive !== rightActive) return leftActive ? -1 : 1;
@@ -379,9 +387,17 @@ function SidebarBotRow({
     isSubagentShellActive(child),
   ).length;
   const pendingRequest = pendingBotSubagentRequest(delegatedChildren);
+  const subagentsExpanded = useUiStateStore(
+    (store) =>
+      store.botSubagentsExpandedByKey[botKey] ??
+      (activeDelegatedCount > 0 || pendingRequest !== null),
+  );
+  const pendingAndActiveCount = delegatedChildren.filter(
+    (child) => isSubagentShellActive(child) || subagentRequest(child) !== null,
+  ).length;
   const visibleDelegatedChildren = delegatedChildren.slice(
     0,
-    Math.max(activeDelegatedCount, MAX_VISIBLE_BOT_SUBAGENTS),
+    Math.max(pendingAndActiveCount, MAX_VISIBLE_BOT_SUBAGENTS),
   );
   const hiddenDelegatedCount = delegatedChildren.length - visibleDelegatedChildren.length;
   const activeSubagentThreadId =
@@ -398,6 +414,7 @@ function SidebarBotRow({
     subagentRequest: pendingRequest,
     unread,
   });
+  const showUnread = unread && !activity.needsYou && pendingRequest === null;
 
   const splitTarget: PaneTarget = {
     kind: "bot-hub",
@@ -412,7 +429,7 @@ function SidebarBotRow({
         className={cn(
           "group/sidebar-row flex w-full items-center rounded-xl text-sidebar-foreground",
           isActive
-            ? "bg-sidebar-row-active ring-1 ring-inset ring-sidebar-border/70"
+            ? "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70"
             : "hover:bg-sidebar-row-hover",
         )}
       >
@@ -440,12 +457,20 @@ function SidebarBotRow({
             {...botAvatarProps(bot, environmentId)}
             state={activity.state}
             size="md"
-            className="size-9"
+            className="size-8"
             animated={false}
           />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex items-center gap-1.5">
-              <span className="truncate text-base leading-5 font-semibold">{bot.name}</span>
+              <span
+                dir="auto"
+                className={cn(
+                  "truncate text-sm leading-5",
+                  showUnread ? "font-semibold" : "font-medium",
+                )}
+              >
+                {bot.name}
+              </span>
               {bot.kind === "team" ? (
                 <UsersIcon
                   aria-label={gt`Team bot`}
@@ -455,7 +480,13 @@ function SidebarBotRow({
             </span>
             <SharedTooltipTrigger
               render={
-                <span className="truncate text-sm leading-4.5 text-sidebar-muted-foreground" />
+                <span
+                  dir="auto"
+                  className={cn(
+                    "truncate text-xs leading-4",
+                    activity.needsYou ? "text-warning-foreground" : "text-sidebar-muted-foreground",
+                  )}
+                />
               }
               label={activity.label}
               side="right"
@@ -465,7 +496,7 @@ function SidebarBotRow({
           </span>
           {activity.needsYou && !pendingRequest ? (
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-          ) : unread ? (
+          ) : showUnread ? (
             <span className="size-2 shrink-0 rounded-full bg-info">
               <span className="sr-only">{gt`Unread`}</span>
             </span>
@@ -491,7 +522,9 @@ function SidebarBotRow({
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
                 ) : null}
                 <GitForkIcon aria-hidden className="size-3 shrink-0" />
-                <span>{delegatedChildren.length}</span>
+                <span>
+                  {activeDelegatedCount > 0 ? activeDelegatedCount : delegatedChildren.length}
+                </span>
                 <ChevronDownIcon
                   aria-hidden
                   className={cn(
@@ -509,7 +542,7 @@ function SidebarBotRow({
       {hasDelegatedChildren && subagentsExpanded && visibleDelegatedChildren.length > 0 ? (
         <ul
           aria-label={gt`Delegated tasks for ${{ name: bot.name }}`}
-          className="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l border-sidebar-border/70 pl-2"
+          className="mt-0.5 ml-[calc(var(--sidebar-row-content-inset)+1rem)] flex flex-col gap-0.5 border-l border-sidebar-border/70 pl-2"
         >
           {visibleDelegatedChildren.map((child) => (
             <SidebarBotSubagentRow
@@ -794,12 +827,19 @@ function OrgRelayBotsSection({
               }}
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-(--sidebar-row-content-inset) py-1.5 text-start text-sidebar-foreground hover:bg-sidebar-row-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <BotAvatar seed={bot.pubkey} size="md" className="size-9" animated={false} />
+              <BotAvatar seed={bot.pubkey} size="md" className="size-8" animated={false} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-base leading-5 font-semibold">{bot.name}</span>
-                <span className="truncate text-sm leading-4.5 text-sidebar-muted-foreground">{gt`Available`}</span>
+                <span className="flex items-center gap-1.5">
+                  <span dir="auto" className="truncate text-sm leading-5 font-medium">
+                    {bot.name}
+                  </span>
+                  <UsersIcon
+                    aria-label={gt`Team bot`}
+                    className="size-3.5 shrink-0 text-icon-muted"
+                  />
+                </span>
+                <span className="truncate text-xs leading-4 text-sidebar-muted-foreground">{gt`Available`}</span>
               </span>
-              <UsersIcon aria-hidden className="size-3 shrink-0 text-sidebar-muted-foreground" />
             </button>
           </li>
         ))}

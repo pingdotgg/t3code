@@ -21,10 +21,12 @@ import {
   ChevronRightIcon,
   Clock3Icon,
   CloudIcon,
+  EyeIcon,
   ExternalLinkIcon,
   FolderIcon,
   GitForkIcon,
   GlobeIcon,
+  type LucideIcon,
   MessagesSquareIcon,
   ShieldIcon,
   SlidersHorizontalIcon,
@@ -32,7 +34,7 @@ import {
   UsersIcon,
   WrenchIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactElement, useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
@@ -56,8 +58,9 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "../chat/threadDetailsPanelStyles";
-import { spendText } from "../comms/comms.logic";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
@@ -65,11 +68,65 @@ import { useBotApprovalPolicyCopy } from "./BotCapabilitySummary";
 import { BotDetailsModelPicker } from "./BotDetailsModelPicker";
 import { BotAvatar, type BotDrawerSection, type BotSpriteState } from "./botPresentation";
 
-/**
- * Floating right-side widget matching T3 Code's native ThreadDetailsCard: houses a bot's live
- * status toggle, model/project summary, and one-click entries for routines, skills, tools and
- * settings.
- */
+function BotDetailsRow({
+  icon: Icon,
+  label,
+  value,
+  warning,
+  info,
+  pressed,
+  tooltip,
+  disabled = false,
+  render,
+  onClick,
+  chevron = !render,
+}: {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly value?: string | number | null;
+  readonly warning?: string | null;
+  readonly info?: string | null;
+  readonly pressed?: boolean;
+  readonly tooltip?: string | null;
+  readonly disabled?: boolean;
+  readonly render?: ReactElement;
+  readonly onClick?: () => void;
+  readonly chevron?: boolean;
+}) {
+  const row = (
+    <ThreadDetailsControl
+      variant="ghost"
+      size="sm"
+      render={render}
+      data-pressed={pressed || undefined}
+      disabled={disabled && !tooltip}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onClick}
+    >
+      <Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+      <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+        {label}
+      </span>
+      {chevron ? (
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
+          {warning || info ? (
+            <span className={cn("size-1.5 rounded-full", warning ? "bg-warning" : "bg-info")}>
+              <span className="sr-only">{warning ?? info}</span>
+            </span>
+          ) : null}
+          {value != null ? (
+            <span dir="auto" className="max-w-28 truncate">
+              {value}
+            </span>
+          ) : null}
+          <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
+        </span>
+      ) : null}
+    </ThreadDetailsControl>
+  );
+  return tooltip ? <SharedTooltipTrigger render={row} label={tooltip} side="left" /> : row;
+}
+
 export function BotDetailsCard({
   environmentId,
   bot,
@@ -83,6 +140,8 @@ export function BotDetailsCard({
   onOpenBrowser,
   onOpenSubagents,
   onNewChat,
+  showWork,
+  onToggleShowWork,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
@@ -96,6 +155,8 @@ export function BotDetailsCard({
   readonly onOpenBrowser: () => void;
   readonly onOpenSubagents: () => void;
   readonly onNewChat: () => void;
+  readonly showWork?: boolean;
+  readonly onToggleShowWork?: (show: boolean) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -118,11 +179,6 @@ export function BotDetailsCard({
     botsEnvironment.skills({ environmentId, input: { botId: bot.id } }),
   );
   const brainPath = bot.brainPath ?? null;
-  const brainFiles = useEnvironmentQuery(
-    brainPath !== null
-      ? botsEnvironment.brainFiles({ environmentId, input: { botId: bot.id } })
-      : null,
-  );
   const userBrowserProfiles = useClientSettings((settings) => settings.browserProfiles);
   const activeThreadRef =
     activeThreadId === null ? null : scopeThreadRef(environmentId, activeThreadId);
@@ -146,11 +202,6 @@ export function BotDetailsCard({
     (sum, skill) => sum + skill.versions.filter((version) => version.status === "pending").length,
     0,
   );
-
-  const brainFileEntries = brainFiles.data?.files ?? [];
-  const coreBrainFiles = brainFileEntries.filter((file) => file.alwaysInContext);
-  const coreBrainFile = coreBrainFiles[0] ?? null;
-  const brainFileCount = brainFileEntries.length;
 
   const subagentsOverview =
     activeThreadId === null
@@ -182,16 +233,18 @@ export function BotDetailsCard({
       : null);
 
   const toolCount = bot.toolPolicy.mcpServers.length + (bot.gateway ? 1 : 0);
+  const needsYou =
+    activeThreadShell?.hasPendingApprovals ||
+    activeThreadShell?.hasPendingUserInput ||
+    subagentNeedsAttention;
   const botWorking =
     (activeThreadShell !== null && isThreadWorking(activeThreadShell)) || runningSubagents > 0;
   const botState: BotSpriteState = !bot.enabled
     ? "off"
-    : botWorking
-      ? "working"
-      : activeThreadShell?.hasPendingApprovals ||
-          activeThreadShell?.hasPendingUserInput ||
-          subagentNeedsAttention
-        ? "ready"
+    : needsYou
+      ? "ready"
+      : botWorking
+        ? "working"
         : "idle";
 
   const handleToggleEnabled = async (checked: boolean) => {
@@ -228,8 +281,6 @@ export function BotDetailsCard({
     }
   };
 
-  const hasActions = activeThreadId !== null || relayEnvId !== null;
-
   return (
     <aside
       {...detailsArea}
@@ -258,9 +309,21 @@ export function BotDetailsCard({
                     size="xs"
                     className="-ml-0.5"
                   />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    {bot.enabled ? <T>Active</T> : <T>Off</T>}
-                  </span>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className={cn("truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                      {bot.enabled ? <T>Active</T> : <T>Off</T>}
+                    </span>
+                    <Badge variant="secondary" size="sm">
+                      {bot.kind === "team" ? (
+                        <>
+                          <UsersIcon aria-hidden />
+                          <T>Team</T>
+                        </>
+                      ) : (
+                        <T>Personal</T>
+                      )}
+                    </Badge>
+                  </div>
                   <Switch
                     checked={bot.enabled}
                     disabled={!canOperate}
@@ -278,87 +341,27 @@ export function BotDetailsCard({
                   onError={setToggleError}
                 />
 
-                {brainPath !== null ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <ThreadDetailsControl
-                        variant="ghost"
-                        size="sm"
-                        data-pressed={activeSection === "brain" || undefined}
-                        onClick={() => onOpenSection("brain")}
-                      >
-                        <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate font-mono text-xs",
-                            THREAD_DETAILS_PANEL_LABEL_CLASS,
-                          )}
-                        >
-                          {fileBasename(brainPath)}
-                        </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                          {bot.kind === "team" ? (
-                            <>
-                              <UsersIcon aria-hidden className="size-3" />
-                              <T>Team</T>
-                            </>
-                          ) : (
-                            <T>Personal</T>
-                          )}
-                        </span>
-                      </ThreadDetailsControl>
-                    }
-                    label={brainPath}
-                    side="left"
-                  />
-                ) : (
+                {brainPath === null ? (
                   <>
-                    <ThreadDetailsControl
-                      variant="ghost"
-                      size="sm"
+                    <BotDetailsRow
+                      icon={FolderIcon}
+                      label={gt`Project`}
+                      value={project?.title ?? bot.projectId}
                       onClick={() => onOpenSection("settings")}
-                    >
-                      <FolderIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                      <span
-                        className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                      >
-                        {project?.title ?? bot.projectId}
-                      </span>
-                      <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                        {bot.kind === "team" ? (
-                          <>
-                            <UsersIcon aria-hidden className="size-3" />
-                            <T>Team</T>
-                          </>
-                        ) : (
-                          <T>Personal</T>
-                        )}
-                      </span>
-                    </ThreadDetailsControl>
+                    />
                     {canOperate ? (
-                      <ThreadDetailsControl
-                        variant="ghost"
-                        size="sm"
+                      <BotDetailsRow
+                        icon={BrainIcon}
+                        label={
+                          migratingBrain ? gt`Switching to brain folder...` : gt`Use brain folder`
+                        }
                         disabled={migratingBrain}
+                        chevron={false}
                         onClick={() => void handleUseBrainFolder()}
-                      >
-                        <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate",
-                            THREAD_DETAILS_PANEL_LABEL_CLASS,
-                          )}
-                        >
-                          {migratingBrain ? (
-                            <T>Switching to brain folder...</T>
-                          ) : (
-                            <T>Use brain folder</T>
-                          )}
-                        </span>
-                      </ThreadDetailsControl>
+                      />
                     ) : null}
                   </>
-                )}
+                ) : null}
                 {toggleError ? (
                   <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
                     {toggleError}
@@ -368,313 +371,149 @@ export function BotDetailsCard({
             </ThreadDetailsSection>
 
             <ThreadDetailsSection
-              headingId={`bot-details-workspace-${bot.id}`}
-              title={gt`Workspace`}
-              showHeading={false}
+              headingId={`bot-details-chat-${bot.id}`}
+              title={gt`Chat`}
+              showHeading
+              actions={
+                activeThreadId !== null ? (
+                  <Button variant="ghost" size="xs" onClick={onNewChat}>
+                    <SquarePenIcon aria-hidden />
+                    <T>New chat</T>
+                  </Button>
+                ) : null
+              }
             >
               <div className="flex flex-col">
-                {canOpenBrowser ? (
-                  <ThreadDetailsControl
-                    variant="ghost"
-                    size="sm"
-                    data-pressed={browserOpen || undefined}
-                    onClick={onOpenBrowser}
-                  >
-                    <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                {activeThreadId !== null && onToggleShowWork !== undefined ? (
+                  <div className={cn(THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, "flex items-center")}>
+                    <EyeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
                     <span
                       className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
                     >
-                      <T>Browser</T>
+                      <T>Show work</T>
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                      {browserProfileLabel !== null ? (
-                        <span className="max-w-28 truncate">{browserProfileLabel}</span>
-                      ) : null}
-                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                    </span>
-                  </ThreadDetailsControl>
-                ) : (
-                  <SharedTooltipTrigger
-                    render={
-                      <ThreadDetailsControl variant="ghost" size="sm" disabled>
-                        <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate",
-                            THREAD_DETAILS_PANEL_LABEL_CLASS,
-                          )}
-                        >
-                          <T>Browser</T>
-                        </span>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                          {browserProfileLabel !== null ? (
-                            <span className="max-w-28 truncate">{browserProfileLabel}</span>
-                          ) : null}
-                          <ChevronRightIcon
-                            aria-hidden
-                            className="size-3.5 text-muted-foreground/70"
-                          />
-                        </span>
-                      </ThreadDetailsControl>
-                    }
-                    label={
-                      browserDisabledReason ??
-                      gt`Browser previews are only available in the T3 Code desktop app.`
-                    }
-                    side="left"
-                  />
-                )}
-
+                    <Switch
+                      checked={showWork === true}
+                      onCheckedChange={onToggleShowWork}
+                      aria-label={gt`Show work`}
+                    />
+                  </div>
+                ) : null}
                 {activeThreadId !== null ? (
-                  <ThreadDetailsControl
-                    variant="ghost"
-                    size="sm"
-                    data-pressed={subagentsOpen || undefined}
+                  <BotDetailsRow
+                    icon={GitForkIcon}
+                    label={gt`Subagents`}
+                    pressed={subagentsOpen}
                     onClick={onOpenSubagents}
-                  >
-                    <GitForkIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                    <span
-                      className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                    >
-                      <T>Subagents</T>
-                    </span>
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
-                      {subagentNeedsAttention ? (
-                        <span
-                          aria-label={gt`Subagent needs attention`}
-                          className="size-1.5 rounded-full bg-warning"
-                        />
-                      ) : runningSubagents > 0 ? (
-                        <span
-                          aria-label={gt`Subagents running`}
-                          className="size-1.5 rounded-full bg-info"
-                        />
-                      ) : null}
-                      {runningSubagents > 0 && totalSubagents > runningSubagents ? (
-                        <span>
-                          {gt`${{ running: runningSubagents }} running · ${{ total: totalSubagents }}`}
-                        </span>
-                      ) : runningSubagents > 0 ? (
-                        <span>{gt`${{ running: runningSubagents }} running`}</span>
-                      ) : totalSubagents > 0 ? (
-                        <span>{totalSubagents}</span>
-                      ) : null}
-                      <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                    </span>
-                  </ThreadDetailsControl>
+                    warning={subagentNeedsAttention ? gt`Subagent needs attention` : null}
+                    info={runningSubagents > 0 ? gt`Subagents running` : null}
+                    value={
+                      runningSubagents > 0 && totalSubagents > runningSubagents
+                        ? gt`${{ running: runningSubagents }} running · ${{ total: totalSubagents }}`
+                        : runningSubagents > 0
+                          ? gt`${{ running: runningSubagents }} running`
+                          : totalSubagents > 0
+                            ? totalSubagents
+                            : null
+                    }
+                  />
+                ) : null}
+                <BotDetailsRow
+                  icon={GlobeIcon}
+                  label={gt`Browser`}
+                  value={browserProfileLabel}
+                  pressed={browserOpen}
+                  onClick={onOpenBrowser}
+                  disabled={!canOpenBrowser}
+                  tooltip={
+                    canOpenBrowser
+                      ? null
+                      : (browserDisabledReason ??
+                        gt`Browser previews are only available in the T3 Code desktop app.`)
+                  }
+                />
+                {activeThreadId !== null ? (
+                  <BotDetailsRow
+                    icon={ExternalLinkIcon}
+                    label={gt`Open in Code view`}
+                    render={
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={buildThreadRouteParams(
+                          scopeThreadRef(environmentId, activeThreadId),
+                        )}
+                      />
+                    }
+                  />
                 ) : null}
               </div>
             </ThreadDetailsSection>
 
             <ThreadDetailsSection
               headingId={`bot-details-manage-${bot.id}`}
-              title={gt`Configuration`}
-              showHeading={false}
+              title={gt`Manage`}
+              showHeading
             >
               <div className="flex flex-col">
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "brain" || undefined}
+                <BotDetailsRow
+                  icon={BrainIcon}
+                  label={gt`Brain`}
+                  value={brainPath === null ? gt`Off` : fileBasename(brainPath)}
+                  tooltip={brainPath}
+                  pressed={activeSection === "brain"}
                   onClick={() => onOpenSection("brain")}
-                >
-                  <BrainIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Brain</T>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                    {brainPath === null ? (
-                      <T>Off</T>
-                    ) : coreBrainFiles.length > 1 ? (
-                      <span className="max-w-28 truncate tabular-nums">
-                        {gt`${{ core: coreBrainFiles.length }} core · ${{ total: brainFileCount }}`}
-                      </span>
-                    ) : coreBrainFile !== null ? (
-                      <span className="max-w-28 truncate font-mono">
-                        {brainFileCount > 1
-                          ? `${coreBrainFile.path} · ${brainFileCount}`
-                          : coreBrainFile.path}
-                      </span>
-                    ) : brainFileCount > 0 ? (
-                      <span className="tabular-nums">{brainFileCount}</span>
-                    ) : null}
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                  </span>
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "routines" || undefined}
+                />
+                <BotDetailsRow
+                  icon={Clock3Icon}
+                  label={gt`Routines`}
+                  value={routineCount > 0 ? routineCount : null}
+                  warning={routineHasIssue ? gt`Routine needs attention` : null}
+                  pressed={activeSection === "routines"}
                   onClick={() => onOpenSection("routines")}
-                >
-                  <Clock3Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Routines</T>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                    {routineHasIssue ? (
-                      <span
-                        aria-label={gt`Routine needs attention`}
-                        className="size-1.5 rounded-full bg-warning"
-                      />
-                    ) : null}
-                    {routineData ? (
-                      <span>
-                        {routineCount > 0
-                          ? routineCount
-                          : spendText(routineData.spentTodayUsd, null, messages)}
-                      </span>
-                    ) : null}
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                  </span>
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "skills" || undefined}
+                />
+                <BotDetailsRow
+                  icon={BookOpenIcon}
+                  label={gt`Skills`}
+                  value={activeSkillCount > 0 ? activeSkillCount : null}
+                  warning={pendingSkillCount > 0 ? gt`Pending skill proposals` : null}
+                  pressed={activeSection === "skills"}
                   onClick={() => onOpenSection("skills")}
-                >
-                  <BookOpenIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Skills</T>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                    {pendingSkillCount > 0 ? (
-                      <span
-                        aria-label={gt`Pending skill proposals`}
-                        className="size-1.5 rounded-full bg-warning"
-                      />
-                    ) : null}
-                    {skills.data !== null && activeSkillCount > 0 ? (
-                      <span>{activeSkillCount}</span>
-                    ) : null}
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                  </span>
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "tools" || undefined}
+                />
+                <BotDetailsRow
+                  icon={WrenchIcon}
+                  label={gt`Tools & channels`}
+                  value={toolCount > 0 ? toolCount : null}
+                  pressed={activeSection === "tools"}
                   onClick={() => onOpenSection("tools")}
-                >
-                  <WrenchIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Tools & channels</T>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                    {toolCount > 0 ? <span>{toolCount}</span> : null}
-                    <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                  </span>
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "safety" || undefined}
+                />
+                <BotDetailsRow
+                  icon={ShieldIcon}
+                  label={gt`Safety`}
+                  value={approvalCopy.label}
+                  pressed={activeSection === "safety"}
                   onClick={() => onOpenSection("safety")}
-                >
-                  <ShieldIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Safety</T>
-                  </span>
-                  <span className="truncate text-2xs text-muted-foreground">
-                    {approvalCopy.label}
-                  </span>
-                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "hosting" || undefined}
+                />
+                <BotDetailsRow
+                  icon={CloudIcon}
+                  label={gt`Hosting`}
+                  pressed={activeSection === "hosting"}
                   onClick={() => onOpenSection("hosting")}
-                >
-                  <CloudIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Hosting</T>
-                  </span>
-                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                </ThreadDetailsControl>
-
-                <ThreadDetailsControl
-                  variant="ghost"
-                  size="sm"
-                  data-pressed={activeSection === "settings" || undefined}
+                />
+                <BotDetailsRow
+                  icon={SlidersHorizontalIcon}
+                  label={gt`Bot settings`}
+                  pressed={activeSection === "settings"}
                   onClick={() => onOpenSection("settings")}
-                >
-                  <SlidersHorizontalIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  <span className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Bot settings</T>
-                  </span>
-                  <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-                </ThreadDetailsControl>
+                />
+                {relayEnvId !== null ? (
+                  <BotDetailsRow
+                    icon={MessagesSquareIcon}
+                    label={gt`Org team bots`}
+                    render={<Link to="/bots/org" />}
+                  />
+                ) : null}
               </div>
             </ThreadDetailsSection>
-
-            {hasActions ? (
-              <ThreadDetailsSection
-                headingId={`bot-details-actions-${bot.id}`}
-                title={gt`Actions`}
-                showHeading={false}
-              >
-                <div className="flex flex-col">
-                  {activeThreadId !== null ? (
-                    <>
-                      <ThreadDetailsControl variant="ghost" size="sm" onClick={onNewChat}>
-                        <SquarePenIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate",
-                            THREAD_DETAILS_PANEL_LABEL_CLASS,
-                          )}
-                        >
-                          <T>New chat</T>
-                        </span>
-                      </ThreadDetailsControl>
-                      <ThreadDetailsControl
-                        variant="ghost"
-                        size="sm"
-                        render={
-                          <Link
-                            to="/$environmentId/$threadId"
-                            params={buildThreadRouteParams(
-                              scopeThreadRef(environmentId, activeThreadId),
-                            )}
-                          />
-                        }
-                      >
-                        <ExternalLinkIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                        <span
-                          className={cn(
-                            "min-w-0 flex-1 truncate",
-                            THREAD_DETAILS_PANEL_LABEL_CLASS,
-                          )}
-                        >
-                          <T>Open full thread</T>
-                        </span>
-                      </ThreadDetailsControl>
-                    </>
-                  ) : null}
-                  {relayEnvId !== null ? (
-                    <ThreadDetailsControl
-                      variant="ghost"
-                      size="sm"
-                      render={<Link to="/bots/org" />}
-                    >
-                      <MessagesSquareIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                      <span
-                        className={cn("min-w-0 flex-1 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                      >
-                        <T>Org team bots</T>
-                      </span>
-                    </ThreadDetailsControl>
-                  ) : null}
-                </div>
-              </ThreadDetailsSection>
-            ) : null}
           </div>
         </ScrollArea>
       </div>

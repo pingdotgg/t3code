@@ -25,7 +25,9 @@ import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentRuntime";
+import { ChevronDownIcon, ChevronRightIcon, GitForkIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -401,11 +403,15 @@ export function WorkDisclosure({
 }
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { onToggleWorkGroup } = use(TimelineRowCtx);
+  const { onToggleWorkGroup, threadRef } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
+  const messages = useMessages();
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
+  const botSubagentsRunning = row.botSubagentsRunning ?? 0;
+  const subagentsLabel =
+    botSubagentsRunning > 0 ? waitingOnSubagentsLabel(botSubagentsRunning, messages) : null;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -414,6 +420,8 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
     </T>
+  ) : subagentsLabel !== null ? (
+    subagentsLabel
   ) : (
     <T>Working...</T>
   );
@@ -433,6 +441,23 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             agents={agents}
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
           />
+        ) : botSubagentsRunning > 0 && threadRef !== null ? (
+          <button
+            type="button"
+            onClick={() => useRightPanelStore.getState().open(threadRef, "subagents")}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <GitForkIcon aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {row.createdAt ? (
+                <>
+                  {label} · {subagentsLabel}
+                </>
+              ) : (
+                subagentsLabel
+              )}
+            </span>
+          </button>
         ) : (
           <span
             ref={shimmer ? observeVisibleAnimation : undefined}

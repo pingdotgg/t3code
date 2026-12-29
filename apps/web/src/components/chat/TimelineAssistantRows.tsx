@@ -45,7 +45,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function isBotReply(row: TimelineRow | undefined) {
   return (
-    row?.kind === "sent-message" || (row?.kind === "message" && row.message.role === "assistant")
+    row?.kind === "sent-message" ||
+    (row?.kind === "message" && row.message.role === "assistant" && row.internalBotNote !== true)
   );
 }
 
@@ -100,73 +101,87 @@ export function AssistantTimelineRow({
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
 
+  const isInternalBotNote = ctx.botConversation !== undefined && row.internalBotNote === true;
+  const content = (
+    <div
+      data-thread-find-text="true"
+      ref={readAloudHighlightRoot(readAloudId)}
+      onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+      onMouseLeave={() => clearReadAloudHover(readAloudId)}
+      onClick={(event) => {
+        const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+        if (reading)
+          void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+      }}
+    >
+      <AssistantCitationSource
+        messageId={row.message.id}
+        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+        itemKey={row.id}
+        request={ctx.citationRequest}
+        listRef={ctx.listRef}
+      >
+        <ChatMarkdown
+          text={messageText}
+          // Adding offsets only at completion replaces static list HTML and clears selections.
+          speechOffsets={ctx.readAloudEnabled && !emptyResponse}
+          renderInsights
+          previewMarkdownFences
+          openUi
+          cwd={ctx.markdownCwd}
+          agentDirectories={() => {
+            const { threadRef, markdownCwd } = ctx;
+            const reply = row.projectedItem;
+            if (!threadRef || !reply || !markdownCwd) return { worked: [] };
+            const items = readThreadTurnItems(threadRef);
+            const visited = agentWorkingDirectories(items, reply, markdownCwd);
+            return {
+              git: () => agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
+              worked: [
+                () => visited,
+                async () =>
+                  agentDelegateWorktrees(
+                    items,
+                    reply,
+                    [markdownCwd, ...visited],
+                    await readEnvironmentThreadsWithFamily(
+                      threadRef.environmentId,
+                      reply.sourceThreadId,
+                    ),
+                  ),
+              ],
+            };
+          }}
+          threadRef={ctx.threadRef ?? undefined}
+          isStreaming={Boolean(row.message.streaming)}
+          streamingId={row.message.id}
+          lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+          skills={ctx.skills}
+          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+          onRunShellCommand={ctx.onRunShellCommand}
+          onImageExpand={ctx.onImageExpand}
+          mediaSizes={row.message.mediaSizes}
+        />
+      </AssistantCitationSource>
+    </div>
+  );
+
   return (
     <div className="relative min-w-0 px-1 py-0.5">
-      <AssistantBody continuesBot={continuesBot}>
+      {isInternalBotNote ? (
         <div
-          data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
-          onClick={(event) => {
-            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
-            if (reading)
-              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
-          }}
+          data-bot-internal-note=""
+          className="ms-10.5 min-w-0 border-l-2 border-border/70 pl-3 text-sm text-muted-foreground"
         >
-          <AssistantCitationSource
-            messageId={row.message.id}
-            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-            itemKey={row.id}
-            request={ctx.citationRequest}
-            listRef={ctx.listRef}
-          >
-            <ChatMarkdown
-              text={messageText}
-              // Adding offsets only at completion replaces static list HTML and clears selections.
-              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
-              renderInsights
-              previewMarkdownFences
-              openUi
-              cwd={ctx.markdownCwd}
-              agentDirectories={() => {
-                const { threadRef, markdownCwd } = ctx;
-                const reply = row.projectedItem;
-                if (!threadRef || !reply || !markdownCwd) return { worked: [] };
-                const items = readThreadTurnItems(threadRef);
-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                return {
-                  git: () =>
-                    agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
-                  worked: [
-                    () => visited,
-                    async () =>
-                      agentDelegateWorktrees(
-                        items,
-                        reply,
-                        [markdownCwd, ...visited],
-                        await readEnvironmentThreadsWithFamily(
-                          threadRef.environmentId,
-                          reply.sourceThreadId,
-                        ),
-                      ),
-                  ],
-                };
-              }}
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-              mediaSizes={row.message.mediaSizes}
-            />
-          </AssistantCitationSource>
+          <p className="mb-1 text-2xs font-medium tracking-wide text-muted-foreground/80 uppercase select-none">
+            <T>Internal</T>
+          </p>
+          {content}
         </div>
-      </AssistantBody>
+      ) : (
+        <AssistantBody continuesBot={continuesBot}>{content}</AssistantBody>
+      )}
       {!row.showAssistantMeta &&
       !row.assistantMetaBelow &&
       row.projectedItem?.item.status === "interrupted" ? (
@@ -216,32 +231,94 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const m = useMessages();
+  const trimmed = row.text.trim();
+  const messageId = MessageId.make(row.id);
+  const readAloudId = `${ctx.routeThreadKey}:${row.id}`;
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <AssistantBody continuesBot={continuesBot}>
-        {/* Sent messages have no message id; citations name their turn item instead. */}
-        <AssistantCitationSource
-          messageId={MessageId.make(row.id)}
-          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-          itemKey={row.id}
-          request={ctx.citationRequest}
-          listRef={ctx.listRef}
+        <div
+          data-thread-find-text="true"
+          ref={readAloudHighlightRoot(readAloudId)}
+          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+          onMouseLeave={() => clearReadAloudHover(readAloudId)}
+          onClick={(event) => {
+            const reading = jumpReadAloudOnClick(readAloudId, row.text, event.nativeEvent);
+            if (reading)
+              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+          }}
         >
-          <ChatMarkdown
-            text={row.text}
-            previewMarkdownFences
-            cwd={ctx.markdownCwd}
-            threadRef={ctx.threadRef ?? undefined}
-            lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-            skills={ctx.skills}
-            headingLevelOffset={MESSAGE_HEADING_LEVEL}
-            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-            onRunShellCommand={ctx.onRunShellCommand}
-            onImageExpand={ctx.onImageExpand}
-          />
-        </AssistantCitationSource>
+          {/* Sent messages have no message id; citations name their turn item instead. */}
+          <AssistantCitationSource
+            messageId={messageId}
+            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+            itemKey={row.id}
+            request={ctx.citationRequest}
+            listRef={ctx.listRef}
+          >
+            <ChatMarkdown
+              text={row.text}
+              speechOffsets={ctx.readAloudEnabled && trimmed.length > 0}
+              renderInsights
+              previewMarkdownFences
+              openUi
+              cwd={ctx.markdownCwd}
+              threadRef={ctx.threadRef ?? undefined}
+              lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+            />
+          </AssistantCitationSource>
+        </div>
       </AssistantBody>
+      {trimmed.length > 0 ? (
+        <div
+          className={cn(
+            "mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
+            ctx.botConversation && "ms-10.5 flex-wrap",
+          )}
+        >
+          <MessageCopyButton text={row.text} variant="ghost" />
+          <AssistantReplyButton messageId={messageId} text={row.text} itemId={row.itemId} />
+          <ReadAloudButton
+            id={readAloudId}
+            text={row.text}
+            environmentId={ctx.activeThreadEnvironmentId}
+            windowsDrivePaths={ctx.windowsDrivePaths}
+          />
+          <SharedTooltipTrigger
+            render={<p className="text-muted-foreground text-xs tabular-nums" />}
+            label={formatChatTimestampTooltip(row.createdAt, ctx.timestampFormat, m)}
+          >
+            {formatDayAwareTimestamp(row.createdAt, ctx.timestampFormat, undefined, undefined, m)}
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function BotNoReplyTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "bot-no-reply" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  return (
+    <div
+      data-bot-no-reply=""
+      className={cn(
+        "px-1 py-1 text-xs text-muted-foreground select-none",
+        ctx.botConversation && "ms-10.5",
+      )}
+    >
+      {row.label}
     </div>
   );
 }
@@ -355,7 +432,11 @@ function AssistantMessageMeta({
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
       {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+        <AssistantReplyButton
+          messageId={message.id}
+          text={message.text}
+          itemId={projectedItem.sourceItemId}
+        />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
@@ -377,11 +458,19 @@ function AssistantMessageMeta({
   );
 }
 
-function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
+function AssistantReplyButton({
+  messageId,
+  text,
+  itemId,
+}: {
+  messageId: MessageId;
+  text: string;
+  itemId: TurnItemId;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const { threadRef, onReplyToResponse } = ctx;
-  if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
+  if (!threadRef || !onReplyToResponse || !text.trim()) return null;
 
   const reply = (ownerDocument: Document) => {
     // The meta row can sit below trailing tool rows, so the message may be virtualized away.
@@ -389,15 +478,15 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
       ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
     ].find(
       (element) =>
-        element.dataset.assistantCitationSource === message.id &&
+        element.dataset.assistantCitationSource === messageId &&
         element.dataset.assistantCitationThread === threadRef.threadId &&
         element.dataset.assistantCitationEnvironment === threadRef.environmentId,
     );
-    const opening = captureAssistantMessageOpening(source ?? null, message.text);
+    const opening = captureAssistantMessageOpening(source ?? null, text);
     if (!opening) return;
     onReplyToResponse(
       responseContextRecord({
-        citation: { version: 1, ...threadRef, messageId: message.id, ...opening },
+        citation: { version: 1, ...threadRef, messageId, ...opening },
         itemId,
         subagents: readResponseSubagents(threadRef, itemId),
       }),

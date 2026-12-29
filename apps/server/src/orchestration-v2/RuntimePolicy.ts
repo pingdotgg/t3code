@@ -5,6 +5,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +21,7 @@ import { writeWindowAskerKey } from "../bots/BotWriteWindows.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
-  BOT_THREAD_SEND_TOOL,
+  BOT_OWNER_THREAD_TOOLS,
   botTurnToolPolicy,
   mcpToolName,
   supportsBotToolPolicy,
@@ -226,7 +227,7 @@ const helperToolPolicy = (
       new Set([
         ...policy.deny,
         ...HELPER_DENIED_MEMORY_TOOLS,
-        BOT_THREAD_SEND_TOOL,
+        ...BOT_OWNER_THREAD_TOOLS,
         ...(gatewayName === undefined ? [] : [mcpToolName(gatewayName, "*")]),
       ]),
     ),
@@ -289,10 +290,24 @@ const botInstructions = (
           "To get something done, reach for the cheapest capability that works: your memory and brain files, then MCP tools and APIs, then web search, then the browser, then the shell. Ask your owner only when none of those can.",
           "On a routine or proactive run, when nothing warrants interrupting anyone, reply only `NO_ACTION: <short reason>`; nothing is posted.",
         ];
+  const communication =
+    bot.ownerChat === true && allowed(SEND_TO_USER_TOOL_NAME)
+      ? [
+          "## How you communicate",
+          [
+            "In this bot chat, `send_to_user` is your only way to send a chat message to your owner (answers, questions, refusals, progress updates, and final results; up to 4,000 characters per call, split longer reports across calls).",
+            "When your owner asks you something, always deliver a clear answer or blocker with `send_to_user` before finishing. If work will take more than a few seconds or involve delegated tasks, send a brief one-sentence heads-up first, and always send the final result when ready (an early update does not replace the final answer).",
+            "Write `send_to_user` messages clearly for a human reader: skip raw tool names, internal file paths, and bookkeeping narration unless they matter. Send each message once; do not repeat it in ordinary text or another call.",
+            "For automated wakes, subagent completions, or background checks where nothing needs your owner's attention yet, do not call `send_to_user`; continue working or end your turn silently.",
+            "Ordinary assistant text stays in thread history and can be inspected if your owner turns on Show work or opens the full thread; keep it minimal and never include secrets.",
+          ].join(" "),
+        ]
+      : [];
   const standing = bot.instructions.trim();
   return [
     "## You are a bot in The Hub",
     ...identity,
+    ...communication,
     ...(memory.length === 0
       ? []
       : [
@@ -455,9 +470,9 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           bot.kind === "personal"
             ? identity.ownerGatewayEligible
             : BotThreads.ownerGatewayTurn(effectiveAsker);
-        // Messaging the owner's other threads needs the owner asking a personal bot themselves.
+        // Messaging or launching the owner's Code threads requires a direct owner request.
         const threadSend =
-          bot.kind === "personal" && BotThreads.canRunUnfenced(bot.kind, effectiveAsker);
+          bot.kind === "personal" && BotThreads.isDirectPersonalOwnerTurn(bot.kind, effectiveAsker);
         const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn, operator, threadSend });
         const instructions = botInstructions(
           { ...bot, toolPolicy: turnPolicy },

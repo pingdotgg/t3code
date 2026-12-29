@@ -373,7 +373,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       }
       if (bot.latestThreadId === threadId) {
         return yield* invalid(
-          `You are already in your main chat with your owner. Reply directly here instead of calling ${BOT_MESSAGE_OWNER_TOOL}.`,
+          `You are already in your main chat with your owner. Call send_to_user instead of ${BOT_MESSAGE_OWNER_TOOL}.`,
         );
       }
 
@@ -398,7 +398,7 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         .wakeOwnerThread({
           asker: turn.asker,
           botId: bot.id,
-          text: `[Action requested ${sourceLabel}]:\n\n${params.text}\n\nRespond or take action directly for your owner here.`,
+          text: `[Action requested ${sourceLabel}]:\n\n${params.text}\n\nTake action if needed and update your owner with send_to_user if it warrants their attention.`,
           wakeId: `owner-msg:${yield* random.uuidV4()}`,
         })
         .pipe(Effect.mapError(toFailure));

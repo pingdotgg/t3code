@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
@@ -372,8 +373,16 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        const botAccess = yield* assertBotPersonalOwnerAccess(scope, {
+          requireDirectOwnerTurn: true,
+        });
         const context = yield* readCaller();
         const { caller } = context;
+        const effectiveCallerRuntimeMode =
+          botAccess.status === "allowed" &&
+          isRuntimeModeAbove(context.limits.runtimeMode, botAccess.bot.runtimeMode)
+            ? botAccess.bot.runtimeMode
+            : context.limits.runtimeMode;
         if (input.reviewPullRequest !== undefined && !scope.capabilities.has("pull-requests")) {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
@@ -485,6 +494,38 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
               );
         const isLinkedDelegatedLaunch =
           linkOrigin !== undefined && input.delegatedFrom !== undefined;
+        if (!replaying && botAccess.status === "allowed" && project !== undefined) {
+          if (project.deletedAt != null || project.archivedAt != null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Project ${project.id} is archived or deleted and cannot host a new thread.`,
+            });
+          }
+          if (
+            yield* withCapturedLocalFs(
+              isBrainProjectWorkspace(project.workspaceRoot, false),
+              capturedLocalFs,
+            )
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "Bot brain folders cannot host top-level Code threads. Pass projectId for a Code project (find one with t3_project_list) or scratch: true.",
+            });
+          }
+          if (
+            input.workspaceStrategy?.type === "existing_worktree" &&
+            (yield* withCapturedLocalFs(
+              isBrainProjectWorkspace(input.workspaceStrategy.worktreePath, false),
+              capturedLocalFs,
+            ))
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Bot brain folders cannot host top-level Code threads.",
+            });
+          }
+        }
         if (!replaying && isLinkedDelegatedLaunch && project !== undefined) {
           yield* withCapturedLocalFs(assertLocalDelegatedProjectAllowed(project), capturedLocalFs);
           if (
@@ -551,7 +592,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
         }
         if (
           !replaying &&
-          isLinkedDelegatedLaunch &&
+          (isLinkedDelegatedLaunch || botAccess.status === "allowed") &&
           workspaceStrategy?.type === "existing_worktree" &&
           (yield* withCapturedLocalFs(
             isBrainProjectWorkspace(workspaceStrategy.worktreePath, false),
@@ -560,7 +601,10 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: "Bot brain projects cannot be targeted for delegation.",
+            message:
+              botAccess.status === "allowed"
+                ? "Bot brain folders cannot host top-level Code threads."
+                : "Bot brain projects cannot be targeted for delegation.",
           });
         }
         const projectSettings =
@@ -591,7 +635,7 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
             );
             // Checked with the same provider snapshot that validates the options below.
             yield* refuseAgentModePick({
-              callerRuntimeMode: context.limits.runtimeMode,
+              callerRuntimeMode: effectiveCallerRuntimeMode,
               picked: requestedSelection.options,
               descriptors: providerOptionDescriptors(provider),
               held:
@@ -726,11 +770,19 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) =>
               )
             : resolvedSelection;
         let startedRuntimeMode =
-          projectDefaults !== undefined && input.runtimeMode === undefined
-            ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
-                Effect.orElseSucceed(() => runtimeMode),
+          botAccess.status === "allowed"
+            ? yield* resolveRuntimeMode(botAccess.bot.runtimeMode, input.runtimeMode).pipe(
+                Effect.flatMap((botMode) =>
+                  resolveRuntimeMode(runtimeMode, botMode).pipe(
+                    Effect.orElseSucceed(() => runtimeMode),
+                  ),
+                ),
               )
-            : runtimeMode;
+            : projectDefaults !== undefined && input.runtimeMode === undefined
+              ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
+                  Effect.orElseSucceed(() => runtimeMode),
+                )
+              : runtimeMode;
         if (!replaying) {
           const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
           startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {

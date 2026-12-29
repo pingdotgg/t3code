@@ -511,6 +511,9 @@ export interface ThreadFeedProps {
   readonly syncing?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly foldBackgroundUpdates?: boolean;
+  readonly botChatOnly?: boolean;
+  readonly botShowWork?: boolean;
+  readonly runningSubagentCount?: number;
   readonly windowsHost?: boolean;
   readonly cutOffRun?: ThreadFeedDisplay["cutOffRun"];
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -2217,6 +2220,7 @@ type AssistantMessageRowProps = {
   readonly threadTitle: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly showAssistantMeta: boolean;
+  readonly internalBotNote?: boolean;
   readonly failedRun: boolean;
   readonly markdownContentWidth: number;
   readonly markdownStyles: MarkdownStyleSet;
@@ -2265,10 +2269,16 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     <Animated.View
       className={cn(
         showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
+        props.internalBotNote && "border-l-2 border-border pl-3 opacity-80",
         hasWideBlock && "w-full",
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
+      {props.internalBotNote ? (
+        <Text className="mb-1 font-t3-medium text-[10px] uppercase tracking-wider text-muted-foreground">
+          {m(msg("Internal"))}
+        </Text>
+      ) : null}
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
@@ -2550,12 +2560,21 @@ function renderFeedEntry(
 
   if (entry.type === "home-widget") return <ThreadHomeWidgetUnsupported />;
 
+  if (entry.type === "bot-no-reply") {
+    return (
+      <View className="mb-1 px-1 py-1">
+        <Text className="font-sans text-xs text-muted-foreground">{entry.label}</Text>
+      </View>
+    );
+  }
+
   if (entry.type === "sent-message") {
+    const renderedText = openUiFencesToMarkdown(entry.text);
     return (
       <View className="mb-1 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={openUiFencesToMarkdown(entry.text)}
+            markdown={renderedText}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -2575,6 +2594,13 @@ function renderFeedEntry(
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
+            />
+            <ReadAloudButton
+              id={`${props.environmentId}:${props.threadId}:${entry.itemId}`}
+              text={renderedText}
+              buttonSize={props.replyActionSize.button}
+              iconSize={props.replyActionSize.icon}
+              windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
             />
           </View>
         ) : null}
@@ -3210,6 +3236,7 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
+        internalBotNote={entry.internalBotNote === true}
         failedRun={entry.failedRun}
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
@@ -3603,6 +3630,9 @@ function useThreadFeedPresentation(
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
+        ...(props.botChatOnly ? { botChatOnly: true } : {}),
+        ...(props.botShowWork ? { botShowWork: true } : {}),
+        ...(props.runningSubagentCount ? { runningSubagentCount: props.runningSubagentCount } : {}),
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
         cutOffRun: props.cutOffRun,
@@ -5344,6 +5374,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
+      case "bot-no-reply":
         return WORK_GROUP_TOGGLE_HEIGHT;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
@@ -5379,6 +5410,37 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // after the commit that hands it rows at the new geometry; clearing earlier
   // re-caches old sizes.
   const { textSizeKey } = workRowSizing;
+  const botBackfillRef = useRef<{ threadId: ThreadId; pages: number }>({
+    threadId: props.threadId,
+    pages: 0,
+  });
+  const hasVisibleBotContent = presentedFeed.some(
+    (entry) =>
+      entry.type === "message" ||
+      entry.type === "sent-message" ||
+      entry.type === "html-render" ||
+      entry.type === "home-widget" ||
+      entry.type === "mcp-app",
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Backfill earlier history pages when silent bot wakes push real messages off the opening page.
+  useEffect(() => {
+    if (botBackfillRef.current.threadId !== props.threadId) {
+      botBackfillRef.current = { threadId: props.threadId, pages: 0 };
+    }
+    if (
+      !props.botChatOnly ||
+      hasVisibleBotContent ||
+      !props.historyControls?.hasMoreHistory ||
+      props.historyControls.loading ||
+      props.historyControls.error !== null ||
+      botBackfillRef.current.pages >= 3
+    ) {
+      return;
+    }
+    botBackfillRef.current.pages += 1;
+    props.historyControls.onLoadEarlier();
+  }, [hasVisibleBotContent, props.botChatOnly, props.historyControls, props.threadId]);
+
   const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
   const previousRowGeometry = useRef({ textSizeKey, contentWidth, gapRowsKey });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears LegendList size caches after the commit that brings new row geometry
@@ -5737,8 +5799,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
           >
             <ThreadFeedPlaceholder
-              title={gt`No conversation yet`}
-              detail={gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`}
+              title={props.botChatOnly ? gt`Start a conversation` : gt`No conversation yet`}
+              detail={
+                props.botChatOnly
+                  ? gt`Send a message to get started.`
+                  : gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`
+              }
               topInset={topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}

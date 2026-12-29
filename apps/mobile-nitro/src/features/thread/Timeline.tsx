@@ -991,9 +991,24 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const shownText = useMemo(() => blankCodexQuestionFences(openUiFencesToMarkdown(text)), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
+  const isInternalBotNote = props.entry.internalBotNote === true;
   if (!hasText && attachments.length === 0) return null;
   return (
-    <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
+    <View
+      layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}
+      style={isInternalBotNote ? { opacity: 0.8 } : undefined}
+    >
+      {isInternalBotNote ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+          <View
+            layout={{ width: 2, height: 12 }}
+            style={{ background: theme.border, cornerRadius: 1 }}
+          />
+          <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
+            {m(msg("Internal"))}
+          </Text>
+        </View>
+      ) : null}
       {hasText ? (
         <AssistantMarkdown
           threadRef={threadRef}
@@ -2165,6 +2180,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
       return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
+    case "bot-no-reply":
+      return <BotNoReplyEntry label={entry.label} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -2174,6 +2191,17 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
+}
+
+function BotNoReplyEntry(props: { readonly label: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 22, paddingRight: 16, paddingTop: 4, paddingBottom: 8 }}>
+      <Text fontSize={13} color={theme.secondary}>
+        {props.label}
+      </Text>
+    </View>
+  );
 }
 
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {

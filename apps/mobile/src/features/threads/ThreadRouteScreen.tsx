@@ -125,7 +125,9 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { botAllowsSendToUser } from "@t3tools/client-runtime/state/bots";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
+import { botsEnvironment } from "../bots/botsState";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
@@ -746,6 +748,7 @@ function ThreadRouteContent(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const [showBotWork, setShowBotWork] = useState(false);
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const onReconnectEnvironment = useRetryEnvironment();
   const {
@@ -756,6 +759,18 @@ function ThreadRouteContent(
     selectedThreadProject,
     selectedEnvironmentConnection,
   } = useThreadSelection();
+  const routeBotId = props.route.params?.botId;
+  const botList = useEnvironmentQuery(
+    routeBotId && selectedThread
+      ? botsEnvironment.list({ environmentId: selectedThread.environmentId, input: {} })
+      : null,
+  );
+  const activeBot = routeBotId
+    ? botList.data?.bots.find((candidate) => candidate.id === routeBotId)
+    : undefined;
+  const canFilterBotChat =
+    Boolean(routeBotId && !props.inspectorPresentation) &&
+    (activeBot === undefined || botAllowsSendToUser(activeBot.toolPolicy));
   useRememberThreadProject(selectedThreadProject);
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
@@ -1669,7 +1684,16 @@ function ThreadRouteContent(
       <ThreadScreenBinding
         header={
           props.inspectorPresentation ? null : params.botId ? (
-            <BotChatHeader environmentId={selectedThread.environmentId} botId={params.botId} />
+            <BotChatHeader
+              environmentId={selectedThread.environmentId}
+              botId={params.botId}
+              {...(canFilterBotChat
+                ? {
+                    showWork: showBotWork,
+                    onToggleShowWork: () => setShowBotWork((current) => !current),
+                  }
+                : {})}
+            />
           ) : (
             <ThreadRouteHeader
               {...(selectedThreadListed ? { thread: selectedThread } : {})}
@@ -1690,6 +1714,8 @@ function ThreadRouteContent(
           )
         }
         canOperateThread={canOperateThread}
+        botChatOnly={canFilterBotChat && !showBotWork}
+        botShowWork={canFilterBotChat && showBotWork}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}

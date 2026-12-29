@@ -166,6 +166,13 @@ export function turnDetail(
             completedBeforeSuperseded(entry)),
         fresh,
       });
+    } else if (entry.kind === "sent-message") {
+      messages.push({
+        id: entry.itemId,
+        text: entry.text,
+        finished: true,
+        fresh,
+      });
     }
     markContinued(entry, runId);
   }

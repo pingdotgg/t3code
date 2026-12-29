@@ -169,6 +169,7 @@ import {
   ProposedPlanTimelineRow,
   HtmlRenderTimelineRow,
   SentMessageTimelineRow,
+  BotNoReplyTimelineRow,
   HomeWidgetTimelineRow,
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
@@ -287,6 +288,12 @@ export interface MessagesTimelineHistoryControls {
 
 interface MessagesTimelineProps {
   botConversation?: TimelineRowSharedState["botConversation"];
+  /** Hide internal work and normal assistant replies, showing only `send_to_user` messages. */
+  botChatOnly?: boolean;
+  /** Bot chat with Show work enabled: style non-fallback assistant text as muted internal notes. */
+  botShowWork?: boolean;
+  /** Number of running subagents (from shells) so Bot Chat keeps a presence row after the parent turn ends. */
+  runningSubagentCount?: number;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -436,6 +443,9 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 
 const ConversationTimeline = memo(function ConversationTimeline({
   botConversation,
+  botChatOnly = false,
+  botShowWork = false,
+  runningSubagentCount = 0,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -812,9 +822,42 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     foldBackgroundUpdates,
+    botChatOnly,
+    botShowWork,
+    runningSubagentCount,
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const botBackfillRef = useRef<{ identity: string; pages: number }>({
+    identity: listIdentityKey,
+    pages: 0,
+  });
+  const hasVisibleBotContent = rows.some(
+    (row) =>
+      row.kind === "message" ||
+      row.kind === "sent-message" ||
+      row.kind === "html-render" ||
+      row.kind === "home-widget" ||
+      row.kind === "mcp-app",
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Backfill earlier history pages when silent bot wakes push real messages off the opening page.
+  useEffect(() => {
+    if (botBackfillRef.current.identity !== listIdentityKey) {
+      botBackfillRef.current = { identity: listIdentityKey, pages: 0 };
+    }
+    if (
+      !botChatOnly ||
+      hasVisibleBotContent ||
+      !historyControls?.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      botBackfillRef.current.pages >= 3
+    ) {
+      return;
+    }
+    botBackfillRef.current.pages += 1;
+    historyControls.onLoadEarlier();
+  }, [botChatOnly, hasVisibleBotContent, historyControls, listIdentityKey]);
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -840,7 +883,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () =>
       setReadAloudRevealer((id) => {
         const index = rows.findIndex(
-          (row) => row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id,
+          (row) =>
+            (row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id) ||
+            (row.kind === "sent-message" && `${routeThreadKey}:${row.id}` === id),
         );
         if (index === -1) return false;
         void listRef.current?.scrollToIndex({
@@ -1618,6 +1663,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };
+  const announcedEntries =
+    screenReaderAnnouncements === "status"
+      ? EMPTY_TIMELINE_ENTRIES
+      : botChatOnly
+        ? (() => {
+            const visibleMessageIds = new Set<string>();
+            for (const row of rows) {
+              if (row.kind === "message") visibleMessageIds.add(row.id);
+            }
+            return timelineEntries.filter(
+              (entry) =>
+                entry.kind !== "work" &&
+                (entry.kind !== "message" || visibleMessageIds.has(entry.id)),
+            );
+          })()
+        : timelineEntries;
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.
   const activityAnnouncer = (
@@ -1629,7 +1690,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       runStatus={announcedRun?.status ?? null}
       detailBehind={detailBehindShell}
       level={screenReaderAnnouncements}
-      entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}
+      entries={announcedEntries}
       workspaceRoot={workspaceRoot}
       windowsHost={windowsHost}
     />
@@ -2211,6 +2272,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
+                  row.kind === "bot-no-reply" ||
                   row.kind === "bot-message" ||
                   row.kind === "desktop-call" ||
                   row.kind === "home-widget" ||
@@ -2219,6 +2281,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
                 ? "pb-2"
                 : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
+          row.kind === "sent-message" ||
           row.kind === "assistant-meta"
           ? "group/assistant"
           : null,
@@ -2267,6 +2330,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
       {row.kind === "sent-message" ? (
         <SentMessageTimelineRow row={row} continuesBot={continuesBot} />
       ) : null}
+      {row.kind === "bot-no-reply" ? <BotNoReplyTimelineRow row={row} /> : null}
       {row.kind === "bot-message" ? <BotMessageTimelineRow row={row} /> : null}
       {row.kind === "desktop-call" ? <DesktopCallCard row={row} /> : null}
       {row.kind === "home-widget" ? <HomeWidgetTimelineRow /> : null}

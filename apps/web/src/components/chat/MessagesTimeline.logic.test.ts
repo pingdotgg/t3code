@@ -2203,6 +2203,7 @@ it("keeps the latest stable rows when a text change is followed by a reorder", (
   ): Extract<MessagesTimelineRow, { kind: "sent-message" }> => ({
     kind: "sent-message",
     id,
+    itemId: TurnItemId.make(id),
     text,
     createdAt: "2026-01-01T00:00:00Z",
   });

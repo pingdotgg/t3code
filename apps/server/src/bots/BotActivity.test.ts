@@ -62,6 +62,7 @@ const setup = (
     input: ThreadTitleGenerationInput,
     world: World,
   ) => Effect.Effect<string, TextGenerationError>,
+  options?: { readonly ownerChat?: boolean },
 ) =>
   Effect.gen(function* () {
     const world: World = {
@@ -89,7 +90,11 @@ const setup = (
             forThread: (threadId) =>
               Effect.succeed(
                 threadId === botThread
-                  ? ({ botId: BotId.make("bot-1"), name: "Helper" } as never)
+                  ? ({
+                      botId: BotId.make("bot-1"),
+                      name: "Helper",
+                      ...(options?.ownerChat === undefined ? {} : { ownerChat: options.ownerChat }),
+                    } as never)
                   : undefined,
               ),
           }),
@@ -221,6 +226,17 @@ it.effect("other threads and a failing text generation model change nothing", ()
 
     yield* activity.observe(runEvent(botThread, { id: "run-1", ordinal: 1, status: "running" }));
     assert.strictEqual((yield* Ref.get(world.prompts)).length, 1);
+    assert.deepStrictEqual(yield* titles, []);
+  }),
+);
+
+it.effect("never sends internal assistant notes to title generation on tool-only owner chats", () =>
+  Effect.gen(function* () {
+    const { activity, world, titles } = yield* setup(() => Effect.succeed("Should not happen"), {
+      ownerChat: true,
+    });
+    yield* activity.observe(runEvent(botThread, { id: "run-1", ordinal: 1, status: "completed" }));
+    assert.strictEqual((yield* Ref.get(world.prompts)).length, 0);
     assert.deepStrictEqual(yield* titles, []);
   }),
 );

@@ -129,7 +129,7 @@ const BRAIN_SEED: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
 ];
 
 export const SETUP_QUESTIONS =
-  "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. Ask in plain text only if the tool is unavailable. Never ask for credentials this way.";
+  "In your owner's chat, use the provider's structured question tool (AskUserQuestion or its equivalent) for setup. Offer concrete choices and let the owner type their own answer. If the tool is unavailable, ask via send_to_user in your owner's bot chat (or in plain text on external channels). Never ask for credentials this way.";
 
 const COMPANY_CONTEXT =
   "You work at Truly Free (Truly Free Home) in The Hub. Both names refer to the same company. Your mission applies across projects.";
@@ -147,6 +147,9 @@ export const operatingGuide = (allowed: (tool: string) => boolean, kind: BotKind
       : "",
     delegate && kind === "personal" && allowed("t3_project_list")
       ? "Resolve the intended project with t3_project_list. Give the helper only necessary context and the target projectId. Keep private memory out of projects."
+      : "",
+    kind === "personal" && allowed("t3_thread_launch")
+      ? "When your owner asks to start a new top-level Code thread, resolve the project with t3_project_list (or pass scratch: true) and call t3_thread_launch."
       : "",
     delegate && kind === "personal" && allowed("t3_environment_links")
       ? "For work away from the user’s computer check t3_environment_links. Only privateForOwner=true establishes the owner's private machine. Use other links only when the owner explicitly selects one. Verify reachability, write access, project, provider authStatus and canRunChildTask before delegating with target.environmentId and projectId. For sign-in, direct the owner to Settings → Providers on that machine. Never transfer credentials or silently substitute a local or shared machine. Report where work ran and what returned."
@@ -174,7 +177,7 @@ export const onboardingMessage = (
         ? "Your owner has not written standing instructions yet. Say how you can help in everyday language and offer one concrete first task. Ask simply what they want you to focus on first, one short question at a time, at most three. Skip setup questions once the first task is clear."
         : "Say what you can help with and offer one concrete first task in everyday language. Ask only for missing context or preferences that change your next step, simply, one short question at a time, at most three. Skip setup questions when the brief is clear.";
   return [
-    `You were just created by your owner. Review your standing instructions, AGENTS.md and MEMORY.md. Then introduce yourself warmly as ${trimmedName}.`,
+    `You were just created by your owner. Review your standing instructions, AGENTS.md and MEMORY.md. Then introduce yourself warmly as ${trimmedName} using send_to_user.`,
     COMPANY_CONTEXT,
     "Use the current verified name if available, along with your standing instructions, available tools, connected sources and any saved preferences before asking. Never ask for details you already know (company, verified profile or briefed mission). If identity is unavailable, continue without guessing. Explain sign-in only when needed.",
     roleStep,

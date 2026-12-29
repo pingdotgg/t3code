@@ -17,6 +17,12 @@ import {
 } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  isBotChatOnboardingUserMessage,
+  isBotChatVisibleUserMessage,
+  selectBotChatFallbackEntries,
+  type BotChatFallbackScanEntry,
+} from "@t3tools/client-runtime/state/bots";
+import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
@@ -639,6 +645,8 @@ type MessagesTimelineRowContent =
   | {
       kind: "working";
       agents?: TurnAgents & { groupId: string; expanded: boolean };
+      /** Running subagents while Bot Chat hides internal work, including after the parent turn ends. */
+      botSubagentsRunning?: number;
       id: string;
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
@@ -730,6 +738,8 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** Bot Show work mode: ordinary assistant text (not a fallback reply) renders as a muted internal note. */
+      internalBotNote?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -766,8 +776,15 @@ type MessagesTimelineRowContent =
   | {
       kind: "sent-message";
       id: string;
+      itemId: TurnItemId;
       createdAt: string;
       text: string;
+    }
+  | {
+      kind: "bot-no-reply";
+      id: string;
+      createdAt: string;
+      label: string;
     }
   | ({
       /** A `t3_bot_message` call, shown as one line that opens the target bot's conversation. */
@@ -2207,6 +2224,12 @@ export function deriveMessagesTimelineRows(
     toolCallVisibility?: ToolCallVisibility;
     /** Labs: a brief background update folds once a newer reply replaces it. */
     foldBackgroundUpdates?: boolean;
+    /** Bot chat view: hide internal work and normal assistant replies, showing only `send_to_user` messages. */
+    botChatOnly?: boolean;
+    /** Bot chat with Show work enabled: style non-fallback assistant text as muted internal notes. */
+    botShowWork?: boolean;
+    /** Number of running subagents (from shells) so Bot Chat keeps a presence row after the parent turn ends. */
+    runningSubagentCount?: number;
     revealedMessageId?: MessageId | null;
   },
   resolve: MessageResolver = mSource,
@@ -2228,6 +2251,265 @@ export function deriveMessagesTimelineRows(
       timelineEntries: input.timelineEntries.filter((entry) => !isPendingSteer(entry)),
     };
   }
+  const scanBotFallbackEntries = () => {
+    const scanEntries: BotChatFallbackScanEntry[] = [];
+    let liveSubagentCount = 0;
+    for (const entry of input.timelineEntries) {
+      if (entry.kind === "message") {
+        if (entry.message.role === "user") {
+          const kind = isBotChatVisibleUserMessage(entry.message)
+            ? "user-human"
+            : isBotChatOnboardingUserMessage(entry.message)
+              ? "user-onboarding"
+              : "user-internal";
+          scanEntries.push({
+            id: entry.id,
+            runId: entry.message.runId,
+            createdAt: entry.createdAt,
+            kind,
+          });
+        } else {
+          scanEntries.push({
+            id: entry.id,
+            runId: entry.message.runId,
+            createdAt: entry.createdAt,
+            kind: "assistant",
+            text: entry.message.text,
+            streaming: entry.message.streaming,
+          });
+        }
+        continue;
+      }
+      if (entry.kind === "sent-message") {
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+          kind: "sent-message",
+        });
+        continue;
+      }
+      if (
+        entry.kind === "html-render" ||
+        entry.kind === "home-widget" ||
+        entry.kind === "mcp-app"
+      ) {
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.runId,
+          createdAt: entry.createdAt,
+          kind: "rich-output",
+        });
+        continue;
+      }
+      if (entry.kind === "work") {
+        const isTerminalOutcome = entry.entry.itemType === "error";
+        scanEntries.push({
+          id: entry.id,
+          runId: entry.entry.runId ?? null,
+          createdAt: entry.createdAt,
+          kind: isTerminalOutcome ? "terminal-outcome" : "other",
+        });
+        continue;
+      }
+      if (entry.kind === "event") {
+        const { item, visibility } = entry.projectedItem;
+        if (isLiveSubagentTurnItem(item)) liveSubagentCount += 1;
+        const isTerminalOutcome =
+          item.type === "run_interrupt_result" ||
+          (visibility === "local" &&
+            item.type === "secret_request" &&
+            item.secretStatus === "pending");
+        scanEntries.push({
+          id: entry.id,
+          runId: item.runId,
+          createdAt: entry.createdAt,
+          kind: isTerminalOutcome ? "terminal-outcome" : "other",
+        });
+      }
+    }
+    const completedRunIds =
+      input.latestRun?.status === "completed"
+        ? new Set<string>([input.latestRun.runId])
+        : undefined;
+    const selection = selectBotChatFallbackEntries({
+      entries: scanEntries,
+      activeRunId: unsettledRunId,
+      isWorking: input.isWorking,
+      completedRunIds,
+    });
+    return { ...selection, liveSubagentCount };
+  };
+
+  if (input.botChatOnly === true) {
+    const revertTurnCountByUserMessageId = input.supportsConversationRollback
+      ? deriveRevertTurnCountByUserMessageId({
+          timelineEntries: input.timelineEntries,
+          checkpoints: input.turnDiffSummaries,
+          historyGaps: input.historyGaps,
+          threadStartCheckpointAvailable: input.threadStartCheckpointAvailable === true,
+          unsettledRunId,
+          availableRevertTurnCounts: input.availableRevertTurnCounts,
+        })
+      : new Map<MessageId, number>();
+    const { fallbackAssistantIds, emptyReplyAnchors, liveSubagentCount } = scanBotFallbackEntries();
+    const botRows: MessagesTimelineRow[] = [];
+    const botPendingSecrets: MessagesTimelineRow[] = [];
+    for (const entry of input.timelineEntries) {
+      if (entry.kind === "message") {
+        if (entry.message.role === "user" && isBotChatVisibleUserMessage(entry.message)) {
+          botRows.push({
+            ...entry,
+            showAssistantMeta: false,
+            showAssistantCopyButton: false,
+            assistantCopyStreaming: false,
+            revertTurnCount: revertTurnCountByUserMessageId.get(entry.message.id),
+          });
+          const emptyAnchor = emptyReplyAnchors.get(entry.id);
+          if (emptyAnchor !== undefined) {
+            botRows.push({
+              kind: "bot-no-reply",
+              id: `bot-no-reply:${emptyAnchor.id}`,
+              createdAt: emptyAnchor.createdAt,
+              label: resolve(msg("Finished without a reply")),
+            });
+          }
+        } else if (entry.message.role === "assistant" && fallbackAssistantIds.has(entry.id)) {
+          botRows.push({
+            ...entry,
+            showAssistantMeta: true,
+            showAssistantCopyButton: true,
+            assistantCopyStreaming: false,
+          });
+        }
+        continue;
+      }
+      if (entry.kind === "sent-message") {
+        botRows.push({
+          kind: "sent-message",
+          id: entry.id,
+          itemId: entry.itemId,
+          createdAt: entry.createdAt,
+          text: entry.text,
+          ...(entry.historyOrdinal === undefined
+            ? {}
+            : { historyEndOrdinal: entry.historyOrdinal }),
+        });
+        continue;
+      }
+      if (entry.kind === "html-render") {
+        botRows.push({
+          kind: "html-render",
+          id: entry.id,
+          createdAt: entry.createdAt,
+          htmlRender: entry.htmlRender,
+          ...(entry.historyOrdinal === undefined
+            ? {}
+            : { historyEndOrdinal: entry.historyOrdinal }),
+        });
+        continue;
+      }
+      if (entry.kind === "home-widget") {
+        botRows.push({
+          kind: "home-widget",
+          id: entry.id,
+          createdAt: entry.createdAt,
+          widgetId: entry.widgetId,
+          ...(entry.historyOrdinal === undefined
+            ? {}
+            : { historyEndOrdinal: entry.historyOrdinal }),
+        });
+        continue;
+      }
+      if (entry.kind === "mcp-app") {
+        botRows.push({
+          kind: "mcp-app",
+          id: entry.id,
+          createdAt: entry.createdAt,
+          sourceThreadId: entry.sourceThreadId,
+          itemId: entry.itemId,
+          revision: entry.revision,
+          mcpApp: entry.mcpApp,
+          ...(entry.historyOrdinal === undefined
+            ? {}
+            : { historyEndOrdinal: entry.historyOrdinal }),
+        });
+        continue;
+      }
+      if (entry.kind === "work") {
+        const item = entry.entry.projectedItem?.item;
+        const keepWorkRow =
+          entry.entry.itemType === "error" ||
+          (entry.entry.itemType === "system_notice" &&
+            (item?.type !== "system_notice" || item.level !== "info")) ||
+          entry.entry.questionAnswer !== undefined;
+        if (keepWorkRow) {
+          botRows.push({
+            kind: "work",
+            id: entry.id,
+            createdAt: entry.createdAt,
+            groupedEntries: [entry.entry],
+            isExpandedToolGroup: false,
+          });
+        }
+        continue;
+      }
+      if (entry.kind === "event") {
+        const { item, visibility } = entry.projectedItem;
+        if (
+          visibility === "local" &&
+          item.type === "secret_request" &&
+          item.secretStatus === "pending"
+        ) {
+          botPendingSecrets.push({
+            kind: "event",
+            id: entry.id,
+            createdAt: entry.createdAt,
+            projectedItem: entry.projectedItem,
+          });
+        } else if (item.type === "run_interrupt_result") {
+          botRows.push({
+            kind: "event",
+            id: entry.id,
+            createdAt: entry.createdAt,
+            projectedItem: entry.projectedItem,
+          });
+        }
+      }
+    }
+    const runningSubagents = Math.max(liveSubagentCount, input.runningSubagentCount ?? 0);
+    if (input.isWorking || runningSubagents > 0) {
+      botRows.push({
+        kind: "working",
+        id: "working-indicator-row",
+        createdAt: input.isWorking ? (input.activeTurnStartedAt ?? null) : null,
+        ...(runningSubagents > 0 ? { botSubagentsRunning: runningSubagents } : {}),
+      });
+    }
+    botRows.push(...botPendingSecrets);
+    for (const steer of pendingSteers) {
+      if (!isBotChatVisibleUserMessage(steer.message)) continue;
+      botRows.push({
+        ...steer,
+        showAssistantMeta: false,
+        showAssistantCopyButton: false,
+        assistantCopyStreaming: false,
+        revertTurnCount: revertTurnCountByUserMessageId.get(steer.message.id),
+      });
+    }
+    return botRows.map((row, index) => {
+      if (!timelineRowIsOwnUserMessage(row)) return row;
+      const previous = botRows[index - 1];
+      const groupedWithNext = timelineRowIsOwnUserMessage(botRows[index + 1]);
+      const groupedWithPrevious = timelineRowIsOwnUserMessage(previous);
+      const continuesSteer =
+        groupedWithPrevious && messageIsSteer(row.message) && messageIsSteer(previous.message);
+      if (!groupedWithNext && !groupedWithPrevious) return row;
+      return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
+    });
+  }
+  const botShowWorkFallbackIds =
+    input.botShowWork === true ? scanBotFallbackEntries().fallbackAssistantIds : null;
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
@@ -3022,6 +3304,7 @@ export function deriveMessagesTimelineRows(
       nextRows.push({
         kind: "sent-message",
         id: timelineEntry.id,
+        itemId: timelineEntry.itemId,
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         text: timelineEntry.text,
@@ -3134,6 +3417,11 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
+      ...(botShowWorkFallbackIds !== null &&
+      timelineEntry.message.role === "assistant" &&
+      !botShowWorkFallbackIds.has(timelineEntry.id)
+        ? { internalBotNote: true }
+        : {}),
     });
   }
 
@@ -3628,6 +3916,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === (b as typeof a).createdAt &&
         a.compacting === (b as typeof a).compacting &&
+        a.botSubagentsRunning === (b as typeof a).botSubagentsRunning &&
         shallow(a.agents, (b as typeof a).agents)
       );
     case "thinking": {
@@ -3707,7 +3996,12 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
 
     case "sent-message": {
       const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
+      return a.createdAt === bs.createdAt && a.itemId === bs.itemId && a.text === bs.text;
+    }
+
+    case "bot-no-reply": {
+      const bn = b as typeof a;
+      return a.createdAt === bn.createdAt && a.label === bn.label;
     }
 
     case "bot-message": {
@@ -3801,7 +4095,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.internalBotNote === bm.internalBotNote
       );
     }
   }

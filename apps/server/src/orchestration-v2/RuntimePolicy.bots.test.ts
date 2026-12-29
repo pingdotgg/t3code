@@ -23,7 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
-  BOT_THREAD_SEND_TOOL,
+  BOT_OWNER_THREAD_TOOLS,
   botToolAllowed,
   mcpToolName,
   T3_MCP_SERVER_NAME,
@@ -111,6 +111,7 @@ const layer = (
                     name: "Virginia",
                     kind: "personal" as const,
                     enabled,
+                    ownerChat: true,
                     toolPolicy,
                     instructions: "Answer briefly.",
                     rulesRev: 1,
@@ -161,11 +162,20 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
       instructions,
       "use t3_bot_message_owner whenever you need to message your owner",
     );
+    assert.include(instructions, "## How you communicate");
+    assert.include(instructions, "`send_to_user` is your only way to send a chat message");
     assert.notInclude(instructions, "bot_routines");
     assert.notInclude(instructions, "t3_bot_list");
     assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));
     assert.notInclude(instructions, "## Your brain workspace");
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect("omits tool-only communication rules outside owner bot chats", () =>
+  Effect.gen(function* () {
+    const policy = yield* resolve(botThreadId);
+    assert.notInclude(policy.bot?.instructions ?? "", "## How you communicate");
+  }).pipe(Effect.provide(layer(true, false, { ownerChat: false }))),
 );
 
 it.effect(
@@ -406,7 +416,10 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const withoutThreadSend = { ...toolPolicy, deny: [...toolPolicy.deny, BOT_THREAD_SEND_TOOL] };
+const withoutThreadSend = {
+  ...toolPolicy,
+  deny: [...toolPolicy.deny, ...BOT_OWNER_THREAD_TOOLS],
+};
 
 it.effect.each([codex, antigravity])(
   "runs only the personal bot owner's turn on %s",
@@ -556,7 +569,8 @@ it.effect.each([
       assert.deepStrictEqual(owner?.mcpServers, ["glean"]);
       assert.isTrue(botToolAllowed(owner!, "Bash"));
       assert.isTrue(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")));
-      assert.isFalse(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_launch")));
+      assert.isTrue(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_launch")));
+      assert.isFalse(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_workflow")));
 
       const visitor = (yield* resolve(botThreadId, claude, "visitor")).bot?.toolPolicy;
       assert.deepStrictEqual(visitor?.allow, BOT_SHARED_ALLOW_GLOBS);

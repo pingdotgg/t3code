@@ -81,7 +81,9 @@ import * as BotInstructions from "../bots/BotInstructions.ts";
 import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
+  BOT_CREATE_THREADS_TOOL,
   BOT_OWNER_CONFIGURE_TOOLS,
+  BOT_THREAD_LAUNCH_TOOL,
   BOT_THREAD_SEND_TOOL,
   botToolAllowed,
   mcpToolName,
@@ -2477,11 +2479,22 @@ const layerBotToolFence = McpServer.visibility(
         }
         return true;
       }
-      if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {
+      if (
+        BOT_OWNER_CONFIGURE_TOOLS.has(qualified) ||
+        qualified === BOT_THREAD_SEND_TOOL ||
+        qualified === BOT_THREAD_LAUNCH_TOOL ||
+        qualified === BOT_CREATE_THREADS_TOOL
+      ) {
         if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
         if (method === "tools/list") return true;
         if (currentScope === undefined) return false;
-        const access = yield* resolveBotPersonalOwnerAccess(currentScope);
+        const requireDirectOwnerTurn =
+          qualified === BOT_THREAD_SEND_TOOL ||
+          qualified === BOT_THREAD_LAUNCH_TOOL ||
+          qualified === BOT_CREATE_THREADS_TOOL;
+        const access = yield* resolveBotPersonalOwnerAccess(currentScope, {
+          requireDirectOwnerTurn,
+        });
         return access.status === "allowed";
       }
       // A helper shares its parent's bot record, but cannot manage the bot or its fleet.

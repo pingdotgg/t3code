@@ -3907,15 +3907,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const caps = ownerResult.success;
           assert.equal(caps.runtimeMode, "approval-required");
           assert.isTrue(caps.features.appOwnedSubagents);
-          assert.isFalse(caps.features.batchThreadCreation);
+          assert.isTrue(caps.features.batchThreadCreation);
           assert.isFalse(caps.features.scheduledTasks);
-          assert.equal(caps.features.maxBatchThreads, 0);
+          assert.equal(caps.features.maxBatchThreads, 20);
           assert.isTrue(
             caps.providers.find((p) => p.providerInstanceId === claudeInstanceId)?.canRunChildTask,
           );
           assert.isTrue(
             caps.providers.find((p) => p.providerInstanceId === codexInstanceId)?.canRunChildTask,
           );
+        }
+
+        // Automated routines/proactive checks on a personal bot cannot create top-level Code threads.
+        const automatedResult = yield* inspect({ asker: BotThreads.AUTOMATED_OWNER_ASKER });
+        assert.isTrue(Result.isSuccess(automatedResult));
+        if (Result.isSuccess(automatedResult)) {
+          assert.isTrue(automatedResult.success.features.appOwnedSubagents);
+          assert.isFalse(automatedResult.success.features.batchThreadCreation);
+          assert.equal(automatedResult.success.features.maxBatchThreads, 0);
         }
 
         // Cross-project capabilities reflect destination project's provider disablement and gateway conflicts.
