@@ -6371,7 +6371,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () =>
           Effect.gen(function* () {
             // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
-            if ((yield* readHead) !== head) return;
+            if ((yield* readHead) !== head) {
+              recoveryIndex = backup;
+              return;
+            }
             const root = yield* readRoot;
             const saved = yield* listEntries(root, { GIT_INDEX_FILE: backup });
             const current = yield* listEntries(root);
@@ -6470,8 +6473,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
         ),
         restore,
-        get recoveryIndex() {
-          return recoveryIndex;
+        get recoveryHint() {
+          if (!recoveryIndex) return undefined;
+          const inspect = head ? `git diff --cached ${head}` : "git ls-files --stage";
+          return `The Git index was not restored. To inspect the original staged changes, run ${inspect} with GIT_INDEX_FILE set to ${recoveryIndex}`;
         },
       };
     },
@@ -6685,11 +6690,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }).pipe(
           Effect.onError(() => snapshot?.restore ?? Effect.void),
           Effect.mapError((error) => {
-            const recoveryIndex = snapshot?.recoveryIndex;
-            if (!recoveryIndex || error._tag === "GitNothingToCommitError") return error;
+            const recoveryHint = snapshot?.recoveryHint;
+            if (!recoveryHint || error._tag === "GitNothingToCommitError") return error;
             return new GitCommandError({
               ...error,
-              detail: `${error.detail} Could not restore the Git index. To inspect the original staged changes, run git diff --cached with GIT_INDEX_FILE set to ${recoveryIndex}`,
+              detail: `${error.detail} ${recoveryHint}`,
               cause: error,
             });
           }),

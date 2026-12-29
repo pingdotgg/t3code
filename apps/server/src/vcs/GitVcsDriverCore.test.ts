@@ -11090,6 +11090,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "keeps the original staging recoverable when HEAD moves during a rejected commit",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* writeTextFile(cwd, "README.md", "staged only\n");
+          yield* git(cwd, ["add", "README.md"]);
+          const tree = yield* git(cwd, ["write-tree"]);
+          const other = yield* git(cwd, ["commit-tree", tree, "-p", head, "-m", "Other"]);
+          yield* writeTextFile(cwd, "README.md", "working copy\n");
+          const hook = ".git/hooks/pre-commit";
+          yield* writeTextFile(cwd, hook, `#!/bin/sh\ngit update-ref HEAD ${other}\nexit 1\n`);
+          yield* (yield* FileSystem.FileSystem).chmod((yield* Path.Path).join(cwd, hook), 0o755);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const failed = yield* driver
+            .commit(cwd, "Rejected", "", { stage: { filePaths: ["README.md"] } })
+            .pipe(Effect.flip);
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), other);
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "working copy");
+          assert.include(failed.detail, `git diff --cached ${head}`);
+          const backup = failed.detail.split("GIT_INDEX_FILE set to ")[1];
+          assert.isDefined(backup);
+          assert.equal(
+            yield* git(cwd, ["show", ":README.md"], { GIT_INDEX_FILE: backup }),
+            "staged only",
+          );
+        }),
+    );
+
     it.effect("keeps a staged file recoverable when a concurrent add needs it as a directory", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
