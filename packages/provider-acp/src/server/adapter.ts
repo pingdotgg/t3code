@@ -2221,6 +2221,7 @@ interface ActiveAcpTurn {
 
 interface AcpBlankReply {
   readonly since: number;
+  lastAt: number;
   chars: number;
   retiring: boolean;
 }
@@ -4143,7 +4144,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               notification === undefined ? undefined : blankReplyChunkLength(notification.update);
             if (blankLength === undefined) return notePromptProgressAt(context, now);
             if (notification?.sessionId !== context.nativeThreadId) return;
-            const blank = (context.blankReply ??= { since: now, chars: 0, retiring: false });
+            let blank = context.blankReply;
+            // A long gap is host sleep or a pause, not a stream, so the loop is timed anew.
+            if (blank === undefined || now - blank.lastAt > ACP_HOST_SLEEP_TOLERANCE_MILLIS) {
+              blank = { since: now, lastAt: now, chars: 0, retiring: false };
+              context.blankReply = blank;
+            }
+            blank.lastAt = now;
             blank.chars += blankLength;
             if (
               !blank.retiring &&

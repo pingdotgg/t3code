@@ -3791,6 +3791,9 @@ describe("AcpAdapter", () => {
       yield* streamBlank(25);
       yield* acp.controller().emitSessionUpdate(u.msg("Done."));
       yield* streamBlank(25);
+      // Time the host sleeps is not time spent streaming.
+      yield* TestClock.adjust("5 minutes");
+      yield* streamBlank(25);
       assert.isTrue(yield* acp.nextTurnRejected());
       yield* streamBlank(10);
       const t2 = yield* acp.thread.turn("turn 2");
