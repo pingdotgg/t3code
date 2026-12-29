@@ -11,6 +11,7 @@ import {
   isLearned,
   isPairedOverConnect,
   isRelayLearnedRoute,
+  pendingRouteOrder,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -83,9 +84,22 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   const [armed, setArmed] = useState<string | null>(null);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairFailure, setPairFailure] = useState<string | null>(null);
+  const [pending, setPending] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly ids: ReadonlyArray<string>;
+  } | null>(null);
+  const saved = entry === undefined ? [] : connectionRoutes(entry);
+  const savedIds = saved.map((route) => connectionRouteId(route.target));
+  const shownPending = pendingRouteOrder(
+    pending?.environmentId === props.environmentId ? pending.ids : null,
+    savedIds,
+  );
+  // Dropped during render so a stale order never outlives the save it was for.
+  if (pending !== null && shownPending === null) setPending(null);
   if (entry === undefined) return null;
-  const routes = connectionRoutes(entry);
-  const ids = routes.map((route) => connectionRouteId(route.target));
+  const ids = shownPending ?? savedIds;
+  const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
+  const routes = ids.flatMap((id) => byId.get(id) ?? []);
   const armedRoute = routes.find((route) => connectionRouteId(route.target) === armed);
   if (armed !== null && (armedRoute === undefined || !canRemoveRoute(routes, armedRoute))) {
     setArmed(null);
@@ -113,13 +127,19 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   };
 
   const move = (from: number, to: number) => {
-    if (to < 0 || to >= ids.length) return;
+    if (to < 0 || to >= ids.length || from === to) return;
     const next = [...ids];
     const [moved] = next.splice(from, 1);
     next.splice(to, 0, moved!);
+    const nextPending = { environmentId: props.environmentId, ids: next };
+    setPending(nextPending);
     void runAtomCommand(appAtomRegistry, environmentCatalog.reorderRoutes, {
       environmentId: props.environmentId,
       routeIds: next,
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        setPending((current) => (current === nextPending ? null : current));
+      }
     });
   };
   const remove = (route: ConnectionRoute) =>
