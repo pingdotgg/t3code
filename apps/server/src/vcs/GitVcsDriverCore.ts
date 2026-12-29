@@ -1552,16 +1552,17 @@ const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
       const isDiff = startsWithDiffFileHeader(lines[0]!);
       const sideOf = (line: Uint8Array) =>
         !isDiff ? "any" : line[0] === 0x2d ? "old" : line[0] === 0x2b ? "new" : "any";
+      const any = createLegacyTextEncodingDetector();
       const detectors = {
-        any: createLegacyTextEncodingDetector(),
-        old: createLegacyTextEncodingDetector(),
-        new: createLegacyTextEncodingDetector(),
+        any,
+        old: isDiff ? createLegacyTextEncodingDetector() : any,
+        new: isDiff ? createLegacyTextEncodingDetector() : any,
       };
       for (const [index, line] of lines.entries()) {
         if (!isUtf8Line(line, isTruncated(index))) {
           const side = sideOf(line);
-          if (side !== "new") detectors.old.push(line);
-          if (side !== "old") detectors.new.push(line);
+          if (isDiff && side !== "new") detectors.old.push(line);
+          if (isDiff && side !== "old") detectors.new.push(line);
           detectors.any.push(line);
         }
       }

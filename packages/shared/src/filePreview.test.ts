@@ -387,9 +387,9 @@ describe("attachment preview classification", () => {
     // Every byte pair here is also a Hangul syllable in CP949.
     const hello = [0xc4, 0xe3, 0xba, 0xc3];
     expect(decodeFilePreviewText(new Uint8Array(hello)).text).toBe("你好");
-    // Traditional Chinese, where many characters end in an ASCII byte.
-    const configFile = new Uint8Array([0xd4, 0x4f, 0xb6, 0xa8, 0x99, 0x6e]);
-    expect(decodeFilePreviewText(configFile).text).toBe("設定檔");
+    // Traditional Chinese, where every character here ends in an ASCII byte.
+    const labels = Buffer.from("6572726f723de565d5600a636c6f73653dea50e95d0a", "hex");
+    expect(decodeFilePreviewText(labels).text).toBe("error=錯誤\nclose=關閉\n");
     expect(
       decodeFilePreviewText(new Uint8Array([...hello, ...hello, ...hello, ...hello])).text,
     ).toBe("你好你好你好你好");
