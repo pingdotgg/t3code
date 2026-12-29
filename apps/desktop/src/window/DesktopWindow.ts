@@ -1073,9 +1073,7 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
-    function installWindowInputHandlers(
-      targetWindow: Electron.BrowserWindow,
-    ): ReturnType<typeof makeAltMenuTap> | undefined {
+    function installWindowInputHandlers(targetWindow: Electron.BrowserWindow) {
       const altMenuTap =
         environment.platform === "darwin"
           ? undefined
