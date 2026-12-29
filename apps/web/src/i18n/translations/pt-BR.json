@@ -13134,5 +13134,9 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "34f05c7cf31db3b3": ["O T3 Code guarda threads sem projeto em ", ["baseDir"], ", que fica dentro do repositório Git em ", ["repositoryRoot"], ". Para proteger esse repositório, essas threads estão desativadas nesta máquina."],
+  "1d72c719e3ff8136": "Não é possível iniciar uma thread sem projeto",
+  "3413968f32a12a5b": "Como corrigir",
+  "cdd62cfda13b358c": "Como corrigir"
 }

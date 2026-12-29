@@ -23,6 +23,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SCRATCH_BLOCKED_HELP_URL } from "@t3tools/contracts/server";
 import {
   type NewThreadLink,
   type PromptLinkRepository,
@@ -37,7 +38,7 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { useScratchProject } from "~/hooks/useScratchProject";
+import { scratchBlockedCopy, useScratchProject } from "~/hooks/useScratchProject";
 import { readNewThreadProject } from "~/lib/newThreadProject";
 import { newProjectId } from "~/lib/utils";
 import { readThreadShells, useProjects, waitForProject } from "~/state/entities";
@@ -63,6 +64,8 @@ type LinkState =
   | { readonly status: "opening" }
   | { readonly status: "opened" }
   | { readonly status: "failed"; readonly message: string; readonly title?: string }
+  // No machine offered a scratch root; the reason is read at render, so a late config can supply it.
+  | { readonly status: "no-scratch"; readonly lastActive: EnvironmentId | null }
   | { readonly status: "missing-repository"; readonly repository: PromptLinkRepository }
   | {
       readonly status: "pull-request-checkout";
@@ -119,7 +122,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, scratchBlocked, openScratchProject } = useScratchProject();
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -190,14 +193,19 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const openScratchDraft = async () => {
-    const environmentId = scratchEnvironmentId(lastActiveEnvironmentId());
+    const lastActive = lastActiveEnvironmentId();
+    const environmentId = scratchEnvironmentId(lastActive);
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     if (project === null) {
       openedLinkKeys.delete(locationKey);
-      setState({
-        status: "failed",
-        message: gt`None of your machines can start a thread without a project right now.`,
-      });
+      setState(
+        environmentId === null
+          ? { status: "no-scratch", lastActive }
+          : {
+              status: "failed",
+              message: gt`None of your machines can start a thread without a project right now.`,
+            },
+      );
       return;
     }
     await openDraft(project, link.kind === "pull-request" ? link.pullRequest.url : undefined);
@@ -385,6 +393,31 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return (
         <LinkPage title={state.title ?? gt`Could not open the link`} description={state.message} />
       );
+    case "no-scratch": {
+      const blocked = scratchBlocked(state.lastActive);
+      return (
+        <LinkPage
+          title={gt`Could not open the link`}
+          description={
+            blocked === null
+              ? gt`None of your machines can start a thread without a project right now.`
+              : scratchBlockedCopy(blocked, m)
+          }
+        >
+          {blocked === null ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              render={
+                <a href={SCRATCH_BLOCKED_HELP_URL} target="_blank" rel="noopener noreferrer" />
+              }
+            >
+              <T>How to fix</T>
+            </Button>
+          )}
+        </LinkPage>
+      );
+    }
     case "missing-repository": {
       const name = promptLinkRepositoryName(state.repository);
       return (

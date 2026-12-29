@@ -82,9 +82,11 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
+  scratchBlockedCopy: () => "",
   useScratchProject: () => ({
     scratchEnvironmentId: () => null,
     scratchWorkspaceRootFor: () => null,
+    scratchBlocked: () => null,
   }),
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
