@@ -1339,7 +1339,7 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee({ answer: () => ({}) });
       host.attach(key, debuggee.tab);
       const dialogEvents: Array<string> = [];
-      yield* host.events.pipe(
+      const backend = yield* host.events.pipe(
         Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
         Stream.runForEach((event) =>
           Effect.sync(() => {
@@ -1381,6 +1381,12 @@ describe("DesktopBrowserHost", () => {
       yield* settle;
       expect(dialogEvents).toEqual(["Opening", "Closed"]);
       expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
+
+      // The page is not left waiting for a backend that is gone.
+      const abandoned = yield* Effect.forkScoped(ask());
+      yield* settle;
+      yield* Fiber.interrupt(backend);
+      expect(yield* Fiber.join(abandoned)).toBeNull();
     }).pipe(Effect.scoped),
   );
 });

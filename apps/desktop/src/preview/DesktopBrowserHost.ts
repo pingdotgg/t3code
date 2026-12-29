@@ -1246,10 +1246,13 @@ export const make = Effect.gen(function* () {
       }),
     ).pipe(
       Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
+      // The backend that asked for these sizes, and whose agent would answer a prompt, has gone.
       Stream.ensuring(
         Effect.sync(() => {
-          for (const tab of tabs.values()) setViewerSize(tab, null);
+          for (const tab of tabs.values()) {
+            setViewerSize(tab, null);
+            answerPrompt(tab, false);
+          }
         }),
       ),
     ),
