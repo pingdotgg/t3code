@@ -91,6 +91,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 ## Pull requests
 
 - Never make a PR unless the developer explicitly asks you to do so.
+- This fork opens PRs only on `Truly-Free-Inc/t3code`, never on upstream `pingdotgg/t3code`. Use `gh pr create -R Truly-Free-Inc/t3code`; the `pull_request_create` tool and a bare `gh pr create` can target upstream. If an upstream PR gets opened by mistake, close it.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
