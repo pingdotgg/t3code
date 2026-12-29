@@ -3,6 +3,8 @@ import type {
   CabriCodeAdminTokenScope,
   CabriCodeEnvironmentOwnershipMode,
   CabriCodeGrantSubject,
+  CabriCodeOrgMcpServerConfig,
+  CabriCodeOrgMcpServerPolicyMode,
   CabriCodeOrgPolicyKeyStatus,
   CabriCodeOrgSettings,
   CabriCodeSsoDefaultRole,
@@ -213,10 +215,18 @@ export const orgSettings = pgTable(
     defaultGrantMaxHours: integer("default_grant_max_hours"),
     allowMemberApiKeys: boolean("allow_member_api_keys").notNull().default(true),
     usageReportingEnabled: boolean("usage_reporting_enabled").notNull().default(false),
+    mcpPolicyMode: text("mcp_policy_mode")
+      .notNull()
+      .default("unrestricted")
+      .$type<CabriCodeOrgSettings["mcpPolicyMode"]>(),
     updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check(
+      "cabricode_org_settings_mcp_policy_mode",
+      sql`${table.mcpPolicyMode} in ('unrestricted', 'allowlist')`,
+    ),
     check(
       "cabricode_org_settings_max_share_link_days",
       sql`${table.maxShareLinkDays} is null or ${table.maxShareLinkDays} in (1, 7, 30)`,
@@ -320,6 +330,38 @@ export const orgPolicyKeys = pgTable(
     check(
       "cabricode_org_policy_keys_status",
       sql`${table.status} in ('active', 'retiring', 'revoked')`,
+    ),
+  ],
+);
+
+/** What an org's policy says about MCP servers, once it is published from here. */
+export const orgMcpServers = pgTable(
+  "cabricode_org_mcp_servers",
+  {
+    id: id(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    transport: text("transport").notNull().$type<CabriCodeOrgMcpServerConfig["transport"]>(),
+    /** `CabriCodeOrgMcpServerConfig` without its `transport`. */
+    configJson: jsonb("config_json").notNull(),
+    policyMode: text("policy_mode")
+      .notNull()
+      .default("approved")
+      .$type<CabriCodeOrgMcpServerPolicyMode>(),
+    description: text("description"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_org_mcp_servers_org_name_uidx").on(table.orgId, table.name),
+    check("cabricode_org_mcp_servers_transport", sql`${table.transport} in ('stdio', 'http')`),
+    check(
+      "cabricode_org_mcp_servers_policy_mode",
+      sql`${table.policyMode} in ('approved', 'required', 'blocked')`,
     ),
   ],
 );

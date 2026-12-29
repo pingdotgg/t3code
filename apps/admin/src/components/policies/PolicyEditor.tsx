@@ -338,8 +338,8 @@ export function PolicyEditor({
         </fieldset>
         {outdated ? (
           <Alert role="alert" tone="warning">
-            Someone else changed this policy while you were editing. Discard your changes to start
-            from theirs.
+            This policy was published again while you were editing, here or by someone else. Discard
+            your changes to start from what is published.
           </Alert>
         ) : refused && Result.isFailure(result) ? (
           <Alert role="alert" tone="error" className="whitespace-pre-wrap">

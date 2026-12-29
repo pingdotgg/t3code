@@ -1,0 +1,413 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "b9889771-99c6-4e71-9ea1-e11c8af3f6d1",
+  "prevIds": ["d136fcda-de48-4236-991c-4246786009be"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_org_mcp_servers"],
+      "writes": [
+        "s|tbl|public.cabricode_org_mcp_servers",
+        "n|tbl|public.cabricode_org_mcp_servers",
+        "e|tbl|public.cabricode_org_mcp_servers",
+        "n|rel|public.cabricode_org_mcp_servers",
+        "n|type|public.cabricode_org_mcp_servers",
+        "n|rel|public.cabricode_org_mcp_servers_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "mcp_policy_mode"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.mcp_policy_mode",
+        "n|col|public.cabricode_org_settings.mcp_policy_mode",
+        "e|col|public.cabricode_org_settings.mcp_policy_mode"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_org_mcp_servers",
+        "cabricode_org_mcp_servers_org_name_uidx"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_org_mcp_servers_org_name_uidx",
+        "n|idx|public.cabricode_org_mcp_servers_org_name_uidx",
+        "e|idx|public.cabricode_org_mcp_servers_org_name_uidx",
+        "n|rel|public.cabricode_org_mcp_servers_org_name_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_mcp_servers",
+        "n|sch|public",
+        "n|col|public.cabricode_org_mcp_servers.org_id",
+        "n|col|public.cabricode_org_mcp_servers.name"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_mcp_servers"],
+      "writes": [
+        "s|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_org_id_organization_id_fkey",
+        "n|con|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_mcp_servers",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_org_mcp_servers.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_mcp_servers"],
+      "writes": [
+        "s|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_mcp_servers.cabricode_org_mcp_servers_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_mcp_servers",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_mcp_servers.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|ck|public.cabricode_org_settings.cabricode_org_settings_mcp_policy_mode",
+        "n|ck|public.cabricode_org_settings.cabricode_org_settings_mcp_policy_mode",
+        "e|ck|public.cabricode_org_settings.cabricode_org_settings_mcp_policy_mode",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_mcp_policy_mode"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.mcp_policy_mode"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_org_mcp_servers",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "transport",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "config_json",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "policy_mode",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'approved'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "description",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "mcp_policy_mode",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'unrestricted'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_org_name_uidx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_transport",
+        "value": "\"transport\" in ('stdio', 'http')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_mcp_servers",
+        "name": "cabricode_org_mcp_servers_policy_mode",
+        "value": "\"policy_mode\" in ('approved', 'required', 'blocked')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_mcp_policy_mode",
+        "value": "\"mcp_policy_mode\" in ('unrestricted', 'allowlist')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

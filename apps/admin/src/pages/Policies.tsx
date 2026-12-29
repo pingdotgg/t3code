@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { OrgSelect } from "../components/OrgSelect";
 import { Page } from "../components/Page";
+import { McpCatalog } from "../components/policies/McpCatalog";
 import { PolicyEditor } from "../components/policies/PolicyEditor";
 import { PolicyKeys } from "../components/policies/PolicyKeys";
 import { QueryState } from "../components/QueryState";
@@ -28,11 +29,15 @@ function OrgPolicy({ org }: { readonly org: CabriCodeAdminOrg }) {
           <Tabs.Root defaultValue="rules">
             <TabList>
               <Tab value="rules">Policy rules</Tab>
+              <Tab value="mcp">MCP catalog</Tab>
               <Tab value="keys">Signing keys &amp; MDM deploy</Tab>
             </TabList>
             {/* Mounted throughout, so that a look at the keys does not lose unpublished rules. */}
             <Tabs.Panel value="rules" keepMounted>
               <PolicyEditor org={org} policy={current.policy} readOnly={readOnly} />
+            </Tabs.Panel>
+            <Tabs.Panel value="mcp">
+              <McpCatalog orgId={org.id} readOnly={readOnly} />
             </Tabs.Panel>
             <Tabs.Panel value="keys">
               <PolicyKeys orgId={org.id} state={current} readOnly={readOnly} />

@@ -76,7 +76,8 @@ export const makePolicyMachine = async (download: Download) => {
   }) {
     const policy = yield* ManagedPolicy.fromDocument(found.source, found.document);
     const { fingerprint } = (yield* ManagedPolicy.loadedPolicy(policy))!;
-    return { document: policy.document!, summary: policy.summary, fingerprint };
+    const { document, summary, settings } = policy;
+    return { document: document!, summary, settings, fingerprint };
   });
   return {
     /** Starts with this policy file. Rejects where the server would not start. */

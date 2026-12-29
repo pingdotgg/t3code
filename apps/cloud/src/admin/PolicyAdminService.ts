@@ -15,6 +15,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import { recordAudit } from "../auth/audit.ts";
@@ -83,6 +84,113 @@ export class PolicyAdminService extends Context.Service<
 
 const isUuid = Schema.is(Uuid);
 
+/**
+ * For changing an org's policy, its keys or its MCP catalog, one at a time: two at once would both
+ * make a first key, retire the same one, or take the same name. It comes before every lock in
+ * TRD.md's "Lock order", and nothing that holds one of those takes it.
+ */
+export const lockOrgPolicy = async (
+  tx: CloudDb.CloudDatabase,
+  caller: AdminCaller,
+  orgId: string,
+) => {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 7))`);
+  const refused = await lockActiveOrg(tx, orgId);
+  if (refused) return refused;
+  const current = await lockManager(tx, caller, orgId);
+  return isForbidden(current) ? current : undefined;
+};
+
+const findActiveKey = async (tx: CloudDb.CloudDatabase, orgId: string) => {
+  const [key] = await tx
+    .select({ id: orgPolicyKeys.id })
+    .from(orgPolicyKeys)
+    .where(and(eq(orgPolicyKeys.orgId, orgId), eq(orgPolicyKeys.status, "active")));
+  return key?.id;
+};
+const insertActiveKey = async (
+  tx: CloudDb.CloudDatabase,
+  caller: AdminCaller,
+  orgId: string,
+  authSecret: Redacted.Redacted<string>,
+) => {
+  const key = generatePolicyKey(authSecret);
+  await tx
+    .insert(orgPolicyKeys)
+    .values({ ...key, orgId, status: "active", createdByUserId: caller.principal.userId });
+  return key.id;
+};
+
+const audit = (
+  tx: CloudDb.CloudDatabase,
+  caller: AdminCaller,
+  orgId: string,
+  event: {
+    readonly action: string;
+    readonly keyId?: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  },
+) =>
+  recordAudit(tx, {
+    action: event.action,
+    orgId,
+    actorUserId: caller.principal.userId,
+    targetType: event.keyId === undefined ? "org_policy" : "org_policy_key",
+    targetId: event.keyId ?? orgId,
+    metadata: event.metadata ?? {},
+    headers: caller.headers,
+  });
+
+/**
+ * Replaces the org's policy, and makes its first signing key when there is none. Take
+ * `lockOrgPolicy` and ask `policyProblem` first.
+ */
+export const publishOrgPolicy = async (
+  tx: CloudDb.CloudDatabase,
+  caller: AdminCaller,
+  {
+    orgId,
+    document,
+    authSecret,
+    action,
+    metadata,
+  }: {
+    readonly orgId: string;
+    readonly document: ManagedPolicyDocument;
+    readonly authSecret: Redacted.Redacted<string>;
+    readonly action: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  },
+) => {
+  const createdKeyId = (await findActiveKey(tx, orgId))
+    ? undefined
+    : await insertActiveKey(tx, caller, orgId, authSecret);
+  // `jsonb` orders the keys its own way. Hosts hash what it gives back, so this does too.
+  const [stored] = await tx
+    .select({ document: sql<ManagedPolicyDocument>`${encodePolicyJson(document)}::jsonb` })
+    .from(organization)
+    .where(eq(organization.id, orgId));
+  const row = {
+    document: stored!.document,
+    fingerprint: policyFingerprint(stored!.document),
+    updatedByUserId: caller.principal.userId,
+  };
+  const [saved] = await tx
+    .insert(orgPolicies)
+    .values({ orgId, ...row })
+    .onConflictDoUpdate({
+      target: orgPolicies.orgId,
+      set: { ...row, version: sql`${orgPolicies.version} + 1`, updatedAt: sql`now()` },
+    })
+    .returning();
+  const { version, fingerprint, updatedAt } = saved!;
+  await audit(tx, caller, orgId, {
+    action,
+    metadata: { version, fingerprint, ...metadata, ...(createdKeyId && { createdKeyId }) },
+  });
+  return { version, fingerprint, updatedAt: updatedAt.toISOString() };
+};
+
 export const layer = Layer.effect(
   PolicyAdminService,
   Effect.gen(function* () {
@@ -139,56 +247,12 @@ export const layer = Layer.effect(
       requireOrg(caller, orgId).pipe(
         Effect.andThen(
           transaction(operation, async (tx) => {
-            // Two at once would both make a first key, or retire the same one. It comes before
-            // every lock in TRD.md's "Lock order", and nothing that holds one of those takes it.
-            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 7))`);
-            const refused = await lockActiveOrg(tx, orgId);
+            const refused = await lockOrgPolicy(tx, caller, orgId);
             if (refused) return refused;
-            const current = await lockManager(tx, caller, orgId);
-            if (isForbidden(current)) return current;
             return (await body(tx)) ?? (await selectState(tx, orgId));
           }),
         ),
       );
-
-    const findActiveKey = async (tx: CloudDb.CloudDatabase, orgId: string) => {
-      const [key] = await tx
-        .select({ id: orgPolicyKeys.id })
-        .from(orgPolicyKeys)
-        .where(and(eq(orgPolicyKeys.orgId, orgId), eq(orgPolicyKeys.status, "active")));
-      return key?.id;
-    };
-    const insertActiveKey = async (
-      tx: CloudDb.CloudDatabase,
-      caller: AdminCaller,
-      orgId: string,
-    ) => {
-      const key = generatePolicyKey(authSecret);
-      await tx
-        .insert(orgPolicyKeys)
-        .values({ ...key, orgId, status: "active", createdByUserId: caller.principal.userId });
-      return key.id;
-    };
-
-    const audit = (
-      tx: CloudDb.CloudDatabase,
-      caller: AdminCaller,
-      orgId: string,
-      event: {
-        readonly action: string;
-        readonly keyId?: string;
-        readonly metadata?: Readonly<Record<string, unknown>>;
-      },
-    ) =>
-      recordAudit(tx, {
-        action: event.action,
-        orgId,
-        actorUserId: caller.principal.userId,
-        targetType: event.keyId === undefined ? "org_policy" : "org_policy_key",
-        targetId: event.keyId ?? orgId,
-        metadata: event.metadata ?? {},
-        headers: caller.headers,
-      });
 
     return PolicyAdminService.of({
       get: Effect.fn("PolicyAdminService.get")(function* (caller, orgId) {
@@ -200,34 +264,11 @@ export const layer = Layer.effect(
         const problem = policyProblem(document);
         if (problem !== undefined) return yield* invalid(problem);
         return yield* change(caller, orgId, "admin-put-org-policy", async (tx) => {
-          const signingKeyId = (await findActiveKey(tx, orgId))
-            ? undefined
-            : await insertActiveKey(tx, caller, orgId);
-          // `jsonb` orders the keys its own way. Hosts hash what it gives back, so this does too.
-          const [stored] = await tx
-            .select({ document: sql<ManagedPolicyDocument>`${encodePolicyJson(document)}::jsonb` })
-            .from(organization)
-            .where(eq(organization.id, orgId));
-          const row = {
-            document: stored!.document,
-            fingerprint: policyFingerprint(stored!.document),
-            updatedByUserId: caller.principal.userId,
-          };
-          const [saved] = await tx
-            .insert(orgPolicies)
-            .values({ orgId, ...row })
-            .onConflictDoUpdate({
-              target: orgPolicies.orgId,
-              set: { ...row, version: sql`${orgPolicies.version} + 1`, updatedAt: sql`now()` },
-            })
-            .returning({ version: orgPolicies.version });
-          await audit(tx, caller, orgId, {
+          await publishOrgPolicy(tx, caller, {
+            orgId,
+            document,
+            authSecret,
             action: "org.policy_updated",
-            metadata: {
-              version: saved!.version,
-              fingerprint: row.fingerprint,
-              ...(signingKeyId && { createdKeyId: signingKeyId }),
-            },
           });
           return undefined;
         });
@@ -254,7 +295,7 @@ export const layer = Layer.effect(
               .set({ status: "retiring", retiredAt: sql`now()` })
               .where(eq(orgPolicyKeys.id, retiredKeyId));
           }
-          const keyId = await insertActiveKey(tx, caller, orgId);
+          const keyId = await insertActiveKey(tx, caller, orgId, authSecret);
           await audit(tx, caller, orgId, {
             action: "org.policy_key_rotated",
             keyId,

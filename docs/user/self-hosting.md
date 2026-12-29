@@ -158,6 +158,16 @@ A machine that can't download the policy applies the last one it saved. Without 
 
 **To change the signing key**, choose **Rotate signing key**, install the new bootstrap file on every machine, and then revoke the old key. Until a machine has the new file, it stays on the policy it saved, and a new machine doesn't start with the old file.
 
+### Give machines the same MCP servers
+
+Under **Policies → MCP catalog**, list the MCP servers your organization uses, choose a mode, and select **Sync & publish to policy**. Machines follow it the next time CabriCode starts.
+
+- **Unrestricted** gives everyone your servers, and people can add their own beside them.
+- **Allowlist only** leaves just your servers. People can't add others in CabriCode, in a project either. Servers in an agent's own config file, such as `.mcp.json`, aren't covered.
+- Anyone can read the policy, so write secrets as `${GITHUB_TOKEN}`. Each machine fills in its own environment variable, and leaves the server out while it has none.
+- **Blocked** and disabled servers are left out. Only an allowlist keeps people from adding a blocked one themselves.
+- Publishing replaces all MCP servers in the policy, including any you wrote under **Advanced**, and keeps its other rules.
+
 ## Keep shared machines when people leave
 
 A machine belongs to whoever linked it, and stops working in the organization when they leave. For a build server or another shared machine, open **Environments** in the dashboard, choose **Ownership**, and set it to **Org-owned**. When its owner leaves, it then goes to another owner of the organization, or to an admin if there is none, and everyone else keeps their access.

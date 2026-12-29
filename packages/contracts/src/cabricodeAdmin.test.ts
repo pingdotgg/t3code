@@ -79,6 +79,7 @@ describe("CabriCodeAdminApi", () => {
       "GET /v1/admin/environments": "environments:read",
       "GET /v1/admin/orgs": "members:read",
       "GET /v1/admin/orgs/:orgId/members": "members:read",
+      "GET /v1/admin/orgs/:orgId/mcp-servers": "policies:read",
       "GET /v1/admin/orgs/:orgId/policy": "policies:read",
       "GET /v1/admin/orgs/:orgId/teams": "members:read",
       "GET /v1/admin/orgs/:orgId/teams/:teamId/members": "members:read",

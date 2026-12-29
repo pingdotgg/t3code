@@ -13,6 +13,7 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import * as OpenApi from "effect/http-api/OpenApi";
 
+import { McpServerName } from "./agentTools.ts";
 import {
   EnvironmentId,
   IsoDateTime,
@@ -39,7 +40,7 @@ import {
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
 import { IssueCreateInput, IssueStateCategory } from "./issue.ts";
-import { ManagedPolicyDocument } from "./managedPolicy.ts";
+import { ManagedPolicyDocument, ManagedPolicySetting } from "./managedPolicy.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 import { RelayManagedEndpointProviderKind } from "./relay.ts";
 
@@ -223,6 +224,13 @@ export type CabriCodeAdminOrgCreateInput = typeof CabriCodeAdminOrgCreateInput.T
 /** A grant lasts at most a year. */
 const GrantHours = PositiveInt.check(Schema.isLessThanOrEqualTo(8_760));
 
+/**
+ * `allowlist` leaves people no MCP servers in CabriCode but those of the org's catalog, and
+ * `unrestricted` adds the catalog to their own. Machines follow it once it is published.
+ */
+export const CabriCodeMcpPolicyMode = Schema.Literals(["unrestricted", "allowlist"]);
+export type CabriCodeMcpPolicyMode = typeof CabriCodeMcpPolicyMode.Type;
+
 const OrgSettingsFields = {
   /** Off also closes the links that exist, until it is on again. */
   allowPublicShareLinks: Schema.Boolean,
@@ -234,6 +242,7 @@ const OrgSettingsFields = {
   allowMemberApiKeys: Schema.Boolean,
   /** Lets the org's machines report daily usage totals. Off refuses them and keeps what is there. */
   usageReportingEnabled: Schema.Boolean,
+  mcpPolicyMode: CabriCodeMcpPolicyMode,
 };
 
 export const CabriCodeOrgSettings = Schema.Struct({
@@ -250,6 +259,7 @@ export const CabriCodeOrgSettingsUpdateInput = Schema.Struct({
   defaultGrantMaxHours: Schema.optional(OrgSettingsFields.defaultGrantMaxHours),
   allowMemberApiKeys: Schema.optional(OrgSettingsFields.allowMemberApiKeys),
   usageReportingEnabled: Schema.optional(OrgSettingsFields.usageReportingEnabled),
+  mcpPolicyMode: Schema.optional(OrgSettingsFields.mcpPolicyMode),
 });
 export type CabriCodeOrgSettingsUpdateInput = typeof CabriCodeOrgSettingsUpdateInput.Type;
 
@@ -701,6 +711,102 @@ export const CabriCodeOrgPolicyBootstrap = Schema.Struct({
 });
 export type CabriCodeOrgPolicyBootstrap = typeof CabriCodeOrgPolicyBootstrap.Type;
 
+// MCP catalog
+
+const McpText = Schema.String.check(Schema.isMaxLength(4_096));
+const McpVariables = Schema.Array(
+  Schema.Struct({ name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)), value: McpText }),
+).check(Schema.isMaxLength(50));
+
+/**
+ * The transports of upstream's `McpServerTransport`, which has no `sse`. The policy that carries
+ * them is public, so a credential belongs in a variable of each machine: `${GITHUB_TOKEN}`.
+ */
+export const CabriCodeOrgMcpServerConfig = Schema.Union([
+  Schema.Struct({
+    transport: Schema.Literal("stdio"),
+    command: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+    args: Schema.Array(McpText.check(Schema.isNonEmpty())).check(Schema.isMaxLength(100)),
+    env: McpVariables,
+  }),
+  Schema.Struct({
+    transport: Schema.Literal("http"),
+    /** HTTPS, or HTTP to the machine itself. */
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+    headers: McpVariables,
+  }),
+]);
+export type CabriCodeOrgMcpServerConfig = typeof CabriCodeOrgMcpServerConfig.Type;
+
+/** Machines get the `approved` and `required` ones alike, and none that is `blocked`. */
+export const CabriCodeOrgMcpServerPolicyMode = Schema.Literals(["approved", "required", "blocked"]);
+export type CabriCodeOrgMcpServerPolicyMode = typeof CabriCodeOrgMcpServerPolicyMode.Type;
+
+export const CabriCodeOrgMcpServer = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  /** Unique in the org. */
+  name: Schema.String,
+  config: CabriCodeOrgMcpServerConfig,
+  policyMode: CabriCodeOrgMcpServerPolicyMode,
+  description: Schema.NullOr(Schema.String),
+  /** Off leaves it out of the policy, whatever its mode. */
+  enabled: Schema.Boolean,
+  /** Null once that account is gone. */
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeOrgMcpServer = typeof CabriCodeOrgMcpServer.Type;
+
+const McpServerDescription = Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(500)));
+
+export const CabriCodeOrgMcpServerCreateInput = Schema.Struct({
+  name: McpServerName,
+  config: CabriCodeOrgMcpServerConfig,
+  /** `approved` when absent. */
+  policyMode: Schema.optional(CabriCodeOrgMcpServerPolicyMode),
+  description: Schema.optional(McpServerDescription),
+  /** On unless it is false. */
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeOrgMcpServerCreateInput = typeof CabriCodeOrgMcpServerCreateInput.Type;
+
+/** What is left out stays as it is. A config is replaced as a whole. */
+export const CabriCodeOrgMcpServerUpdateInput = Schema.Struct({
+  name: Schema.optional(McpServerName),
+  config: Schema.optional(CabriCodeOrgMcpServerConfig),
+  policyMode: Schema.optional(CabriCodeOrgMcpServerPolicyMode),
+  description: Schema.optional(McpServerDescription),
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeOrgMcpServerUpdateInput = typeof CabriCodeOrgMcpServerUpdateInput.Type;
+
+export const CabriCodeOrgMcpCatalogState = Schema.Struct({
+  mcpPolicyMode: CabriCodeMcpPolicyMode,
+  /** By name. */
+  servers: Schema.Array(CabriCodeOrgMcpServer),
+  /** The setting that the catalog owns in the policy, with every path under it. */
+  compiledSettingPath: TrimmedNonEmptyString,
+  /**
+   * What publishing writes to the policy's `settings`: the whole setting, locked, for an
+   * allowlist, and one lock for each server otherwise. Machines refuse servers in a policy that
+   * are not locked.
+   */
+  compiledSettings: Schema.Record(Schema.String, ManagedPolicySetting),
+  /** Whether the published policy holds exactly that. */
+  inSyncWithPolicy: Schema.Boolean,
+});
+export type CabriCodeOrgMcpCatalogState = typeof CabriCodeOrgMcpCatalogState.Type;
+
+/** The policy that was published. */
+export const CabriCodeOrgMcpSyncResult = Schema.Struct({
+  fingerprint: TrimmedNonEmptyString,
+  version: PositiveInt,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeOrgMcpSyncResult = typeof CabriCodeOrgMcpSyncResult.Type;
+
 // Environments and grants
 
 /** An org's machine gets another owner when its owner goes; a personal one ends with them. */
@@ -1089,6 +1195,7 @@ const SsoProviderParams = { providerId: CabriCodeSsoProviderId };
 const ScopeParams = { ...OrgParams, scopeKey: CabriCodeIssueScopeKey };
 const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
 const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
+const McpServerParams = { ...OrgParams, serverId: TrimmedNonEmptyString };
 const WebhookParams = { webhookId: TrimmedNonEmptyString };
 const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
@@ -1646,6 +1753,45 @@ const OrgPolicyGroup = HttpApiGroup.make("orgPolicy")
       .middleware(CabriCodeAdminReadAuth),
   );
 
+/** Nothing here reaches a machine until `syncPolicy`. Conflicts are a suspended org or a taken name. */
+const McpCatalogGroup = HttpApiGroup.make("mcpCatalog")
+  .add(
+    HttpApiEndpoint.post("create", "/v1/admin/orgs/:orgId/mcp-servers", {
+      params: OrgParams,
+      payload: CabriCodeOrgMcpServerCreateInput,
+      success: CabriCodeOrgMcpServer,
+      error: GuardedErrors,
+      // Such as a `cwd`, without which the server would start in another folder.
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.patch("update", "/v1/admin/orgs/:orgId/mcp-servers/:serverId", {
+      params: McpServerParams,
+      payload: CabriCodeOrgMcpServerUpdateInput,
+      success: CabriCodeOrgMcpServer,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/mcp-servers/:serverId", {
+      params: McpServerParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+    // Publishes the policy with the catalog in it, and the rest of it as it was.
+    HttpApiEndpoint.post("syncPolicy", "/v1/admin/orgs/:orgId/mcp-servers/sync-policy", {
+      params: OrgParams,
+      success: CabriCodeOrgMcpSyncResult,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("get", "/v1/admin/orgs/:orgId/mcp-servers", {
+      params: OrgParams,
+      success: CabriCodeOrgMcpCatalogState,
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -1659,6 +1805,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   SsoProvidersGroup,
   IssueConfigGroup,
   OrgPolicyGroup,
+  McpCatalogGroup,
   WebhooksGroup,
   AdminTokensGroup,
   ScimTokensGroup,

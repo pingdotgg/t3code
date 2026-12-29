@@ -11,6 +11,7 @@ import { analyticsDownload } from "../admin/analyticsExport.ts";
 import { auditLogsDownload } from "../admin/auditExport.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
+import * as McpCatalogService from "../admin/McpCatalogService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
 import * as ScimAdminService from "../admin/ScimAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
@@ -329,6 +330,26 @@ const layerOrgPolicy = HttpApiBuilder.group(
   }),
 );
 
+const layerMcpCatalog = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "mcpCatalog",
+  Effect.fnUntraced(function* (handlers) {
+    const catalog = yield* McpCatalogService.McpCatalogService;
+    return handlers
+      .handle("get", ({ params }) => asAdmin((caller) => catalog.get(caller, params.orgId)))
+      .handle("create", ({ params, payload }) =>
+        asAdmin((caller) => catalog.create(caller, params.orgId, payload)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => catalog.update(caller, params, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => catalog.delete(caller, params)))
+      .handle("syncPolicy", ({ params }) =>
+        asAdmin((caller) => catalog.syncPolicy(caller, params.orgId)),
+      );
+  }),
+);
+
 const layerWebhooks = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "webhooks",
@@ -399,6 +420,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerSsoProviders,
     layerIssueConfig,
     layerOrgPolicy,
+    layerMcpCatalog,
     layerWebhooks,
     layerAdminTokens,
     layerScimTokens,

@@ -426,6 +426,7 @@ describe("an organization's settings", () => {
   const DEFAULTS = {
     allowPublicShareLinks: true,
     maxShareLinkDays: null,
+    mcpPolicyMode: "unrestricted",
     defaultGrantMaxHours: null,
     allowMemberApiKeys: true,
     usageReportingEnabled: false,
