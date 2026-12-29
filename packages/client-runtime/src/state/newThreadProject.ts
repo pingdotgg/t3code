@@ -12,6 +12,7 @@ import {
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 import { isProviderSnapshotPickerReady } from "./providerInstanceDisplay.ts";
+import { isScratchProject } from "./projects.ts";
 
 type ProviderSettings = Pick<
   ServerConfig["settings"],
@@ -90,17 +91,22 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   );
 }
 
+/** Archived checkouts and scratch folders are never automatic project picks. */
+export function isNewChatFallbackProject(
+  project: EnvironmentProject,
+  scratchWorkspaceRoot: string | null | undefined,
+): boolean {
+  return isPickableProjectMember(project) && !isScratchProject(project, scratchWorkspaceRoot);
+}
+
 /** A projectless start needs a writable machine with a project or a scratch workspace. */
 export function selectNewChatEnvironment(
   connected: readonly EnvironmentId[],
   preferred: EnvironmentId | null,
   canStart: (id: EnvironmentId) => boolean,
 ): EnvironmentId | null {
-  if (preferred !== null && connected.includes(preferred)) {
-    if (canStart(preferred)) return preferred;
-    return connected.find(canStart) ?? connected[0] ?? null;
-  }
-  return connected[0] ?? null;
+  if (preferred !== null && connected.includes(preferred) && canStart(preferred)) return preferred;
+  return connected.find((id) => id !== preferred && canStart(id)) ?? null;
 }
 
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */

@@ -290,11 +290,15 @@ describe("buildProjectGroups", () => {
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
   });
 
-  it("skips an unusable default even when it is listed first", () => {
+  it("only picks machines that can start a new chat, including when the default is offline", () => {
     const local = EnvironmentId.make("local");
     const remote = EnvironmentId.make("remote");
+    const offline = EnvironmentId.make("offline");
     const connected = [local, remote];
     expect(selectNewChatEnvironment(connected, local, (id) => id === remote)).toBe(remote);
+    expect(selectNewChatEnvironment(connected, offline, (id) => id === remote)).toBe(remote);
+    expect(selectNewChatEnvironment(connected, null, (id) => id === remote)).toBe(remote);
+    expect(selectNewChatEnvironment(connected, remote, () => false)).toBeNull();
     expect(selectNewChatEnvironment(connected, remote, () => true)).toBe(remote);
     expect(selectNewChatEnvironment(connected, null, () => true)).toBe(local);
     expect(selectNewChatEnvironment([], remote, () => true)).toBeNull();

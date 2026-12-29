@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { isNewChatFallbackProject } from "@t3tools/client-runtime/state/new-thread-project";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -117,16 +118,15 @@ export function useNewChatContext(draft: NewChatDraft) {
   const environmentAllProjects = allProjects.filter(
     (project) => project.environmentId === environmentId,
   );
-  const projects = environmentAllProjects.filter(
-    (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
+  const projects = environmentAllProjects.filter((project) =>
+    isNewChatFallbackProject(project, config?.scratchWorkspaceRoot),
   );
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const fallbackProject = newChatFallbackProject({
-    environmentId,
-    projects,
-    threads,
-    useLastProject,
-  });
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const fallbackProject =
+    target?.connected && !canOperate
+      ? null
+      : newChatFallbackProject({ environmentId, projects, threads, useLastProject });
   const hasSavedProject = useAtomValue(
     composerDraftsAtom,
     (drafts) =>
@@ -157,7 +157,6 @@ export function useNewChatContext(draft: NewChatDraft) {
           ),
         )?.title ?? project.title);
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const scratchReady = scratchOffered && target?.connected === true && canOperate;
 
   const branchesResult = useAtomValue(

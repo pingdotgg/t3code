@@ -1,10 +1,10 @@
 import * as Atom from "effect/reactivity/Atom";
 import {
+  isNewChatFallbackProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
   selectNewChatEnvironment,
 } from "@t3tools/client-runtime/state/new-thread-project";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -81,10 +81,11 @@ export const newChatEnvironmentAtom = Atom.make((get) => {
   const preferred = get(preferencesAtom).defaultEnvironmentId;
   return selectNewChatEnvironment(ids, preferred, (id) => {
     if (!get(environmentOperateScopesAtom).get(id)?.canOperate) return false;
+    const scratchRoot = get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot;
     return (
-      get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot != null ||
+      scratchRoot != null ||
       get(environmentProjects.projectsAtom).some(
-        (project) => project.environmentId === id && project.archivedAt == null,
+        (project) => project.environmentId === id && isNewChatFallbackProject(project, scratchRoot),
       )
     );
   });
@@ -105,7 +106,8 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
     newChatFallbackProject({
       environmentId,
       projects: projects.filter(
-        (entry) => entry.environmentId === environmentId && !isScratchProject(entry, scratchRoot),
+        (entry) =>
+          entry.environmentId === environmentId && isNewChatFallbackProject(entry, scratchRoot),
       ),
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,
