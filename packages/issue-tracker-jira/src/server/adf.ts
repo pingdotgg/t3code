@@ -330,7 +330,7 @@ const paragraph = (node: Mdast, lead = ""): AdfNode => ({
   content: [...text(lead, []), ...(node.children ?? []).flatMap((child) => toInline(child, []))],
 });
 
-/** Where the node starts in the markdown: unique within the document, as Jira asks of task ids. */
+/** Jira asks for task ids unique within the document; a list and its first item start at the same offset. */
 const localId = (kind: "list" | "item", node: Mdast) =>
   `task-${kind}-${node.position?.start.offset ?? 0}`;
 
