@@ -492,7 +492,7 @@
   "9a51a5f0242574c1": "Probudit",
   "15261d0bfcaedaa1": ["Hned probudit vlákno ", ["title"]],
   "a3f19ba5f71bb931": "Zrušit vyřízení",
-  "a7795d3f8e482c38": ["Zrušit vyřízení vlákna ", ["title"], ""],
+  "a7795d3f8e482c38": ["Zrušit vyřízení vlákna ", ["title"]],
   "768276567a03861e": "Vyřídit",
   "aad5a5d9845ece1b": ["Vyřídit vlákno ", ["title"]],
   "ab1555e69ea98628": "Nové vlákno na větvi",
@@ -1304,7 +1304,7 @@
   "f98291ef4a631feb": ["Na počítači otevřete Sdílení a přístup nebo spusťte ", ["command"], "."],
   "be83fe1c42b81898": "Nebo zadejte adresu a kód",
   "85a52700c61c0ced": "Adresa",
-  "0c883e0c85fa0dc2": "Code",
+  "0c883e0c85fa0dc2": "Kód",
   "1beaf4a85c14844b": "Párovací kód",
   "db241d2806290873": "Pro počítače ve vaší místní síti nebo tailnetu. Počítač si ponechává vlastní přihlašovací údaje k poskytovatelům.",
   "28bf693bf7f84961": "Nebo použijte spravovaný relay",
@@ -1937,7 +1937,7 @@
   "ee8e6f38359d106a": "MCP servery",
   "5eaae12d8b0208db": "brána",
   "57f61620a52a9a16": "konektor",
-  "6eefc4a4a2fea182": "Code",
+  "6eefc4a4a2fea182": "Kód",
   "ecba5df38e97ffdd": "Projekty",
   "820956969bef9b61": "projekt",
   "e893a8622cbc024f": "přehled",
@@ -4711,7 +4711,7 @@
     ]
   ],
   "7c5a779c141d3cb2": [
-    ["status", "select", { "completed": "Delegována podřízený úloha", "declined": "Odmítnuto delegování podřízené úlohy", "failed": "Nepodařilo se delegovat podřízenou úlohu", "inProgress": "Delegování podřízené úlohy", "other": "Delegování podřízené úlohy", "stopped": "Zastaveno delegování podřízené úlohy" }]
+    ["status", "select", { "completed": "Delegována podřízená úloha", "declined": "Odmítnuto delegování podřízené úlohy", "failed": "Nepodařilo se delegovat podřízenou úlohu", "inProgress": "Delegování podřízené úlohy", "other": "Delegování podřízené úlohy", "stopped": "Zastaveno delegování podřízené úlohy" }]
   ],
   "8d48efe1a1e555b7": [
     [
@@ -6305,7 +6305,7 @@
   "c77dcd5536c20ccc": "Poskytovatel změnu odmítl.",
   "65532f45ab2a7a6f": ["Název ", ["term", "select", { "cr": "change requestu", "mr": "merge requestu", "other": "pull requestu" }]],
   "cc01216ec16e1229": ["Popis ", ["term", "select", { "cr": "change requestu", "mr": "merge requestu", "other": "pull requestu" }]],
-  "a5f8407d3022c4c2": "Code",
+  "a5f8407d3022c4c2": "Kód",
   "25aabb11cf5057a7": "Testy",
   "5adf6b20efd9050f": "Mocky",
   "a797a614624e676b": "Generované",
