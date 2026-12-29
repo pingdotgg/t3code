@@ -32,6 +32,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -91,12 +92,14 @@ import {
   handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
+  compactionSinceUsage,
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  groupedCommandName,
   isSlashCommandMessage,
   scheduledResponseContext,
   withInlineContext,
@@ -259,9 +262,9 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
   return undefined;
 });
 
-const CUT_TURN_SETTLED = "cut-turn-settled";
-const ABANDONED_TURN_ENDED = "abandoned-turn-ended";
-const RETRY_ADMISSION = "retry-admission";
+const CUT_TURN_SETTLED = "cut-turn-settled" as const;
+const EARLIER_TURN_ENDED = "earlier-turn-ended" as const;
+const RETRY_ADMISSION = "retry-admission" as const;
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -674,6 +677,8 @@ export const layer: Layer.Layer<
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
                 return request?.type === "run_interrupt_request" ? request.message : undefined;
               }),
+              // A missed Stop request leaves a `closeSessionOnStop` session open.
+              Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
       };
@@ -932,6 +937,7 @@ export const layer: Layer.Layer<
       >;
       readonly discard: ProviderAdapter.ProviderAdapterSessionRuntime["discardPreparedCompaction"];
       readonly sessionThreshold: number | undefined;
+      readonly blocked: Effect.Effect<boolean>;
       readonly message: "compaction" | "other_slash" | "normal";
       readonly run: OrchestrationV2Run;
       readonly rootNode: OrchestrationV2ExecutionNode;
@@ -997,6 +1003,8 @@ export const layer: Layer.Layer<
         : null;
       // Kept for a later turn only while it still fits the session and nothing asked to compact.
       if (reason === null && matches && input.message !== "compaction") return "unused" as const;
+      // Taking the copy now would drop it, and the next turn would pay for another.
+      if (reason === "compaction_due" && (yield* input.blocked)) return "unused" as const;
       // Keep the copy visible to invalidation until the write. The taker owns all cleanup.
       let committed = false;
       const applyTaken = Effect.gen(function* () {
@@ -1175,12 +1183,21 @@ export const layer: Layer.Layer<
             source.status === "rolled_back" &&
             source.ordinal >= contextBoundary,
         );
-      const deliveredAttemptIds = new Set(
-        projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
-      );
-      const slashCommandMessageIds = new Set(
+      const deliveredAttemptIds = new Set<RunAttemptId | null>();
+      const deferredAttemptIds = new Set<RunAttemptId | null>();
+      for (const turn of projection.providerTurns) {
+        if (isDeliveredProviderTurn(turn)) deliveredAttemptIds.add(turn.runAttemptId);
+        if (turn.contextDeferred === true) deferredAttemptIds.add(turn.runAttemptId);
+      }
+      const commandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
+      if (deferredAttemptIds.size > 0) {
+        for (const source of projection.runs) {
+          if (deferredAttemptIds.has(source.activeAttemptId))
+            commandMessageIds.add(source.userMessageId);
+        }
+      }
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1229,9 +1246,7 @@ export const layer: Layer.Layer<
       const deferredRewoundHandoff =
         isRewoundBoundaryHandoff &&
         firstHandoff.delivery === undefined &&
-        keptAcceptedAfterFirstHandoff.every((source) =>
-          slashCommandMessageIds.has(source.userMessageId),
-        )
+        keptAcceptedAfterFirstHandoff.every((source) => commandMessageIds.has(source.userMessageId))
           ? firstHandoff
           : undefined;
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
@@ -1261,7 +1276,7 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    slashCommandMessageIds.has(source.userMessageId))),
+                    commandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1721,7 +1736,7 @@ export const layer: Layer.Layer<
         if (!repaired.committed) return;
         // The provider reported how a turn ended while this start waited for it to stop. That can
         // change what this start must send, so read the stored outcome.
-        if (repaired.storedEvents.length < repairEvents.length) return ABANDONED_TURN_ENDED;
+        if (repaired.storedEvents.length < repairEvents.length) return EARLIER_TURN_ENDED;
         const repairedTurns = new Map(
           repairEvents.map((event) => [event.payload.id, event.payload]),
         );
@@ -1936,6 +1951,7 @@ export const layer: Layer.Layer<
           runId: run.id,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
+          whileProviderTurnsStopped: droppedCutTurns.map((dropped) => dropped.turn.id),
           events: [
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
@@ -1975,9 +1991,12 @@ export const layer: Layer.Layer<
             )),
           ],
         });
-        if (!settled.committed) return;
+        if (!settled.committed && !(yield* isCurrentAttemptInStatus("starting"))) return;
         // The restarted start captures the same baseline; never let the two write at once.
         yield* baseline;
+        // Refused for a current run: the provider reported how a turn ended during the check, so
+        // read the stored outcome.
+        if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
       const preparedCompaction =
@@ -2009,6 +2028,7 @@ export const layer: Layer.Layer<
             session.compactionThreshold?.(preparedCompaction.sourceNativeThreadId) ??
             Effect.undefined
           ),
+          blocked: session.preparedCompactionBlocked?.(providerThread) ?? Effect.succeed(false),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
             : isSlashCommandMessage(providerMessage)
@@ -2171,11 +2191,7 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
-      let compactionMessageIdSet: ReadonlySet<string> | undefined;
-      const compactionMessageIds = () =>
-        (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
-        ));
+      const compactionMessageIds = () => commandMessageIds;
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
@@ -2303,16 +2319,57 @@ export const layer: Layer.Layer<
           (source) =>
             source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
         );
-        // Without telemetry a handoff's budget includes every accepted native input.
-        const nativeContextEstimate = Effect.gen(function* () {
+        // Without telemetry a handoff's budget includes every native input accepted since /compact.
+        const nativeContextEstimate = Effect.fnUntraced(function* (
+          budgetProviderThread: OrchestrationV2ProviderThread,
+          compactedBy: OrchestrationV2Run | undefined,
+        ) {
           if (!sameNativeThread) return 0;
+          if (compactedBy !== undefined) {
+            // The projection always holds the last completed run, so it shows whether any ran since.
+            const ranSince = new Set(
+              projection.runs
+                .filter((source) => runRanAfter(source, compactedBy))
+                .map((source) => source.id),
+            );
+            if (
+              !acceptedAttempts.some(
+                (source) => source.runId !== run.id && ranSince.has(source.runId),
+              ) &&
+              !settledHandoffs.some((handoff) =>
+                ranSince.has(handoff.delivery?.runId ?? handoff.targetRunId),
+              )
+            )
+              return 0;
+          }
           const records = yield* fullTurnRecords;
           const delivered = new Set(
             records.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
           );
-          const accepted = records.attempts.filter(
-            (source) => source.providerThreadId === providerThread.id && delivered.has(source.id),
+          const compactedRunIds = new Set(
+            compactedBy === undefined
+              ? []
+              : records.runs
+                  .filter((source) => !runRanAfter(source, compactedBy))
+                  .map((source) => source.id),
           );
+          const accepted = records.attempts.filter(
+            (source) =>
+              source.providerThreadId === providerThread.id &&
+              delivered.has(source.id) &&
+              !compactedRunIds.has(source.runId),
+          );
+          const nativeHandoffItemIds =
+            compactedBy === undefined
+              ? deliveredItemIds
+              : new Set(
+                  settledHandoffs
+                    .filter(
+                      (handoff) =>
+                        !compactedRunIds.has(handoff.delivery?.runId ?? handoff.targetRunId),
+                    )
+                    .flatMap((handoff) => handoff.delivery?.itemIds ?? []),
+                );
           const nativeInputRunIds = new Set(
             accepted
               .filter(
@@ -2358,7 +2415,10 @@ export const layer: Layer.Layer<
                     !isCovered(item) &&
                     !legacyRecoveredRunIds.has(item.runId) &&
                     !rolledBackRunIds.has(item.runId)));
-              if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
+              if (
+                item.runId === run.id ||
+                (!acceptedNatively && !nativeHandoffItemIds.has(item.id))
+              )
                 return 0;
               const historical = historicalMessage(item);
               const nativeAttachments =
@@ -2375,10 +2435,6 @@ export const layer: Layer.Layer<
         const modelContextWindow =
           knownModelWindow ??
           (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
-        const budgetProviderThread = {
-          ...loadedProviderThread,
-          contextUsage: handoffUsage,
-        };
         const missedRuns = projection.runs.filter(
           (source) =>
             source.ordinal < run.ordinal &&
@@ -2398,6 +2454,15 @@ export const layer: Layer.Layer<
           missedRuns,
           missedRunIds,
           budget: Effect.gen(function* () {
+            // Adapters that report usage on the provider thread reset it there when they compact.
+            const compactedBy =
+              handoffUsage === null || measuredContext === undefined
+                ? undefined
+                : compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
+            const budgetProviderThread = {
+              ...loadedProviderThread,
+              contextUsage: compactedBy === undefined ? handoffUsage : null,
+            };
             return handoffBudget({
               tokenCap,
               modelContextWindow,
@@ -2406,7 +2471,7 @@ export const layer: Layer.Layer<
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
-                  ? yield* nativeContextEstimate
+                  ? yield* nativeContextEstimate(budgetProviderThread, compactedBy)
                   : 0,
             });
           }),
@@ -2453,14 +2518,12 @@ export const layer: Layer.Layer<
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
           let lastPromptOrdinal = 0;
           for (const attempt of acceptedAttempts) {
             if (missedRunIds.has(attempt.runId)) continue;
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
-            const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (commandMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -2568,6 +2631,11 @@ export const layer: Layer.Layer<
         const recovery = yield* recoveryHandoff;
         if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
         const { handoff, transferId, createdAt } = recovery;
+        // A session no prompt reached has nothing to recover; its stopped messages still go along.
+        const hadConversation =
+          providerThread.forkedFrom !== null ||
+          projection.thread.historyOrigin === "v1_import" ||
+          (yield* fullTurnRecords).providerTurns.some(deliveredHere);
         const previousRun = projection.runs.findLast(
           (candidate) =>
             candidate.providerThreadId === providerThread.id &&
@@ -2649,7 +2717,7 @@ export const layer: Layer.Layer<
             },
           },
         ];
-        return { handoff, turnItem: handoffTurnItem, events };
+        return { handoff, turnItem: hadConversation ? handoffTurnItem : undefined, events };
       });
       // A fresh session would orphan background work still running on the native thread.
       const hasPendingWork = (thread: OrchestrationV2ProviderThread) =>
@@ -3230,8 +3298,7 @@ export const layer: Layer.Layer<
             ...covered
               .filter(
                 (source) =>
-                  source.status === "completed" &&
-                  !slashCommandMessageIds.has(source.userMessageId),
+                  source.status === "completed" && !commandMessageIds.has(source.userMessageId),
               )
               .map((source) => source.ordinal),
           );
@@ -3530,6 +3597,17 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      const isCachedCommand = Effect.fnUntraced(function* (name: string) {
+        if (Option.isNone(providerRegistry)) return false;
+        const provider = (yield* providerRegistry.value.getProviders).find(
+          (candidate) => candidate.instanceId === run.providerInstanceId,
+        );
+        const workspace = provider?.workspaceSnapshots?.find(
+          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+        );
+        const commands = workspace?.slashCommands ?? provider?.slashCommands ?? [];
+        return commands.some((command) => command.name === name);
+      });
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
@@ -3619,6 +3697,29 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
           const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          let ranBareCommand = false;
+          // A command may ignore its arguments, so anything added to the user's words (a file, a
+          // joined steer, context) needs the full prompt.
+          const commandName =
+            prompted &&
+            !turnInput.resume &&
+            !compact &&
+            turnInput.message.attachments.length === 0 &&
+            ownText === providerMessage.text
+              ? groupedCommandName(ownText)
+              : undefined;
+          // The cached list only spares a path the adapter's live lookup, which has the final say.
+          const bareCommand =
+            commandName !== undefined && (yield* isCachedCommand(commandName))
+              ? {
+                  text: ownText,
+                  onSend: Effect.sync(() => {
+                    ranBareCommand = true;
+                    inlineDeliveredHandoffs =
+                      pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff];
+                  }),
+                }
+              : undefined;
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3667,6 +3768,7 @@ export const layer: Layer.Layer<
                     ? {}
                     : { inlineContextLength: text.length - ownText.length }),
                   ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
+                  ...(bareCommand === undefined ? {} : { bareCommand }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -3698,10 +3800,12 @@ export const layer: Layer.Layer<
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
                 [
-                  delivery.delivered,
-                  ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                  ...(ranBareCommand ? [] : [delivery.delivered]),
+                  ...((deferSideChatContext || ranBareCommand) &&
+                  redeliveredSideChatHandoff !== undefined
                     ? [persistHandoff(redeliveredSideChatHandoff)]
                     : sideChatContext === "" ||
+                        ranBareCommand ||
                         activeSideChatHandoff === undefined ||
                         nativeThreadId == null
                       ? []
@@ -4048,28 +4152,17 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            // Settling a turn a restart cut off, or moving to a compacted session, changes what a
-            // start reads, so it starts again; each can happen once.
-            const firstAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
-            // The repair leaves no abandoned turn running, so this too can happen only once.
-            const startAttempt = firstAttempt.pipe(
-              Effect.filterOrElse(
-                (started) => started !== ABANDONED_TURN_ENDED,
-                () => firstAttempt,
-              ),
-              Effect.map((started) => (started === ABANDONED_TURN_ENDED ? undefined : started)),
-            );
-            const startSettled = startAttempt.pipe(
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-            );
+            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            // These outcomes change what a start reads, so it starts again. Each repeat settles a
+            // stopped turn, follows an earlier turn's reported end or uses up a prepared
+            // compaction, so the thread's turns bound it.
+            const startSettled = Effect.gen(function* () {
+              let started = yield* startAttempt;
+              while (started === EARLIER_TURN_ENDED || started === CUT_TURN_SETTLED) {
+                started = yield* startAttempt;
+              }
+              return started;
+            });
             if (cwd === undefined) return yield* startSettled;
             const resolvedCwd = path.resolve(cwd);
             return yield* withTurnStartReservation(
