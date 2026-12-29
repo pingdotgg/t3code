@@ -38,13 +38,17 @@ export function useCanPairExternalBrowser(environmentId: EnvironmentId | null): 
   return canShareAccess && canOperatePreview;
 }
 
-/** The extension dials the environment's own address, which one reached through the relay does not have. */
+/**
+ * The extension dials the environment's own address. One reached through the relay does not have
+ * one, and an SSH tunnel's is a local port that changes when the desktop app restarts.
+ */
 export function isReachableByExternalBrowser(
   connection: Option.Option<{ readonly target: { readonly _tag: string } }>,
 ): boolean {
   return Option.match(connection, {
     onNone: () => false,
-    onSome: ({ target }) => target._tag !== "RelayConnectionTarget",
+    onSome: ({ target }) =>
+      target._tag !== "RelayConnectionTarget" && target._tag !== "SshConnectionTarget",
   });
 }
 
