@@ -1885,8 +1885,7 @@ describe("sidebar thread project name", () => {
 });
 
 describe("sidebar draft context menu", () => {
-  it("enables Copy -> Path while open when the task-folder lookup settles and ignores stale drafts", async () => {
-    using stack = new DisposableStack();
+  const setupDraftMenuFixture = (stack: DisposableStack) => {
     stack.defer(() => dismissContextMenu(false));
     const drafts = useComposerDraftStore.getState();
     stack.defer(() => useComposerDraftStore.setState(drafts, true));
@@ -1914,6 +1913,21 @@ describe("sidebar draft context menu", () => {
     stack.defer(() => vi.mocked(useProjects).mockRestore());
     stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
     stack.defer(() => vi.mocked(useThreadRouteTarget).mockRestore());
+
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    stack.use(writeText);
+
+    const findMenuButton = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu="true"] button')].find(
+        (button) => button.textContent?.trim() === label,
+      );
+
+    return { drafts, storefront, writeText, findMenuButton };
+  };
+
+  it("enables Copy -> Path while open when the task-folder lookup settles and ignores stale drafts", async () => {
+    using stack = new DisposableStack();
+    const { drafts, storefront, writeText, findMenuButton } = setupDraftMenuFixture(stack);
 
     const draftA = DraftId.make("draft-a");
     drafts.setProjectDraftThreadId(
@@ -1958,19 +1972,11 @@ describe("sidebar draft context menu", () => {
       }),
     );
 
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    stack.use(writeText);
-
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-
-    const findMenuButton = (label: string) =>
-      [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu="true"] button')].find(
-        (button) => button.textContent?.trim() === label,
-      );
 
     // Open draft A's menu while pending, then switch to draft B before draft A settles.
     const rowA = screen.getByText("First draft").element();
@@ -2002,5 +2008,81 @@ describe("sidebar draft context menu", () => {
     await expect
       .poll(() => writeText.mock.calls.at(-1)?.[0])
       .toBe("/worktrees/feat-b/apps/storefront");
+  });
+
+  it("keeps the cached subfolder path when a refresh fails while the menu is open", async () => {
+    using stack = new DisposableStack();
+    const { drafts, storefront, writeText, findMenuButton } = setupDraftMenuFixture(stack);
+
+    const draft = DraftId.make("draft-cached-refresh-fail");
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(storefront.environmentId, storefront.id),
+      draft,
+      {
+        threadId: ThreadId.make("draft-thread-cached-refresh-fail"),
+        worktreePath: "/worktrees/feat-cached",
+        branch: "feat/cached",
+      },
+    );
+    drafts.setPrompt(draft, "Cached draft");
+
+    let runCount = 0;
+    let failRefresh: (() => void) | null = null;
+    const atom = Atom.make(
+      Effect.suspend(() => {
+        runCount += 1;
+        if (runCount === 1) {
+          return Effect.succeed({
+            taskFolder: null,
+            workingDirectory: "/worktrees/feat-cached/apps/storefront",
+          });
+        }
+        return Effect.callback<
+          { taskFolder: null; workingDirectory: string },
+          { readonly _tag: "TaskFolderOffline" }
+        >((resume) => {
+          failRefresh = () => resume(Effect.fail({ _tag: "TaskFolderOffline" }));
+        });
+      }),
+    ) as unknown as ReturnType<typeof filesystemEnvironment.taskFolder>;
+
+    // Keep the cached result mounted and start a refresh before opening the menu.
+    stack.defer(appAtomRegistry.mount(atom));
+    const initial = await executeAtomQuery(appAtomRegistry, atom, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+    expect(initial._tag).toBe("Success");
+    appAtomRegistry.refresh(atom);
+    await expect.poll(() => failRefresh).not.toBeNull();
+    expect(appAtomRegistry.get(atom)._tag).toBe("Success");
+    expect(appAtomRegistry.get(atom).waiting).toBe(true);
+
+    stack.use(vi.spyOn(filesystemEnvironment, "taskFolder").mockReturnValue(atom));
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const row = screen.getByText("Cached draft").element();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+    await expect.poll(() => findMenuButton("Copy")).toBeDefined();
+    findMenuButton("Copy")!.click();
+    await expect.poll(() => findMenuButton("Path")?.disabled).toBe(false);
+
+    // Fail the in-flight refresh while the menu is open; Copy -> Path must keep the cached subfolder.
+    failRefresh!();
+    const settled = await executeAtomQuery(appAtomRegistry, atom, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+    expect(settled._tag).toBe("Failure");
+
+    await userEvent.click(findMenuButton("Path")!);
+    await expect
+      .poll(() => writeText.mock.calls.at(-1)?.[0])
+      .toBe("/worktrees/feat-cached/apps/storefront");
   });
 });

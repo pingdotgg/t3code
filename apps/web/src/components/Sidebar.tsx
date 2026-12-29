@@ -1,5 +1,8 @@
 import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  selectEnvironmentQueryData,
+} from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -3373,18 +3376,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
         const taskFolderState = taskFolder ? appAtomRegistry.get(taskFolder) : null;
-        let draftPath =
-          taskFolder === null
-            ? workspacePath
-            : taskFolderState?._tag === "Success"
-              ? (taskFolderState.value.workingDirectory ?? workspacePath)
-              : taskFolderState?._tag === "Failure"
-                ? workspacePath
-                : undefined;
-        let pathPending =
-          taskFolder !== null &&
-          taskFolderState?._tag !== "Success" &&
-          taskFolderState?._tag !== "Failure";
+        let pathPending = taskFolderState?._tag === "Initial";
+        let draftPath = pathPending
+          ? undefined
+          : ((taskFolderState
+              ? selectEnvironmentQueryData(taskFolderState)?.workingDirectory
+              : undefined) ?? workspacePath);
         const buildItems = () =>
           buildDraftActionMenuItems(
             {
@@ -3397,24 +3394,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           );
         let updateMenu: ((items: readonly ContextMenuItem<DraftActionMenuId>[]) => void) | null =
           null;
-        let querySettled = taskFolder === null;
         if (taskFolder) {
           void executeAtomQuery(appAtomRegistry, taskFolder, {
             reportFailure: false,
             reportDefect: false,
           })
             .then((result) => {
-              const hadPath = Boolean(draftPath);
-              const wasPending = pathPending;
-              draftPath =
-                result._tag === "Success"
-                  ? (result.value.workingDirectory ?? workspacePath)
-                  : workspacePath;
-              pathPending = false;
-              querySettled = true;
-              if (wasPending || Boolean(draftPath) !== hadPath) {
-                updateMenu?.(buildItems());
+              if (result._tag === "Success") {
+                draftPath = result.value.workingDirectory ?? workspacePath;
+              } else {
+                draftPath ??= workspacePath;
               }
+              pathPending = false;
+              updateMenu?.(buildItems());
             })
             .finally(() => releaseTaskFolder?.());
         }
@@ -3427,7 +3419,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? {
                   subscribe: (update) => {
                     updateMenu = update;
-                    if (querySettled) {
+                    if (!pathPending) {
                       update(buildItems());
                     }
                     return () => {
