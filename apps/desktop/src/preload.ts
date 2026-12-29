@@ -371,6 +371,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.WINDOW_FULLSCREEN_STATE_CHANNEL, wrappedListener);
     };
   },
+  setStudioAgentWorking: (working) =>
+    ipcRenderer.invoke(IpcChannels.SET_STUDIO_AGENT_WORKING_CHANNEL, working),
   onWindowHiddenStateChange: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, hidden: unknown) => {
       if (typeof hidden === "boolean") listener(hidden);

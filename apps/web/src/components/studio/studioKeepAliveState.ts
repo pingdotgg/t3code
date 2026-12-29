@@ -10,11 +10,14 @@ import { create } from "zustand";
 interface StudioKeepAliveState {
   /** Scopes whose apps have started in this window: shown once, or opened by an agent. */
   readonly started: Readonly<Record<string, true>>;
+  /** Agent calls in progress per scope; while any is, an unshown tab's frame keeps drawing. */
+  readonly working: Readonly<Record<string, number>>;
   readonly start: (scope: string) => void;
 }
 
 export const useStudioKeepAliveStore = create<StudioKeepAliveState>()((set) => ({
   started: {},
+  working: {},
   start: (scope) =>
     set((state) =>
       state.started[scope] ? state : { started: { ...state.started, [scope]: true } },
@@ -96,4 +99,36 @@ export function subscribeStudioSlot(scope: string, listener: () => void): () => 
   const entry = entryOf(scope);
   entry.listeners.add(listener);
   return () => entry.listeners.delete(listener);
+}
+
+const addWork = (scope: string, delta: number) =>
+  useStudioKeepAliveStore.setState((state) => {
+    const count = (state.working[scope] ?? 0) + delta;
+    const { [scope]: _, ...rest } = state.working;
+    return { working: count > 0 ? { ...rest, [scope]: count } : rest };
+  });
+
+let windowWork = 0;
+
+/**
+ * Keeps `scope`'s app answering while an agent call needs it, until the returned release runs.
+ * Most apps answer their page API only from `requestAnimationFrame`, which Chromium stops for a
+ * hidden frame and for a covered or minimized desktop window; so the layer keeps the tab's frame
+ * drawing, and desktop keeps the window unthrottled, only while a call is in progress.
+ */
+export function holdStudioAgentWork(scope: string): () => void {
+  // A box left outside the viewport, or barely in it, is throttled too. A slot that shows the tab
+  // lays it out again, so moving an unshown frame is never seen.
+  const frame = studioKeepAliveFrame(scope);
+  if (frame && activeStudioSlot(scope) === null) frame.style.transform = "translate(0px, 0px)";
+  addWork(scope, 1);
+  // An older desktop shell has no such method.
+  if (windowWork++ === 0) void window.desktopBridge?.setStudioAgentWorking?.(true);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    addWork(scope, -1);
+    if (--windowWork === 0) void window.desktopBridge?.setStudioAgentWorking?.(false);
+  };
 }

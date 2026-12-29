@@ -34,6 +34,23 @@ const sentence = (text: string) => {
 
 // The window's and frame's own timers answer as a refusal, e.g. "The app did not answer x within 20 s."
 const TIMED_OUT = /\btimed out\b|\bdid(?: not|n't) (?:answer|open|respond)\b.*?\bwithin \d/i;
+/** A window timer's own sentence; what follows is why, such as a hidden window, and is kept. */
+const TIMER_SENTENCE = /^.*?\bwithin \d+(?:\.\d+)? ?s\.\s*/i;
+
+const timeoutError = (kind: CallKind, why: string): StudioToolError => {
+  const prefix =
+    why === "" ? "Studio did not answer in time." : `Studio did not answer in time. ${why}`;
+  return studioError(
+    "timeout",
+    kind === "run"
+      ? `${prefix} The command may still have run: call studio_inspect_app before you retry.`
+      : kind === "import"
+        ? `${prefix} The file may still have arrived: check the document with studio_inspect_app before you import it again.`
+        : kind === "open"
+          ? `${prefix} The app may still be opening: call studio_get_status to see the tab before you retry.`
+          : `${prefix} Call studio_get_status, then retry.`,
+  );
+};
 
 /** `open` replaces or shows a document; `import` adds to one, so a lost answer may still have added. */
 export type CallKind = "read" | "open" | "import" | "run";
@@ -44,10 +61,8 @@ export const toStudioToolError = (
   kind: CallKind,
 ): StudioToolError => {
   if (error.reason === "app-error" && TIMED_OUT.test(error.message)) {
-    return toStudioToolError(
-      new StudioAutomationError({ reason: "timeout", message: error.message }),
-      kind,
-    );
+    const rest = error.message.replace(TIMER_SENTENCE, "");
+    return timeoutError(kind, rest === error.message ? "" : cut(rest, MAX_APP_MESSAGE_CHARS));
   }
   switch (error.reason) {
     case "no-host":
@@ -66,16 +81,7 @@ export const toStudioToolError = (
         "The app open in Studio cannot do this. Call studio_get_status: `api` false means it takes no commands, `files` false means it cannot open or save workspace files.",
       );
     case "timeout":
-      return studioError(
-        "timeout",
-        kind === "run"
-          ? "Studio did not answer in time. The command may still have run: call studio_inspect_app before you retry."
-          : kind === "import"
-            ? "Studio did not answer in time. The file may still have arrived: check the document with studio_inspect_app before you import it again."
-            : kind === "open"
-              ? "Studio did not answer in time. The app may still be opening: call studio_get_status to see the tab before you retry."
-              : "Studio did not answer in time. Call studio_get_status, then retry.",
-      );
+      return timeoutError(kind, "");
     case "busy":
       return studioError(
         "busy",
