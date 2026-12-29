@@ -1511,7 +1511,10 @@ const make = Effect.gen(function* () {
               SeveralRepositoriesError: (cause) =>
                 new PullRequestForgeError({
                   local: "several-repositories",
-                  detail: `This folder holds several repositories (${cause.candidates.join(", ")}). Pass repositoryPath to select one.`,
+                  detail:
+                    `This folder holds several repositories (${cause.candidates.join(", ")}). ` +
+                    "Pass a listed path as repositoryPath. If yours is missing, check the project's tracked folders. " +
+                    "For a linked worktree, select its tracked repository and pass the local branch name as head without the owner prefix.",
                   cause,
                 }),
             }),

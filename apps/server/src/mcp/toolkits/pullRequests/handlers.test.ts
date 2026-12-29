@@ -1648,6 +1648,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
         );
         expect(error.message).toContain("(site, api)");
+        expect(error.message).toContain("repositoryPath");
+        expect(error.message).toContain("tracked folders");
+        expect(error.message).toContain("local branch name as head");
       }).pipe(Effect.scoped),
     );
 
