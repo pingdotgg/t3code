@@ -386,9 +386,9 @@ import {
 import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
-  useLiveThreadLinkLabels,
   useQuietThreadShellSelector,
 } from "../../state/entities";
+import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
