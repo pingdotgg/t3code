@@ -19,7 +19,7 @@ export function useWorkUpdatesDescription(
         <>
           {gt`Connect to TruSphere to get Work updates.`}{" "}
           <Link
-            to="/settings/messaging"
+            to="/settings/ping"
             hash="trusphere-connection"
             className="underline"
             data-testid="work-updates-connect"

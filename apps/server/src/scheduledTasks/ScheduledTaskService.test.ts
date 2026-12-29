@@ -1,5 +1,7 @@
 import * as NodeUtil from "node:util";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   BotId,
@@ -13,16 +15,19 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   reportedScheduledRunStatus,
   ScheduledTaskError,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts/scheduledTask";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -42,11 +47,14 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
+import * as ServerConfig from "../config.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 
@@ -1192,6 +1200,271 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a one-time run whose worktree fetch cannot reach the remote is tried again", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-sched-" }));
+    for (const args of [
+      ["init", "-b", "main"],
+      ["config", "user.email", "schedule@example.test"],
+      ["config", "user.name", "Schedule"],
+      ["commit", "--allow-empty", "-m", "initial"],
+      ["remote", "add", "origin", "https://example.invalid/x.git"],
+      ["update-ref", "refs/remotes/origin/main", "HEAD"],
+    ]) {
+      yield* git.execute({ operation: "schedule-test", cwd: repo, args });
+    }
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const project = yield* projects.create({
+        commandId: CommandId.make("command:project"),
+        projectId: ProjectId.make("project:unreachable-remote"),
+        title: "Unreachable remote",
+        workspaceRoot: repo,
+      });
+      const { task } = yield* service.upsert({
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId: project.id,
+        workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const failed = yield* service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "failed"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      // Only as far as the run time: git's own timeouts run on this clock too.
+      yield* TestClock.adjust("1 minute");
+      const current = Option.getOrThrow(yield* Fiber.join(failed));
+      assert.include(current?.lastRunError ?? "", "Git could not reach the remote");
+      assert.isNotNull(current?.nextRunAt);
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest("/repo", { prefix: "t3-sched-git-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.merge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
+);
+
+it.effect.each([
+  { name: "prepares the same run again", next: "wait" },
+  { name: "is dropped by a save", next: "save" },
+  { name: "is dropped once the thread's own Retry prepares the run", next: "retry" },
+  { name: "is dropped with the thread", next: "delete" },
+  { name: "launches nothing when the thread's own Retry wins as it comes due", next: "race" },
+] as const)("a one-time run's retry after an unreachable remote $name", ({ next }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:unreachable");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const launches = yield* Ref.make(0);
+    const retries = yield* Ref.make<ReadonlyArray<RunId>>([]);
+    const sendFirstMessage = yield* Ref.make<(messageId: MessageId) => Effect.Effect<void>>(
+      () => Effect.void,
+    );
+    const prepareAgain = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const duringOriginRead = yield* Ref.make<Effect.Effect<unknown>>(Effect.void);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(sendFirstMessage)),
+            Effect.flatMap((send) => send(input.initialMessage!.messageId!)),
+            Effect.as(makeStubLaunchResult(threadId, input)),
+          ),
+        retryPreparation: (input) =>
+          Ref.update(retries, (runIds) => [...runIds, input.runId]).pipe(
+            Effect.andThen(Ref.get(prepareAgain)),
+            Effect.flatten,
+            Effect.as({ sequence: 0, storedEvents: [] }),
+          ),
+      }),
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(
+          ScheduledTaskService.ScheduledTaskWebhookOrigin,
+          Ref.get(duringOriginRead).pipe(Effect.flatten, Effect.as({ relayHookBaseUrl: null })),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      yield* Ref.set(sendFirstMessage, (messageId) =>
+        threadManagement
+          .sendToThread({
+            commandId: CommandId.make("command:unreachable:send"),
+            projectId,
+            threadId,
+            messageId,
+            text: "Draft the release notes",
+            attachments: [],
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+            mode: "auto",
+          })
+          .pipe(Effect.asVoid, Effect.orDie),
+      );
+      const input = {
+        id: ScheduledTaskId.make("task:unreachable"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } satisfies ScheduledTaskUpsertInput;
+      const { task } = yield* service.upsert(input);
+      const taskWhen = (matches: (status: string, nextRunAt: string | null) => boolean) =>
+        service.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter(
+            (current) => current !== undefined && matches(current.lastRunStatus, current.nextRunAt),
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      const dispatched = yield* taskWhen((status) => status === "succeeded");
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(dispatched);
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const setRunStatus = (status: "failed" | "preparing" | "completed") =>
+        Effect.gen(function* () {
+          const at = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`seed:unreachable:${status}:${DateTime.toEpochMillis(at)}`),
+                type: "run.updated",
+                threadId,
+                occurredAt: at,
+                payload: { ...run, status, completedAt: status === "preparing" ? null : at },
+              },
+            ],
+          });
+        });
+      yield* Ref.set(prepareAgain, setRunStatus("preparing").pipe(Effect.orDie));
+      const failedAt = yield* DateTime.now;
+      const waiting = yield* taskWhen(
+        (status, nextRunAt) => status === "failed" && nextRunAt !== null,
+      );
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:unreachable:error-item"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: failedAt,
+            payload: {
+              id: TurnItemId.make("turn-item:unreachable:error"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 99,
+              status: "failed",
+              title: "Workspace preparation failed",
+              startedAt: failedAt,
+              completedAt: failedAt,
+              updatedAt: failedAt,
+              type: "error",
+              failure: {
+                class: "validation_error",
+                message:
+                  "Workspace preparation failed during provision worktree: git fetch origin failed",
+                code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+                retryable: true,
+              },
+            },
+          },
+        ],
+      });
+      yield* setRunStatus("failed");
+      const armed = Option.getOrThrow(yield* Fiber.join(waiting));
+      assert.isAbove(Date.parse(armed!.nextRunAt!), DateTime.toEpochMillis(failedAt));
+
+      if (next === "wait") {
+        const retried = yield* taskWhen(
+          (status, nextRunAt) => status === "succeeded" && nextRunAt === null,
+        );
+        const removed = yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks.length === 0),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(retried);
+        assert.deepEqual(yield* Ref.get(retries), [run.id]);
+        // The retried run is still the task's run: finishing it uses the task up.
+        yield* setRunStatus("completed");
+        yield* Fiber.join(removed);
+      } else if (next === "race") {
+        // The scheduler has read the due row and reads the origin before it claims the retry.
+        const dueAt = Date.parse(armed!.nextRunAt!);
+        yield* Ref.set(
+          duringOriginRead,
+          Effect.gen(function* () {
+            if ((yield* Clock.currentTimeMillis) < dueAt) return;
+            yield* Ref.set(duringOriginRead, Effect.void);
+            yield* setRunStatus("preparing").pipe(Effect.orDie);
+            yield* service.subscribeList().pipe(
+              Stream.filter(({ tasks }) => tasks[0]?.nextRunAt === null),
+              Stream.runHead,
+              Effect.orDie,
+            );
+          }),
+        );
+        yield* TestClock.adjust("2 minutes");
+        assert.deepEqual(yield* Ref.get(retries), []);
+        const [current] = (yield* service.list()).tasks;
+        assert.equal(current?.lastRunStatus, "succeeded");
+        assert.isNull(current?.nextRunAt);
+      } else {
+        const dropped = yield* taskWhen((_, nextRunAt) => nextRunAt === null);
+        if (next === "save") yield* service.upsert({ ...input, prompt: "Draft the changelog" });
+        if (next === "retry") yield* setRunStatus("preparing");
+        if (next === "delete") yield* service.deleteForThread(threadId);
+        const current = Option.getOrThrow(yield* Fiber.join(dropped));
+        assert.equal(current?.lastRunStatus, next === "retry" ? "succeeded" : "failed");
+        yield* TestClock.adjust("2 hours");
+        assert.deepEqual(yield* Ref.get(retries), []);
+        assert.isNull((yield* service.list()).tasks[0]?.nextRunAt);
+      }
+      assert.equal(yield* Ref.get(launches), 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -2059,4 +2332,111 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("records an automated asker when an ordinary scheduled task targets a bot's chat", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:bot-scheduled");
+    const botThreadId = ThreadId.make("thread:bot-main-chat");
+    const botId = BotId.make("bot-ordinary-sched");
+    const now = "2026-12-28T22:00:00.000Z";
+    yield* sql`
+      INSERT INTO bot (
+        bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+        runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+        enabled, created_at, updated_at
+      ) VALUES (
+        ${botId}, 'Inbox Triage', 'personal', 'owner', '', 1, '{}', 'approval-required',
+        ${projectId}, '{"type":"root"}', '{"mcpServers":[],"allow":["*"],"deny":[]}', '{}',
+        1, ${now}, ${now}
+      )
+    `;
+    yield* sql`
+      INSERT INTO bot_conversation (
+        bot_id, channel, conversation_key, thread_id, asker_json, created_at
+      ) VALUES (
+        ${botId}, 't3', 'main', ${botThreadId},
+        '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', ${now}
+      )
+    `;
+    const sentMessages = yield* Ref.make<Array<MessageId>>([]);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: { register: () => Effect.void },
+      decorateThreadManagement: (real) => ({
+        ...real,
+        getThreadShell: (id) =>
+          id === botThreadId
+            ? Effect.succeed({
+                id: botThreadId,
+                projectId,
+                deletedAt: null,
+                archivedAt: null,
+              } as never)
+            : real.getThreadShell(id),
+        sendToThread: (input) =>
+          Ref.update(sentMessages, (all) => [...all, input.messageId]).pipe(
+            Effect.as({
+              threadId: input.threadId,
+              messageId: input.messageId,
+              delivery: "started" as const,
+            } as never),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:ordinary-on-bot-chat"),
+        title: "Nightly check",
+        prompt: "Check inbox.",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: botThreadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id: task.id });
+      const [dispatchedId] = yield* Ref.get(sentMessages);
+      assert.isDefined(dispatchedId);
+      const turns = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${dispatchedId!} AND thread_id = ${botThreadId}
+      `;
+      assert.strictEqual(turns.length, 1);
+      assert.deepStrictEqual(JSON.parse(turns[0]!.asker_json), {
+        channel: "t3",
+        id: "owner",
+        displayName: "T3 Code user",
+        automated: true,
+      });
+
+      // An agent-created scheduled task (creationSource: "mcp") must NOT become automated owner.
+      const { task: agentTask } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:agent-on-bot-chat"),
+        title: "Agent reminder",
+        prompt: "Check again.",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: botThreadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* service.runNow({ id: agentTask.id });
+      const sent = yield* Ref.get(sentMessages);
+      const agentMsgId = sent[1]!;
+      const agentTurns = yield* sql<{ readonly asker_json: string }>`
+        SELECT asker_json FROM bot_turn WHERE message_id = ${agentMsgId} AND thread_id = ${botThreadId}
+      `;
+      assert.strictEqual(agentTurns.length, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

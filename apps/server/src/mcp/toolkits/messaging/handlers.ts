@@ -38,19 +38,19 @@ const messagingFailure = (error: TeamRelayError) => {
     case "disabled":
     case "not-configured":
       return denied(
-        `The Hub Messaging is not set up on this server, so nothing was sent or read. Ask the user to sign in under Messaging in The Hub first. (${error.detail})`,
+        `Ping is not set up on this server, so nothing was sent or read. Ask the user to sign in under Ping in The Hub first. (${error.detail})`,
       );
     case "refused":
       return error.status === 401 || error.status === 403
         ? denied(
-            `This server is not signed in to The Hub Messaging, or its sign-in was refused. Ask the user to sign in under Messaging in The Hub. (${error.detail})`,
+            `This server is not signed in to Ping, or its sign-in was refused. Ask the user to sign in under Ping in The Hub. (${error.detail})`,
           )
-        : invalid(`The Hub Messaging refused this: ${error.detail}`);
+        : invalid(`Ping refused this: ${error.detail}`);
     case "unreachable":
     case "failed":
       return new OrchestratorMcpFailure({
         code: "orchestration_error",
-        message: `The Hub Messaging could not be reached: ${error.detail}`,
+        message: `Ping could not be reached: ${error.detail}`,
       });
   }
 };
@@ -75,7 +75,7 @@ const refuseBotThreads = Effect.fn("Messaging.refuseBotThreads")(function* (tool
           );
   if (scope.capabilities.has("bot") || bot !== undefined) {
     return yield* denied(
-      `${tool} acts as the user in The Hub Messaging, which bots cannot do. A bot messages people through its own Messaging identity.`,
+      `${tool} acts as the user in Ping, which bots cannot do. A bot messages people through its own Ping identity.`,
     );
   }
   return scope;
@@ -147,7 +147,7 @@ const exactlyOneTarget = (params: {
 
 const unknownPerson = (personId: string) =>
   invalid(
-    `No Messaging contact has id ${personId}. Call ${MESSAGING_CONTACTS_TOOL} to find the person's id.`,
+    `No Ping contact has id ${personId}. Call ${MESSAGING_CONTACTS_TOOL} to find the person's id.`,
   );
 
 const isoAt = (seconds: number) => DateTime.formatIso(DateTime.makeUnsafe(seconds * 1000));
@@ -209,7 +209,7 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
       const note = ambiguous
         ? `Several people match "${params.query?.trim()}". Ask the user which one they mean before sending.`
         : query !== "" && listedPeople.length === 0 && conversations.length === 0
-          ? `Nobody in Messaging matches "${params.query?.trim()}". Check the spelling or call ${MESSAGING_CONTACTS_TOOL} without a query.`
+          ? `Nobody in Ping matches "${params.query?.trim()}". Check the spelling or call ${MESSAGING_CONTACTS_TOOL} without a query.`
           : undefined;
 
       return {
@@ -249,7 +249,7 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         if (!("groupId" in opened)) {
           return yield* new OrchestratorMcpFailure({
             code: "orchestration_error",
-            message: "The Hub Messaging did not open a DM.",
+            message: "Ping did not open a DM.",
           });
         }
         groupId = opened.groupId;

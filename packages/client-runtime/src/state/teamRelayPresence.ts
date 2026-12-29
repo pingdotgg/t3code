@@ -34,12 +34,23 @@ export function personPresence(
   const main = mainKey(pubkey, people);
   if (people.some((person) => person.bot && (person.pubkey === main || person.sameAs === main)))
     return "online";
-  let best: TeamRelayPresenceStatus = "offline";
+  return presenceByPerson(people, presence, now).get(main) ?? "offline";
+}
+
+export function presenceByPerson(
+  people: People,
+  presence: TeamRelayLiveState["presence"],
+  now: number,
+) {
+  const aliases = new Map(people.map((person) => [person.pubkey, person.sameAs]));
+  const statuses = new Map<string, TeamRelayPresenceStatus>();
   for (const [key, entry] of Object.entries(presence ?? {})) {
-    if (entry.until <= now || mainKey(key, people) !== main) continue;
-    if (RANK[entry.status] > RANK[best]) best = entry.status;
+    if (entry.until <= now) continue;
+    const main = aliases.get(key) ?? key;
+    if (RANK[entry.status] > RANK[statuses.get(main) ?? "offline"])
+      statuses.set(main, entry.status);
   }
-  return best;
+  return statuses;
 }
 
 /** Who is typing now, one main key per person, never this person, in the order they started. */

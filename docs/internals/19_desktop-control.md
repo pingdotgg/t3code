@@ -9,8 +9,8 @@ without a restart; turning it off ends the helper, which takes the agent's curso
 There is one mode, and it is permissive on purpose: no dry runs, refusals or artificial limits.
 A stop on the Mac (Escape twice within 1 s, the pill's Stop, Command-Shift-Period, or
 Control-Option-Escape) reaches the server as a helper event with no request id. It interrupts the
-thread that last used the desktop, and the server refuses that thread's desktop calls until its
-run changes, because a model may keep calling tools after its turn is interrupted. Moving the mouse
+pill's thread and the thread that last used the desktop, and the server refuses their desktop calls
+until their runs change, because a model may keep calling tools after its turn is interrupted. Moving the mouse
 physically mid-action immediately hands the real cursor back and ends only the running batch with
 `stopped: "user-input"`. Those keys stop only while the agent is at work, so Escape stays Escape
 otherwise.
@@ -46,16 +46,38 @@ later keeps its notice in the file that holds it.
   for the point, set by `desktopControlClickFinderUrl` and its secret key. The agent plans; Holo
   only grounds, so the agent's provider never changes. A described line is found on the screen as
   the lines before it left it, so a batch runs in runs split at each description. Holo answers
-  0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
-  above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
+  0–1000 per axis on whatever image it gets; above a 2.5× shrink (or on an unchanged retry) it
+  looks again on a fresh streamed sub-tile or a focused 800×600 crop around its first guess. Its
+  server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
+- **Through TruSphere.** Without a URL, a signed-in server asks TruSphere, which holds the model's
+  key and passes the request to the Mac that runs it. The model answers one lookup at a time for
+  everyone, so clicks wait their turn there. It gets a screenshot only for a click: nothing is read
+  ahead, TruSphere refuses a `truhub_prefetch`, and a `move` to a description fails its line. A click
+  still unanswered after a second asks how many people are on it, and the pill says so while other
+  people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
+  A URL that doesn't parse turns the click finder off rather than sending the screen to TruSphere,
+  and so does being signed out.
+- **Late answers.** If something acted on the screen after the frame was taken, or is still acting,
+  `locate` looks once more, then fails the line. A stop while it looks means no click, no closer
+  look and no notice, even if a new run has started since.
 - **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
   pill opens (of the display the pointer is on), and while an agent works with a click finder set,
   the service takes a quiet frame every second and has the click finder read it ahead
-  (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
+  (`truhub_prefetch`), except through TruSphere, where the frame stays on the Mac until a click
+  asks about it. A look within 1.2 s of a frame, with nothing done since, reuses it, and a
   click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
-  the pill; they stop when it closes, or 20 s after the
-  agent's last call.
+  the pill; they stop when it closes, or 20 s after the agent's last call.
+- **Listening screen stream.** `desktopControlStreamFps` (Settings → Tandem: Off / 1 fps / 2 fps;
+  on by default at **2 fps** whenever `desktopControlClickFinderUrl` is configured) tells the Mac
+  helper (`FrameStreamer` in `CaptureEngine.swift`) to send changed tiles of the active display
+  only while the pill's mic is on, showing a static display indicator on the pill while active.
+  When no click finder URL is configured, the server pushes `fps = 0` so the helper never starts
+  capturing or streaming. The same goes for the TruSphere proxy: stream tiles stay on our own network,
+  so `ClickFinder` drops them for a TruSphere target and holds none to ask about. The click finder holds a rolling 10 tiles per machine in RAM only and
+  wipes them via `DELETE /v1/frames` when listening stops; `locate()` prefers a fresh cached tile
+  id before capturing or uploading inline, so read-ahead warms that tile rather than the quiet
+  frame: the model's prefix cache only hits on the same image.
 
 ## Answers on screen
 
@@ -64,8 +86,10 @@ on screen with a `callout` beside it, and only a short title under the pill. As 
 words sit on a Liquid Glass card. The agent gives only the box of the thing asked about; the helper
 sizes the card to the words and places it beside that box (right, left, below, above), never over
 it, because models guessed platter sizes and empty space badly. Words go in the glass's content
-view, and platters sit at `zPosition` -1: platters are AppKit subviews whose layers stack above
-hand-added ink, so a label drawn on one rendered under the glass and blurred. Unboxed words with
+view, and each platter or callout owns its own card-sized panel: standalone platters sit one
+window level below the full-display ink panel so labels and arrows draw on top of them, while the
+full-display ink panel stays `ignoresMouseEvents = true` so clicks outside a card always reach the
+app underneath. Unboxed words with
 the default soft shadow blend into text behind them; `outline` is the option for those.
 
 ## Memory
@@ -73,11 +97,11 @@ the default soft shadow blend into text behind them; `outline` is the option for
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
 browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
 one short note per server that every thread using the desktop reads and adds to. It is on by
-default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem).
+default; the owner can turn off `tandemMemoryEnabled` (Settings → Tandem).
 
 - **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
   `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
-  machine. Settings already sync to every client, so the owner reads and edits it in Settings > Labs > Tandem
+  machine. Settings already sync to every client, so the owner reads and edits it in Settings → Tandem
   with no new RPC or file path. Claude's per-project memory was not used because each pill
   thread starts in its own scratch folder and other providers never read it.
 - **Data model.** Two headings, `## This Mac` (app names, displays, where apps live, this
@@ -86,8 +110,8 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem)
   owner's own lines and ordering survive agent writes.
 - **Into the prompt.** The first desktop call of each run (`desktop_observe` or `desktop_act`,
   since `open "App"` needs no look first) returns the note in a `memory` field. It travels with the tool result, so every provider gets it, including threads the pill
-  steers but did not start and ordinary threads that pick up the desktop. Once per run (not
-  once per thread) survives compaction. The note is capped at 3,600 bytes, below Codex's
+  steers but did not start and ordinary threads that pick up the desktop. A thread gets it once,
+  and again when the note changes or its context may have lost it (see the pill notes below). The note is capped at 3,600 bytes, below Codex's
   4,000-byte entry limit; the tool refuses additions past the cap and asks the agent to merge
   or remove entries.
 - **Writes.** `desktop_remember` (`key`, `about`, `fact`; omit `fact` to remove), a
@@ -148,9 +172,13 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem)
   underneath them cleanly.
 - **The pill is a launcher, so the helper runs whenever desktop control is on.** `layerLauncher` builds
   `DesktopControl` at server startup (the MCP toolkit's copy is the same memoized layer), and it
-  restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it steers
-  the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
-  stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
+  restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it goes to
+  the pill's thread, or starts one in the scratch project. Only a pill request or `useThread` sets
+  that thread. Another thread's desktop calls never do: they once did, and one thread's screenshot
+  took over the user's conversation. The thread is saved, so a restart keeps it; closing the pill
+  clears it. A request ends a running batch (`stopped: "steer"`, not a stop, so the turn may go on)
+  only when `VoiceIntent` says so: it has a stop word or revises what was sent. Anything else lets the batch
+  finish, and the server must then not mark that batch as behind either. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
 - **A request can land while no batch runs.** The agent is then already choosing its next batch
   from the old request, and sending the new one to the thread does not mean the agent has read it.
@@ -170,9 +198,15 @@ default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem)
   ended unfinished; the server restarts the session's running turn with it. Orchestration cannot
   retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
   pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
-  shows; that turn ends with no status word. The pill reports `heard` at most once a second while
+  shows. The pill reports `heard` at most once a second while
   the user talks, and the server asks a waiting agent to clarify after 4 s without one,
   once until the user says more or the agent replies in words.
+- **The pill never shows chat text.** A finished turn ends the working state with no word, and only
+  `tandem_speak_reply` (`DesktopControl.speakReply`) puts words in the pill or reads them aloud.
+- **Rules and memory are sent once per context.** Every copy in a tool result stays in the thread
+  and is read again on each later model call. They are resent only when their text changes or
+  `ContextEpoch` does (a finished compaction or a new provider session). `desktop_step` hides the
+  calls it makes, so it passes the rules on in its own result.
   `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
 - **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
   that carries a pill message is stored as the user's, with its sender thread kept, and

@@ -95,7 +95,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: environments unreachable",
     description:
-      "Share of environments clients tried to reach that connected at least once in 30 min. Offline hosts keep this below 100%, and retry storms against them do not move it. Healthy: 65-72%.",
+      "Share of environments clients tried to reach that connected at least once in 60 min. Offline hosts keep this below 100%, and retry storms against them do not move it. Healthy: 69-78%.",
     query: (dataset) =>
       [
         `['${dataset}']`,
@@ -105,8 +105,10 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
         `| project reachable_pct = iff(environments >= 1000, 100.0 * connected / environments, 100.0)`,
       ].join("\n"),
     operator: "Below",
-    threshold: 55,
-    rangeMinutes: 30,
+    threshold: 65,
+    // Clients that lost their connections together reconnect together, about once an hour. A shorter
+    // window that falls between two of those waves reads as an outage.
+    rangeMinutes: 60,
     triggerFromNRuns: 2,
   },
   {
@@ -342,8 +344,8 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
     ),
     timeSeries(
       "reachability",
-      "Environments reachable per 30 min (%)",
-      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 30m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
+      "Environments reachable per 60 min (%)",
+      `${source}\n| where name == "relay.environment_connector.connect"\n| extend environment = tostring(['attributes.custom']['relay.environment_id'])\n| summarize environments = dcount(environment), connected = dcountif(environment, ${CONNECTED}) by bin(_time, 60m)\n| project _time, reachable_pct = 100.0 * connected / environments`,
     ),
     timeSeries(
       "tunnel",

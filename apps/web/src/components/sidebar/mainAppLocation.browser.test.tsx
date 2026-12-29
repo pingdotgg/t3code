@@ -75,7 +75,7 @@ describe("main app return location", () => {
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
     await settled(router, router.navigate({ href: THREAD_PATH }));
-    await settled(router, router.navigate({ href: "/messaging/chat?c=g%3Adm-1" }));
+    await settled(router, router.navigate({ href: "/ping/chat?c=g%3Adm-1" }));
     const conversation = router.state.location.href;
     await settled(router, router.navigate({ href: "/bots/environment-one/bot-one" }));
     await settled(router, router.navigate({ href: "/welcome" }));
@@ -249,7 +249,7 @@ describe("a saved extension section", () => {
         onInitialSection: (section) => opened.push(section),
       }),
     };
-    await settled(router, router.navigate({ href: "/messaging/chat" }));
+    await settled(router, router.navigate({ href: "/ping/chat" }));
     extension.arrive();
     expect(opened).toEqual([]);
     expect(localStorage.getItem("trucode:last-app-section:v1")).toBe("messaging");

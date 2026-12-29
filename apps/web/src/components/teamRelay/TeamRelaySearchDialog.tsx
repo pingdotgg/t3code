@@ -122,7 +122,7 @@ export function TeamRelaySearchDialog({
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            <T>Search Messaging</T>
+            <T>Search Ping</T>
           </DialogTitle>
           <DialogDescription>
             <T>Searches the channels and DMs you can read. Confidential DMs aren't searched.</T>

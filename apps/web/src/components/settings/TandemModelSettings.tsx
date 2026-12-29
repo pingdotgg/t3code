@@ -102,7 +102,7 @@ function TandemModelRow(props: {
               instanceEntries={props.entries}
               modelOptionsByInstance={modelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={props.ariaLabel}
+              settingLabel={props.ariaLabel}
               {...(mixed ? { triggerLabel: gt`Mixed` } : {})}
               getModelDisabledReason={disabledReason}
               onInstanceModelChange={(instanceId, model) => {

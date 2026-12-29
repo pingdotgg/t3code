@@ -1,9 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { installedAddon } from "@t3tools/contracts/extension";
-import { ExtensionHostContext, type ExtensionHost } from "@t3tools/extension-api/web";
+import {
+  ExtensionHostContext,
+  type ExtensionVisibility,
+  type ExtensionHost,
+  type ExtensionStore,
+} from "@t3tools/extension-api/web";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { useLocale } from "gt-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 
 import { openTargetBeside } from "../components/split/openInSplit";
 import { hrefToPaneTarget } from "../components/split/paneTargets";
@@ -14,7 +19,7 @@ import { createExtensionHost } from "./extensionHost";
 import { useWebExtension, type WebExtension } from "./webExtension";
 
 /** The control that connects this server to the remote its signed client calls. */
-export const SIGN_IN_PATH = "/settings/messaging#trusphere-connection";
+export const SIGN_IN_PATH = "/settings/ping#trusphere-connection";
 
 const hosts = new Map<string, ExtensionHost>();
 
@@ -81,13 +86,37 @@ export function useExtensionAvailable(): boolean {
   return manifestSha256 === "" || installedAddon()?.manifestSha256 === manifestSha256;
 }
 
-/** Gives extension components the app's side of their hooks. */
-export function ExtensionHostProvider({ children }: { readonly children: ReactNode }) {
+function useHost(): ExtensionHost | null {
   const router = useRouter();
   const extension = useWebExtension();
   const environmentId = usePrimaryEnvironmentId();
   const locale = useLocale();
-  const host = hostFor(router, extension, environmentId, locale);
+  return hostFor(router, extension, environmentId, locale);
+}
+
+const EVERYTHING: ExtensionVisibility = { mode: true, command: () => true, hostPage: () => null };
+const everythingStore: ExtensionStore<ExtensionVisibility> = {
+  subscribe: () => () => {},
+  get: () => EVERYTHING,
+};
+
+/**
+ * What the person may open of the running extension, by its own permission check. Null while no
+ * extension is available here.
+ */
+export function useExtensionVisibility(): ExtensionVisibility | null {
+  const available = useExtensionAvailable();
+  const visibility = useWebExtension()?.visibility ?? null;
+  const host = useHost();
+  const store =
+    available && visibility !== null && host !== null ? visibility(host) : everythingStore;
+  const value = useSyncExternalStore(store.subscribe, store.get);
+  return available ? value : null;
+}
+
+/** Gives extension components the app's side of their hooks. */
+export function ExtensionHostProvider({ children }: { readonly children: ReactNode }) {
+  const host = useHost();
   if (host === null) return children;
   return <ExtensionHostContext value={host}>{children}</ExtensionHostContext>;
 }

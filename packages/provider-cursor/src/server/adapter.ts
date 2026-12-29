@@ -1153,6 +1153,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly device: boolean;
           readonly browser: boolean;
           readonly backgroundWait: boolean;
+          readonly openUi: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
         // Servers the team MCP policy rejected, left out of later turns so they skip the failed start.
@@ -2683,6 +2684,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   device: false,
                   browser: false,
                   backgroundWait: false,
+                  openUi: false,
                   runtime: undefined,
                 });
                 yield* Ref.update(interruptedPrompt, (current) =>
@@ -3107,6 +3109,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly device: boolean;
             readonly browser: boolean;
             readonly backgroundWait: boolean;
+            readonly openUi: boolean;
             readonly runtime: string | undefined;
           },
           interrupted: string | undefined,
@@ -3132,6 +3135,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
+            openUi: turnInput.openUi === true,
+            openUiInstructionsDelivered: delivered.openUi,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3237,6 +3242,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     device: false,
                     browser: false,
                     backgroundWait: false,
+                    openUi: false,
                     runtime: undefined,
                   };
             const interrupted = yield* Ref.get(interruptedPrompt);
@@ -3402,6 +3408,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 browser: !compacted && hasBrowserTools,
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
+                openUi:
+                  !compacted &&
+                  (delivered.openUi || (mcpServers !== undefined && turnInput.openUi === true)),
                 runtime: compacted ? undefined : delivered.runtime,
               });
             }
@@ -3967,6 +3976,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     device: false,
                     browser: false,
                     backgroundWait: false,
+                    openUi: false,
                     runtime: undefined,
                   }),
                   Ref.set(interruptedPrompt, null),

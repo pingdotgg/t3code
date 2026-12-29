@@ -1,3 +1,4 @@
+import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
 import { unified } from "unified";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -95,5 +96,27 @@ describe("ruby annotations inside emphasis", () => {
     ["~~<ruby>茶<rt>ちゃ</rt></ruby>~~", "~~茶 (ちゃ)​~~"],
   ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
+  });
+});
+
+describe("messageMarkdown through native rendering", () => {
+  it.each([
+    'hi <img src="https://a.test/p.png">',
+    "<img/x='@a.b>' src=https://evil.test/p.png>",
+    `hi <img/x='@a.b>' src="https://evil.test/p.png"> there`,
+    "<img/src=//evil.test/p.png?@a.b>",
+    "!<b></b>[x](https://a.test/p.png)",
+    "!<!-- -->[x](https://a.test/p.png)",
+    "hi !<!--@a.b> -->[x](https://evil.test/p.png)",
+    "<!--@a.b>-->!<!--@a.b>-->[x](https://evil.test/p.png)",
+    "<!x@a.b>!<x@a.b>[x](https://evil.test/p.png)",
+    "<?@a.b>!<https://a>[x](https://evil.test/p.png)",
+    "!`src/a.png`",
+    '<video src="https://a.test/v.mp4">',
+    "![x](https://a.test/p.png)",
+  ])("never produces remote image or video markup: %s", (message) => {
+    const rendered = render(messageMarkdown(message));
+    expect(rendered).not.toContain("![");
+    expect(rendered).not.toMatch(/<(?:img|video)\b/i);
   });
 });

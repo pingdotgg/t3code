@@ -17,7 +17,12 @@ import * as ServerConfig from "../config.ts";
 import { StudioBundles } from "./StudioBundles.ts";
 import { layerStudioAppRoute, layerStudioPackRoute, layerStudioRelayRoute } from "./StudioHttp.ts";
 import * as StudioPacks from "./StudioPacks.ts";
-import { STUDIO_RELAY_PATH, STUDIO_RELAY_SCRIPT } from "./studioRelay.ts";
+import {
+  rewriteStudioIndexHtml,
+  STUDIO_APP_STORAGE_MAX_CHARS,
+  STUDIO_RELAY_PATH,
+  STUDIO_RELAY_SCRIPT,
+} from "./studioRelay.ts";
 
 const APP = studioApp("photocraft");
 const BASE = `https://hub.test/api/studio/apps/${APP.id}/${APP.version}`;
@@ -246,6 +251,8 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
         window: { parent, addEventListener: () => {} },
         setInterval: () => 0,
         clearInterval: () => {},
+        setTimeout: () => 0,
+        clearTimeout: () => {},
         URLSearchParams,
         CustomEvent,
         ArrayBuffer,
@@ -265,6 +272,79 @@ it.layer(NodeServices.layer)("Studio HTTP routes", (it) => {
     run("");
     expect(posted).toHaveLength(0);
   });
+
+  it("the app's start-up module waits for the stored preferences", () => {
+    const html = `<html><body><canvas id="${APP.id}_canvas"></canvas><script type="module">import init from './app.js';</script></body></html>`;
+    expect(rewriteStudioIndexHtml(html, APP.id)).toContain(
+      `<script type="module">await window.__studioStorageReady;import init from './app.js';</script>`,
+    );
+  });
+
+  it("relay gives the app the Hub's stored items as localStorage and sends its changes back", async () => {
+    const posted: Array<{ readonly type: string; readonly detail?: unknown }> = [];
+    const timers: Array<() => void> = [];
+    const listeners: Array<(event: { source: unknown; origin: string; data: unknown }) => void> =
+      [];
+    const parent = { postMessage: (message: { type: string }) => posted.push(message) };
+    const win: Record<string, unknown> = {
+      parent,
+      addEventListener: (_type: string, listener: (typeof listeners)[number]) =>
+        listeners.push(listener),
+    };
+    const runTimers = () => timers.splice(0).forEach((run) => run());
+    const start = () => {
+      posted.length = 0;
+      listeners.length = 0;
+      timers.length = 0;
+      delete win.localStorage;
+      NodeVM.runInNewContext(STUDIO_RELAY_SCRIPT, {
+        document: {
+          currentScript: { dataset: { app: APP.id } },
+          getElementById: () => new EventTarget(),
+        },
+        location: { search: "?hub=https%3A%2F%2Fhub.test", hash: "#studio-nonce=n1" },
+        window: win,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        setTimeout: (run: () => void) => timers.push(run),
+        clearTimeout: () => {},
+        URLSearchParams,
+        CustomEvent,
+        DOMException,
+        ArrayBuffer,
+        Promise,
+        String,
+      });
+    };
+    const fromHub = (data: unknown) =>
+      listeners.forEach((listener) =>
+        listener({ source: parent, origin: "https://hub.test", data }),
+      );
+
+    start();
+    fromHub({ type: "studio:storage", detail: { items: { theme: "dark", skip: 1 } } });
+    await win.__studioStorageReady;
+    const storage = win.localStorage as Storage;
+    expect(storage.getItem("theme")).toBe("dark");
+    expect(storage.getItem("skip")).toBeNull();
+
+    storage.setItem("zoom", "2");
+    storage.removeItem("theme");
+    expect(() => storage.setItem("big", "x".repeat(STUDIO_APP_STORAGE_MAX_CHARS))).toThrow(
+      /256 KB/,
+    );
+    runTimers();
+    expect(posted.filter((message) => message.type === "studio:storage-set")).toEqual([
+      { type: "studio:storage-set", detail: { items: { zoom: "2" } }, nonce: "n1" },
+    ]);
+
+    // No items in time: the app starts without storage and reports that itself.
+    start();
+    runTimers();
+    await win.__studioStorageReady;
+    expect(win.localStorage).toBeUndefined();
+  });
+
   it.effect("serves an installed pack file sandboxed, cross-origin and immutable", () =>
     Effect.gen(function* () {
       const get = yield* servePack("tiny-font.sf2", "RIFF");

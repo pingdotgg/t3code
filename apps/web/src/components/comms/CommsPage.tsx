@@ -229,7 +229,7 @@ export function CommsTabPage({
         </Empty>
       );
     }
-    return <Navigate to="/messaging/chat" replace />;
+    return <Navigate to="/ping/chat" replace />;
   }
   return (
     <div className="topbar-scroll-fade flex-1 overflow-y-auto">

@@ -109,11 +109,10 @@ let goReplay = Replay(
 expect(
   run(goReplay, careful: false),
   [
-    .send("Go", revises: false),
     .send("Go to the hub rollout.  thread", revises: false),
     .send("Thread.", revises: false),
   ],
-  "today's rule sends \"Go\" on its own")
+  "a bare \"Go\" is held until more arrives, even without careful endpointing")
 expect(
   run(goReplay, careful: true),
   [.send("Go to the hub rollout. Thread.", revises: false)],
@@ -376,6 +375,247 @@ if case .send(let corrected)? = rt.tick(at: 11.5), corrected.final, !corrected.c
   print("FAIL - contradictory final did not clear continuation")
 }
 
+func check(_ passed: Bool, _ name: String) {
+  if passed {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)")
+  }
+}
+
+// Only a stop or a revision ends the running batch; a follow-up waits its turn.
+check(!VoiceIntent.interrupts("then reply to Bryant about lunch", revises: false), "a follow-up does not interrupt")
+check(!VoiceIntent.interrupts("open the waiting room thread", revises: false), "\"waiting\" is not \"wait\"")
+for words in ["Stop.", "cancel that", "Wait", "hold on", "Never mind", "abort", "don’t send it", "do not send it"] {
+  check(VoiceIntent.interrupts(words, revises: false), "\"\(words)\" interrupts")
+}
+check(VoiceIntent.interrupts("Open the local model", revises: true), "a revision interrupts")
+
+let followSignal = StopSignal()
+let running = followSignal.request()
+followSignal.begin(generation: running)
+_ = followSignal.request(interrupt: VoiceIntent.interrupts("and then archive it", revises: false))
+expectStop(followSignal, nil, "unrelated speech leaves the running batch alone")
+_ = followSignal.request(interrupt: VoiceIntent.interrupts("stop", revises: false))
+expectStop(followSignal, "steer", "\"stop\" ends the running batch")
+
+/// Says `steps` to a real-time endpointer and returns what it sent.
+func realtime(_ steps: [(at: TimeInterval, text: String, final: Bool)], until: TimeInterval)
+  -> [RealtimeVoiceEndpointer.Utterance]
+{
+  var endpointer = RealtimeVoiceEndpointer(nextId: { "u" })
+  var pending = steps
+  var sent: [RealtimeVoiceEndpointer.Utterance] = []
+  var now = 0.0
+  while now <= until {
+    while let next = pending.first, next.at <= now + 1e-9 {
+      pending.removeFirst()
+      endpointer.heard(next.text, final: next.final, at: now)
+    }
+    if case .send(let utterance)? = endpointer.tick(at: now) { sent.append(utterance) }
+    now += 0.05
+  }
+  return sent
+}
+
+for opener in ["um", "hey tandem", "can you", "open", "so I want", "so I want to"] {
+  check(realtime([(0, opener, true)], until: 5).isEmpty, "\"\(opener)\" alone is held")
+}
+for noise in [".", "..", "...", "…"] {
+  check(realtime([(0, noise, true)], until: 5).isEmpty, "\"\(noise)\" never emits")
+  var legacy = VoiceEndpointer(careful: false)
+  legacy.heard(noise, final: true, at: 0)
+  check(legacy.tick(at: 5) == nil && legacy.flush(at: 6) == nil, "\"\(noise)\" is never a request")
+}
+check(realtime([(0, "hey tandem can you", false)], until: 0.7).isEmpty, "four opener words are not a draft")
+check(realtime([(0, "open Slack and,", false)], until: 0.7).isEmpty, "a three-word clause is not a draft yet")
+let held = realtime([(0, "can you", true), (3, "open the rollout thread", true)], until: 8)
+check(held.map(\.text) == ["can you open the rollout thread"], "a held opener goes out with what follows")
+check(held.first?.interrupt == false, "a new utterance does not interrupt")
+let stop = realtime([(0, "stop", false)], until: 0.7)
+check(stop.map(\.text) == ["stop"] && stop.first?.interrupt == true, "\"stop\" goes at once and interrupts")
+let stopThenMore = realtime([(0, "stop", false), (0.5, "stop that right now", false)], until: 2.5)
+check(stopThenMore.map(\.interrupt) == [true, false], "one spoken stop interrupts once")
+
+var asked = VoiceEndpointer(careful: true)
+asked.heard("open", final: true, at: 0)
+check(asked.tick(at: 10) == nil, "careful endpointing holds a bare opener")
+check(asked.flush(at: 11) == .send("open", revises: false), "Return sends a held opener")
+
+// Punctuation on its own is a breath or a click to the speech engine, never a request.
+for noise in ["", " ", ".", "..", "...", " . , ", ",", "?", "!", "…"] {
+  check(!isMeaningfulUtterance(noise), "\"\(noise)\" is not an utterance")
+}
+for words in ["ok", "1", "open Slack"] {
+  check(isMeaningfulUtterance(words), "\"\(words)\" is an utterance")
+}
+for noise in [".", ".."] {
+  for careful in [false, true] {
+    for final in [false, true] {
+      let replay = Replay(speaking: [0...0.5], results: [Result(at: 0.6, text: noise, final: final)], until: 12)
+      expect(
+        run(replay, careful: careful), [],
+        "\(careful ? "careful" : "quick") endpointer drops \(final ? "final" : "volatile") \"\(noise)\"")
+    }
+  }
+  var realtime = RealtimeVoiceEndpointer()
+  realtime.level(0.4, at: 0)
+  realtime.heard(noise, final: false, at: 0.2)
+  let early = realtime.tick(at: 2)
+  realtime.heard(noise, final: true, at: 2.1)
+  check(
+    early == nil && realtime.tick(at: 5) == nil && realtime.flush(at: 6) == nil,
+    "real-time endpointer drops \"\(noise)\"")
+}
+
+// Tandem window placement on an ultrawide left of and above the main display.
+func checkRect(_ actual: CGRect, _ expected: CGRect, _ name: String) {
+  if actual == expected {
+    print("ok - \(name)")
+  } else {
+    failures += 1
+    print("FAIL - \(name)\n  expected: \(expected)\n  actual:   \(actual)")
+  }
+}
+let ultrawide = CGRect(x: -3440, y: -382, width: 3440, height: 1415)
+checkRect(
+  tileRect(.left, in: ultrawide), CGRect(x: -3440, y: -382, width: 1720, height: 1415),
+  "tile_left on a negative-coordinate ultrawide")
+checkRect(
+  tileRect(.right, in: ultrawide), CGRect(x: -1720, y: -382, width: 1720, height: 1415),
+  "tile_right meets tile_left")
+checkRect(tileRect(.maximize, in: ultrawide), ultrawide, "maximize fills the visible area")
+checkRect(
+  tileRect(.right, in: CGRect(x: -1001, y: -20, width: 1001, height: 700)),
+  CGRect(x: -501, y: -20, width: 501, height: 700), "tile_right takes the odd point")
+// Cocoa frame of that ultrawide's visible area, with a 1117-point primary display.
+checkRect(
+  globalRect(fromCocoa: CGRect(x: -3440, y: 84, width: 3440, height: 1415), primaryHeight: 1117),
+  ultrawide, "a Cocoa visible frame converts to global points")
+checkRect(
+  movedRect(
+    CGRect(x: 0, y: 25, width: 864, height: 1092), from: CGRect(x: 0, y: 25, width: 1728, height: 1092),
+    to: ultrawide),
+  CGRect(x: -3440, y: -382, width: 864, height: 1092), "a move keeps size and relative place")
+let screensForTest = [CGRect(x: 0, y: 0, width: 1728, height: 1117), ultrawide]
+if displayIndex(of: CGRect(x: -100, y: 0, width: 300, height: 300), in: screensForTest) == 0,
+  displayIndex(of: CGRect(x: -250, y: 0, width: 300, height: 300), in: screensForTest) == 1,
+  displayIndex(of: CGRect(x: 9000, y: 0, width: 10, height: 10), in: screensForTest) == 0
+{
+  print("ok - a window belongs to the display holding most of it")
+} else {
+  failures += 1
+  print("FAIL - display choice")
+}
+// 2026-12-28: Slack was focused on one display, but the reply showed by the pill on another, where the
+// pointer had stayed. With the pointer there, only the focused window tells them apart.
+let slackWindow = CGPoint(x: -1700, y: 300)
+let pointerByPill = CGPoint(x: 800, y: 33)
+if workingDisplayIndex(focused: slackWindow, pointer: pointerByPill, in: screensForTest) == 1,
+  workingDisplayIndex(focused: nil, pointer: slackWindow, in: screensForTest) == 1,
+  workingDisplayIndex(
+    focused: CGPoint(x: 9000, y: 0), pointer: pointerByPill, in: screensForTest) == 0,
+  workingDisplayIndex(focused: nil, pointer: CGPoint(x: 9000, y: 0), in: screensForTest) == nil
+{
+  print("ok - replies go to the focused window's display, else the pointer's")
+} else {
+  failures += 1
+  print("FAIL - working display")
+}
+if !reusesAnswerCard(id: 2, display: 1, lastAnswered: 2, working: 3),
+  reusesAnswerCard(id: 2, display: 1, lastAnswered: 2, working: 1),
+  reusesAnswerCard(id: 5, display: 1, lastAnswered: 2, working: 3)
+{
+  print("ok - an answered card on another display is left; a newly drawn one is filled")
+} else {
+  failures += 1
+  print("FAIL - answer card reuse")
+}
+
+// The listening stream's tiles: layout, pixel sizes, and the 0...1000 answer back to global points.
+do {
+  func expectTiles(
+    _ display: CGRect, _ expected: [(String, CGRect, CGSize)], _ name: String
+  ) {
+    let tiles = frameTiles(width: display.width, height: display.height)
+    let scale = frameScale(tiles)
+    let actual = tiles.map { ($0.id, $0.rect, framePixelRect($0.rect, scale: scale).size) }
+    if actual.count == expected.count, zip(actual, expected).allSatisfy({ $0 == $1 }) {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)\n  expected: \(expected)\n  actual:   \(actual)")
+    }
+  }
+
+  let superUltrawide = CGRect(x: 1728, y: -200, width: 5120, height: 1440)
+  let ultrawide = CGRect(x: -3440, y: -382, width: 3440, height: 1440)
+  let portrait = CGRect(x: -1440, y: 0, width: 1440, height: 2560)
+  let laptop = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+  expectTiles(
+    superUltrawide,
+    [
+      ("left", CGRect(x: 0, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+      ("right", CGRect(x: 2440, y: 0, width: 2680, height: 1440), CGSize(width: 1568, height: 843)),
+    ], "a display shrunk past 2.5x splits left and right")
+  expectTiles(
+    ultrawide,
+    [("full", CGRect(x: 0, y: 0, width: 3440, height: 1440), CGSize(width: 1568, height: 656))],
+    "a 3440-wide display is one tile, so a click's first look can use it")
+  expectTiles(
+    portrait,
+    [("full", CGRect(x: 0, y: 0, width: 1440, height: 2560), CGSize(width: 882, height: 1568))],
+    "a portrait display is one tile")
+  expectTiles(
+    laptop,
+    [("full", CGRect(x: 0, y: 0, width: 1728, height: 1117), CGSize(width: 1568, height: 1014))],
+    "a laptop display is one tile")
+
+  for (display, x, y, expected, name) in [
+    (superUltrawide, 500.0, 500.0, CGPoint(x: 5508, y: 520), "super-ultrawide right tile"),
+    (portrait, 1000.0, 1000.0, CGPoint(x: 0, y: 2560), "portrait tile"),
+    (laptop, 250.0, 500.0, CGPoint(x: 432, y: 558.5), "laptop tile"),
+  ] {
+    let tile = frameTiles(width: display.width, height: display.height).last!.rect
+    let point = frameGlobalPoint(display: display, tile: tile, x: x, y: y)
+    if point == expected {
+      print("ok - \(name) maps to global points")
+    } else {
+      failures += 1
+      print("FAIL - \(name) mapped to \(point), not \(expected)")
+    }
+  }
+
+  // An unchanged tile keeps its hash; a changed pixel changes only its tile's.
+  var pixels = [UInt32](repeating: 0, count: 64 * 16)
+  let halves = [CGRect(x: 0, y: 0, width: 32, height: 16), CGRect(x: 32, y: 0, width: 32, height: 16)]
+  func hashHalves() -> [UInt64] {
+    pixels.withUnsafeBytes { bytes in
+      halves.map { frameTileHash(base: bytes.baseAddress!, bytesPerRow: 64 * 4, rect: $0) }
+    }
+  }
+  let still = hashHalves()
+  let again = hashHalves()
+  pixels[4 * 64 + 35] = 1
+  let typed = hashHalves()
+  if still == again, typed[0] == still[0], typed[1] != still[1] {
+    print("ok - only the tile that changed gets a new hash")
+  } else {
+    failures += 1
+    print("FAIL - tile hashes did not follow the change")
+  }
+}
+if ListeningChange.from(listening: false, to: true, pillCanShow: false) == .refuse,
+  ListeningChange.from(listening: false, to: true, pillCanShow: true) == .start,
+  ListeningChange.from(listening: true, to: false, pillCanShow: false) == .stop,
+  ListeningChange.from(listening: true, to: true, pillCanShow: false) == .none
+{
+  print("ok - an agent can mute any time, but starts the microphone only where the pill shows")
+} else {
+  failures += 1
+  print("FAIL - listening changes")
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

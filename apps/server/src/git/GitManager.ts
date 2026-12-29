@@ -63,6 +63,7 @@ import {
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 import {
+  formatGeneratedBranchName,
   mergeGitStatusParts,
   resolveAutoFeatureBranchName,
   sanitizeBranchFragment,
@@ -478,7 +479,7 @@ const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
 
 // Cleaning first also turns look-alikes such as the full-width slash into a plain one.
 const featureBranchNameFromSubject = (subject: string) =>
-  sanitizeFeatureBranchName(sanitizeBranchFragment(subject).replaceAll("/", "-"));
+  sanitizeFeatureBranchName(formatGeneratedBranchName(subject).replaceAll("/", "-"));
 
 function resolvePullRequestWorktreeLocalBranchName(
   pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,

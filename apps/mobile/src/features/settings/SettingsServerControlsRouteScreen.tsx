@@ -715,6 +715,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
                     />
                   </View>
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="list.number"
+                      label={gt`Queue heavy runs`}
+                      subtitle={managedSubtitle(
+                        "heavyRunQueueEnabled",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Agents' tests, checks, builds, and installs take turns when memory is short. Only on Macs.`,
+                      )}
+                      value={uniform("heavyRunQueueEnabled")}
+                      disabled={disabledFor("heavyRunQueueEnabled")}
+                      onValueChange={(value) => write({ heavyRunQueueEnabled: value })}
+                    />
+                  </View>
                 </SettingsSection>
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />

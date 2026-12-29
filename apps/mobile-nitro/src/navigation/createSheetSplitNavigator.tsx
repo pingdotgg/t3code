@@ -756,13 +756,13 @@ function SheetSplitNavigator({
               detents={Platform.OS === "ios" ? [0.6, 1] : [0.6, 0.95]}
               onDismiss={hideInspector}
             >
-              <InspectorSheetStack
+              <SingleScreenStack
                 title={inspectorTitle}
                 headerShown={inspectorHeaderShown}
                 headerTintColor={focusedDescriptor.options.headerTintColor}
               >
                 {inspectorSheetContent}
-              </InspectorSheetStack>
+              </SingleScreenStack>
             </PresentedGroup>
           ) : null}
           {presented.map((routes) => {
@@ -786,8 +786,8 @@ function SheetSplitNavigator({
   );
 }
 
-/** Single-screen native navigation stack inside a presented inspector bottom sheet. */
-function InspectorSheetStack(props: {
+/** Single-screen native navigation stack inside a `PresentedGroup`, for its title bar. */
+export function SingleScreenStack(props: {
   readonly title: string;
   readonly headerShown: boolean;
   readonly headerTintColor?: SheetSplitNavigationOptions["headerTintColor"];
@@ -804,7 +804,7 @@ function InspectorSheetStack(props: {
   return (
     <NativeStackHost stack={stack} layout={{ flex: 1 }}>
       <StackScreen
-        key="inspector-sheet-root"
+        key="root"
         title={props.title}
         headerShown={props.headerShown}
         headerTintColor={props.headerTintColor}

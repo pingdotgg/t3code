@@ -1,4 +1,9 @@
-import { connectStudioHost, type StudioHostConnection, type StudioHostEvents } from "./studioHost";
+import {
+  connectStudioHost,
+  type StudioHostConnection,
+  type StudioHostEvents,
+  type StudioHostStorage,
+} from "./studioHost";
 import { INITIAL_STUDIO_FRAME_STATE, type StudioFrameState } from "./studioPanelModel";
 
 /** How long after the page API answers a missing `ready` counts as no host bridge. */
@@ -20,6 +25,7 @@ export function createStudioFrameSession(input: {
   readonly frame: HTMLIFrameElement;
   readonly view: Window;
   readonly nonce: string;
+  readonly storage?: StudioHostStorage;
   readonly events: StudioFrameForwardedEvents;
   readonly onChange: (snapshot: StudioFrameSnapshot) => void;
 }): { readonly load: () => void; readonly dispose: () => void } {
@@ -50,6 +56,7 @@ export function createStudioFrameSession(input: {
       frame: input.frame,
       view: input.view,
       nonce: input.nonce,
+      ...(input.storage ? { storage: input.storage } : {}),
       events: {
         hello: () => {
           helloSinceLoad = true;

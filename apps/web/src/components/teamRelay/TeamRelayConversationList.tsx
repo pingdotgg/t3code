@@ -456,7 +456,7 @@ function ConversationLink({
         className={inUnfocusedSplit ? "bg-sidebar-row-selected/55" : undefined}
         render={
           <Link
-            to="/messaging/chat"
+            to="/ping/chat"
             search={{ c: conversationKey }}
             {...splitDragSourceProps({ kind: "target", target: splitTarget, title: label })}
             onClick={(event) => {

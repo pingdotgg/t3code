@@ -50,7 +50,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
             ],
           ])
         }
-        triggerAriaLabel="Choose model"
+        settingLabel="Fallback model"
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
@@ -59,7 +59,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
   const search = page.getByPlaceholder("Search models...");
   await search.fill("Target");
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
@@ -86,7 +86,7 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect
     .element(screen.getByRole("status", { name: "Selected model" }))
     .toHaveTextContent("target");
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: "Fallback model: Target model" }).click();
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
@@ -123,14 +123,14 @@ it("greys out a provider the caller rules out and names the reason", async () =>
           [claudeId, [{ slug: "opus", name: "Opus model" }]],
         ])
       }
-      triggerAriaLabel="Choose model"
+      settingLabel="Choose model"
       getInstanceDisabledReason={(id) =>
         id === instanceId ? "Bots cannot use this provider" : null
       }
       onInstanceModelChange={() => {}}
     />,
   );
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: /^Choose model: / }).click();
   const rail = page.getByRole("button", { name: "Bots cannot use this provider" });
   await expect.element(rail).toBeDisabled();
 });
@@ -170,11 +170,11 @@ it("names every provider in the rail, including one drawn with the generic ACP m
           [replayId, [{ slug: "replay", name: "Replay model" }]],
         ])
       }
-      triggerAriaLabel="Choose model"
+      settingLabel="Choose model"
       onInstanceModelChange={() => {}}
     />,
   );
-  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: /^Choose model: / }).click();
   const rail = page.getByRole("toolbar", { name: "Providers" });
   for (const name of ["Favorites", "Codex", "Claude", "Replay (dev)"]) {
     await expect.element(rail.getByRole("button", { name, exact: true })).toBeVisible();
@@ -202,7 +202,7 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
 
   const trigger = popout.document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Choose model"]',
+    'button[aria-label="Fallback model: Original model"]',
   );
   if (trigger === null) throw new Error("expected model picker trigger in pop-out");
   await act(() => trigger.click());

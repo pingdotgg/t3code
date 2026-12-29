@@ -334,6 +334,8 @@ export const TeamRelayChatPerson = Schema.Struct({
 });
 export type TeamRelayChatPerson = typeof TeamRelayChatPerson.Type;
 
+const LastMessage = Schema.Struct({ author: Pubkey, text: Schema.String });
+
 export const TeamRelayChatChannel = Schema.Struct({
   groupId: GroupId,
   name: Schema.String,
@@ -346,6 +348,7 @@ export const TeamRelayChatChannel = Schema.Struct({
   level: Schema.optionalKey(TeamRelayThreadShareLevel),
   owner: Schema.optionalKey(Schema.Boolean),
   lastActivityAt: Schema.Number,
+  lastMessage: Schema.optionalKey(LastMessage),
   /** The channel's topic (NIP-29 `about`). */
   about: Schema.optionalKey(Schema.String),
   readCursor: Schema.optionalKey(TeamRelayReadCursor),
@@ -372,7 +375,13 @@ export const TeamRelayChatOverview = Schema.Struct({
   confidentialMode: Schema.Boolean,
   channels: Schema.Array(TeamRelayChatChannel),
   /** People with a confidential conversation, newest first. */
-  confidentialPeers: Schema.Array(Schema.Struct({ peer: Pubkey, lastActivityAt: Schema.Number })),
+  confidentialPeers: Schema.Array(
+    Schema.Struct({
+      peer: Pubkey,
+      lastActivityAt: Schema.Number,
+      lastMessage: Schema.optionalKey(LastMessage),
+    }),
+  ),
   /** Display names from profiles this person may see. */
   people: Schema.Array(TeamRelayChatPerson),
 });
@@ -384,6 +393,11 @@ export const TeamRelayChatHistoryInput = Schema.Struct({
   before: Schema.optionalKey(Schema.Number),
   /** Messages strictly older than this cursor; wins over `before` on servers that send `nextCursor`. */
   cursor: Schema.optionalKey(TeamRelayChatCursor),
+  /**
+   * Only this thread: its first message and a page of its replies. Older servers ignore it and
+   * send the conversation's page.
+   */
+  threadRootId: Schema.optionalKey(EventId),
 });
 export type TeamRelayChatHistoryInput = typeof TeamRelayChatHistoryInput.Type;
 

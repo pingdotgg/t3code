@@ -85,7 +85,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const fabPosition = androidHomeFabPosition(insets.bottom, props.sidebar);
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
-    : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
+    : Math.max(workspace?.bottomClearance ?? 0, fabActive ? fabPosition.bottom + size + 16 : 0);
   const context =
     active && (floatingTabsEnabled || fabActive) && workspace
       ? { ...workspace, bottomClearance }

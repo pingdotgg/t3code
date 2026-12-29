@@ -129,7 +129,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
             <div>Workspace</div>
           </AppSidebarLayout>
         </RegistryContext>,
-        { router: "/messaging" },
+        { router: "/ping" },
       );
       for (const section of ["code", "bots"]) {
         expect(
@@ -357,7 +357,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     const bryantRow = screen.getByRole("link", { name: "Bryant Stephens", exact: true }).element();
@@ -381,7 +381,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Add channels" }));
@@ -398,7 +398,7 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <SidebarMessagingNav onNavigate={() => {}} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat" },
+      { router: "/ping/chat" },
     );
 
     const skeletons = screen.container.querySelectorAll('[data-slot="skeleton"]');
@@ -417,10 +417,10 @@ describe("SidebarAnatomy (Stream S1)", () => {
           <TeamRelayChat environmentId={TEST_ENV_ID} />
         </SidebarProvider>
       </RegistryContext>,
-      { router: "/messaging/chat?c=g:general" },
+      { router: "/ping/chat?c=g:general" },
     );
 
-    expect(screen.getByRole("heading", { name: "Messaging", level: 1 }).elements()).toHaveLength(0);
+    expect(screen.getByRole("heading", { name: "Ping", level: 1 }).elements()).toHaveLength(0);
   });
 
   it("renders equal-width centered mode switcher tabs aligned to the search row inset on phones", async () => {

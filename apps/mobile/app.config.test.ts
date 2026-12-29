@@ -55,9 +55,11 @@ it.each([
     appGroupId: `group.${identifier}`,
   });
 
-  // Builds run in TruSphere: no upstream Expo owner or EAS project, and no OTA updates.
+  // Builds run in TruSphere: no upstream Expo owner or EAS project, and no OTA updates. A
+  // placeholder project id stays because expo-observe throws at import without one, which leaves
+  // a blank screen (the app never registers).
   expect(config.owner).toBeUndefined();
-  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.extra?.eas?.projectId).toBe("00000000-0000-4000-8000-000000000000");
   expect(config.updates).toEqual({ enabled: false });
 
   const resolved = JSON.stringify(config);

@@ -6,6 +6,7 @@ import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  workspacePlaces,
   moveNavigationTab,
   navigationCustomizationAvailable,
   toggleNavigationTabVisibility,
@@ -34,8 +35,10 @@ export function SettingsNavigationRouteScreen() {
   const insets = useSafeAreaInsets();
   const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const placesMenu = Platform.OS === "android" && !layout.usesSplitView;
   const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
   const enabled = useEnabledNavigationTabs();
+  const places = workspacePlaces(enabled);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const hidden = resolveHiddenNavigationTabs(
     AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
@@ -51,9 +54,11 @@ export function SettingsNavigationRouteScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
         <Text className="px-2 text-sm text-foreground-muted">
-          {customizable
-            ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
-            : gt`Choose which links appear in navigation. Settings always stays visible. Saved on this device.`}
+          {placesMenu
+            ? gt`Choose which sections appear in the menu and change their order. Settings always stays last. Saved on this device.`
+            : customizable
+              ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
+              : gt`Choose which links appear in navigation. Settings always stays visible. Saved on this device.`}
         </Text>
         <SettingsSection title={customizable ? gt`Tab order` : gt`Navigation entries`}>
           {order
@@ -72,11 +77,13 @@ export function SettingsNavigationRouteScreen() {
                   <Text className="text-xs text-foreground-muted">
                     {hidden.includes(tab)
                       ? gt({ context: "navigation tab visibility status" })`Hidden`
-                      : !customizable
-                        ? gt`Enabled`
-                        : enabled.indexOf(tab) >= 0 && enabled.indexOf(tab) < capacity
-                          ? gt`Tab ${{ position: enabled.indexOf(tab) + 1 }}`
-                          : gt`In Settings`}
+                      : placesMenu
+                        ? gt`Menu position ${{ position: places.indexOf(tab) + 1 }}`
+                        : !customizable
+                          ? gt`Enabled`
+                          : enabled.indexOf(tab) >= 0 && enabled.indexOf(tab) < capacity
+                            ? gt`Tab ${{ position: enabled.indexOf(tab) + 1 }}`
+                            : gt`In Settings`}
                   </Text>
                 </View>
                 <IconButton

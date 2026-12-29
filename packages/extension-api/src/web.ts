@@ -67,6 +67,22 @@ export interface ExtensionCommand {
   readonly run: (navigation: ExtensionNavigation) => void;
 }
 
+/** App pages whose permission belongs to the extension's service as well as to the app's own. */
+export type ExtensionHostPage = "bots.approvals" | "bots.fleet";
+
+/** What the signed-in person may open, by the extension's own permission check. */
+export interface ExtensionVisibility {
+  /**
+   * False hides the mode: the person may open none of its pages. True while that isn't known yet,
+   * so the mode can show its own sign-in.
+   */
+  readonly mode: boolean;
+  /** Whether the command palette offers this command. */
+  readonly command: (id: string) => boolean;
+  /** The service's answer for an app page; null when it has none, which leaves the app's rule. */
+  readonly hostPage: (page: ExtensionHostPage) => boolean | null;
+}
+
 /** A section on the extension's Settings page. */
 export interface ExtensionSettingsSection {
   readonly id: string;
@@ -82,6 +98,14 @@ export interface WebExtensionContext {
   readonly setMode: (mode: ExtensionMode) => void;
   readonly addCommand: (command: ExtensionCommand) => void;
   readonly addSettingsSection: (section: ExtensionSettingsSection) => void;
+  /**
+   * Hides the mode and commands from people who may not use them. `visibility` returns the same
+   * store for the same host. Without it, everyone sees everything. Routes must still check for
+   * themselves: a link can open any of them.
+   */
+  readonly setVisibility: (
+    visibility: (host: ExtensionHost) => ExtensionStore<ExtensionVisibility>,
+  ) => void;
   /**
    * A catalog for one of the app's locales (`en`, `de`, `es`, `fr`, `ja`, `ko`, `pl`, `pt-BR`,
    * `ru`, `sv`, `zh`). English is required: it is the fallback for every other locale.

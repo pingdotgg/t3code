@@ -20,7 +20,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -98,7 +97,7 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
               ? {
                   code: adbFails ? 1 : 0,
                   stdout:
-                    "List of devices attached\nR52T10ABCDE            device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1\n\n",
+                    "List of devices attached\nR52T10ABCDE            device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1\n192.168.1.50:5555      device product:a model:SM_S938U1 device:a transport_id:2\nadb-R5CY0-abc (2)._adb-tls-connect._tcp device product:a model:SM_S938U1 device:a transport_id:3\n192.168.1.51:5555      offline transport_id:4\n\n",
                   stderr: "",
                 }
               : command === "adb" && args.includes("getprop")
@@ -129,6 +128,12 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
           physical: true,
         }),
       );
+      // Wireless phones list too; an offline one does not.
+      expect(listed.devices.map((device) => device.id)).toEqual([
+        "R52T10ABCDE",
+        "192.168.1.50:5555",
+        "adb-R5CY0-abc (2)._adb-tls-connect._tcp",
+      ]);
       // Without emulator tooling, the failed avdmanager probe is noise.
       if (!emulatorTooling) expect(listed.detail).toBeUndefined();
     }),
@@ -1395,7 +1400,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
   ),
 );
 
-it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failure", (failure) =>
+it.effect("a failed tool update reports a safe exit failure", () =>
   Effect.gen(function* () {
     const host: DeviceHost.DeviceHost["Service"] = {
       id: LOCAL_DEVICE_HOST_ID,
@@ -1428,21 +1433,7 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
     const service = yield* DeviceService.make.pipe(
       Effect.provideService(DeviceHost.DeviceHost, host),
       Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: ({ command, args }) =>
-          failure === "exit"
-            ? Effect.succeed(npmFailure)
-            : Effect.fail(
-                new ProcessRunner.ProcessSpawnError({
-                  command,
-                  argumentCount: args.length,
-                  cause: PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "ChildProcess",
-                    method: "spawn",
-                    description: "private diagnostic text",
-                  }),
-                }),
-              ),
+        run: () => Effect.succeed(npmFailure),
       }),
       Effect.provideService(
         HttpClient.HttpClient,
@@ -1453,12 +1444,10 @@ it.effect.each(["exit"] as const)("a failed tool update reports a safe %s failur
     const error = yield* service.updateTool("hub").pipe(Effect.flip);
     expect(error).toMatchObject({
       _tag: "DeviceOperationError",
-      reason: failure === "exit" ? "command_failed" : "package_manager_missing",
+      reason: "command_failed",
     });
     expect(error.message).toBe(
-      failure === "exit"
-        ? "Device update device tool failed: The device command failed (exit code 243)."
-        : "Device update device tool failed: Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.",
+      "Device update device tool failed: The device command failed (exit code 243).",
     );
   }).pipe(
     Effect.provide(

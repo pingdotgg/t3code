@@ -1,16 +1,17 @@
 import type { RoutinePauseRecord, RoutineSystemPauseReason } from "@t3tools/contracts/bots";
 import type { TeamRelayOrgRole, TeamRelayStatus } from "@t3tools/contracts/teamRelay";
+import type { ExtensionVisibility } from "@t3tools/extension-api/web";
 import { mSource, msg, type M } from "gt-react";
 
 export type CommsTab = "chat" | "bots" | "people" | "org" | "compliance";
 
-/** Org team bots live with the other bots; the rest is Messaging. */
+/** Org team bots live with the other bots; the rest is Ping. */
 export const COMMS_TAB_PATHS = {
-  chat: "/messaging/chat",
+  chat: "/ping/chat",
   bots: "/bots/org",
-  people: "/messaging/people",
-  org: "/messaging/org",
-  compliance: "/messaging/compliance",
+  people: "/ping/people",
+  org: "/ping/org",
+  compliance: "/ping/compliance",
 } as const satisfies Record<CommsTab, string>;
 
 /** Where an old `/comms…` bookmark lands now. Unknown sections fall back to Chat. */
@@ -21,10 +22,29 @@ export function messagingPathForLegacyCommsPath(
   return isCommsTab(section) ? COMMS_TAB_PATHS[section] : COMMS_TAB_PATHS.chat;
 }
 
+/** Where an old `/messaging…` link lands now. Unknown sections fall back to Chat. */
+export function pingPathForLegacyMessagingPath(
+  pathname: string,
+): (typeof COMMS_TAB_PATHS)[CommsTab] {
+  const section = pathname.replace(/^\/messaging\/?/, "").split("/", 1)[0] ?? "";
+  return isCommsTab(section) ? COMMS_TAB_PATHS[section] : COMMS_TAB_PATHS.chat;
+}
+
 const isCommsTab = (value: string): value is CommsTab => Object.hasOwn(COMMS_TAB_PATHS, value);
 
 export const isRelayAdminRole = (role: TeamRelayOrgRole | null) =>
   role === "super_admin" || role === "admin";
+
+/**
+ * The org bot tools this person sees. The relay enforces them; where the extension's service also
+ * holds the permission, both must allow it.
+ */
+export function orgBotAccess(visible: ExtensionVisibility | null, role: TeamRelayOrgRole | null) {
+  return {
+    fleetTools: visible?.hostPage("bots.fleet") !== false,
+    approvals: isRelayAdminRole(role) && visible?.hostPage("bots.approvals") !== false,
+  };
+}
 
 /**
  * The Messaging tabs this person sees. The relay decides every call; tabs only hide what it would

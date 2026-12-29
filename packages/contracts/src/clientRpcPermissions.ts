@@ -18,6 +18,7 @@ import { extensionRpcScope, isExtensionRpcMethod } from "./extension.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
+import { TeamRelayAdminAction } from "./teamRelay.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
@@ -43,6 +44,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopOpenLauncher]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopUseThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopTandemTasksList]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopTandemTasksUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
@@ -63,11 +67,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayAdmin]: AuthSettingsWriteScope,
-  [WS_METHODS.teamRelayRotateKey]: AuthSettingsWriteScope,
-  [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthSettingsWriteScope,
-  [WS_METHODS.teamRelayConnectTruSphere]: AuthSettingsWriteScope,
-  [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthSettingsWriteScope,
-  [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthSettingsWriteScope,
+  // Whose key this server holds decides whose phones may connect to it.
+  [WS_METHODS.teamRelayRotateKey]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayStartTruSphereSignIn]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayConnectTruSphere]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayCompleteTruSphereSignIn]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayCancelTruSphereSignIn]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayPersonalSlack]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayCompliance]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
@@ -172,6 +178,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
+const decodeTeamRelayAdmin = Schema.decodeUnknownSync(TeamRelayAdminAction);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
 export function clientRpcRequiredScopes(
@@ -195,6 +202,11 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
+  }
+  // These two add a key to someone's account; the rest of `teamRelayAdmin` runs the org.
+  if (method === WS_METHODS.teamRelayAdmin && input !== undefined) {
+    const { _tag } = decodeTeamRelayAdmin(input);
+    if (_tag === "addKey" || _tag === "bindGoogle") return [AuthAccessWriteScope];
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];

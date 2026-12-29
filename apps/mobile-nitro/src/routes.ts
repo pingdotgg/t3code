@@ -63,13 +63,18 @@ export type AddProjectRoutes = {
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */
 export type DetailRoutes = AddProjectRoutes & {
   /** apps/mobile's MessagingConversation; `thread` opens one thread in it. */
+  NewMessage: { readonly environmentId: EnvironmentId };
   MessagingConversation: {
+    readonly focusComposer?: boolean;
     readonly environmentId: EnvironmentId;
     readonly conversationKey: string;
     readonly thread?: string;
   };
-  /** apps/mobile's BotDetail: status, chat, routines (read-only), kill switch and audit log. */
-  BotDetail: { readonly environmentId: EnvironmentId; readonly botId: string };
+  BotDetail: {
+    readonly page?: "chat" | "raw";
+    readonly environmentId: EnvironmentId;
+    readonly botId: string;
+  };
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
   /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
@@ -80,6 +85,7 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
   Thread: {
+    readonly botId?: string;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly title: string;
@@ -333,6 +339,8 @@ export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "m
 
 export type SettingsRoutes = {
   Settings: undefined;
+  Tandem: undefined;
+  Integrations: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   Access: undefined;

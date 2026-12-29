@@ -8,6 +8,7 @@ import {
   searchSettings,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
+  movedSettingsPath,
   settingsNavGroups,
   type SettingsSearchItem,
 } from "./settingsSearch";
@@ -82,7 +83,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("always lists Messaging, and finds it and Comms admin by search", () => {
+  it("always lists Ping, redirects /settings/messaging, and finds it by ping, messaging, messages, and admin terms", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -93,11 +94,45 @@ describe("searchSettings", () => {
     };
     for (const secrets of [false, true]) {
       const navPaths = settingsNavGroups(secrets).flatMap((group) => group.paths);
-      expect(navPaths.includes("/settings/messaging")).toBe(true);
+      expect(navPaths.includes("/settings/ping")).toBe(true);
     }
     const items = filterAvailableSettingsSearchItems(availability);
-    expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/messaging");
+    expect(searchSettings("ping", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("messaging", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("messages", items).map((item) => item.to)).toContain("/settings/ping");
+    expect(searchSettings("nostr", items).map((item) => item.to)).toContain("/settings/ping");
     expect(searchSettings("legal hold", items).map((item) => item.id)).toContain("messaging-comms");
+    expect(movedSettingsPath("/settings/messaging", "")).toBe("/settings/ping");
+    expect(movedSettingsPath("/settings/messaging", "trusphere-connection")).toBe("/settings/ping");
+  });
+
+  it("shows Tandem in the sidebar and search only while an environment has it on", () => {
+    for (const secrets of [false, true]) {
+      for (const tandem of [false, true]) {
+        const navPaths = settingsNavGroups(secrets, tandem).flatMap((group) => group.paths);
+        expect(navPaths.includes("/settings/tandem")).toBe(tandem);
+        expect(navPaths.includes("/settings/secrets")).toBe(secrets);
+      }
+    }
+    const tandemIds = (hasTandemEnabledEnvironment: boolean) =>
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        hasDesktopControlEnvironment: true,
+        hasTandemEnabledEnvironment,
+      })
+        .filter((item) => item.to === "/settings/tandem")
+        .map((item) => item.id);
+    expect(tandemIds(false)).toEqual([]);
+    expect(tandemIds(true)).toEqual(
+      expect.arrayContaining(["tandem-cursor-style", "tandem-click-finder-key"]),
+    );
+    expect(movedSettingsPath("/settings/labs", "tandem-cursor-style")).toBe("/settings/tandem");
+    expect(movedSettingsPath("/settings/labs", "desktop-control")).toBeNull();
   });
 
   it("finds settings by the section heading they sit under", () => {
@@ -124,9 +159,19 @@ describe("searchSettings", () => {
       expect(searchSettings(query, undefined, german).map((item) => item.id)).toEqual([
         "background-activity",
         "keep-awake-while-agents-work",
+        "heavy-run-queue",
         "git-fetch-interval",
       ]);
     }
+    expect(ids("recognition")).toEqual(
+      expect.arrayContaining([
+        "speech-translate-to-english",
+        "speech-silence-filtering",
+        "remove-filler-words",
+        "speech-streaming",
+        "speech-hardware",
+      ]),
+    );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
     expect(ids("checkouts")).toContain("project-overview");
     expect(ids("browsing")).toEqual(
@@ -231,5 +276,23 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("includes Slack integrations and routine switches in settings search", () => {
+    const items = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: true,
+      hasThreadAutoSettlement: true,
+      hasPrimaryEnvironment: true,
+    });
+    expect(items.some((item) => item.id === "slack" && item.to === "/settings/integrations")).toBe(
+      true,
+    );
+    expect(
+      items.some((item) => item.id === "slack-routines" && item.to === "/settings/integrations"),
+    ).toBe(true);
   });
 });

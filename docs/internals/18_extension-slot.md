@@ -36,6 +36,10 @@ that a public build installs after it starts; see [19_runtime-addon.md](19_runti
   `effect` and `@t3tools/extension-api` only; importing contracts back is a cycle.
 - **Access.** Each RPC declares `read` or `write`, mapped to `orchestration:read` and
   `orchestration:operate`. `write` RPCs are also guarded on the client.
+- **Who sees it.** `setVisibility` hides the mode, its palette commands and the app's own bot pages
+  (`ExtensionHostPage`) by the extension service's permission check. It only narrows: the relay's
+  rule for bots still applies, and `null` leaves the app's rule alone. Hiding is not enforcement,
+  and a link opens any route, so routes check for themselves.
 - **Agent tools act as the environment's person.** Bots never get them, as with Messaging
   (`bots/toolPolicy.ts`), and only the owner's threads see them.
 - **Handing text to a bot.** `SendToBotButton` and `SendToBotSelectionArea` give an extension the

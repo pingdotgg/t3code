@@ -3,7 +3,11 @@
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
 import type { BrowserImportFailureReason } from "@t3tools/contracts/browserImport";
-import type { TANDEM_CURSOR_PRESETS, TandemCursorStyle } from "@t3tools/contracts/desktopControl";
+import type {
+  DesktopClickFinderStatus,
+  TANDEM_CURSOR_PRESETS,
+  TandemCursorStyle,
+} from "@t3tools/contracts/desktopControl";
 import {
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
@@ -310,4 +314,31 @@ export function tandemCursorColorLabel(
   resolve: M = mSource,
 ): string {
   return resolve(TANDEM_CURSOR_COLOR_LABELS[name]);
+}
+
+const CLICK_FINDER_STATE_LABELS: Record<
+  Exclude<DesktopClickFinderStatus["state"], "online">,
+  string | Msg
+> = {
+  off: msg("No click finder is set up."),
+  "signed-out": msg("Sign in to TruSphere to use the click finder."),
+  direct: msg("Using your click finder URL, which doesn't say how many people are on it."),
+  offline: msg(
+    "The click finder is offline. Agents click by looking at screenshots until it's back.",
+  ),
+  unreachable: msg("Couldn't check how busy the click finder is."),
+};
+
+/** How busy the click finder is, so a slow click doesn't look like a broken one. */
+export function clickFinderStatusLabel(
+  status: DesktopClickFinderStatus,
+  resolve: M = mSource,
+): string {
+  if (status.state !== "online") return resolve(CLICK_FINDER_STATE_LABELS[status.state]);
+  const { people } = status;
+  if (people === 0) return resolve(msg("Nobody is using the click finder right now."));
+  if (people === 1) return resolve(msg("1 person is using the click finder right now."));
+  return resolve(
+    msg`${{ people }} people are using the click finder right now. Clicks take turns, so they may be slower than usual.`,
+  );
 }

@@ -30,7 +30,7 @@ env:
 jobs:
   sync:
     if: github.repository != 'pingdotgg/t3code'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - name: Require the sync token

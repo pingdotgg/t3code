@@ -263,12 +263,26 @@ class T3WorkspaceNavigationView(
               .background(if (selected) Color(indicatorColor) else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
           ) {
-            Icon(
-              tabIconPainter(tab),
-              contentDescription = null,
-              modifier = Modifier.size((24 * textScale).dp),
-              tint = tint,
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Icon(
+                tabIconPainter(tab),
+                contentDescription = null,
+                modifier = Modifier.size((22 * textScale).dp),
+                tint = tint,
+              )
+              // The label is also the destination's accessibility name, so it stays one line.
+              Text(
+                tabTitle(tab),
+                color = tint,
+                autoSize = TextAutoSize.StepBased(
+                  minFontSize = 8.sp,
+                  maxFontSize = (11 * textScale).sp,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp).clearAndSetSemantics {},
+              )
+            }
           }
         }
       }
@@ -432,12 +446,14 @@ class T3WorkspaceNavigationView(
   }
 
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
-    "threads" -> "Chats"
+    "threads" -> "Threads"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
+    "messaging" -> "Ping"
+    "bots" -> "Bots"
     "workflows" -> "Workflows"
     "usage" -> "Usage"
-    else -> "Settings"
+    else -> "More"
   }
 
   private fun expandedTabTitle(tab: String) =
@@ -447,11 +463,17 @@ class T3WorkspaceNavigationView(
   private fun tabIconPainter(tab: String) = painterResource(
     when (tab) {
       "threads" -> R.drawable.t3_chats
+      "messaging" -> R.drawable.t3_messaging
+      "bots" -> R.drawable.t3_bots
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows
       "usage" -> R.drawable.t3_usage
-      else -> R.drawable.t3_settings
+      // Settings is the More page: it lists pull requests, issues and usage with Settings itself.
+      "settings" -> R.drawable.t3_more
+      // Never the Settings gear: an unmapped tab must not look like Settings.
+      // android-tab-icons.test.ts fails when a tab reaches this branch.
+      else -> R.drawable.t3_menu
     }
   )
 

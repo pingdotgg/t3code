@@ -35,7 +35,7 @@ export function MessagingHeader({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {icon}
-        <WorkspaceBreadcrumb ariaLabel={gt`Messaging breadcrumb`} className="min-w-0 shrink">
+        <WorkspaceBreadcrumb ariaLabel={gt`Ping breadcrumb`} className="min-w-0 shrink">
           <WorkspaceBreadcrumbItem current>
             <h1
               className={cn(
@@ -44,7 +44,7 @@ export function MessagingHeader({
                 hideTitle && "sr-only",
               )}
             >
-              {title ?? <T>Messaging</T>}
+              {title ?? <T>Ping</T>}
             </h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>

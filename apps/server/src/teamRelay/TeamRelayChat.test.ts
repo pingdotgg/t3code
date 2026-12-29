@@ -10,8 +10,16 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
-import { BotError, type Bot } from "@t3tools/contracts/bots";
-import { BotId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { BotError, BOT_T3_CHANNEL, type Bot } from "@t3tools/contracts/bots";
+import {
+  BotId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -45,6 +53,7 @@ import {
   unwrapGiftWrap,
   type NostrEvent,
 } from "./nostr.ts";
+import { isPersonalSlackThreadOrAncestor, markPersonalSlackThread } from "./personalSlackTaint.ts";
 import { presenceDraft, receiptDraft, statusDraft, typingDraft } from "./presence.ts";
 import { openRelayConnection } from "./relayConnection.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -55,6 +64,13 @@ import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./TeamRelayThreadInvites.ts";
 import { inviteMetaFor, inviteThreadIdFor, parseInvite, redeemTags } from "./threadInvites.ts";
+import * as BotThreads from "../bots/BotThreads.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as PersonalSlackHandlers from "../mcp/toolkits/personalSlack/handlers.ts";
+import { PersonalSlackToolkit } from "../mcp/toolkits/personalSlack/tools.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
 const RELAY_URL = "wss://relay.example.test/";
@@ -128,6 +144,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   readonly presence?: boolean;
   /** A relay from before `teamrelay.listcontacts`: unknown method. */
   readonly noContacts?: boolean;
+  /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
+  readonly adminSeesAllBots?: boolean;
 }) {
   const alice: Person = { id: "p-alice", name: "Alice", confidential: false };
   const bob: Person = { id: "p-bob", name: "Bob", confidential: false };
@@ -164,6 +182,14 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
   const hidden = new Set<string>();
   /** Blossom blobs by sha256, with the groups each was uploaded for; a get needs one of them. */
   const blobs = new Map<string, { bytes: Uint8Array; mime: string; groups: Set<string> }>();
+  let onShareThread: (() => Effect.Effect<void>) | undefined;
+  let failUnshareThread = false;
+  const setOnShareThread = (hook: (() => Effect.Effect<void>) | undefined) => {
+    onShareThread = hook;
+  };
+  const setFailUnshareThread = (fail: boolean) => {
+    failUnshareThread = fail;
+  };
   const conns = new Set<Conn>();
   const stored = yield* Queue.unbounded<NostrEvent>();
   const personOf = (pubkey: string) => people.get(pubkey);
@@ -662,7 +688,9 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
           case "teamrelay.listbots":
             return reply({
               result: [...bots].flatMap(([pubkey, bot]) =>
-                bot.ownerId === caller.id || (bot.kind === "team" && bot.state === "live")
+                options.adminSeesAllBots === true ||
+                bot.ownerId === caller.id ||
+                (bot.kind === "team" && bot.state === "live")
                   ? [
                       {
                         pubkey,
@@ -732,9 +760,17 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
             forThread.set(subjectId, level);
             shares.set(thread, forThread);
             yield* Effect.forEach(keysOf(subjectId), (k) => grant(thread, k, level));
+            if (onShareThread) {
+              const hook = onShareThread;
+              onShareThread = undefined;
+              yield* hook();
+            }
             return reply({ result: { changed: true, level } });
           }
           case "teamrelay.unsharethread": {
+            if (failUnshareThread) {
+              return reply({ error: "relay unavailable" }, 503);
+            }
             const [thread, , subjectId] = params as [string, string, string];
             shares.get(thread)?.delete(subjectId);
             yield* Effect.forEach(keysOf(subjectId), (k) => grant(thread, k, null));
@@ -868,6 +904,8 @@ const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options: {
     addMember,
     approveBot,
     drop,
+    setOnShareThread,
+    setFailUnshareThread,
     /** Open shares by thread, then person id. */
     shares,
   };
@@ -1022,6 +1060,9 @@ describe("TeamRelayChat", () => {
           }),
         ]);
         expect(page.hasMore).toBe(false);
+        expect(
+          (yield* chat.overview).channels.find((room) => room.groupId === groupId)?.lastMessage,
+        ).toEqual({ author: ALICE, text: "hello, all" });
 
         yield* chat.act({ _tag: "delete", groupId: groupId!, eventId: posted.eventId! });
         expect(yield* Queue.take(live)).toMatchObject({ _tag: "deleted", ids: [posted.eventId] });
@@ -1091,6 +1132,17 @@ describe("TeamRelayChat", () => {
           expect((yield* chat.history({ conversation, before: NOW + 1 })).messages).toEqual([
             page.messages[0],
           ]);
+          // A thread older than the newest page loads by its first message, without its neighbours.
+          yield* chat.act({ _tag: "post", groupId, content: "unrelated" });
+          const thread = yield* chat.history({ conversation, threadRootId: rootId });
+          expect(thread.messages.map(({ id }) => id)).toEqual([rootId, replyTo, posted.eventId]);
+          expect(thread.messages[0]).toMatchObject({ replyCount: 2 });
+          expect(
+            (yield* chat.history({
+              conversation: { _tag: "group", groupId: "general" },
+              threadRootId: rootId,
+            })).messages,
+          ).toEqual([]);
           const live = yield* Queue.unbounded<unknown>();
           yield* chat.subscribe({ conversation }).pipe(
             Stream.runForEach((event) => Queue.offer(live, event)),
@@ -1293,6 +1345,51 @@ describe("TeamRelayChat", () => {
         expect(overview.channels[0]?.readCursor).toEqual(cursor);
       }),
   );
+
+  it.effect("keeps bots a person may not message out of the people list, even for an Admin", () => {
+    const botKey = (fill: number) => new Uint8Array(32).fill(fill);
+    const mine = botKey(21);
+    const carols = botKey(22);
+    const team = botKey(23);
+    const pending = botKey(24);
+    return withRelay({ checkLevels: true, carol: true, adminSeesAllBots: true }, (fake) =>
+      Effect.gen(function* () {
+        const add = (
+          key: Uint8Array,
+          name: string,
+          ownerId: string,
+          kind: "personal" | "team",
+          state: "pending" | "live",
+        ) => {
+          fake.bots.set(publicKeyOf(key), { name, ownerId, kind, host: HOST, state });
+          fake.events.push(
+            signEvent(key, {
+              kind: KIND.profile,
+              created_at: NOW,
+              tags: [],
+              content: JSON.stringify({ name, bot: true }),
+            }),
+          );
+        };
+        add(mine, "Alice Bot", "p-alice", "personal", "live");
+        add(carols, "Carol Private Bot", "p-carol", "personal", "live");
+        add(pending, "Carol Pending Bot", "p-carol", "team", "pending");
+        add(team, "Shared Team Bot", "p-carol", "team", "live");
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const overview = yield* chat.overview;
+        const shown = overview.people.filter((person) => person.bot === true).map((p) => p.pubkey);
+        expect(shown).toContain(publicKeyOf(mine));
+        expect(shown).toContain(publicKeyOf(team));
+        expect(shown).not.toContain(publicKeyOf(carols));
+        expect(shown).not.toContain(publicKeyOf(pending));
+        // Nothing about the others' bots goes to the client, not even a name or a key.
+        const wire = JSON.stringify(overview);
+        expect(wire).not.toContain("Carol Private Bot");
+        expect(wire).not.toContain("Carol Pending Bot");
+        expect(wire).not.toContain(publicKeyOf(carols));
+      }),
+    );
+  });
 
   it.effect("treats a person's several keys as one person in DMs and the people list", () => {
     return withRelay({ checkLevels: true, laptops: true }, (fake) =>
@@ -1785,7 +1882,9 @@ describe("TeamRelayChat", () => {
 
         const page = yield* chat.history({ conversation: { _tag: "confidential", peer: BOB } });
         expect(page.messages.map((m) => m.content)).toEqual(["secret"]);
-        expect((yield* chat.overview).confidentialPeers.map((p) => p.peer)).toEqual([BOB]);
+        expect((yield* chat.overview).confidentialPeers).toMatchObject([
+          { peer: BOB, lastMessage: { author: ALICE, text: "secret" } },
+        ]);
       }),
     );
   });
@@ -2776,10 +2875,8 @@ describe("TeamRelayBots", () => {
           asker: woke.asker,
         });
         const answer = yield* fake.next((e) => e.kind === KIND.chat && e.pubkey === helper);
-        // Every bot post says an AI posted it, and for whom.
-        expect(answer.content).toBe(
-          `Shipped.\n\n(posted by AI bot · on behalf of ${woke.asker.displayName})`,
-        );
+        // The text is the bot's own; the tag says an AI posted it, and for whom.
+        expect(answer.content).toBe("Shipped.");
         expect(answer.tags).toContainEqual(["ai", "bot", woke.asker.displayName]);
         expect(answer.tags).toContainEqual(["e", asked.id, "", "root"]);
         expect(answer.tags).toContainEqual(["t3_thread", botThread]);
@@ -2904,7 +3001,7 @@ describe("TeamRelayBots", () => {
         expect(question.tags).toContainEqual(["p", BOB]);
         // The asker sees what they are approving, as T3's approval card says it.
         expect(question.content).toBe(
-          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.\n\n(posted by AI bot · on behalf of Bob)',
+          'Bob, may I go ahead with mcp__ops__deploy: {"service":"web"}? Answer Yes or No; no answer in 10 minutes is No.',
         );
         expect(question.tags).toContainEqual(["ai", "bot", "Bob"]);
         // Clients see who's a bot, and the question with the keys that may answer it.
@@ -3266,7 +3363,7 @@ describe("Thread invites", () => {
         const invite = lastInvite(fake);
         const groupId = TeamRelayHost.threadGroupId(HOST, threadId);
         expect(invite.content).toBe(
-          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Messaging in The Hub.',
+          'Come watch\n\nInvited this conversation to the thread "Fix the login bug" in The Hub (View & comment). Join from Ping in The Hub.',
         );
         expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
 
@@ -3388,7 +3485,7 @@ describe("Thread invites", () => {
         });
         const event = lastInvite(fake);
         expect(event.content).toBe(
-          "Invited 1 person to a thread in The Hub (Can message agent). Join from Messaging in The Hub.",
+          "Invited 1 person to a thread in The Hub (Can message agent). Join from Ping in The Hub.",
         );
         expect(JSON.stringify(event.tags)).not.toContain("login");
         const invite = parseInvite(event)!;
@@ -3540,5 +3637,483 @@ describe("Thread invites", () => {
         expect((yield* invites.list(threadId))[0]?.state).toBe("deleted");
       }),
     ),
+  );
+
+  it.effect(
+    "blocks Ping sharing and invites after a personal Slack read, and refuses Slack tools in threads already shared in Ping",
+    () =>
+      withInvites(({ fake }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const chat = yield* TeamRelayChat.TeamRelayChat;
+          const host = yield* TeamRelayHost.TeamRelayHost;
+          const invites = yield* TeamRelayThreadInvites.TeamRelayThreadInvites;
+          const providerId = ProviderInstanceId.make("claudeAgent");
+          const botId = BotId.make("bot-ping-slack");
+          const readThreadId = ThreadId.make("thread-ping-slack-read");
+          const forkThreadId = ThreadId.make("thread-ping-slack-fork");
+          const sharedThreadId = ThreadId.make("thread-ping-already-shared");
+          const invitedThreadId = ThreadId.make("thread-ping-already-invited");
+          const runId = RunId.make("run-ping-slack");
+          const msgId = MessageId.make("msg-ping-slack");
+          const nowIso = "2026-12-28T22:00:00.000Z";
+
+          const seedBotThread = (
+            targetThreadId: ThreadId,
+            forkedFrom: {
+              readonly type: "run";
+              readonly threadId: ThreadId;
+              readonly runId: RunId;
+            } | null = null,
+          ) =>
+            Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_threads (
+                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                  payload_json, created_at, updated_at, archived_at, deleted_at
+                ) VALUES (
+                  ${targetThreadId}, ${ProjectId.make("proj-1")}, 'Inbox Triage', 'claudeAgent',
+                  'approval-required', 'default',
+                  ${JSON.stringify({
+                    id: targetThreadId,
+                    lineage: {
+                      rootThreadId: targetThreadId,
+                      parentThreadId: null,
+                      relationshipToParent: null,
+                    },
+                    forkedFrom,
+                    guestShare: null,
+                  })},
+                  ${nowIso}, ${nowIso}, NULL, NULL
+                )
+              `;
+              yield* sql`
+                INSERT OR IGNORE INTO bot (
+                  bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+                  runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+                  enabled, created_at, updated_at
+                ) VALUES (
+                  ${botId}, 'Inbox Triage', 'personal', 'owner', '', 1, '{}', 'approval-required',
+                  'proj-1', '{"type":"root"}', '{"mcpServers":[],"allow":["*"],"deny":[]}', '{}',
+                  1, ${nowIso}, ${nowIso}
+                )
+              `;
+              yield* sql`
+                INSERT INTO bot_conversation (
+                  bot_id, channel, conversation_key, thread_id, asker_json, created_at
+                ) VALUES (
+                  ${botId}, ${BOT_T3_CHANNEL}, ${`main:${targetThreadId}`}, ${targetThreadId},
+                  ${JSON.stringify(BotThreads.T3_OWNER_ASKER)}, ${nowIso}
+                )
+              `;
+            });
+
+          yield* seedBotThread(readThreadId);
+          yield* seedBotThread(forkThreadId, { type: "run", threadId: readThreadId, runId });
+          yield* seedBotThread(sharedThreadId);
+          yield* seedBotThread(invitedThreadId);
+
+          const callSlackList = (targetThreadId: ThreadId) =>
+            Effect.gen(function* () {
+              const handlers = yield* PersonalSlackToolkit;
+              return yield* handlers.handle("slack_list_conversations", {} as never).pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.map((parts) => parts.at(-1)!),
+              );
+            }).pipe(
+              Effect.provide(
+                McpToolAccess.HandlersLayer.layer(PersonalSlackHandlers.layer).pipe(
+                  Layer.provideMerge(
+                    Layer.mergeAll(
+                      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+                        environmentId: EnvironmentId.make("env-local"),
+                        requestNamespace: "session:ping-slack",
+                        client: undefined,
+                        capabilities: new Set(["bot"] as const),
+                        bots: true,
+                        issuedAt: 0,
+                        thread: {
+                          threadId: targetThreadId,
+                          providerSessionId: "session:ping-slack",
+                          providerInstanceId: providerId,
+                          subagent: false,
+                        },
+                      }),
+                      Layer.succeed(ThreadManagementService.ThreadManagementService, {
+                        getThreadShell: () =>
+                          Effect.succeed({
+                            id: targetThreadId,
+                            projectId: ProjectId.make("proj-1"),
+                            providerInstanceId: providerId,
+                            deletedAt: null,
+                            archivedAt: null,
+                            forkedFrom: null,
+                            lineage: {
+                              rootThreadId: targetThreadId,
+                              parentThreadId: null,
+                              relationshipToParent: null,
+                            },
+                            activeRunId: runId,
+                          }),
+                        getThreadRecords: () =>
+                          Effect.succeed({
+                            runs: [
+                              {
+                                id: runId,
+                                providerInstanceId: providerId,
+                                userMessageId: msgId,
+                              },
+                            ],
+                            messages: [
+                              {
+                                id: msgId,
+                                role: "user",
+                                createdBy: "user",
+                                creationSource: "web",
+                              },
+                            ],
+                          }),
+                      } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+                      Layer.succeed(BotThreads.BotThreads, {
+                        askerForMessage: () => Effect.succeed(BotThreads.T3_OWNER_ASKER),
+                      } as unknown as BotThreads.BotThreads["Service"]),
+                      Layer.succeed(SignedHttpClient.SignedHttpClient, {
+                        baseUrl: Effect.succeedSome("https://api-trusphere.trulyfreehome.com"),
+                        json: () =>
+                          Effect.succeed({
+                            success: true,
+                            data: { conversations: [], people: {}, nextCursor: null },
+                          }),
+                      } as unknown as SignedHttpClient.SignedHttpClient["Service"]),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+          // 1. Read personal Slack through the real handler path on readThreadId.
+          const readOutcome = yield* callSlackList(readThreadId);
+          expect(readOutcome.isFailure).toBe(false);
+
+          // Sharing readThreadId or its fork in Ping must be refused (direct share & invite).
+          const dm = (yield* chat.act({ _tag: "startDm", people: [BOB] })).groupId!;
+          const shareErr = yield* Effect.flip(
+            host.shareAction({
+              _tag: "share",
+              threadId: readThreadId,
+              subjectType: "person",
+              subjectId: "p-bob",
+              level: "prompt",
+            }),
+          );
+          expect(shareErr.reason).toBe("refused");
+
+          const forkShareErr = yield* Effect.flip(
+            host.shareAction({
+              _tag: "share",
+              threadId: forkThreadId,
+              subjectType: "person",
+              subjectId: "p-bob",
+              level: "view",
+            }),
+          );
+          expect(forkShareErr.reason).toBe("refused");
+
+          const inviteErr = yield* Effect.flip(
+            invites.act({
+              _tag: "invite",
+              threadId: readThreadId,
+              conversation: dm,
+              level: "view",
+              expiresInSeconds: 3600,
+            }),
+          );
+          expect(inviteErr.reason).toBe("refused");
+
+          // 2. A thread already shared via Ping (direct share or invite) must refuse Slack tools.
+          yield* host.shareAction({
+            _tag: "share",
+            threadId: sharedThreadId,
+            subjectType: "person",
+            subjectId: "p-bob",
+            level: "prompt",
+          });
+          const sharedReadOutcome = yield* callSlackList(sharedThreadId);
+          expect(sharedReadOutcome.isFailure).toBe(true);
+
+          yield* invites.act({
+            _tag: "invite",
+            threadId: invitedThreadId,
+            conversation: dm,
+            level: "prompt",
+            expiresInSeconds: 3600,
+          });
+          const invitedReadOutcome = yield* callSlackList(invitedThreadId);
+          expect(invitedReadOutcome.isFailure).toBe(true);
+          expect(fake.shares.get(TeamRelayHost.threadGroupId(HOST, readThreadId))).toBeUndefined();
+        }),
+      ),
+  );
+
+  it.effect(
+    "closes the race between a first Ping share and a personal Slack read in both orders",
+    () =>
+      Effect.gen(function* () {
+        // Order 1: share starts first, Slack read fires while ensureThread is mid-flight before
+        // groupCreate / sharethread. The read and share must never both succeed.
+        let triggerMidShareRead: (() => Effect.Effect<void>) | undefined;
+        const raceThread1 = ThreadId.make("thread-race-share-then-read");
+        const raceThread2 = ThreadId.make("thread-race-read-then-share");
+        const botId = BotId.make("bot-race-slack");
+        const providerId = ProviderInstanceId.make("claudeAgent");
+        const runId = RunId.make("run-race-slack");
+        const msgId = MessageId.make("msg-race-slack");
+        const nowIso = "2026-12-28T22:00:00.000Z";
+
+        yield* withRelay(
+          { checkLevels: true },
+          (fake) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const host = yield* TeamRelayHost.TeamRelayHost;
+
+              const seedThread = (target: ThreadId) =>
+                Effect.gen(function* () {
+                  yield* sql`
+                    INSERT INTO orchestration_v2_projection_threads (
+                      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                      payload_json, created_at, updated_at, archived_at, deleted_at
+                    ) VALUES (
+                      ${target}, ${ProjectId.make("proj-1")}, 'Race', 'claudeAgent',
+                      'approval-required', 'default',
+                      ${JSON.stringify({
+                        id: target,
+                        lineage: {
+                          rootThreadId: target,
+                          parentThreadId: null,
+                          relationshipToParent: null,
+                        },
+                        forkedFrom: null,
+                        guestShare: null,
+                      })},
+                      ${nowIso}, ${nowIso}, NULL, NULL
+                    )
+                  `;
+                  yield* sql`
+                    INSERT OR IGNORE INTO bot (
+                      bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
+                      runtime_mode, project_id, workspace_strategy_json, tool_policy_json, wake_json,
+                      enabled, created_at, updated_at
+                    ) VALUES (
+                      ${botId}, 'Race Bot', 'personal', 'owner', '', 1, '{}', 'approval-required',
+                      'proj-1', '{"type":"root"}', '{"mcpServers":[],"allow":["*"],"deny":[]}', '{}',
+                      1, ${nowIso}, ${nowIso}
+                    )
+                  `;
+                  yield* sql`
+                    INSERT INTO bot_conversation (
+                      bot_id, channel, conversation_key, thread_id, asker_json, created_at
+                    ) VALUES (
+                      ${botId}, ${BOT_T3_CHANNEL}, ${`main:${target}`}, ${target},
+                      ${JSON.stringify(BotThreads.T3_OWNER_ASKER)}, ${nowIso}
+                    )
+                  `;
+                });
+
+              yield* seedThread(raceThread1);
+              yield* seedThread(raceThread2);
+
+              const relay = yield* TeamRelay.TeamRelay;
+              const callSlackRead = (target: ThreadId, beforeReturn?: Effect.Effect<void>) =>
+                Effect.gen(function* () {
+                  const handlers = yield* PersonalSlackToolkit;
+                  return yield* handlers.handle("slack_list_conversations", {} as never).pipe(
+                    Stream.unwrap,
+                    Stream.runCollect,
+                    Effect.map((parts) => parts.at(-1)!),
+                  );
+                }).pipe(
+                  Effect.provide(
+                    McpToolAccess.HandlersLayer.layer(PersonalSlackHandlers.layer).pipe(
+                      Layer.provideMerge(
+                        Layer.mergeAll(
+                          Layer.succeed(SqlClient.SqlClient, sql),
+                          Layer.succeed(TeamRelay.TeamRelay, relay),
+                          Layer.succeed(TeamRelayHost.TeamRelayHost, host),
+                          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+                            environmentId: EnvironmentId.make("env-local"),
+                            requestNamespace: "session:race-slack",
+                            client: undefined,
+                            capabilities: new Set(["bot"] as const),
+                            bots: true,
+                            issuedAt: 0,
+                            thread: {
+                              threadId: target,
+                              providerSessionId: "session:race-slack",
+                              providerInstanceId: providerId,
+                              subagent: false,
+                            },
+                          }),
+                          Layer.succeed(ThreadManagementService.ThreadManagementService, {
+                            getThreadShell: () =>
+                              Effect.succeed({
+                                id: target,
+                                projectId: ProjectId.make("proj-1"),
+                                providerInstanceId: providerId,
+                                deletedAt: null,
+                                archivedAt: null,
+                                forkedFrom: null,
+                                lineage: {
+                                  rootThreadId: target,
+                                  parentThreadId: null,
+                                  relationshipToParent: null,
+                                },
+                                activeRunId: runId,
+                              }),
+                            getThreadRecords: () =>
+                              Effect.succeed({
+                                runs: [
+                                  {
+                                    id: runId,
+                                    providerInstanceId: providerId,
+                                    userMessageId: msgId,
+                                  },
+                                ],
+                                messages: [
+                                  {
+                                    id: msgId,
+                                    runId,
+                                    role: "user",
+                                    createdBy: "user",
+                                    creationSource: "web",
+                                  },
+                                ],
+                              }),
+                          } as unknown as ThreadManagementService.ThreadManagementService["Service"]),
+                          Layer.succeed(BotThreads.BotThreads, {
+                            askerForMessage: () => Effect.succeed(BotThreads.T3_OWNER_ASKER),
+                          } as unknown as BotThreads.BotThreads["Service"]),
+                          Layer.succeed(SignedHttpClient.SignedHttpClient, {
+                            baseUrl: Effect.succeedSome("https://api-trusphere.trulyfreehome.com"),
+                            json: () =>
+                              Effect.gen(function* () {
+                                if (beforeReturn) yield* beforeReturn;
+                                return {
+                                  success: true,
+                                  data: { conversations: [], people: {}, nextCursor: null },
+                                };
+                              }),
+                          } as unknown as SignedHttpClient.SignedHttpClient["Service"]),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+
+              let midShareReadFailed: boolean | undefined;
+              triggerMidShareRead = () =>
+                Effect.gen(function* () {
+                  const outcome = yield* Effect.exit(callSlackRead(raceThread1));
+                  midShareReadFailed = Exit.isFailure(outcome) || outcome.value.isFailure;
+                });
+
+              const share1Exit = yield* Effect.exit(
+                host.shareAction({
+                  _tag: "share",
+                  threadId: raceThread1,
+                  subjectType: "person",
+                  subjectId: "p-bob",
+                  level: "prompt",
+                }),
+              );
+              // The mid-share read was refused without tainting the thread, so the share succeeds.
+              expect(midShareReadFailed).toBe(true);
+              expect(Exit.isSuccess(share1Exit)).toBe(true);
+              expect(
+                fake.shares.get(TeamRelayHost.threadGroupId(HOST, raceThread1))?.has("p-bob"),
+              ).toBe(true);
+              expect(yield* isPersonalSlackThreadOrAncestor(sql, raceThread1)).toBe(false);
+
+              // Order 2: read starts and guards the thread before contacting TruSphere; a share
+              // attempting to slip in during the TruSphere request must be refused.
+              let midReadShareRefused = false;
+              const read2 = yield* callSlackRead(
+                raceThread2,
+                Effect.gen(function* () {
+                  const err = yield* Effect.exit(
+                    host.shareAction({
+                      _tag: "share",
+                      threadId: raceThread2,
+                      subjectType: "person",
+                      subjectId: "p-bob",
+                      level: "view",
+                    }),
+                  );
+                  midReadShareRefused = Exit.isFailure(err);
+                }),
+              );
+              expect(read2.isFailure).toBe(false);
+              expect(midReadShareRefused).toBe(true);
+              expect(
+                fake.shares.get(TeamRelayHost.threadGroupId(HOST, raceThread2)),
+              ).toBeUndefined();
+              expect(yield* isPersonalSlackThreadOrAncestor(sql, raceThread2)).toBe(true);
+            }),
+          {
+            getThreadShell: (id) =>
+              Effect.gen(function* () {
+                if (id === raceThread1 && triggerMidShareRead) {
+                  const fn = triggerMidShareRead;
+                  triggerMidShareRead = undefined;
+                  yield* fn();
+                }
+                return { title: "Race thread", branch: "main" } as never;
+              }),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
+          },
+        );
+      }),
+  );
+
+  it.effect(
+    "warns that the recipient may still have access when undoing a Ping share after a personal Slack read fails",
+    () =>
+      withRelay(
+        { checkLevels: true },
+        (fake) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const host = yield* TeamRelayHost.TeamRelayHost;
+            const racedThread = ThreadId.make("thread-slack-undo-fail");
+            fake.setOnShareThread(() =>
+              markPersonalSlackThread(sql, racedThread).pipe(Effect.orDie),
+            );
+            fake.setFailUnshareThread(true);
+
+            const error = yield* Effect.flip(
+              host.shareAction({
+                _tag: "share",
+                threadId: racedThread,
+                subjectType: "person",
+                subjectId: "p-bob",
+                level: "prompt",
+              }),
+            );
+            expect(error.reason).toBe("failed");
+            expect(error.detail).toContain("may still have access");
+            expect(error.detail).toContain("Share in Ping");
+            expect(error.detail).toContain("remove");
+            expect(
+              fake.shares.get(TeamRelayHost.threadGroupId(HOST, racedThread))?.has("p-bob"),
+            ).toBe(true);
+          }),
+        {
+          getThreadShell: () => Effect.succeed({ title: "Raced thread", branch: "main" } as never),
+          getThreadEventSequence: () => Effect.succeed(0),
+          streamStoredEventsFrom: () => Stream.never,
+        },
+      ),
   );
 });

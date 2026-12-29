@@ -233,7 +233,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const byCommand = new Map(persisted.map((entry) => [entry.command, entry]));
 
         const persistedToggle = byCommand.get("terminal.toggle");
-        assert.isNotNull(persistedToggle);
         assert.equal(persistedToggle?.key, "mod+shift+y");
         assert.isFalse(
           persisted.some((entry) => entry.command === "terminal.toggle" && entry.key === "mod+j"),

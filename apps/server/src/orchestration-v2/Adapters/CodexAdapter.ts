@@ -1029,6 +1029,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly deviceToolsAvailable?: boolean;
     readonly homeWidgetsAvailable?: boolean;
     readonly studioAvailable?: boolean;
+    readonly designCatalogAvailable?: boolean;
+    readonly openUiAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1076,6 +1078,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
               studio: input.studioAvailable === true,
+              designCatalog: input.designCatalogAvailable === true,
+              openUi: input.openUiAvailable === true,
             },
           )
         : undefined;
@@ -7781,7 +7785,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // T3's own tools leave what they ask with the thread's MCP session while they wait.
             // A request is T3's when it is one of those, whatever a server calls itself.
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
-              ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
+              ? yield* mcpSessions.claimApprovalRequest(context.input.threadId, payload.message)
               : undefined;
             // T3 Code asks only when a person has to answer, so its own request is never
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
@@ -7903,9 +7907,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // The person's answer in the app is what T3 Code's own request goes by, so it is
             // left with the request before Codex carries a reply back.
             if (ownRequest !== undefined) {
-              yield* mcpSessions.answerApprovalRequests(
+              yield* mcpSessions.answerApprovalRequest(
                 context.input.threadId,
-                payload.message,
+                ownRequest.id,
                 response.action === "accept",
               );
             }
@@ -9633,6 +9637,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.map((settings) => settings.studioEnabled),
                 Effect.orElseSucceed(() => false),
               ),
+              designCatalogAvailable: yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) => settings.designCatalogEnabled),
+                Effect.orElseSucceed(() => false),
+              ),
+              openUiAvailable: turnInput.openUi === true,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

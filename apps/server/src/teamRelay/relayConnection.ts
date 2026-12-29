@@ -160,7 +160,13 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
     yield* wire.send(["REQ", id, ...filters]);
     return yield* Deferred.await(done).pipe(
       Effect.timeoutOrElse({ duration: REPLY_TIMEOUT, orElse: () => Effect.fail(timedOut) }),
-      Effect.ensuring(Effect.sync(() => queries.delete(id))),
+      // The relay counts a REQ against the connection until it is closed, so one that timed out or
+      // was cancelled before EOSE must be closed here or the connection fills up.
+      Effect.ensuring(
+        Effect.suspend(() =>
+          queries.delete(id) ? wire.send(["CLOSE", id]).pipe(Effect.ignore) : Effect.void,
+        ),
+      ),
     );
   });
 

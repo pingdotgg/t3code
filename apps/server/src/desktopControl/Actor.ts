@@ -59,14 +59,21 @@ const stepWords = (step: DesktopStep) =>
     .filter((line) => line !== undefined)
     .join("\n");
 
-const locatePrompt = (frame: Frame, step: DesktopStep) =>
-  `You are the eyes of a desktop assistant. The image is a screenshot of one Mac display, ${frame.width}x${frame.height} pixels. Another model planned this step:
+/** Vision models trained natively on a 0-1000 coordinate grid rather than raw screenshot pixels. */
+export const usesNormalizedGrid = (model: string) => /qwen3[._-]?vl|holo/i.test(model);
+
+const locatePrompt = (frame: Frame, step: DesktopStep, normalized: boolean) => {
+  const coords = normalized
+    ? `integers from 0 to 1000 (0 is left/top, 1000 is right/bottom of this ${frame.width}x${frame.height} image)`
+    : `the pixel to click in this ${frame.width}x${frame.height} image`;
+  return `You are the eyes of a desktop assistant. The image is a screenshot of one Mac display, ${frame.width}x${frame.height} pixels. Another model planned this step:
 
 ${stepWords(step)}
 
 Find the target on the screenshot. Reply with only one JSON object, no prose:
-- found: {"found": true, "x": <int>, "y": <int>} where x and y are the pixel to click in this ${frame.width}x${frame.height} image. Give your best guess when you are not sure.
+- found: {"found": true, "x": <int>, "y": <int>} where x and y are ${coords} (single numbers, not arrays). Give your best guess when you are not sure.
 - not found: {"found": false, "reason": "not-found" | "ambiguous", "detail": "<one short sentence>"}, with ambiguous when more than one thing matches and the target does not say which.`;
+};
 
 const checkPrompt = (frame: Frame, expect: string) =>
   `The image is a screenshot of one Mac display, ${frame.width}x${frame.height} pixels. Does it show this?
@@ -75,10 +82,17 @@ ${expect}
 
 Reply with only one JSON object, no prose: {"met": <bool>, "observed": "<one short sentence on what the screen shows about it>"}`;
 
+const CoordNumber = Schema.Union([Schema.Finite, Schema.NumberFromString]);
+const CoordPair = Schema.Tuple([CoordNumber, CoordNumber]);
+const CoordBox = Schema.Tuple([CoordNumber, CoordNumber, CoordNumber, CoordNumber]);
+const CoordValue = Schema.Union([CoordNumber, CoordPair, CoordBox]);
+
 const LocateReply = Schema.Struct({
   found: Schema.Boolean,
-  x: Schema.optional(Schema.Number),
-  y: Schema.optional(Schema.Number),
+  x: Schema.optional(CoordValue),
+  y: Schema.optional(CoordValue),
+  point: Schema.optional(CoordPair),
+  bbox_2d: Schema.optional(CoordBox),
   reason: Schema.optional(Schema.String),
   detail: Schema.optional(Schema.String),
 });
@@ -92,22 +106,58 @@ const unreadable = (text: string) => () =>
     reason: `The actor model answered in a form Tandem does not read ("${text.slice(0, 80)}").`,
   });
 
+const extractPoint = (reply: typeof LocateReply.Type): { x: number; y: number } | undefined => {
+  if (Array.isArray(reply.x)) {
+    if (reply.x.length === 4) {
+      return { x: (reply.x[0] + reply.x[2]) / 2, y: (reply.x[1] + reply.x[3]) / 2 };
+    }
+    return { x: reply.x[0], y: typeof reply.y === "number" ? reply.y : reply.x[1] };
+  }
+  if (typeof reply.x === "number" && typeof reply.y === "number") {
+    return { x: reply.x, y: reply.y };
+  }
+  if (reply.point !== undefined) {
+    return { x: reply.point[0], y: reply.point[1] };
+  }
+  if (reply.bbox_2d !== undefined) {
+    return {
+      x: (reply.bbox_2d[0] + reply.bbox_2d[2]) / 2,
+      y: (reply.bbox_2d[1] + reply.bbox_2d[3]) / 2,
+    };
+  }
+  return undefined;
+};
+
 /** The actor's reply as a point in the frame, or a reason to hand back. */
-const readLocate = (frame: Frame, reply: typeof LocateReply.Type): Located => {
-  if (!reply.found || reply.x === undefined || reply.y === undefined) {
+const readLocate = (frame: Frame, reply: typeof LocateReply.Type, normalized: boolean): Located => {
+  const point = reply.found ? extractPoint(reply) : undefined;
+  if (!reply.found || point === undefined) {
     return {
       kind: "escalate",
       reason: reply.reason === "ambiguous" ? "ambiguous" : "not-found",
       detail: reply.detail ?? "The actor did not find the target.",
     };
   }
+  const scale = normalized && point.x >= 0 && point.x <= 1000 && point.y >= 0 && point.y <= 1000;
+  const rawX = scale ? (point.x / 1000) * frame.width : point.x;
+  const rawY = scale ? (point.y / 1000) * frame.height : point.y;
   const clamp = (value: number, size: number) => Math.min(Math.max(Math.round(value), 0), size - 1);
   return {
     kind: "found",
-    x: clamp(reply.x, frame.width),
-    y: clamp(reply.y, frame.height),
+    x: clamp(rawX, frame.width),
+    y: clamp(rawY, frame.height),
   };
 };
+
+export const parseLocateReply = (
+  frame: Frame,
+  text: string,
+  options?: { readonly normalized?: boolean },
+): Effect.Effect<Located, ActorError> =>
+  decodeLocate(extractJsonObject(text)).pipe(
+    Effect.map((reply) => readLocate(frame, reply, options?.normalized ?? false)),
+    Effect.mapError(unreadable(text)),
+  );
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
@@ -120,15 +170,20 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const ask = Effect.fn("Actor.ask")(function* (frame: Frame, prompt: string) {
+  const ask = Effect.fn("Actor.ask")(function* (
+    frame: Frame,
+    promptFor: (model: string) => string,
+  ) {
     const model = yield* selection;
     if (model === null) {
       return yield* new ActorError({
-        reason: "Tandem has no actor model. The user picks one in Settings > Labs > Tandem.",
+        reason: "Tandem has no actor model. The user picks one in Settings → Tandem.",
       });
     }
-    return yield* generators
-      .look(model.instanceId, model.model, prompt, [{ mimeType: "image/jpeg", data: frame.data }])
+    const text = yield* generators
+      .look(model.instanceId, model.model, promptFor(model.model), [
+        { mimeType: "image/jpeg", data: frame.data },
+      ])
       .pipe(
         Effect.mapError((error) => new ActorError({ reason: error.detail })),
         Effect.timeoutOrElse({
@@ -136,19 +191,19 @@ const make = Effect.gen(function* () {
           orElse: () => Effect.fail(new ActorError({ reason: "The actor model took too long." })),
         }),
       );
+    return { model: model.model, text };
   });
 
   return Actor.of({
     configured: selection.pipe(Effect.map((model) => model !== null)),
     locate: Effect.fn("Actor.locate")(function* (frame, step) {
-      const text = yield* ask(frame, locatePrompt(frame, step));
-      const reply = yield* decodeLocate(extractJsonObject(text)).pipe(
-        Effect.mapError(unreadable(text)),
+      const { model, text } = yield* ask(frame, (name) =>
+        locatePrompt(frame, step, usesNormalizedGrid(name)),
       );
-      return readLocate(frame, reply);
+      return yield* parseLocateReply(frame, text, { normalized: usesNormalizedGrid(model) });
     }),
     check: Effect.fn("Actor.check")(function* (frame, expect) {
-      const text = yield* ask(frame, checkPrompt(frame, expect));
+      const { text } = yield* ask(frame, () => checkPrompt(frame, expect));
       return yield* decodeCheck(extractJsonObject(text)).pipe(Effect.mapError(unreadable(text)));
     }),
   });

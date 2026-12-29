@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   messagingPathForLegacyCommsPath,
+  orgBotAccess,
+  pingPathForLegacyMessagingPath,
   routinePauseText,
   spendText,
   visibleCommsTabs,
@@ -24,6 +26,26 @@ const connected = (
   },
   googleNonces: null,
   complianceSession: null,
+});
+
+describe("orgBotAccess", () => {
+  const service = (answer: boolean | null) => ({
+    mode: true,
+    command: () => true,
+    hostPage: () => answer,
+  });
+
+  it("needs both the relay role and the service's permission", () => {
+    expect(orgBotAccess(service(true), "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(service(false), "admin")).toEqual({ fleetTools: false, approvals: false });
+    expect(orgBotAccess(service(true), "member").approvals).toBe(false);
+  });
+
+  it("keeps the relay's rule when the service has no answer or isn't there", () => {
+    expect(orgBotAccess(service(null), "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(null, "admin")).toEqual({ fleetTools: true, approvals: true });
+    expect(orgBotAccess(null, null).approvals).toBe(false);
+  });
 });
 
 describe("visibleCommsTabs", () => {
@@ -100,14 +122,26 @@ describe("routine pause and spend copy", () => {
 });
 
 describe("messagingPathForLegacyCommsPath", () => {
-  it("sends old Comms links to Messaging, and Comms bots to the org bots page", () => {
-    expect(messagingPathForLegacyCommsPath("/comms")).toBe("/messaging/chat");
-    expect(messagingPathForLegacyCommsPath("/comms/")).toBe("/messaging/chat");
-    expect(messagingPathForLegacyCommsPath("/comms/chat")).toBe("/messaging/chat");
-    expect(messagingPathForLegacyCommsPath("/comms/people")).toBe("/messaging/people");
-    expect(messagingPathForLegacyCommsPath("/comms/compliance/")).toBe("/messaging/compliance");
+  it("sends old Comms links to Ping, and Comms bots to the org bots page", () => {
+    expect(messagingPathForLegacyCommsPath("/comms")).toBe("/ping/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/")).toBe("/ping/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/chat")).toBe("/ping/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/people")).toBe("/ping/people");
+    expect(messagingPathForLegacyCommsPath("/comms/compliance/")).toBe("/ping/compliance");
     expect(messagingPathForLegacyCommsPath("/comms/bots")).toBe("/bots/org");
-    expect(messagingPathForLegacyCommsPath("/comms/unknown/x")).toBe("/messaging/chat");
-    expect(messagingPathForLegacyCommsPath("/comms/constructor")).toBe("/messaging/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/unknown/x")).toBe("/ping/chat");
+    expect(messagingPathForLegacyCommsPath("/comms/constructor")).toBe("/ping/chat");
+  });
+});
+
+describe("pingPathForLegacyMessagingPath", () => {
+  it("sends old Messaging links to Ping, preserving each section", () => {
+    expect(pingPathForLegacyMessagingPath("/messaging")).toBe("/ping/chat");
+    expect(pingPathForLegacyMessagingPath("/messaging/")).toBe("/ping/chat");
+    expect(pingPathForLegacyMessagingPath("/messaging/chat")).toBe("/ping/chat");
+    expect(pingPathForLegacyMessagingPath("/messaging/people")).toBe("/ping/people");
+    expect(pingPathForLegacyMessagingPath("/messaging/org")).toBe("/ping/org");
+    expect(pingPathForLegacyMessagingPath("/messaging/compliance/")).toBe("/ping/compliance");
+    expect(pingPathForLegacyMessagingPath("/messaging/unknown/x")).toBe("/ping/chat");
   });
 });

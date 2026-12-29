@@ -110,6 +110,25 @@ export const BOT_INSTRUCTIONS_READ_TOOL = mcpToolName(
 /** Every bot may list the names of the secrets its owner saved for it, unless denied. */
 export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
 
+/** Personal Slack tools: personal bots only, owner turns & opted-in routines (never team bots). */
+export const BOT_PERSONAL_SLACK_READ_TOOLS: ReadonlySet<string> = new Set(
+  [
+    "slack_get_status",
+    "slack_list_conversations",
+    "slack_read_history",
+    "slack_read_replies",
+    "slack_search_messages",
+  ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
+);
+
+/** Sending personal Slack messages: live owner-asked turns only, never routines. */
+export const BOT_PERSONAL_SLACK_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "slack_send_message");
+
+export const BOT_PERSONAL_SLACK_TOOLS: ReadonlySet<string> = new Set([
+  ...BOT_PERSONAL_SLACK_READ_TOOLS,
+  BOT_PERSONAL_SLACK_SEND_TOOL,
+]);
+
 const memoryPermission = new Map([
   [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall"), "Read"],
   [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_remember"), "Write"],

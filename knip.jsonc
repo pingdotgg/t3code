@@ -120,6 +120,8 @@
         "src/components/wrapped/mobileWrappedEntry.tsx!",
         "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
+        // Reached by the @openuidev/devtools alias in vite.config.ts, by string.
+        "src/components/openui/devtoolsStub.ts",
         "test/fixtures/**/*.mjs",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -138,7 +140,7 @@
     },
     "apps/mobile-nitro": {
       // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["bundler/stripImportMetaEnv.ts"],
+      "ignore": ["bundler/buildDefines.ts"],
     },
     "apps/mobile": {
       // Read the resolver and transformer without bundling WebViews or generating licenses.

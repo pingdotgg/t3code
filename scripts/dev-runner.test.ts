@@ -221,6 +221,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor(`~/${INSTALL_IDENTITY.homeDirName}`), undefined);
         assert.equal(yield* homeFor(`/home/dev/${INSTALL_IDENTITY.homeDirName}/`), undefined);
         assert.equal(yield* homeFor("~/.t3"), undefined);
+        assert.equal(yield* homeFor("~/.t3/"), undefined);
+        assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
       }),
     );
 

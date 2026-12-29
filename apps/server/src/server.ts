@@ -36,7 +36,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
+import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -80,6 +82,7 @@ import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
 import * as ThreadBrowser from "./preview/ThreadBrowser.ts";
 import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
+import * as DesignCatalogService from "./designCatalog/DesignCatalogService.ts";
 import * as StudioAutomationBroker from "./studio/StudioAutomationBroker.ts";
 import * as StudioBundles from "./studio/StudioBundles.ts";
 import * as StudioPacks from "./studio/StudioPacks.ts";
@@ -110,9 +113,11 @@ import * as BotSecretUse from "./bots/BotSecretUse.ts";
 import * as BotBundles from "./bots/BotBundles.ts";
 import * as RoutineEventRouter from "./routineTriggers/RoutineEventRouter.ts";
 import * as TeamRelayChat from "./teamRelay/TeamRelayChat.ts";
+import * as TeamRelayConnect from "./teamRelay/TeamRelayConnect.ts";
 import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as TeamRelayHost from "./teamRelay/TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./teamRelay/TeamRelayThreadInvites.ts";
+import * as TeamRelayTunnel from "./teamRelay/TeamRelayTunnel.ts";
 import * as TeamRelaySocket from "./teamRelay/TeamRelaySocket.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
@@ -286,6 +291,7 @@ import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as HistoryReads from "./diagnostics/HistoryReads.ts";
+import * as HeavyRunQueue from "./resourceTelemetry/heavyRuns/HeavyRunQueue.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -748,20 +754,24 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
-// Turn identity and sign-in share the relay that holds this environment's account binding.
-const layerTeamRelay = TeamRelay.layer.pipe(Layer.provide(KevBinding.layerLive));
-
 const layerTruSphereCredential = KevBinding.layerSignedHttpCredential.pipe(
   Layer.provide(KevBinding.layerLive),
+);
+
+const layerTruSphereSignedHttp = SignedHttpClient.layerLive.pipe(
+  Layer.provide(layerTruSphereCredential),
+);
+
+// Turn identity and sign-in share the relay that holds this environment's account binding.
+const layerTeamRelay = TeamRelay.layer.pipe(
+  Layer.provide(Layer.merge(KevBinding.layerLive, layerTruSphereSignedHttp)),
 );
 
 // The build's extension, signing its remote calls with the same binding.
 const layerServerExtensionHost = ServerExtensionHost.layerLive(layerTruSphereCredential);
 
 // Work feed tokens, fetched from TruSphere with the same binding.
-const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(
-  Layer.provide(SignedHttpClient.layerLive.pipe(Layer.provide(layerTruSphereCredential))),
-);
+const layerWorkUpdateToken = WorkUpdateToken.layer.pipe(Layer.provide(layerTruSphereSignedHttp));
 const layerWorkUpdateTokenRoute = WorkUpdateToken.routeLayer.pipe(
   Layer.provide(layerWorkUpdateToken),
 );
@@ -914,6 +924,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
+  HeavyRunQueue.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -1079,6 +1090,8 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // One Studio cache for its routes, its RPCs and its agent tools.
   Layer.provideMerge(StudioBundles.layer),
   Layer.provideMerge(StudioPacks.layer),
+  // One design catalog cache for every thread's pattern tools.
+  Layer.provideMerge(DesignCatalogService.layer),
   // One broker for the windows that host Studio and the agent tools that drive it.
   Layer.provideMerge(StudioAutomationBroker.layer),
   Layer.provideMerge(layerUsage),
@@ -1156,7 +1169,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
-      Layer.provide(TeamRelayHttp.layer),
+      Layer.provide(TeamRelayHttp.layer.pipe(Layer.provide(TeamRelayConnect.layer))),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -1258,6 +1271,7 @@ const layerMakeRoutes = Layer.mergeAll(
       TruSphereGateway.layerSweeping.pipe(Layer.provide(KevBinding.layerLive)),
       // Connects to TruSphere with the relay vouching for this server's key, and renews it.
       TeamRelay.layerRelayTrustRenewal,
+      TeamRelayTunnel.layer,
     ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(SlackBots.layerLive, RoutineEventRouter.layer, RoutineImportService.layer),
@@ -1691,6 +1705,8 @@ export const layerApplication = Layer.unwrap(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Desktop control's helper starts with the server so its pill is up whenever it's on.
       Layer.provideMerge(DesktopControl.layerLauncher),
+      Layer.provideMerge(Layer.merge(TandemTaskLedger.layer, ClickFinder.layer)),
+      Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

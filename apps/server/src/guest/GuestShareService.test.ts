@@ -28,8 +28,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+
+import { markPersonalSlackThread } from "../teamRelay/personalSlackTaint.ts";
 
 import {
   createAttachmentId,
@@ -1538,4 +1541,39 @@ it.effect(
         "unavailable",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect(
+  "refuses guest links on threads tainted by personal Slack and closes active shares if tainted",
+  () =>
+    Effect.gen(function* () {
+      const taintedThread = ThreadId.make("thread:guest-share-slack-tainted");
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${taintedThread}`),
+        threadId: taintedThread,
+        projectId: ProjectId.make("project:guest-share-service"),
+        title: "Private Slack thread",
+        modelSelection: { instanceId, model: "gpt-5.1-codex" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* markPersonalSlackThread(sql, taintedThread);
+      const guestShares = yield* GuestShareService.GuestShareService;
+      const blocked = yield* Effect.flip(guestShares.create({ threadId: taintedThread }));
+      assert.strictEqual(blocked.reason, "private_slack_data");
+
+      // Even if a link existed before a Slack read raced in, authorize fails closed.
+      const { credential } = yield* shareThread;
+      const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+      yield* markPersonalSlackThread(sql, threadId);
+      const denied = yield* Effect.flip(guestShares.check(session));
+      assert.strictEqual(denied.reason, "inactive");
+    }).pipe(Effect.provide(layerTest)),
 );

@@ -641,7 +641,7 @@ export function HomeScreen(props: HomeScreenProps) {
     noticeClearance,
     Platform.OS === "ios"
       ? iosBottomClearance
-      : floatingTabsEnabled && workspace
+      : floatingTabsEnabled && workspace && workspace.bottomClearance > 0
         ? workspace.bottomClearance
         : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );

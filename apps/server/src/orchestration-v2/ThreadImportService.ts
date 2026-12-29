@@ -27,7 +27,9 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { markPersonalSlackThread } from "../teamRelay/personalSlackTaint.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -127,6 +129,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
   const running = yield* FiberMap.make<
     ThreadId,
     OrchestratorMcpThreadImportResult,
@@ -169,6 +172,12 @@ const make = Effect.gen(function* () {
     const existing = yield* threads
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
+    if (input.personalSlackTainted === true) {
+      // Mark before creating the thread so a concurrent share cannot race ahead.
+      yield* markPersonalSlackThread(sql, threadId).pipe(
+        Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
+      );
+    }
     let landed = existing;
     let workspace: ImportedWorkspace | undefined;
     if (existing === null) {
@@ -197,6 +206,10 @@ const make = Effect.gen(function* () {
         branchPullRequest: null,
         activeProviderThreadId: null,
         historyOrigin: "v1_import",
+        movedFrom: {
+          environmentId: input.source.environmentId,
+          threadId: input.source.threadId,
+        },
         ...(workspace && input.subagentBranches?.length
           ? { movedSubagentBranches: input.subagentBranches.map(({ branch }) => branch) }
           : {}),

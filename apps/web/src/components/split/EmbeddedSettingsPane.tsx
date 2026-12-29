@@ -72,6 +72,9 @@ const VoiceSettingsPanel = lazy(() =>
 const SnapShotSettings = lazy(() =>
   import("../settings/SnapShotSettings").then((m) => ({ default: m.SnapShotSettings })),
 );
+const TandemSettingsPanel = lazy(() =>
+  import("../settings/TandemSettingsPanel").then((m) => ({ default: m.TandemSettingsPanel })),
+);
 const SecretsSettingsPanel = lazy(() =>
   import("../settings/SecretsSettings").then((m) => ({ default: m.SecretsSettingsPanel })),
 );
@@ -81,13 +84,18 @@ const ArchivedThreadsPanel = lazy(() =>
 const DiagnosticsSettingsPanel = lazy(() =>
   import("../settings/DiagnosticsSettings").then((m) => ({ default: m.DiagnosticsSettingsPanel })),
 );
+const IntegrationsSettingsPanel = lazy(() =>
+  import("../settings/PersonalSlackSettings").then((m) => ({
+    default: m.IntegrationsSettingsPanel,
+  })),
+);
 const OpenSourceLicensesPanel = lazy(() =>
   import("../settings/OpenSourceLicenses").then((m) => ({ default: m.OpenSourceLicensesPanel })),
 );
 
 const QUICK_SETTINGS_SECTIONS = [
   { id: "general", label: msg("General") },
-  { id: "messaging", label: msg("Messaging") },
+  { id: "ping", label: msg("Ping") },
   { id: "appearance", label: msg("Appearance") },
   { id: "keybindings", label: msg("Keybindings") },
   { id: "connections", label: msg("Environments") },
@@ -108,6 +116,7 @@ function renderSettingsSection(section: string) {
       return <ThreadsSettingsPanel />;
     case "about":
       return <AboutSettingsPanel />;
+    case "ping":
     case "messaging":
       return <MessagingSettingsPanel />;
     case "keybindings":
@@ -126,8 +135,9 @@ function renderSettingsSection(section: string) {
     case "tools":
       return <ToolsSettingsPanel />;
     case "browser":
-    case "integrations":
       return <BrowserSettingsPanel />;
+    case "integrations":
+      return <IntegrationsSettingsPanel />;
     case "devices":
       return <DevicesSettingsPanel />;
     case "scheduled-tasks":
@@ -140,6 +150,8 @@ function renderSettingsSection(section: string) {
       return <VoiceSettingsPanel />;
     case "snap-shot":
       return <SnapShotSettings />;
+    case "tandem":
+      return <TandemSettingsPanel />;
     case "secrets":
       return <SecretsSettingsPanel />;
     case "archived":
@@ -186,7 +198,11 @@ export function EmbeddedSettingsPane({
             <Button
               key={item.id}
               size="xs"
-              variant={section === item.id ? "secondary" : "ghost"}
+              variant={
+                section === item.id || (item.id === "ping" && section === "messaging")
+                  ? "secondary"
+                  : "ghost"
+              }
               onClick={() => onSelectSection(item.id)}
             >
               {messages(item.label)}

@@ -759,7 +759,15 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
       assert.deepStrictEqual(teamResult.policy?.toolPolicy, {
         mcpServers: [],
         allow: ["mcp__trusphere-gateway__*"],
-        deny: ["mcp__trusphere-gateway__hiring_*"],
+        deny: [
+          "mcp__trusphere-gateway__hiring_*",
+          "mcp__t3-code__slack_get_status",
+          "mcp__t3-code__slack_list_conversations",
+          "mcp__t3-code__slack_read_history",
+          "mcp__t3-code__slack_read_replies",
+          "mcp__t3-code__slack_search_messages",
+          "mcp__t3-code__slack_send_message",
+        ],
       });
       assert.isUndefined(teamResult.ownerBlocked);
       assert.strictEqual(teamResult.patServer?.name, "trusphere-gateway");

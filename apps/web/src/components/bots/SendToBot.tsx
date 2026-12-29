@@ -241,7 +241,7 @@ function useSendToBotPort(): SendToBotPort {
     deliver: async (target, plan) =>
       target.kind === "local"
         ? deliverLocal(target, plan)
-        : { ok: false, message: gt`A handoff can't start a new conversation over Messaging.` },
+        : { ok: false, message: gt`A handoff can't start a new conversation over Ping.` },
   };
 }
 
@@ -262,9 +262,9 @@ function useIneligibleLabel() {
       case "relay-personal-elsewhere":
         return gt`Your personal bot on another computer. Send from there.`;
       case "relay-no-permission":
-        return gt`You can't start Messaging conversations.`;
+        return gt`You can't start Ping conversations.`;
       case "relay-new-conversation":
-        return gt`Over Messaging this would continue your old conversation. A handoff always starts a new one; message it from Messaging instead.`;
+        return gt`Over Ping this would continue your old conversation. A handoff always starts a new one; message it from Ping instead.`;
       case "internal-not-own-bot":
         return gt`Has internal-note text. Only your own bots can get it.`;
     }
@@ -391,7 +391,7 @@ export function SendToBotDialogView({
                   ) : port.targets.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       <T>
-                        No bots to send to. Turn on Bots in Settings → Labs, or connect Messaging to
+                        No bots to send to. Turn on Bots in Settings → Labs, or connect Ping to
                         reach your org's team bots.
                       </T>
                     </p>
@@ -426,7 +426,7 @@ export function SendToBotDialogView({
                                   {entry.botKind === "team" ? gt`Team` : gt`Personal`}
                                 </Badge>
                                 {entry.kind === "relay" ? (
-                                  <Badge variant="outline">{gt`via Messaging`}</Badge>
+                                  <Badge variant="outline">{gt`via Ping`}</Badge>
                                 ) : null}
                               </span>
                               <span

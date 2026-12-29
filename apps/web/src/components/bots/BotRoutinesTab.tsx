@@ -88,7 +88,7 @@ function outputLabel(
       ? gt`Comments on ${{ repo: first.repo }}#${{ pr: first.pr ?? 0 }}`
       : gt`Comments on triggering PR`;
   }
-  return gt`Posts to Team Relay`;
+  return gt`Posts to Ping`;
 }
 
 /** Dedicated Routines tab for a single bot: live routines CRUD, health, spend, limits and import. */

@@ -46,9 +46,11 @@ vi.mock("../features/cloud/dpop", async () => ({
 }));
 vi.mock("../features/cloud/managedRelayLayer", async () => {
   const Layer = await import("effect/Layer");
-  return { layer: () => Layer.empty };
+  return { layer: () => Layer.empty, layerTeamRelay: () => Layer.empty };
 });
 vi.mock("../features/cloud/publicConfig", () => ({
+  resolveAccountMode: () => "none",
+  resolveTeamRelayPublicConfig: () => null,
   resolveCloudPublicConfig: () => ({ relay: { url: null } }),
 }));
 vi.mock("../features/observability/tracing", async () => ({

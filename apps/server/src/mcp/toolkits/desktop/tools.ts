@@ -8,6 +8,20 @@ import {
   DesktopRememberResult,
   DesktopStepInput,
   DesktopStepResult,
+  TandemShowInput,
+  TandemShowResult,
+  TandemListeningInput,
+  TandemListeningResult,
+  TandemSpeakReplyInput,
+  TandemSpeakReplyResult,
+  TandemTaskAddInput,
+  TandemTaskAddResult,
+  TandemTaskListInput,
+  TandemTaskListResult,
+  TandemTaskUpdateInput,
+  TandemTaskUpdateResult,
+  TandemUseThreadInput,
+  TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
@@ -18,6 +32,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as Actor from "../../../desktopControl/Actor.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../../../desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -62,7 +77,7 @@ const DesktopActTool = Tool.make("desktop_act", {
 
 const DesktopRememberTool = Tool.make("desktop_remember", {
   description:
-    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove wrong entries; reuse keys, no near-duplicates. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
   parameters: DesktopRememberInput,
   success: DesktopRememberResult,
   failure,
@@ -74,6 +89,51 @@ const DesktopRememberTool = Tool.make("desktop_remember", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemMemoryOn);
+
+const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
+  description:
+    "Show one short reply in the Tandem pill; chat text never appears there. Use it only when the user asked a question, something failed, you need a decision, or the result is not visible on screen, such as a sent message or a started thread. Do not call it after visible actions such as opening, clicking or scrolling: the action is the response.",
+  parameters: TandemSpeakReplyInput,
+  success: TandemSpeakReplyResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Speak or show a short Tandem reply")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
+const TandemListeningTool = Tool.make("tandem_listening", {
+  description:
+    "Turn the Tandem pill's microphone off, or back on. Only when the user asks. The pill always shows when it listens.",
+  parameters: TandemListeningInput,
+  success: TandemListeningResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Mute or unmute Tandem")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
+const TandemUseThreadTool = Tool.make("tandem_use_thread", {
+  description:
+    "Send the user's next Tandem pill requests to a thread, until the pill closes. Only when the user asks. The thread it leaves keeps working.",
+  parameters: TandemUseThreadInput,
+  success: TandemUseThreadResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Move the Tandem pill to a thread")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
 const DesktopStepTool = Tool.make("desktop_step", {
   description:
@@ -92,4 +152,87 @@ const DesktopStepTool = Tool.make("desktop_step", {
 
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
 export const DesktopStepToolkit = Toolkit.make(DesktopStepTool);
-export const DesktopActToolkit = Toolkit.make(DesktopActTool, DesktopRememberTool);
+export const DesktopActToolkit = Toolkit.make(
+  DesktopActTool,
+  DesktopRememberTool,
+  TandemSpeakReplyTool,
+  TandemListeningTool,
+  TandemUseThreadTool,
+);
+
+const ledgerDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  TandemTaskLedger.TandemTaskLedger,
+  ThreadManagementService.ThreadManagementService,
+];
+
+const TandemListTasksTool = Tool.make("tandem_list_tasks", {
+  description:
+    "List the user's Tandem tasks, waiting ones first and oldest first; use it to check open work or to get a task's id and revision. Do not use it to list The Hub's threads; use t3_thread_list for that. Returns tasks with ids like 't-1', the total matching and whether the limit truncated them. It changes nothing.",
+  parameters: TandemTaskListInput,
+  success: TandemTaskListResult,
+  failure,
+  dependencies: ledgerDependencies,
+})
+  .annotate(Tool.Title, "List Tandem tasks")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn);
+
+const TandemCreateTaskTool = Tool.make("tandem_create_task", {
+  description:
+    "Add a task to the Tandem task ledger to track multi-step work, optionally linked to threads and pull requests that ping you when they change. Do not use it to change an existing task; use tandem_update_task. Returns the task with an id like 't-1' and revision 1, or the existing task with deduplicated true when idempotencyKey was used before. It saves to the ledger on this machine.",
+  parameters: TandemTaskAddInput,
+  success: TandemTaskAddResult,
+  failure,
+  dependencies: ledgerDependencies,
+})
+  .annotate(Tool.Title, "Create a Tandem task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn);
+
+const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
+  description:
+    "Change a Tandem task's title, status, note or links, or remove it, when its work moves on. Do not use it to add new work; use tandem_create_task. Takes an id like 't-1' and returns the task with its new revision, or removed true. It overwrites the saved task, and removal is permanent; pass expectedRevision to avoid overwriting a newer change.",
+  parameters: TandemTaskUpdateInput,
+  success: TandemTaskUpdateResult,
+  failure,
+  dependencies: ledgerDependencies,
+})
+  .annotate(Tool.Title, "Update a Tandem task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn);
+
+const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
+  description:
+    "Show an answer longer than 100 characters in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
+  parameters: TandemShowInput,
+  success: TandemShowResult,
+  failure,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    DesktopControl.DesktopControl,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Show a long Tandem answer")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemTaskLedgerOn);
+
+export const TandemTaskToolkit = Toolkit.make(
+  TandemListTasksTool,
+  TandemCreateTaskTool,
+  TandemUpdateTaskTool,
+  TandemShowAnswerTool,
+);

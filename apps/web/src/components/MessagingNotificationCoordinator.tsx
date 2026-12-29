@@ -66,7 +66,7 @@ interface PendingConversation {
 /** Opens a conversation, scrolled to (or into the thread of) one message. */
 function openMessagingConversation(router: AnyRouter, key: string, messageId: string) {
   syncSidebarModeForSection("messaging");
-  void router.navigate({ to: "/messaging/chat", search: { c: key, m: messageId } });
+  void router.navigate({ to: "/ping/chat", search: { c: key, m: messageId } });
 }
 
 /** What the notification says: who, where, and the message or what it carried. */

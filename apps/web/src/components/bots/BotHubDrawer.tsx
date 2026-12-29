@@ -324,13 +324,13 @@ function BotToolsSection({
           }
         />
         <SettingsRow
-          title={gt`Team Relay`}
+          title={gt`Ping`}
           description={
             relayEnvId !== null
               ? bot.kind === "team"
-                ? gt`Team bots wait for a relay Admin to approve them before teammates can message them in Messaging.`
+                ? gt`Team bots wait for a relay Admin to approve them before teammates can message them in Ping.`
                 : gt`Personal bots stay private to you on this server.`
-              : gt`Turn on Team Relay in Settings → Labs to share team bots with your organization.`
+              : gt`Connect Ping in Settings → Ping to share team bots with your organization.`
           }
           control={
             relayEnvId !== null ? (
@@ -338,8 +338,8 @@ function BotToolsSection({
                 <T>Org team bots</T>
               </Button>
             ) : (
-              <Button size="xs" variant="outline" render={<Link to="/settings/labs" />}>
-                <T>Settings → Labs</T>
+              <Button size="xs" variant="outline" render={<Link to="/settings/ping" />}>
+                <T>Settings → Ping</T>
               </Button>
             )
           }

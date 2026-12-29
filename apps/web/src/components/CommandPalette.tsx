@@ -25,6 +25,7 @@ import {
   getAddProjectInitialQuery,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  projectPathWhitespaceMessage,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   addProjectRemoteSourceProvider,
@@ -204,7 +205,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
-  isUnrepresentablePickedProjectPath,
+  hasUnrepresentableProjectPathWhitespace,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -297,7 +298,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
-import { useDesktopLauncher } from "../state/desktopControl";
+import { useDesktopLauncher, useTandemThread } from "../state/desktopControl";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useExtensionCommandItems } from "../extensions/useExtensionCommandItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
@@ -525,7 +526,8 @@ function OpenCommandPaletteDialog(props: {
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const lazyQuery = useDeferredValue(query);
-  // Enter applies the typed text at once, so it never runs a row that older text left on screen.
+  // Enter and numbered shortcuts apply the typed text at once, so they never run a row that older
+  // text left on screen.
   const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
   const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
@@ -996,6 +998,9 @@ function OpenCommandPaletteDialog(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
   const openDesktopLauncher = useDesktopLauncher();
+  const useThreadForTandem = useTandemThread(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1677,6 +1682,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (useThreadForTandem !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:tandem-use-thread",
+      searchTerms: ["tandem", "pill", "thread", "move", "switch", "reassign", "voice"],
+      title: gt`Use this thread for Tandem`,
+      description: gt`Sends what you type or say in the pill to this thread`,
+      icon: <MousePointerClickIcon className={ITEM_ICON_CLASS} />,
+      run: async () => useThreadForTandem(),
+    });
+  }
+
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
@@ -1981,8 +1998,18 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:share-thread-on-team-relay",
-      searchTerms: ["share", "team", "relay", "colleague", "collaborate", "teammate"],
-      title: gt`Share on Team Relay`,
+      searchTerms: [
+        "share",
+        "ping",
+        "messaging",
+        "messages",
+        "team",
+        "relay",
+        "colleague",
+        "collaborate",
+        "teammate",
+      ],
+      title: gt`Share in Ping`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         openTeamRelayShareDialog(threadRef);
@@ -2240,7 +2267,17 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:open-code",
-    searchTerms: ["agents", "code", "threads", "projects", "workspace", "sidebar", "open code"],
+    searchTerms: [
+      "agents",
+      "threads",
+      "open threads",
+      "code",
+      "chat",
+      "projects",
+      "workspace",
+      "sidebar",
+      "open code",
+    ],
     title: gt`Sidebar: Show Agents`,
     icon: <Code2Icon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "code.open",
@@ -2253,6 +2290,8 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:team-relay",
     searchTerms: [
+      "ping",
+      "open ping",
       "messaging",
       "comms",
       "team",
@@ -2265,7 +2304,7 @@ function OpenCommandPaletteDialog(props: {
       "sidebar",
       "open messaging",
     ],
-    title: gt`Sidebar: Show Messaging`,
+    title: gt`Sidebar: Show Ping`,
     icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "teamRelay.open",
     run: async () => {
@@ -2326,7 +2365,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "people",
         "roles",
@@ -2335,11 +2376,11 @@ function OpenCommandPaletteDialog(props: {
         "members",
         "relay",
       ],
-      title: gt`Open Messaging people`,
+      title: gt`Open Ping people`,
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/people" });
+        await navigate({ to: "/ping/people" });
       },
     });
   }
@@ -2357,7 +2398,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "org",
         "admin",
@@ -2366,11 +2409,11 @@ function OpenCommandPaletteDialog(props: {
         "full access",
         "retention",
       ],
-      title: gt`Open Messaging org admin`,
+      title: gt`Open Ping org admin`,
       icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/org" });
+        await navigate({ to: "/ping/org" });
       },
     });
   }
@@ -2388,7 +2431,9 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       searchTerms: [
+        "ping",
         "messaging",
+        "messages",
         "comms",
         "compliance",
         "legal hold",
@@ -2396,11 +2441,11 @@ function OpenCommandPaletteDialog(props: {
         "search",
         "export",
       ],
-      title: gt`Open Messaging compliance`,
+      title: gt`Open Ping compliance`,
       icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         syncSidebarModeForSection("messaging");
-        await navigate({ to: "/messaging/compliance" });
+        await navigate({ to: "/ping/compliance" });
       },
     });
   }
@@ -2554,12 +2599,12 @@ function OpenCommandPaletteDialog(props: {
       .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 30)) {
       const projectTitle =
-        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.title ?? gt`Code`;
+        projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.title ?? gt`Threads`;
       pushTarget(
         { kind: "thread", environmentId: thread.environmentId, threadId: thread.id },
         thread.title,
         projectTitle,
-        ["thread", "code"],
+        ["thread", "threads", "code"],
       );
     }
     if (teamRelayEnvId !== null) {
@@ -2568,7 +2613,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "people" },
           gt`People`,
           gt`Manage`,
-          ["messaging", "people"],
+          ["ping", "messaging", "messages", "people"],
         );
       }
       if (commsTabs.includes("org")) {
@@ -2576,7 +2621,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "org" },
           gt`Org & migration`,
           gt`Manage`,
-          ["messaging", "org"],
+          ["ping", "messaging", "messages", "org"],
         );
       }
       if (commsTabs.includes("compliance")) {
@@ -2584,7 +2629,7 @@ function OpenCommandPaletteDialog(props: {
           { kind: "messaging-manage", environmentId: teamRelayEnvId, tab: "compliance" },
           gt`Compliance`,
           gt`Manage`,
-          ["messaging", "compliance"],
+          ["ping", "messaging", "messages", "compliance"],
         );
       }
     }
@@ -2888,8 +2933,6 @@ function OpenCommandPaletteDialog(props: {
     readonly rawCwd: string;
     readonly platform: string;
     readonly currentProjectCwd: string | null;
-    /** A native or WSL picker returned this physical folder instead of typed text. */
-    readonly pathSource?: "typed" | "picked";
   };
   type AddProjectSubmission = {
     readonly isCurrentView: () => boolean;
@@ -2905,14 +2948,13 @@ function OpenCommandPaletteDialog(props: {
   ) => {
     // The trimmed path would name the folder's sibling and open or create the wrong project.
     if (
-      input.pathSource === "picked" &&
-      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+      hasUnrepresentableProjectPathWhitespace(input.rawCwd, input.platform, input.currentProjectCwd)
     ) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: gt`Failed to add project`,
-          description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+          description: messages(projectPathWhitespaceMessage),
         }),
       );
       return;
@@ -3110,11 +3152,7 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
-  const submitBrowseFolder = async (
-    rawCwd: string,
-    closeProjectView?: () => void,
-    pathSource: "typed" | "picked" = "typed",
-  ) => {
+  const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
@@ -3124,6 +3162,16 @@ function OpenCommandPaletteDialog(props: {
         browseEnvironmentPlatform,
       );
       if (path.length === 0) return;
+      if (
+        hasUnrepresentableProjectPathWhitespace(
+          rawCwd,
+          browseEnvironmentPlatform,
+          currentProjectCwdForBrowse,
+        )
+      ) {
+        setWorkspaceFolderError(messages(projectPathWhitespaceMessage));
+        return;
+      }
       const close = closeProjectView ?? captureProjectViewClose();
       const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
@@ -3171,7 +3219,6 @@ function OpenCommandPaletteDialog(props: {
         rawCwd,
         platform: browseEnvironmentPlatform,
         currentProjectCwd: currentProjectCwdForBrowse,
-        pathSource,
       },
       closeProjectView,
     );
@@ -3343,7 +3390,8 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const rawDestination = (destinationPathInput ?? query).trim();
+    const destinationInput = destinationPathInput ?? query;
+    const rawDestination = destinationInput.trim();
     if (
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
@@ -3376,6 +3424,23 @@ function OpenCommandPaletteDialog(props: {
           type: "error",
           title: gt`Clone failed`,
           description: gt`Relative paths require an active project.`,
+        }),
+      );
+      return;
+    }
+
+    if (
+      hasUnrepresentableProjectPathWhitespace(
+        destinationInput,
+        browseEnvironmentPlatform,
+        currentProjectCwdForBrowse,
+      )
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Clone failed`,
+          description: messages(projectPathWhitespaceMessage),
         }),
       );
       return;
@@ -3670,12 +3735,19 @@ function OpenCommandPaletteDialog(props: {
       preloadThreadPullRequestsPanel();
     }
   }, [autoHighlightValue]);
-  // Stable, so Enter reads the new rows after its flushSync.
+  // Stable, so Enter and numbered shortcuts read the new rows after their flushSync.
   const findActiveItem = useStableCallback((highlightedItemValue: string | null) =>
     findHighlightedCommandPaletteItem(
       displayedGroups,
       highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
     ),
+  );
+
+  const findShortcutItem = useStableCallback((command: string | null | undefined) =>
+    displayedGroups
+      // A setting row only shows its keybinding; pressing those keys never opens the setting.
+      .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
+      .find((item) => item.shortcutCommand === command),
   );
 
   const inputPlaceholder =
@@ -3827,13 +3899,8 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
-    const matchingItem =
-      isJump || isNewThread
-        ? displayedGroups
-            // A setting row only shows its keybinding; pressing those keys never opens the setting.
-            .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
-            .find((item) => item.shortcutCommand === command)
-        : undefined;
+    if (isJump && deferredQuery !== query) flushSync(() => setEnteredSearch(searchState));
+    const matchingItem = isJump || isNewThread ? findShortcutItem(command) : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
@@ -4181,7 +4248,6 @@ function OpenCommandPaletteDialog(props: {
           rawCwd: selection.linuxPath,
           platform: "Linux",
           currentProjectCwd: null,
-          pathSource: "picked",
         },
         closeProjectView,
       );
@@ -4197,7 +4263,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await submitBrowseFolder(pickedPath, closeProjectView, "picked");
+    await submitBrowseFolder(pickedPath, closeProjectView);
   };
 
   const submitButtonId = useId();

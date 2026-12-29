@@ -138,8 +138,8 @@ function FocusFlow() {
                 </h1>
                 <p className="mt-2.5 text-sm text-muted-foreground">
                   {connected && status?.identity
-                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where The Hub opens; Agents, Messaging and Bots stay one click away. Change it any time in Settings → General.`
-                    : gt`This picks where The Hub opens; Agents, Messaging and Bots stay one click away. Change it any time in Settings → General.`}
+                    ? gt`Signed in as ${{ name: status.identity.displayName }}. This picks where The Hub opens; Agents, Ping and Bots stay one click away. Change it any time in Settings → General.`
+                    : gt`This picks where The Hub opens; Agents, Ping and Bots stay one click away. Change it any time in Settings → General.`}
                 </p>
                 <RadioGroup
                   className="mt-6"
@@ -170,8 +170,8 @@ function FocusFlow() {
                             {availability.available
                               ? messages(WORKSPACE_PROFILE_DESCRIPTIONS[profile])
                               : availability.reason === "needs-admin"
-                                ? gt`Requires the Org admin role on your org's Messaging.`
-                                : gt`Requires the compliance officer grant on your org's Messaging.`}
+                                ? gt`Requires the Org admin role on your org's Ping.`
+                                : gt`Requires the compliance officer grant on your org's Ping.`}
                           </span>
                         </span>
                       </label>
@@ -234,7 +234,7 @@ function SignInStage({
         <T>Sign in to your org</T>
       </h1>
       <p className="mt-2.5 text-sm text-muted-foreground">
-        <T>Messaging lets you talk with teammates and your org's team bots.</T>
+        <T>Ping lets you talk with teammates and your org's team bots.</T>
       </p>
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {serverLabel ? (
@@ -248,7 +248,7 @@ function SignInStage({
         {relayUrl ? (
           <>
             <dt>
-              <T>Messaging</T>
+              <T>Ping</T>
             </dt>
             <dd className="truncate text-foreground">{relayUrl}</dd>
           </>
@@ -267,7 +267,7 @@ function SignInStage({
           />
         ) : (
           <p className="text-sm text-muted-foreground">
-            {gt`This server has no TruSphere sign-in set up yet. You can sign in later from Settings → Messaging.`}
+            {gt`This server has no TruSphere sign-in set up yet. You can sign in later from Settings → Ping.`}
           </p>
         )}
       </div>
@@ -304,12 +304,12 @@ function ReadyStage({
       </h1>
       <p className="mt-2.5 text-sm text-muted-foreground">
         {profile === "employee"
-          ? gt`The Hub opens on Messaging. Your channels and direct messages are there.`
+          ? gt`The Hub opens on Ping. Your channels and direct messages are there.`
           : profile === "bot_builder"
             ? gt`The Hub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.`
             : profile === "org_admin"
-              ? gt`The Hub opens on Messaging → People, with invites and team bot approvals.`
-              : gt`The Hub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.`}
+              ? gt`The Hub opens on Ping → People, with invites and team bot approvals.`
+              : gt`The Hub opens on Ping → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.`}
       </p>
       {suggests === "org-bots" || suggests === "create-bot" ? (
         <OrgBotSuggestions environmentId={environmentId} />

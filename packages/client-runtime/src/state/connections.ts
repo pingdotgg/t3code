@@ -8,7 +8,9 @@ import * as Atom from "effect/reactivity/Atom";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { removedWithRelay } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { relayEnvironmentsHiddenAtom } from "../relay/managedRelayState.ts";
 import {
   PullRequestRoutingPermissions,
   type PullRequestRoutingPermission,
@@ -90,9 +92,23 @@ export function createEnvironmentCatalogAtoms<R, E>(
     { initialValue: EMPTY_ENVIRONMENT_CATALOG_STATE },
   );
 
-  const catalogValueAtom = Atom.make((get) =>
-    AsyncResult.getOrElse(get(catalogAtom), () => EMPTY_ENVIRONMENT_CATALOG_STATE),
-  ).pipe(Atom.withLabel("environment-catalog-value"));
+  const catalogValueAtom = Atom.make((get) => {
+    const catalog = AsyncResult.getOrElse(get(catalogAtom), () => EMPTY_ENVIRONMENT_CATALOG_STATE);
+    if (!get(relayEnvironmentsHiddenAtom) || catalog.entries.size === 0) return catalog;
+    let hidden = false;
+    for (const entry of catalog.entries.values()) {
+      if (removedWithRelay(entry)) {
+        hidden = true;
+        break;
+      }
+    }
+    if (!hidden) return catalog;
+    const entries = new Map(catalog.entries);
+    for (const [environmentId, entry] of entries) {
+      if (removedWithRelay(entry)) entries.delete(environmentId);
+    }
+    return { ...catalog, entries };
+  }).pipe(Atom.withLabel("environment-catalog-value"));
 
   const pullRequestRoutingPermissionsAtom = runtime.atom(
     Stream.unwrap(

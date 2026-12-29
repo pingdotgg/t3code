@@ -78,16 +78,14 @@ describe("workspace focus", () => {
 
   it("lands on the focus's home, or Chat once its grant is gone", () => {
     expect(workspaceProfileLanding("engineer", null)).toBe("/");
-    expect(workspaceProfileLanding("employee", null)).toBe("/messaging/chat");
+    expect(workspaceProfileLanding("employee", null)).toBe("/ping/chat");
     expect(workspaceProfileLanding("bot_builder", null)).toBe("/bots");
-    expect(workspaceProfileLanding("org_admin", connected("admin"))).toBe("/messaging/people");
-    expect(workspaceProfileLanding("org_admin", connected("member"))).toBe("/messaging/chat");
+    expect(workspaceProfileLanding("org_admin", connected("admin"))).toBe("/ping/people");
+    expect(workspaceProfileLanding("org_admin", connected("member"))).toBe("/ping/chat");
     expect(workspaceProfileLanding("compliance_officer", connected("member", true))).toBe(
-      "/messaging/compliance",
+      "/ping/compliance",
     );
-    expect(workspaceProfileLanding("compliance_officer", connected("member"))).toBe(
-      "/messaging/chat",
-    );
+    expect(workspaceProfileLanding("compliance_officer", connected("member"))).toBe("/ping/chat");
   });
 });
 

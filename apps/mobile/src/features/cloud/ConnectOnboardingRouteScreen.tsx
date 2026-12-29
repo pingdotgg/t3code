@@ -3,7 +3,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
-import { useAuth } from "@clerk/expo";
+import { useCloudAccount } from "./useCloudAccount";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -20,8 +20,10 @@ import {
   ConnectionTracesSwitch,
   connectionTracesAvailable,
 } from "../observability/ConnectionTracesSwitch";
+import { openAccount } from "../layout/account-presentation";
 import { optOutOfConnectOnboarding } from "./connectOnboardingOptOut";
 import { hasCloudPublicConfig } from "./publicConfig";
+import { TruSphereSignInButton } from "./TruSphereSignInButton";
 
 // Only reachable with cloud config: onboarding is requested after a T3 Connect
 // sign-in, and appLinking drops the deep link otherwise.
@@ -33,7 +35,8 @@ function ConfiguredConnectOnboardingRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn, accountId: userId, mode } = useCloudAccount();
+  const isTruSphere = mode === "team-relay";
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { refreshRelayEnvironments } = useConnectionController();
@@ -59,14 +62,14 @@ function ConfiguredConnectOnboardingRouteScreen() {
         const result = await settlePromise(() => optOutOfConnectOnboarding(userId));
         reportAtomCommandResult(result, { label: "connect onboarding opt-out" });
       }
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
     })();
   };
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title={gt`Set up ${{ product: "T3 Connect" }}`}
+        title={isTruSphere ? gt`Your computers` : gt`Set up ${{ product: "T3 Connect" }}`}
         onClose={handleClose}
         refresh={{
           accessibilityLabel: gt`Refresh environments`,
@@ -96,10 +99,13 @@ function ConfiguredConnectOnboardingRouteScreen() {
             showHeader={false}
           />
         ) : (
-          <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
+          <View collapsable={false} className="gap-4 rounded-[24px] bg-grouped-card p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
-              {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
+              {isTruSphere
+                ? gt`Sign in with TruSphere to connect to your computers.`
+                : gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
             </Text>
+            {isTruSphere ? <TruSphereSignInButton fullWidth onPress={openAccount} /> : null}
           </View>
         )}
 

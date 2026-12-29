@@ -178,7 +178,7 @@ const renderAt = async (conversation: string, width = 1280) => {
         <TeamRelayChat environmentId={environmentId} />
       </SidebarInset>
     </SidebarProvider>,
-    { router: conversation ? `/messaging/chat?c=${conversation}` : "/messaging/chat" },
+    { router: conversation ? `/ping/chat?c=${conversation}` : "/ping/chat" },
   );
   return {
     [Symbol.asyncDispose]: async () => {
@@ -760,7 +760,7 @@ describe("Messaging collaboration", () => {
   it("searches message text on Enter even when a channel has the same name", async () => {
     setup();
     await using _ = await renderAt("g:general");
-    const field = page.getByRole("searchbox", { name: "Search messaging" });
+    const field = page.getByRole("searchbox", { name: "Search Ping" });
     await userEvent.fill(field, "general");
     await userEvent.keyboard("{Enter}");
     await expect
@@ -781,13 +781,13 @@ describe("Messaging collaboration", () => {
     await expect.element(rail.getByText("Direct messages")).toBeVisible();
     const dm = rail.getByRole("link", { name: "Bob" });
     const main = page.getByRole("main");
-    await userEvent.fill(rail.getByRole("searchbox", { name: "Search messaging" }), "bo");
+    await userEvent.fill(rail.getByRole("searchbox", { name: "Search Ping" }), "bo");
     expect(channel.elements()).toHaveLength(0);
     await userEvent.click(dm);
     await expect.element(dm).toHaveAttribute("aria-current", "page");
     await expect.element(main.getByRole("heading", { name: "Bob", level: 1 })).toBeVisible();
     await expect.element(main.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
-    await userEvent.click(rail.getByRole("button", { name: "Clear messaging search" }));
+    await userEvent.click(rail.getByRole("button", { name: "Clear Ping search" }));
     await userEvent.click(channel);
     await expect.element(main.getByRole("textbox", { name: "Message #general" })).toBeVisible();
     expect(page.getByRole("dialog").elements()).toHaveLength(0);
@@ -825,7 +825,7 @@ describe("Messaging collaboration", () => {
   it("lists Manage pages in the rail only for the roles the relay allows", async () => {
     setup({ status: connected("admin") });
     await using _ = await renderAt("");
-    const manage = page.getByRole("list", { name: "Manage Messaging" });
+    const manage = page.getByRole("list", { name: "Manage Ping" });
     await expect.element(manage.getByText("Org & migration")).toBeVisible();
     await expect.element(manage.getByText("People")).toBeVisible();
   });
@@ -1711,7 +1711,7 @@ describe("TeamRelayShareDialog", () => {
       environmentId,
       input: { _tag: "removePerson", threadId: "thread-1", personId: "p-bob" },
     });
-    const invites = page.getByRole("list", { name: "Invites in Messaging" });
+    const invites = page.getByRole("list", { name: "Invites in Ping" });
     await expect.element(invites.getByText("#general", { exact: false })).toBeVisible();
     await expect.element(invites.getByText("1 of 3 joined", { exact: false })).toBeVisible();
     await userEvent.click(invites.getByRole("button", { name: "Revoke" }));

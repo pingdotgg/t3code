@@ -10,7 +10,6 @@ export const OFFICIAL_PROFILES = [
   GITHUB_REPOSITORY_URL,
   IOS_APP_STORE_URL,
   ANDROID_PLAY_STORE_URL,
-  "https://discord.gg/jn4EGJjrvv",
 ] as const;
 
 export type JsonLd = Record<string, unknown>;

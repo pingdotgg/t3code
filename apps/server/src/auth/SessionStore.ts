@@ -486,6 +486,8 @@ export class SessionStore extends Context.Service<
     /** Revokes every session bound to this DPoP key, so a device it belongs to is cut off now. */
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
+      /** Leaves the key's sessions of any other subject alone. */
+      onlySubject?: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
@@ -1242,10 +1244,10 @@ const make = Effect.gen(function* () {
 
   const revokeByProofKey: SessionStore["Service"]["revokeByProofKey"] = Effect.fn(
     "SessionStore.revokeByProofKey",
-  )(function* (proofKeyThumbprint) {
+  )(function* (proofKeyThumbprint, onlySubject) {
     const revokedAt = yield* DateTime.now;
     const revokedSessionIds = yield* authSessions
-      .revokeByProofKey({ proofKeyThumbprint, revokedAt })
+      .revokeByProofKey({ proofKeyThumbprint, subject: onlySubject ?? null, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
     yield* Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);

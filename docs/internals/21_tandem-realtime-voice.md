@@ -43,7 +43,7 @@ baseline, not against them.
 ## Flag and rollout
 
 One server setting, `desktopControlRealtimeVoice` (boolean, default `false`), added to the
-settings schema and patch schema, with controls in Settings > Labs > Tandem on web (and so the
+settings schema and patch schema, with controls in Settings → Tandem on web (and so the
 desktop app), `apps/mobile-nitro`, and `apps/mobile` so a remote Mac can be switched from a phone
 over any connection mode. Like careful voice, it is not among the preferences agents can change
 (`t3_environment_preferences_update`). The server pushes voice settings to the helper with the
@@ -86,9 +86,9 @@ Helper to server (replaces `prompt` when the flag is on):
 `voiceStart`/`voiceEnd`/`sentAt` are on the helper's monotonic clock, for metrics only
 (`voiceEnd` is the microphone's last loud sound `lastLoud`, never late transcript arrival).
 `continuation` is `true` when this revision extends the previous sent revision's settled prefix
-of the same utterance; a continuation does **not** trip `StopSignal` to abort an in-flight
-reversible `desktop_act` batch. A contradictory revision (prefix changed) or a new utterance sets
-`continuation: false` and stops the running batch as a steer.
+of the same utterance. `interrupt` says whether it trips `StopSignal`: only a contradictory
+revision (prefix changed) or a newly spoken stop word does. A new utterance leaves the in-flight
+`desktop_act` batch alone and steers the turn after it.
 
 Server to helper:
 `{"op":"ack","id":"u-…","rev":2,"outcome":"dispatched|duplicate|superseded|dropped"}`. Every
@@ -118,10 +118,9 @@ A word is **stable** when it is in finalized text, or when the volatile text up 
 it has not changed for 300 ms of wall time (500 ms for the last word), measured per audio range,
 not per result count, so sparse updates do not starve it and frequent updates do not reset it.
 
-- **First draft:** sent only when the stable prefix has **at least 4 words** (or hits a clause
-  boundary `,` / `and` / `then` after at least 3 words) and the person is still speaking or has
-  paused under the end threshold. This avoids waking the agent on `"Open my"` or `"Hey can"` and
-  keeps short commands to a single `final` message.
+- **First draft:** sent only when the stable prefix has **at least 4 words**, not all of them
+  openers or fillers, and the person is still speaking or has paused under the end threshold. A
+  stop word goes at once. An utterance of only openers is held and goes out with what follows.
 - **Second draft:** sent only if the stable text gains another clause (4+ new words or a clause
   boundary) and at least 1 s has passed since the first draft.
 
@@ -151,12 +150,12 @@ which turned unrelated noise into turn restarts, are not used.
 
 ## Server: delivering drafts and finals
 
-- **Rules and compact markers.** As on `main` (`pillRules` sent on thread launch and on each
-  turn's first desktop call), rules are not repeated on every message. When real-time voice is on,
+- **Rules and compact markers.** As on `main` (`pillRules` sent on thread launch, then on a
+  desktop call only when they change or the context may have lost them), rules are not repeated on
+  every message. When real-time voice is on,
   `pillRules` tells the agent: live speech arrives as drafts until a message with the same id says
   `finished`; start reads, looks, and reversible navigation/prep on drafts; never send, delete,
-  buy, or change roles until the `finished` message arrives; reply `Done.` or a short title,
-  never narrate. Each message carries a one-line marker — `[Tandem u-7f3a · draft 1]` or
+  buy, or change roles until the `finished` message arrives. Each message carries a one-line marker — `[Tandem u-7f3a · draft 1]` or
   `[Tandem u-7f3a · finished — you may now send, delete, buy or change roles]` — followed by the
   whole text. A `final` whose text equals the last draft is still delivered so an agent that ended
   its turn waiting is always woken up.
@@ -201,17 +200,11 @@ pixel/AX heuristics on the input path.
 
 ## Quiet pill
 
-Aligned with `main`'s pill UI (which has no answer card under the pill; short replies go through
-`helper.answer` into an open `answer` callout or a small bubble below the pill):
+The pill is silent in every voice mode: the action is the response. Chat text stays in the
+thread, a finished run ends the working state with no word, and only `tandem_speak_reply` shows
+or speaks anything.
 
-- While the flag is on, runs that only saw drafts never send `helper.answer` (no streaming
-  preambles or partial narration).
-- Only the completed last assistant message of the run that handled the utterance's `final`
-  reaches `helper.answer`, capped at 8 words with an ellipsis unless it is streaming into an
-  explicit on-screen `answer` callout (`tandemAnswerOnScreen`).
-- `Done.` and short confirmations show only as the pill's status word, never a bubble.
-- While listening, the pill shows a fixed `"Listening"` status instead of live volatile words. No
-  spoken replies are added.
+- While listening, the pill shows a fixed `"Listening"` status instead of live volatile words.
 
 ## Timing log
 
@@ -280,7 +273,7 @@ Separate PR (#130), failing tests first, behavior for all users:
   text instead of stalling; continuations vs contradictions set `continuation` accurately).
   Delivery: dedupe, one pending revision, `mode: "auto"` with no restart, drafts dropped for
   non-steerable providers, `final` always delivered, `t3_thread_send` forwarding gate. Quiet pill:
-  draft-only runs emit no bubble, final run's reply capped at 8 words.
+  no run's chat text reaches the pill.
 - **Evals** (`evals/`, per its README): the real-time voice `pillRules` and draft/finished
   markers. Cases: the agent starts reads and reversible navigation on a draft, does not send
   before `finished`, sends right after `finished`, does not narrate, and corrects course when

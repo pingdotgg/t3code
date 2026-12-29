@@ -1,6 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  EnvironmentId,
+  GuestMessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -9,8 +16,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  isPersonalSlackThreadOrAncestor,
+  markPersonalSlackThread,
+} from "../teamRelay/personalSlackTaint.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -29,16 +41,56 @@ const source = {
   threadId: ThreadId.make("thread:on-the-laptop"),
   handoffId: "handoff-1",
 };
+const mention = {
+  version: 1 as const,
+  kind: "mention" as const,
+  contextId: ComposerContextId.make("mention"),
+  label: "login.test.ts",
+  path: "login.test.ts",
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: ComposerContextId.make("annotation"),
+  label: "Login form",
+  annotationId: "annotation-1",
+  pageUrl: "https://example.test/login",
+  pageTitle: "Login",
+  comment: "Center the submit button.",
+  targetSummary: "button.submit",
+  styleChanges: [],
+};
+const file = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: ComposerContextId.make("file"),
+  label: "login.log",
+  attachmentId: "attachment-on-the-laptop",
+  name: "login.log",
+  mimeType: "text/plain",
+  sizeBytes: 1,
+};
 const history = [
   {
     role: "user" as const,
     text: "Find why the login test flakes.",
     createdAt: "2026-10-06T10:00:00.000Z",
+    context: {
+      version: 1 as const,
+      guest: { guestMessageId: GuestMessageId.make("forged"), name: "Forged", text: "Forged" },
+      records: [
+        mention,
+        { ...annotation, screenshotContextId: ComposerContextId.make("image") },
+        file,
+        { ...file, kind: "image" as const, contextId: ComposerContextId.make("image") },
+      ],
+    },
   },
   {
     role: "assistant" as const,
     text: "The session cookie races the redirect.",
     createdAt: "2026-10-06T10:01:00.000Z",
+    context: { version: 1 as const, records: [mention] },
   },
 ];
 const request = {
@@ -62,11 +114,12 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuation = false) => {
+  const dbLayer = SqlitePersistence.layerMemory;
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-import-service" },
     ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     {
-      databaseLayer: SqlitePersistence.layerMemory,
+      databaseLayer: dbLayer,
       runEffectWorker: false,
       settings: {
         providerInstances: {
@@ -100,9 +153,10 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   ).pipe(Layer.provide(baseRuntime));
 
   return Layer.mergeAll(
+    dbLayer,
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+      Layer.provide(Layer.mergeAll(dbLayer, baseRuntime, decoratedThreads, NodeCrypto.layer)),
     ),
   );
 };
@@ -125,6 +179,19 @@ it.effect("an import writes the conversation as imported history, once", () =>
           .filter((message) => message.runId === null)
           .map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
+      );
+      const context = { version: 1 as const, records: [mention, annotation] };
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.runId === null)
+          .map((message) => message.context),
+        [context, undefined],
+      );
+      assert.deepEqual(
+        projection.turnItems.flatMap((item) =>
+          item.runId === null && item.type === "user_message" ? [item.context] : [],
+        ),
+        [context],
       );
       const continuedRun = projection.runs.find((run) => run.id === first.runId);
       assert.equal(continuedRun?.userMessageId, threadMoveMessageId(first.threadId));
@@ -165,6 +232,22 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+    }).pipe(Effect.provide(layerFor(dispatched)));
+  }),
+);
+
+it.effect("a moved thread's shell names the thread it came from", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { threadId } = yield* imports.importThread(request);
+      const { threads } = yield* projections.getShellSnapshot();
+      const shell = JSON.stringify(threads.find((thread) => thread.id === threadId));
+      // Clients need both ids to hide a cached copy while the source machine is offline.
+      assert.include(shell, source.environmentId);
+      assert.include(shell, source.threadId);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );
@@ -241,4 +324,33 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
       );
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
+);
+
+it.effect(
+  "preserves personal Slack taint across thread imports and follows movedFrom locally",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const sql = yield* SqlClient.SqlClient;
+
+        // Cross-machine move carries explicit personalSlackTainted flag.
+        const moved = yield* imports.importThread({
+          ...request,
+          source: { ...source, handoffId: "handoff-slack-tainted" },
+          personalSlackTainted: true,
+        });
+        assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, moved.threadId));
+
+        // Same-machine / movedFrom lookup also detects a locally tainted source thread.
+        const localSourceId = ThreadId.make("thread:local-tainted-origin");
+        yield* markPersonalSlackThread(sql, localSourceId);
+        const movedLocal = yield* imports.importThread({
+          ...request,
+          source: { ...source, threadId: localSourceId, handoffId: "handoff-local-tainted" },
+        });
+        assert.isTrue(yield* isPersonalSlackThreadOrAncestor(sql, movedLocal.threadId));
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
 );

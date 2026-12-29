@@ -278,21 +278,21 @@ describe("chat tags", () => {
 });
 
 describe("botPost", () => {
-  it("tags and signs off every bot message, for the asker or for the bot itself", () => {
+  it("tags every bot message without adding to its text", () => {
     expect(botPost("Done.", "Ada\nLovelace")).toEqual({
-      content: "Done.\n\n(posted by AI bot · on behalf of Ada Lovelace)",
+      content: "Done.",
       tags: [["ai", "bot", "Ada Lovelace"]],
     });
     expect(botPost("Daily digest", undefined)).toEqual({
-      content: "Daily digest\n\n(posted by AI bot)",
+      content: "Daily digest",
       tags: [["ai", "bot"]],
     });
   });
 
-  it("keeps the footer when a long answer is cut", () => {
+  it("cuts a long answer to the limit", () => {
     const { content } = botPost("x".repeat(BOT_POST_TEXT_LIMIT * 2), "Ada");
-    expect(content.length).toBeLessThanOrEqual(BOT_POST_TEXT_LIMIT);
-    expect(content.endsWith("…\n\n(posted by AI bot · on behalf of Ada)")).toBe(true);
+    expect(content.length).toBe(BOT_POST_TEXT_LIMIT);
+    expect(content.endsWith("…")).toBe(true);
   });
 });
 

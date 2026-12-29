@@ -20,6 +20,8 @@
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./tandem-cursor-palette": "./src/tandemCursorPalette.ts",
+    "./tandem-settings": "./src/tandemSettings.ts",
+    "./tandem-tasks": "./src/tandemTasks.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",
@@ -32,6 +34,7 @@
     "./zip/error-messages": "./src/zip/zipErrorMessages.ts",
     "./zip/tree": "./src/zip/zipTree.ts",
     "./project-entry-path": "./src/projectEntryPath.ts",
+    "./process-signal": "./src/processSignal.ts",
     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
     "./relative-time": "./src/relativeTime.ts",
     "./weekday-label": "./src/weekdayLabel.ts",
@@ -46,6 +49,7 @@
     "./mcp-server-form": "./src/mcpServerForm.ts",
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",
+    "./color-picker": "./src/colorPicker.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",
     "./grouped-row-drag": "./src/groupedRowDrag.ts",
     "./model-option-memory": "./src/modelOptionMemory.ts",
@@ -85,6 +89,7 @@
     "./text-generators": "./src/textGenerators.ts",
     "./usage-sources": "./src/usageSources.ts",
     "./chatgpt-accounts": "./src/chatGptAccounts.ts",
+    "./codex-cli-switch": "./src/codexCliSwitch.ts",
     "./provider-sign-in": "./src/providerSignIn.ts",
     "./provider-instance-draft": "./src/providerInstanceDraft.ts",
     "./provider-instance-saves": "./src/providerInstanceSaves.ts",
@@ -97,6 +102,7 @@
     "./feedback-request": "./src/feedbackRequest.ts",
     "./handoff-request": "./src/handoffRequest.ts",
     "./environment-access": "./src/environmentAccess.ts",
+    "./personal-slack": "./src/personalSlack.ts",
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",
@@ -106,6 +112,7 @@
     "./side-thread": "./src/sideThread.ts",
     "./thread-origin": "./src/threadOrigin.ts",
     "./unconfirmed-side-chat-fork": "./src/unconfirmedSideChatFork.ts",
+    "./scheduled-task-draft-rebase": "./src/scheduledTaskDraftRebase.ts",
     "./scheduled-task-webhook": "./src/scheduledTaskWebhook.ts",
     "./scheduled-task-send-mode": "./src/scheduledTaskSendMode.ts",
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
@@ -137,6 +144,7 @@
     "./voice-input": "./src/voice-input/index.ts",
     "./t3ToolSummary": "./src/t3ToolSummary.ts",
     "./relay": "./src/relay/index.ts",
+    "./team-relay-account": "./src/teamRelayAccount/index.ts",
     "./state/revisionedQuery": "./src/state/revisionedQuery.ts",
     "./state/auth": "./src/state/auth.ts",
     "./state/studioAutomation": "./src/state/studioAutomation.ts",
@@ -194,6 +202,7 @@
     "./state/client-state": "./src/state/clientState.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",
     "./state/shell": "./src/state/shell.ts",
+    "./state/click-finder-status": "./src/state/clickFinderStatus.ts",
     "./state/unstarted-thread-model": "./src/state/unstartedThreadModel.ts",
     "./state/issue-trackers": "./src/state/issueTrackers.ts",
     "./state/source-control": "./src/state/sourceControl.ts",
@@ -205,6 +214,7 @@
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",
+    "./state/workspace-badges": "./src/state/workspaceBadges.ts",
     "./icon-search": "./src/iconSearch.ts",
     "./thread-group-editor": "./src/threadGroupEditor.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",
@@ -325,6 +335,18 @@
     "./state/team-relay-messaging": {
       "types": "./src/state/teamRelayMessaging.ts",
       "default": "./src/state/teamRelayMessaging.ts"
+    },
+    "./state/team-relay-messaging-actions": {
+      "types": "./src/state/teamRelayMessagingActions.ts",
+      "default": "./src/state/teamRelayMessagingActions.ts"
+    },
+    "./state/team-relay-messaging-prefs": {
+      "types": "./src/state/teamRelayMessagingPrefs.ts",
+      "default": "./src/state/teamRelayMessagingPrefs.ts"
+    },
+    "./state/team-relay-messaging-formatting": {
+      "types": "./src/state/teamRelayMessagingFormatting.ts",
+      "default": "./src/state/teamRelayMessagingFormatting.ts"
     },
     "./state/team-relay-presence": {
       "types": "./src/state/teamRelayPresence.ts",

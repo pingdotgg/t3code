@@ -18,6 +18,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
+import { IS_TEAM_RELAY_ACCOUNT } from "../../cloud/config.ts";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -102,11 +103,15 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
       appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
       environmentId,
     );
-    const withAccount = registration !== "unregistered";
+    // The account row of a TruSphere build signs in and out; it lists no computers to deregister.
+    const withAccount = registration !== "unregistered" && !IS_TEAM_RELAY_ACCOUNT;
     removeIndex = withAccount ? 2 : 1;
     choice = await showAlert(
       mNow(msg("Remove from this device?")),
-      `${mNow(msg`Forget ${{ name }} and its cached threads on this device.`)}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
+      [
+        mNow(msg`Forget ${{ name }} and its cached threads on this device.`),
+        ...(IS_TEAM_RELAY_ACCOUNT ? [] : [mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])]),
+      ].join("\n\n"),
       [
         { title: mNow(msg("Cancel")), style: "cancel" },
         ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "T3 Account" }}`) }] : []),

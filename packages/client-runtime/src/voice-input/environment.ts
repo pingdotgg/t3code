@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -243,26 +244,21 @@ export const transcribeCloudPcm = (
   );
 };
 
-export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
-  let endpoint = prepared.httpBaseUrl;
-  return request({
+export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) =>
+  request({
     group: "auth",
     prepared,
     method: "POST",
-    path: (urls) => {
-      endpoint = urls.webSocketTicketFor({ params: { use: "media" } });
-      return endpoint;
-    },
+    path: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
     run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
   }).pipe(
     Effect.map(({ ticket }) => {
-      const url = new URL(SPEECH_STREAM_PATH, endpoint);
+      const url = new URL(environmentEndpointUrl(prepared.httpBaseUrl, SPEECH_STREAM_PATH));
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("wsTicket", Redacted.value(ticket));
       return url.toString();
     }),
   );
-};
 
 export const getEnvironmentSpeechModels = (
   prepared: PreparedConnection,
@@ -509,16 +505,12 @@ export const startSpeechSynthesis = (
   provider: SpeechSynthesisProvider,
   payload: SpeechSynthesisRequest,
 ) => {
-  let endpoint = prepared.httpBaseUrl;
   return request({
     group: "voice",
     prepared,
     method: "POST",
     timeoutMs: 130_000,
-    path: (urls) => {
-      endpoint = urls.startSynthesis({ params: { provider } });
-      return endpoint;
-    },
+    path: (urls) => urls.startSynthesis({ params: { provider } }),
     run: ({ client, headers }) => client.startSynthesis({ headers, params: { provider }, payload }),
   }).pipe(
     Effect.mapError((error) =>
@@ -527,7 +519,9 @@ export const startSpeechSynthesis = (
         : error,
     ),
     Effect.map(({ token }) => {
-      const url = new URL(SPEECH_SYNTHESIS_AUDIO_PATH, endpoint);
+      const url = new URL(
+        environmentEndpointUrl(prepared.httpBaseUrl, SPEECH_SYNTHESIS_AUDIO_PATH),
+      );
       url.searchParams.set("token", token);
       return { url: url.toString(), token };
     }),

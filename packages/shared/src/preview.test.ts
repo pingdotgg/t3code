@@ -9,7 +9,7 @@ import {
 } from "./preview.ts";
 
 describe("previewPdfAssetUrl", () => {
-  it.each(["https://host.tailnet.test"])(
+  it.each(["https://host.tailnet.test", "https://relay.test/tunnel/e/r1"])(
     "loads PDF bytes through the client's connection at %s",
     (base) => {
       expect(
@@ -39,6 +39,8 @@ describe("previewPdfAssetUrl", () => {
   it("keeps URLs from the connected environment", () => {
     const source = "https://environment.test/api/assets/token/guide.pdf#page=2";
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
+    const tunnelled = "https://relay.test/tunnel/e/r1/api/assets/token/guide.pdf";
+    expect(previewPdfAssetUrl(tunnelled, "https://relay.test/tunnel/e/r1/")).toBe(tunnelled);
   });
 });
 

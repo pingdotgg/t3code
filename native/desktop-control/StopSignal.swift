@@ -13,7 +13,7 @@ final class StopSignal {
   var current: String? { lock.withLock { reason } }
   func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
 
-  /// A new pill request: ends the running batch (unless it is an additive continuation) and returns
+  /// A new pill request: ends the running batch when it `interrupt`s (see VoiceIntent) and returns
   /// the request's generation number.
   func request(interrupt: Bool = true) -> Int {
     lock.withLock {

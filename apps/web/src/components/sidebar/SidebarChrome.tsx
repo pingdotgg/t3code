@@ -68,6 +68,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useDesktopLauncher } from "../../state/desktopControl";
+import { TandemTaskLedgerButton } from "../tandem/TandemTaskLedgerPanel";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -404,6 +405,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               />
             </SidebarMenuItem>
           )}
+          <TandemTaskLedgerButton />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}

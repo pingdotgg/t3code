@@ -1,4 +1,5 @@
 import { DesktopControlError } from "@t3tools/contracts/desktopControl";
+import { TandemReadScreenResult, TandemToolError } from "@t3tools/contracts/tandemCoreTools";
 import type { ExtensionTool } from "@t3tools/extension-api/server";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Cache from "effect/Cache";
@@ -47,6 +48,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -58,6 +60,8 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as KevBinding from "../bots/KevBinding.ts";
+import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   type AgentThread,
@@ -106,11 +110,25 @@ import {
   DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
+  TandemTaskToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import * as TandemHandlers from "./toolkits/desktop/tandemHandlers.ts";
+import {
+  TandemListToolkit,
+  TandemReadScreenTool,
+  TandemReadScreenToolkit,
+  TandemWriteToolkit,
+} from "./toolkits/desktop/tandemTools.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
+import * as TandemRoutines from "../desktopControl/TandemRoutines.ts";
+import * as TandemRoutineHandlers from "./toolkits/desktop/routineHandlers.ts";
+import { TandemRoutinesToolkit } from "./toolkits/desktop/routineTools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -155,6 +173,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesignCatalogHandlers from "./toolkits/designCatalog/handlers.ts";
+import { DesignCatalogToolkit } from "./toolkits/designCatalog/tools.ts";
 import * as StudioHandlers from "./toolkits/studio/handlers.ts";
 import {
   StudioInspectAppMetadata,
@@ -178,6 +198,12 @@ import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
 import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
 import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
+import * as PersonalSlackHandlers from "./toolkits/personalSlack/handlers.ts";
+import {
+  PERSONAL_SLACK_TOOL_NAMES,
+  PersonalSlackToolkit,
+  SLACK_SEND_MESSAGE_TOOL,
+} from "./toolkits/personalSlack/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -398,8 +424,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemTaskLedger: settings.tandemTaskLedgerEnabled,
+      tandemExtendedTools: settings.tandemExtendedToolsEnabled,
+      tandemRoutines: settings.tandemRoutinesEnabled,
       tandemActor: settings.desktopControlActorModelSelection !== null,
       studio: settings.studioEnabled,
+      designCatalog: settings.designCatalogEnabled,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -407,13 +437,38 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemTaskLedger: false,
+      tandemExtendedTools: false,
+      tandemRoutines: false,
       tandemActor: false,
       studio: false,
+      designCatalog: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  // The descriptor reads files, and every forwarded call passes here.
+  const environmentLabel = yield* Effect.cachedWithTTL(
+    Option.isNone(environment)
+      ? Effect.undefined
+      : Effect.map(environment.value.getDescriptor, ({ label }) => label),
+    "1 minute",
+  );
+  /** Names this environment to the agent that gets the linked thread's message. */
+  const withReceiverLabel = Effect.fnUntraced(function* (
+    invocation: McpInvocationContext.McpInvocationScope,
+  ) {
+    const client = invocation.client;
+    if (client?.senderThread === undefined) return invocation;
+    const receiverLabel = yield* environmentLabel;
+    if (receiverLabel === undefined) return invocation;
+    return {
+      ...invocation,
+      client: { ...client, senderThread: { ...client.senderThread, receiverLabel } },
+    };
+  });
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -528,13 +583,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor, studio } =
-      yield* settingsFlags;
+    const {
+      agentFeedback,
+      workflows,
+      threadGroups,
+      bots,
+      tandemMemory,
+      tandemTaskLedger,
+      tandemExtendedTools,
+      tandemRoutines,
+      tandemActor,
+      studio,
+      designCatalog,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -554,8 +620,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemTaskLedger,
+      tandemExtendedTools,
+      tandemRoutines,
       tandemActor,
       studio,
+      designCatalog,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1268,6 +1338,7 @@ const registerStudioInspect = Effect.fn("McpHttpServer.registerStudioInspect")(f
   );
 });
 const isDesktopControlError = Schema.is(DesktopControlError);
+const isTandemToolError = Schema.is(TandemToolError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
@@ -1293,6 +1364,30 @@ const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")
       isDesktopControlError(error) || isOrchestratorMcpFailure(error)
         ? error.message
         : (parameterValidationMessage(error) ?? "Desktop screenshot failed."),
+  );
+});
+
+const registerTandemReadScreen = Effect.fn("McpHttpServer.registerTandemReadScreen")(function* () {
+  const tools = yield* TandemCoreTools.TandemCoreTools;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(TandemReadScreenToolkit);
+  yield* registerImageTool(
+    TandemReadScreenTool,
+    (payload) =>
+      built
+        .handle("tandem_read_screen", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(TandemCoreTools.TandemCoreTools, tools),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "read-screen",
+    (error) =>
+      isTandemToolError(error) || isDesktopControlError(error) || isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Reading the screen failed."),
+    TandemReadScreenResult,
   );
 });
 
@@ -1941,6 +2036,12 @@ export const layerStudioToolkit = Layer.mergeAll(
   imageToolRegistration(registerStudioRunCommand(), StudioHandlers.layerRunCommand),
 );
 
+/** The design catalog's agent tools; hidden unless Labs has it on (`threadsWhileDesignCatalogOn`). */
+export const layerDesignCatalogToolkit = servedToolkitRegistration(
+  DesignCatalogToolkit,
+  DesignCatalogHandlers.layer,
+);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1953,10 +2054,26 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
+          toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
+          toolkitRegistration(TandemRoutinesToolkit, TandemRoutineHandlers.layer),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
+          servedToolkitRegistration(TandemListToolkit, TandemHandlers.layerList),
+          servedToolkitRegistration(TandemWriteToolkit, TandemHandlers.layerWrite),
+          imageToolRegistration(registerTandemReadScreen(), TandemHandlers.layerReadScreen),
         ).pipe(
+          Layer.provide(TandemCoreTools.layer),
           Layer.provide(
-            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+            TandemRoutines.layer.pipe(
+              Layer.provide(ProcessRunner.layer),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  DesktopControl.layer,
+                  TandemMemory.layer,
+                  TandemTaskLedger.layer,
+                  DesktopActor.layer,
+                ),
+              ),
+            ),
           ),
         )
       : Layer.empty,
@@ -2056,6 +2173,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerDeviceToolkit,
   layerStudioToolkit,
+  layerDesignCatalogToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   layerBotRoutinesToolkit,
@@ -2296,7 +2414,12 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
-const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([BOT_ROUTINES_TOOL, ...configureToolNames]);
+const PERSONAL_SLACK_TOOLS: ReadonlySet<string> = new Set(PERSONAL_SLACK_TOOL_NAMES);
+const BOT_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  BOT_ROUTINES_TOOL,
+  ...configureToolNames,
+  ...PERSONAL_SLACK_TOOL_NAMES,
+]);
 
 /**
  * A bot's thread lists and calls only the T3 tools its policy allows. `tool_call` would reach the
@@ -2328,6 +2451,13 @@ const layerBotToolFence = McpServer.visibility(
       // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
+      if (PERSONAL_SLACK_TOOLS.has(target)) {
+        if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
+        if (method === "tools/list") {
+          return target !== SLACK_SEND_MESSAGE_TOOL || botToolAllowed(bot.toolPolicy, qualified);
+        }
+        return true;
+      }
       if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {
         if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
         if (method === "tools/list") return true;
@@ -2494,8 +2624,21 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+/** Personal Slack through TruSphere: private owner personal-bot tools only. */
+const layerPersonalSlack = toolkitRegistration(
+  PersonalSlackToolkit,
+  PersonalSlackHandlers.layer,
+).pipe(
+  Layer.provide(
+    SignedHttpClient.layerLive.pipe(
+      Layer.provide(KevBinding.layerSignedHttpCredential),
+      Layer.provide(KevBinding.layerLive),
+    ),
+  ),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerPersonalSlack, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(Layer.merge(ToolFailures.layer, McpCallBudget.layer)),
   ),
 );

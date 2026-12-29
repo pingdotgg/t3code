@@ -22,7 +22,7 @@ const TOKEN_PATH = "/api/v1/trucode/figcraft-token";
 const LABEL = "studio-figcraft";
 /** Mint a new token this long before the held one runs out. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
-const UNBOUND_MESSAGE = "The Hub isn't connected to TruSphere. Connect it in Settings → Messaging.";
+const UNBOUND_MESSAGE = "The Hub isn't connected to TruSphere. Connect it in Settings → Ping.";
 
 const TokenReply = Schema.Struct({
   success: Schema.Literal(true),

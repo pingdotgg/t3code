@@ -64,7 +64,7 @@ The gate fails open. If no Kev is configured, or Kev is unreachable, slower than
 Settings → Labs, under Bots, holds the switch and the endpoint:
 
 - **Decision engine URL empty:** the server reaches TruSphere's decision engine at `<teamRelayTruSphereUrl>/api/v1/decision-engine/decide` (TruSphere still answers the old `/api/v1/kev/systemone`). TruSphere has no record of this server's Nostr key, so the server first binds it.
-  - When someone signs in to Messaging, the server sends the same Google ID token to `/api/v1/kev/bind`, signed with its relay key, along with the machine's hostname as a device label. People signed in before this change must sign in once more.
+  - When someone signs in to Ping, the server sends the same Google ID token to `/api/v1/kev/bind`, signed with its relay key, along with the machine's hostname as a device label. People signed in before this change must sign in once more.
   - The binding token TruSphere returns lasts 30 days. It is kept in the secret store and renewed in its last three days.
   - Every Kev call carries a fresh NIP-98 signature over the exact body, the binding token, and the bot as `X-Kev-Bot`.
   - Refusals fail open with the code in the audit, such as `kev-disabled` or `kev-auth-invalid:stale`.
@@ -88,9 +88,9 @@ TruSphere can adopt a team bot's Slack app and receive its events over HTTP (Tru
 - Socket Mode closes only when the cutover is `completed`, and reopens when TruSphere answers anything else or the setting or id goes. A check TruSphere doesn't answer (404 while its flags are off, 503, signed out) keeps the last answer, so an outage never undoes a finished cutover.
 - TruSphere has no route to post as the bot, so replies still use the local `xoxb-` token.
 
-## Agents in Messaging
+## Agents in Ping
 
-The user's own agent threads can reach teammates over Messaging through three T3 MCP tools (`apps/server/src/mcp/toolkits/messaging/`):
+The user's own agent threads can reach teammates over Ping through three T3 MCP tools (`apps/server/src/mcp/toolkits/messaging/`):
 
 - `t3_messaging_contacts` finds people, DMs and channels by name. When several people match, it says `ambiguous` and the agent asks the user which one.
 - `t3_messaging_send` sends as the signed-in person, to a person (opening a DM if needed) or to a DM or channel they belong to. Messages are capped at 4,000 characters.
@@ -98,7 +98,7 @@ The user's own agent threads can reach teammates over Messaging through three T3
 
 A message an agent sends carries the tag `["t3_agent", environmentId, threadId]`. Clients show "Sent by agent", and the author's own web app links the label to the thread.
 
-Bots never get these tools, whatever their policy allows. They are hidden from bot threads, hard-denied in `bots/toolPolicy.ts`, and refused by the handler for a bot's threads and helpers. A bot has its own Messaging identity and must not read its owner's conversations or speak as them. When Messaging isn't set up or signed in, each tool returns a `capability_denied` error saying so.
+Bots never get these tools, whatever their policy allows. They are hidden from bot threads, hard-denied in `bots/toolPolicy.ts`, and refused by the handler for a bot's threads and helpers. A bot has its own Ping identity and must not read its owner's conversations or speak as them. When Ping isn't set up or signed in, each tool returns a `capability_denied` error saying so.
 
 ## Build-time extension
 
@@ -130,7 +130,7 @@ gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<f
 - It creates a **draft** release here through the Truly Free Releases GitHub App. Installed apps update only from published releases, so a person ships it by installing the draft's DMG and clicking **Publish**.
 - The version must be higher than the last published release, or installed apps will not update.
 - Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which The Hub doesn't use.
-- Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Messaging (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Messaging.
+- Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Ping (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Ping.
 
 ## Work updates
 

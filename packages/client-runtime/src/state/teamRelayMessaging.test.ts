@@ -18,6 +18,8 @@ import {
   messagingPushPath,
   messagingSections,
   parseConversationKey,
+  pingInbox,
+  pingRecipients,
   pushDeviceRegistration,
   reactionToggleAction,
   readCursorAction,
@@ -80,6 +82,67 @@ describe("messagingSections", () => {
     expect(sections[0]?.rows[0]).toMatchObject({ unreadCount: 2, mentionCount: 1 });
     expect(sections[1]?.rows[0]?.title).toBe("Ann Lee");
   });
+});
+
+it("keeps pinned messages unique, excludes muted unread from totals and searches local previews", () => {
+  const data = {
+    ...overview,
+    channels: [
+      ...overview.channels,
+      channel({
+        groupId: "work",
+        lastActivityAt: 40,
+        lastMessage: { author: ME, text: "Ann sent the file" },
+      }),
+    ],
+  };
+  const inbox = (query: string) =>
+    pingInbox(
+      data,
+      null,
+      0,
+      { pinnedConversations: ["g:general"], notifyOverrides: { "g:general": "nothing" } },
+      query,
+      "You",
+      "Attachment",
+    );
+  expect(inbox("").map((s) => [s.id, s.unread, s.rows.map((r) => r.key)])).toEqual([
+    ["pinned", 0, ["g:general"]],
+    ["dms", 0, ["g:dm1"]],
+    ["channels", 0, ["g:work", "g:random"]],
+  ]);
+  expect(inbox("GENERAL")[0]?.rows[0]).toMatchObject({ badge: "@1", muted: true });
+  expect(inbox(" ann ").flatMap((s) => s.rows.map((r) => r.preview))).toEqual([
+    "",
+    "You: Ann sent the file",
+  ]);
+});
+
+it("groups recent people once, skips unjoined and archived rooms and keeps bots separate", () => {
+  const data = {
+    ...overview,
+    people: [
+      ...overview.people,
+      { pubkey: key("d"), displayName: "Bea" },
+      { pubkey: key("e"), displayName: "Ann tablet", sameAs: ANN },
+      { pubkey: key("f"), displayName: "Sync", bot: true as const, botCanJoinChannels: false },
+    ],
+    channels: [
+      ...overview.channels,
+      channel({ groupId: "closed", archived: true }),
+      channel({ groupId: "browse", member: false }),
+    ],
+  };
+  const find = (query: string) => pingRecipients(data, null, 0, query);
+  expect(find("").map((group) => [group.id, group.rows.map((row) => row.title)])).toEqual([
+    ["frequent", ["Ann Lee"]],
+    ["people", ["Bea"]],
+    ["channels", ["general", "random"]],
+    ["bots", ["Ann", "Sync"]],
+  ]);
+  expect(find(" aNN ").map((group) => group.id)).toEqual(["frequent", "bots"]);
+  expect(find("#gen")[0]?.rows[0]?.key).toBe("g:general");
+  expect(find("sync")[0]?.rows[0]?.botLabel).toBe("own");
 });
 
 describe("conversation timeline", () => {

@@ -75,6 +75,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-odf-suffix",
       "data-odf-format",
       "data-rtf-whitespace",
+      "data-rtf-caps",
     ],
   });
   for (const image of fragment.querySelectorAll("img")) {

@@ -24,7 +24,6 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { TandemCursorSections } from "./TandemCursorSections.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -37,11 +36,7 @@ type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
-  | "enableDesktopControl"
-  | "desktopControlCarefulVoice"
-  | "desktopControlRealtimeVoice"
-  | "tandemMemoryEnabled"
-  | "tandemAnswerOnScreen";
+  | "enableDesktopControl";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -86,7 +81,6 @@ export function LabsScreen() {
   const desktopControl = environments.filter(
     (entry) => entry.config.featureFlags?.desktopControl === true,
   );
-  const tandemOn = desktopControl.filter((entry) => entry.config.settings.enableDesktopControl);
   const oldToolCalls = environments.filter(
     (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
   );
@@ -173,10 +167,10 @@ export function LabsScreen() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="desktop-control"
-          title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
+          title={m(msg`Beta: ${{ feature: m(msg("Tandem")) }}`)}
           footer={m(
             msg(
-              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
+              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Once it's on, Tandem's settings are in Settings → Tandem.",
             ),
           )}
         >
@@ -185,89 +179,6 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="enableDesktopControl"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {tandemOn.length === 0 ? null : (
-        <GroupedSection
-          key="desktop-control-careful-voice"
-          title={m(msg("Tandem: wait for finished sentences"))}
-          footer={m(
-            msg(
-              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',
-            ),
-          )}
-        >
-          {tandemOn.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="desktopControlCarefulVoice"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {tandemOn.length === 0 ? null : (
-        <GroupedSection
-          key="desktop-control-realtime-voice"
-          title={m(msg("Tandem: real-time voice (experimental)"))}
-          footer={m(
-            msg("Tandem starts on your words while you speak. Sends wait until you finish."),
-          )}
-        >
-          {tandemOn.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="desktopControlRealtimeVoice"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {tandemOn.map((entry) => (
-        <TandemCursorSections
-          key={`tandem-cursor-${entry.environmentId}`}
-          environmentId={entry.environmentId}
-          label={entry.label}
-          config={entry.config}
-          onUpdate={updateSettings}
-        />
-      ))}
-      {desktopControl.length === 0 ? null : (
-        <GroupedSection
-          key="tandem-answer-on-screen"
-          title={m(msg("Tandem answers on screen"))}
-          footer={m(
-            msg(
-              "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
-            ),
-          )}
-        >
-          {desktopControl.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="tandemAnswerOnScreen"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {desktopControl.length === 0 ? null : (
-        <GroupedSection
-          key="tandem-memory"
-          title={m(msg("Tandem memory"))}
-          footer={m(
-            msg(
-              "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
-            ),
-          )}
-        >
-          {desktopControl.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="tandemMemoryEnabled"
             />
           ))}
         </GroupedSection>
@@ -381,13 +292,7 @@ function MachineBetaRow(props: {
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
       onChange={(value) => {
-        const patch: ServerSettingsPatch =
-          value && setting === "desktopControlRealtimeVoice"
-            ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
-            : value && setting === "desktopControlCarefulVoice"
-              ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
-              : { [setting]: value };
-        updateSettings(environment.environmentId, patch);
+        updateSettings(environment.environmentId, { [setting]: value });
       }}
     />
   );

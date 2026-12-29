@@ -153,7 +153,7 @@ export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean })
     return (
       <span
         data-switcher-badge="messaging"
-        aria-label={gt`Messaging has new activity`}
+        aria-label={gt`Ping has new activity`}
         className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 shrink-0 rounded-full bg-primary @min-[280px]:static"
       />
     );

@@ -79,11 +79,7 @@ export function MessagingNotificationSettings() {
             if (isMessagingNotifications(next)) updateSettings({ messagingNotifications: next });
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-56"
-            aria-label={gt`Messaging notifications`}
-          >
+          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Ping notifications`}>
             <SelectValue>{m(MESSAGING_NOTIFICATION_LABELS[value])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>

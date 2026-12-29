@@ -66,7 +66,7 @@ brake.
 ## Data model
 
 Two nullable `ModelSelection` settings, both server settings with web and mobile controls in
-Labs > Tandem. No persistence beyond settings: a step batch lives for one tool call, and its
+Settings → Tandem. No persistence beyond settings: a step batch lives for one tool call, and its
 results go into the thread's tool output like any other tool's.
 
 ## Provider interfaces

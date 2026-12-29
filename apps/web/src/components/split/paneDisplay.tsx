@@ -110,7 +110,7 @@ export function usePaneTargetTitle(target: PaneTarget): string {
         if (channel) return channelTitle(channel, data);
       }
       if (target.conversationKey.startsWith("g:")) return target.conversationKey.slice(2);
-      return gt`Messaging`;
+      return gt`Ping`;
     }
     case "messaging-manage":
       if (target.tab === "people") return gt`People`;

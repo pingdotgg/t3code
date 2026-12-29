@@ -267,7 +267,7 @@ export function TeamRelayConversationPane({
     if (!result?.groupId) return;
     onOverviewChanged();
     void navigate({
-      to: "/messaging/chat",
+      to: "/ping/chat",
       search: { c: teamRelayConversationKey({ _tag: "group", groupId: result.groupId }) },
     });
   };
@@ -386,7 +386,7 @@ export function TeamRelayConversationPane({
   const handlers: TeamRelayMessageHandlers = {
     messageLink: (message) => {
       const location = router.buildLocation({
-        to: "/messaging/chat",
+        to: "/ping/chat",
         search: { c: teamRelayConversationKey(conversation), m: message.id },
       });
       return new URL(router.history.createHref(location.publicHref), window.location.href).href;
@@ -447,7 +447,7 @@ export function TeamRelayConversationPane({
     ),
     onOpenThread: (botThreadId) =>
       void navigate({
-        to: "/messaging/chat",
+        to: "/ping/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId: botThreadId }) },
       }),
     invites: {
@@ -457,7 +457,7 @@ export function TeamRelayConversationPane({
       },
       onOpenShared: (sharedGroupId) =>
         void navigate({
-          to: "/messaging/chat",
+          to: "/ping/chat",
           search: { c: teamRelayConversationKey({ _tag: "group", groupId: sharedGroupId }) },
         }),
       onOpenOwn: (threadId) =>

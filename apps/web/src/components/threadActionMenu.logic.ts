@@ -666,7 +666,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "share-team-relay" as const,
-            label: resolve(msg("Share on Team Relay")),
+            label: resolve(msg("Share in Ping")),
             icon: "message-square",
           },
         ]

@@ -71,6 +71,31 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps the click finder off for a policy that locked its URL empty before TruSphere",
+    () =>
+      Effect.gen(function* () {
+        const load = (settings: Record<string, unknown>) =>
+          loadFrom(JSON.stringify({ schemaVersion: 1, organization: "Example Corp", settings }));
+        const url = { value: "", locked: true };
+        const old = yield* load({ desktopControlClickFinderUrl: url });
+        assert.isFalse(
+          old.settings.applyLocks(DEFAULT_SERVER_SETTINGS).desktopControlClickFinderViaTruSphere,
+        );
+        const blank = yield* load({ desktopControlClickFinderUrl: { value: "  ", locked: true } });
+        assert.isFalse(
+          blank.settings.applyLocks(DEFAULT_SERVER_SETTINGS).desktopControlClickFinderViaTruSphere,
+        );
+        const chosen = yield* load({
+          desktopControlClickFinderUrl: url,
+          desktopControlClickFinderViaTruSphere: { value: true, locked: true },
+        });
+        assert.isTrue(
+          chosen.settings.applyLocks(DEFAULT_SERVER_SETTINGS).desktopControlClickFinderViaTruSphere,
+        );
+      }),
+  );
+
   it.effect("keeps new speech providers locked by a policy written before they existed", () =>
     Effect.gen(function* () {
       const policy = yield* loadFrom(

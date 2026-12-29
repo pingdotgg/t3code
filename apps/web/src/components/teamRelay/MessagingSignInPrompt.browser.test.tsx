@@ -89,7 +89,7 @@ describe("Messaging sign-in prompt", () => {
 
     await expect.element(page.getByText(/no Ping address set up/)).toBeVisible();
     await expect
-      .element(page.getByRole("link", { name: "Open Settings → Messaging" }))
-      .toHaveAttribute("href", "/settings/messaging");
+      .element(page.getByRole("link", { name: "Open Settings → Ping" }))
+      .toHaveAttribute("href", "/settings/ping");
   });
 });

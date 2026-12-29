@@ -300,7 +300,10 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
-  context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
+  /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
+  context:
+    | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
+    | undefined;
 }
 
 const protocolError = (
@@ -776,9 +779,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             status,
             startedAt: turn.startedAt,
             completedAt: settled ? now : null,
-            ...(state.context === undefined
-              ? {}
-              : { tokenUsage: { ...state.context, updatedAt: DateTime.formatIso(now) } }),
+            ...(state.context === undefined ? {} : { tokenUsage: state.context }),
             ...(!settled || usage === undefined
               ? {}
               : {
@@ -1788,6 +1789,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.context = {
             usedTokens: event.data.currentTokens,
             maxTokens: event.data.tokenLimit,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
           };
         }
         if (state.discarding) {
@@ -2124,7 +2126,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ): Promise<CopilotElicitationResult> => {
               // T3 Code's own tools ask for approval this way, and only the user can give it.
               const own = await runPromise(
-                mcpSessions.findApprovalRequest(state.appThreadId, request.message),
+                mcpSessions.claimApprovalRequest(state.appThreadId, request.message),
               );
               const { url } = request;
               const form =
@@ -2177,9 +2179,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 );
                 if (own !== undefined) {
                   await runPromise(
-                    mcpSessions.answerApprovalRequests(
+                    mcpSessions.answerApprovalRequest(
                       state.appThreadId,
-                      request.message,
+                      own.id,
                       result.action === "accept",
                     ),
                   );
@@ -2299,9 +2301,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* mcpSessions.read(state.appThreadId),
           { agent: "copilot", cwd: threadCwd, environment },
         );
-        const agentFeedback = yield* host.settings.get.pipe(
-          Effect.map((settings) => settings.agentFeedback.mode),
-          Effect.orElseSucceed(() => "off" as const),
+        const { agentFeedback, openUi } = yield* host.settings.get.pipe(
+          Effect.map((settings) => ({
+            agentFeedback: settings.agentFeedback.mode,
+            openUi: settings.openUiEnabled,
+          })),
+          Effect.orElseSucceed(() => ({ agentFeedback: "off" as const, openUi: false })),
         );
         const config: SessionConfig = {
           cwd: threadCwd,
@@ -2316,6 +2321,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               mcp !== undefined,
               mcp?.capabilities?.has("device") === true,
               mcp?.capabilities?.has("preview") === true,
+              openUi,
             ),
             mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
             buildRuntimeInstructions({

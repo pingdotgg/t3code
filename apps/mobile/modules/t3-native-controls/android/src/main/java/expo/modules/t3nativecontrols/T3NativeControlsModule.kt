@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -12,11 +13,13 @@ import android.text.format.DateFormat
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.views.ExpoView
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
@@ -25,12 +28,25 @@ import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// The drawer mounts this non-interactive view only over its swipe target. Android stops
+// considering the exclusion when the view leaves the hierarchy.
+class T3PlacesGestureExclusionView(context: Context, appContext: AppContext) :
+  ExpoView(context, appContext) {
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
+    }
+  }
+}
+
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
-  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
+
+    View(T3PlacesGestureExclusionView::class) {}
 
     AsyncFunction("setApplicationNightMode", ::setApplicationNightMode)
 
@@ -54,26 +70,7 @@ class T3NativeControlsModule : Module() {
     AsyncFunction("decompressText", ::decompressText)
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
-      check(filePreviewPromise == null) { "A document viewer is already open." }
-      val activity = appContext.currentActivity ?: error("The app is not active.")
-      val file = File(URI(uri)).canonicalFile
-      require(file.isFile) { "The file is no longer available." }
-      val contentUri = FileProvider.getUriForFile(
-        activity,
-        "${activity.packageName}.FileSystemFileProvider",
-        file
-      )
-      val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(contentUri, mimeType)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      }
-      filePreviewPromise = promise
-      try {
-        activity.startActivityForResult(intent, 7343)
-      } catch (error: Exception) {
-        filePreviewPromise = null
-        throw error
-      }
+      openFile(uri, mimeType, promise)
     }
 
     // Off the shared module queue: copying a long video must not hold up other native calls.
@@ -84,6 +81,12 @@ class T3NativeControlsModule : Module() {
       } else {
         error("Saving to the gallery needs Android 10 or later.")
       }
+    }
+
+    // False when the content is longer than maxBytes; no copy is left then or after a failure.
+    AsyncFunction("copyContentWithinLimit").Coroutine { uri: String, to: String, maxBytes: Long ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      withContext(Dispatchers.IO) { copyContentWithinLimit(context, uri, to, maxBytes) }
     }
 
     OnActivityResult { _, (requestCode) ->
@@ -123,6 +126,30 @@ class T3NativeControlsModule : Module() {
         ?.filesDir
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
+    }
+  }
+
+  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
+  private fun openFile(uri: String, mimeType: String, promise: Promise) {
+    check(filePreviewPromise == null) { "A document viewer is already open." }
+    val activity = appContext.currentActivity ?: error("The app is not active.")
+    val file = File(URI(uri)).canonicalFile
+    require(file.isFile) { "The file is no longer available." }
+    val contentUri = FileProvider.getUriForFile(
+      activity,
+      "${activity.packageName}.FileSystemFileProvider",
+      file
+    )
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(contentUri, mimeType)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    filePreviewPromise = promise
+    try {
+      activity.startActivityForResult(intent, 7343)
+    } catch (error: Exception) {
+      filePreviewPromise = null
+      throw error
     }
   }
 
@@ -198,6 +225,33 @@ internal fun isConsumableLaunchIntent(
       action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
   }
   else -> false
+}
+
+private fun copyContentWithinLimit(
+  context: Context,
+  source: String,
+  targetUri: String,
+  maxBytes: Long
+): Boolean {
+  val target = File(URI(targetUri))
+  var remaining = maxBytes
+  runCatching {
+    val input = context.contentResolver.openInputStream(Uri.parse(source))
+      ?: error("The file is no longer available.")
+    input.use { from ->
+      target.outputStream().use { to ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (remaining >= 0) {
+          val read = from.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+          if (read < 0) break
+          remaining -= read
+          if (remaining >= 0) to.write(buffer, 0, read)
+        }
+      }
+    }
+  }.onFailure { target.delete() }.getOrThrow()
+  if (remaining < 0) target.delete()
+  return remaining >= 0
 }
 
 // Android 10+ lets apps add their own media without a storage permission.

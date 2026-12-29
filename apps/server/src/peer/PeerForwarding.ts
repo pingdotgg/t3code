@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
   assertRemoteBotProjectAllowed,
   isHiddenBotProject,
@@ -108,6 +109,14 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
     "Linked environments is turned off on this machine by its organization's policy, so no tool can act on another machine. Leave out environmentId to work here.",
 });
 
+/**
+ * The next step for an agent whose machine is not in the list: without it, an
+ * empty list reads as a dead end and agents go looking elsewhere, and an agent
+ * looking for the machine it is on takes that one for unlinked.
+ */
+export const notListedHint = (hereLabel: string) =>
+  `This machine, ${JSON.stringify(hereLabel)}, is left out: you are already running on it. Any other machine not listed is not linked yet: call t3_environment_link with a hint from the user's words.`;
+
 const isRuntimeMode = Schema.is(RuntimeMode);
 
 const linkStorageFailure = (error: PeerLinkError) =>
@@ -139,6 +148,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
   const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
   const constructedBots = yield* Effect.serviceOption(BotThreads.BotThreads);
   const constructedPolicy = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
@@ -485,15 +495,9 @@ const make = Effect.gen(function* () {
     return Effect.andThen(requireEnabled, forwarded);
   };
 
-  /**
-   * The next step for an agent whose machine is not linked: without it, an
-   * empty list reads as a dead end and agents go looking elsewhere.
-   */
-  const NOT_LISTED =
-    "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words.";
+  /** The bot's next step when the owner's private machine is not in the list. */
   const BOT_NOT_LISTED =
     "If the owner's private machine is missing, have them connect it in The Hub. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.";
-
   const listLinks: PeerForwarding["Service"]["links"] = Effect.fn("PeerForwarding.listLinks")(
     function* (scope) {
       yield* forwardingCaller(scope);
@@ -542,7 +546,7 @@ const make = Effect.gen(function* () {
             ...(blockers.length === 0 ? {} : { delegationBlockers: blockers }),
           };
         }),
-        notListed: isBot ? BOT_NOT_LISTED : NOT_LISTED,
+        notListed: isBot ? BOT_NOT_LISTED : notListedHint((yield* environment.getDescriptor).label),
       };
     },
   );

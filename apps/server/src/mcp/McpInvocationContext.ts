@@ -180,12 +180,20 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
   readonly bots?: boolean;
-  /** True while Labs → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
+  /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
-  /** True while Labs → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
+  /** True while the Tandem task ledger is on here; `/mcp` reads it per request. Unset is off. */
+  readonly tandemTaskLedger?: boolean;
+  /** True while Settings → Tandem → Extended tools is on here; `/mcp` reads it per request. */
+  readonly tandemExtendedTools?: boolean;
+  /** True while Settings → Tandem → Routines and capture is on here; `/mcp` reads it per request. Unset is off. */
+  readonly tandemRoutines?: boolean;
+  /** True while Settings → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
   readonly tandemActor?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;
+  /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
+  readonly designCatalog?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -285,6 +293,27 @@ export const ownerThreadsWhileTandemMemoryOn = (): boolean => {
   return scope === undefined || (ownerThreadsOnly() && scope.tandemMemory === true);
 };
 
+/** `ownerThreadsOnly`, while the Tandem task ledger is on. Discovery only: the services refuse too. */
+export const ownerThreadsWhileTandemTaskLedgerOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemTaskLedger === true);
+};
+
+/** `ownerThreadsOnly`, while Tandem's extended tools are on. Discovery only: TandemCoreTools refuses too. */
+export const ownerThreadsWhileTandemExtendedToolsOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemExtendedTools === true);
+};
+
+/** `ownerThreadsOnly`, while Tandem routines and capture are on. Discovery only: the service refuses too. */
+export const ownerThreadsWhileTandemRoutinesOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemRoutines === true);
+};
+
 /** `ownerThreadsOnly`, and hidden while Tandem has no actor model. Discovery only. */
 export const ownerThreadsWithTandemActor = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -297,6 +326,13 @@ export const threadsWhileStudioOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && scope.studio === true);
+};
+
+/** `McpSchema.EnabledWhen` for design catalog tools: threads only, while it is on. The handler refuses too. */
+export const threadsWhileDesignCatalogOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.designCatalog === true);
 };
 
 /** `McpSchema.EnabledWhen` for tools only a client outside a thread drives, such as the CLI. */

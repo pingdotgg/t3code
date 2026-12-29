@@ -1095,10 +1095,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           assert.deepInclude(item, { appName: serverName });
           assert.notProperty(item, "pushHooks");
         }
-        if (ownAsked !== undefined) {
-          assert.notProperty(
-            yield* sessions.findApprovalRequest(harness.defaultThreadId, message),
-            "approved",
+        if (ownAsked !== undefined && expectedOwn) {
+          assert.isUndefined(
+            yield* sessions.claimApprovalRequest(harness.defaultThreadId, message),
           );
         }
         yield* turn.respond({ requestId: request.id, decision });

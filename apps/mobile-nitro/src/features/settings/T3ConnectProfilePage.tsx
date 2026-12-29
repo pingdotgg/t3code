@@ -21,16 +21,20 @@ import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { IS_TEAM_RELAY_ACCOUNT } from "../../cloud/config.ts";
 import { copyText } from "../../platform/native.ts";
 import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
+  cloudAccountAtom,
   decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
   useManagedRelayHostRequests,
   managedRelayQueries,
   presentCloudAccount,
   relayEnvironmentDiscovery,
+  signInWithTruSphere,
+  signOutOfTruSphere,
 } from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -250,21 +254,19 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void runAtomCommand(
-        appAtomRegistry,
-        relayEnvironmentDiscovery.refreshAfterMutation,
-        undefined,
-      );
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -468,8 +470,45 @@ function ClerkRow(props: {
 
 let connectPage: ViewController | undefined;
 
+/** TruSphere builds: signs in through the browser, or asks before signing out. */
+async function openTruSphereAccount(): Promise<void> {
+  if (appAtomRegistry.get(cloudAccountAtom) !== null) {
+    const confirmed = await confirmAlert({
+      title: mNow(msg("Sign out of TruSphere?")),
+      message: mNow(
+        msg(
+          "Your computers, messages, and bots will be removed from this phone until you sign in again.",
+        ),
+      ),
+      confirmTitle: mNow(msg("Sign out")),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await signOutOfTruSphere().catch(() =>
+      showAlert(
+        mNow(msg("Couldn't finish signing out")),
+        mNow(
+          msg(
+            "Some of your account is still on this phone. Restart the app to finish signing out.",
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+  const result = await signInWithTruSphere();
+  if (result.ok) await requestConnectOnboarding(result.account.personId).catch(() => undefined);
+  else if (result.error !== null) {
+    await showAlert(mNow(msg("Couldn't sign in")), mNow(result.error));
+  }
+}
+
 /** Opens apps/mobile's T3 Account sheet. The T3 Connect page's React root is made once and reused. */
 export function openAccount(): void {
+  if (IS_TEAM_RELAY_ACCOUNT) {
+    void openTruSphereAccount();
+    return;
+  }
   if (connectPage === undefined) {
     connectPage = new ViewController();
     renderRoot(

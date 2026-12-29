@@ -8,6 +8,7 @@ import Accelerate
 import AppKit
 import AVFoundation
 import Carbon.HIToolbox
+import CoreAudio
 import CoreMedia
 import Speech
 
@@ -77,6 +78,14 @@ final class PillBackground: NSView {
     get { content.onDragStateChanged }
     set { content.onDragStateChanged = newValue }
   }
+  var onDragMove: ((NSPoint) -> Void)? {
+    get { content.onDragMove }
+    set { content.onDragMove = newValue }
+  }
+  var onClick: (() -> Bool)? {
+    get { content.onClick }
+    set { content.onClick = newValue }
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -136,22 +145,87 @@ final class FlippedDragContainer: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var onReset: (() -> Void)?
   var onDragStateChanged: ((Bool) -> Void)?
+  var onDragMove: ((NSPoint) -> Void)?
+  /// A click that was not a drag; returns whether it changed the pill.
+  var onClick: (() -> Bool)?
+  private var clickedAt: TimeInterval?
+  private var dragStartScreen: NSPoint = .zero
+  private var dragOriginWindow: NSPoint = .zero
+  private var trackingDrag = false
+  private var dragging = false
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
-    if hit is PillButton || hit is NSTextView || hit is NSScroller { return hit }
+    if hit is PillButton || hit is ScreenStreamBadge { return hit }
+    // The first click can put the editor under the pointer; the second still resets the position.
+    if hit != nil, let clickedAt, let event = NSApp.currentEvent, event.type == .leftMouseDown,
+      event.clickCount == 2, event.timestamp - clickedAt < NSEvent.doubleClickInterval
+    {
+      return self
+    }
+    if hit is NSTextView || hit is NSScroller { return hit }
     return hit == nil ? nil : self
   }
 
   override func mouseDown(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
     if event.clickCount == 2 {
+      trackingDrag = false
+      dragging = false
       onReset?()
-    } else {
-      onDragStateChanged?(true)
-      window?.performDrag(with: event)
-      onDragStateChanged?(false)
+      return
     }
+    guard let window else { return }
+    dragStartScreen = NSEvent.mouseLocation
+    dragOriginWindow = window.frame.origin
+    trackingDrag = true
+    dragging = false
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    guard trackingDrag else { return }
+    let cur = NSEvent.mouseLocation
+    if !dragging {
+      guard hypot(cur.x - dragStartScreen.x, cur.y - dragStartScreen.y) >= 3 else { return }
+      dragging = true
+      onDragStateChanged?(true)
+    }
+    onDragMove?(NSPoint(
+      x: dragOriginWindow.x + (cur.x - dragStartScreen.x),
+      y: dragOriginWindow.y + (cur.y - dragStartScreen.y)))
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    let tracked = trackingDrag
+    trackingDrag = false
+    guard dragging else {
+      if tracked, event.clickCount == 1, onClick?() == true { clickedAt = event.timestamp }
+      return
+    }
+    dragging = false
+    onDragStateChanged?(false)
+  }
+}
+
+/// Static display glyph with a small teal dot shown on the pill while screen frames stream.
+final class ScreenStreamBadge: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    toolTip = "Sending screen frames to click finder"
+    setAccessibilityElement(true)
+    setAccessibilityRole(.image)
+    setAccessibilityLabel("Sending screen frames to click finder")
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let tint = srgb(0x30B0C7)
+    symbolImage("display", size: 12, weight: .medium, tint: tint)?
+      .drawCentered(in: NSRect(x: 0, y: 0, width: 14, height: bounds.height))
+    tint.setFill()
+    NSBezierPath(ovalIn: NSRect(x: bounds.maxX - 4.5, y: bounds.maxY - 5.5, width: 4, height: 4)).fill()
   }
 }
 
@@ -161,6 +235,8 @@ final class PillButton: NSView {
   var symbol: String { didSet { if symbol != oldValue { needsDisplay = true } } }
   var style: Style = .quiet { didSet { if style != oldValue { needsDisplay = true } } }
   var action: () -> Void = {}
+  /// Set to draw a text link instead of a round symbol button.
+  var title: String? { didSet { if title != oldValue { needsDisplay = true } } }
   private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
   init(symbol: String) {
@@ -181,6 +257,14 @@ final class PillButton: NSView {
   override func mouseExited(with event: NSEvent) { hovering = false }
 
   override func draw(_ dirtyRect: NSRect) {
+    if let title {
+      var attributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: truhubBlue,
+      ]
+      if hovering { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+      (title as NSString).draw(at: NSPoint(x: 0, y: 1), withAttributes: attributes)
+      return
+    }
     let circle = bounds.insetBy(dx: 0.5, dy: 0.5)
     let fill: NSColor? =
       switch style {
@@ -465,6 +549,11 @@ final class SpeechEnvelope {
   private var noiseFloor: Float = 0.015
   private var smoothed: Float = 0
 
+  func reset() {
+    noiseFloor = 0.015
+    smoothed = 0
+  }
+
   func process(_ buffer: AVAudioPCMBuffer) -> CGFloat {
     guard let samples = buffer.floatChannelData?[0] else { return 0 }
     let count = Int(buffer.frameLength)
@@ -573,6 +662,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
   static let composerMaxEditorHeight: CGFloat = 116
   static let composerWidth: CGFloat = 429
   static let shadowBleed: CGFloat = 28
+  static let listeningMinWidth: CGFloat = 108
+  static let listeningMaxWidth: CGFloat = 220
+  static let cardMaxHeight: CGFloat = 110
+  private static let morphSeconds: TimeInterval = 0.2
 
   private static let font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
   private static let composerFont = NSFont.systemFont(ofSize: 13.5)
@@ -586,11 +679,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }()
   private let shadowView = GlassShadowView()
 
-  /// Just below the pill's left end, in global top-left points: where a reply in words hangs.
+  /// Where a reply in words hangs, in global top-left points: below the pill's left end when the pill
+  /// is on the display in use, else near the top centre of that display.
   var replyAnchor: CGPoint {
-    let frame = panel.frame
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? frame.maxY
-    return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+    let bounds = activeDisplay().bounds
+    if panel.isVisible {
+      let frame = panel.frame
+      let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+      if bounds.contains(CGPoint(x: frame.midX, y: primaryHeight - frame.midY)) {
+        return CGPoint(x: frame.minX + 4, y: primaryHeight - frame.minY - 6)
+      }
+    }
+    return CGPoint(x: bounds.midX, y: bounds.minY + 64)
   }
 
   private lazy var panel: KeyPanel = {
@@ -620,12 +720,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var answer: [Character] = []
   private var answerShown = 0
   private var typingTimer: Timer?
+  private let showAnswer = PillButton(symbol: "")
+  private var answerExpanded = false
+  /// The mic shrank the composer, so turning the mic off brings it back.
+  private var collapsedForVoice = false
+  private var morph: (from: NSSize, start: TimeInterval)?
+  private var morphTimer: Timer?
 
   private let blossom = BlossomView(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
   private let badge = NSImageView()
   private let label = NSTextField(labelWithString: "")
   private let divider = NSView()
   private let meter = LevelMeter(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
+  private let streamBadge = ScreenStreamBadge(frame: NSRect(x: 0, y: 0, width: 16, height: 14))
   private let editorScroll = NSScrollView()
   private let editor = ComposerTextView()
   private let mic = PillButton(symbol: "mic.fill")
@@ -636,6 +743,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private var failed = false
   private var draggingPill = false
+  private var layoutDeferredDuringDrag = false
   private var hoveringPill = false
   private var hiddenForMissionControl = false
   private var passthroughActive = false
@@ -643,13 +751,25 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var top: CGPoint?
   private var pinned: CGPoint?
   private var placing = false
+  private var snapGeneration = 0
   private var generation = 0
   private(set) var composing = false
   private var status = ""
   private var working = false
 
   private let listener = Listener()
-  private(set) var listening = false
+  private(set) var listening = false {
+    didSet { frameStreamer.setListening(listening) }
+  }
+  /// Frames a second configured for the click finder's listening stream (0 when off or unset).
+  var streamFps = 0 {
+    didSet {
+      if streamFps != oldValue, listening, panel.isVisible { layout() }
+    }
+  }
+  private var streamingFrames: Bool {
+    listening && streamFps > 0 && CGPreflightScreenCaptureAccess()
+  }
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
   private var realtimeEndpointer = RealtimeVoiceEndpointer()
@@ -705,20 +825,34 @@ final class Launcher: NSObject, NSTextViewDelegate {
     close.action = { [weak self] in self?.dismiss() }
     close.toolTip = "Hide Tandem (⌥Space)"
 
-    for view in [blossom, badge, label, divider, meter, editorScroll, mic, send, stop, close] as [NSView] {
+    for view in [blossom, badge, label, divider, meter, streamBadge, editorScroll, mic, send, stop, close] as [NSView] {
       background.addContentSubview(view)
     }
-    background.onReset = { [weak self] in self?.place(at: nil) }
-    background.onDragStateChanged = { [weak self] dragging in
-      self?.draggingPill = dragging
+    let handleDragState: (Bool) -> Void = { [weak self] dragging in
+      guard let self else { return }
+      self.draggingPill = dragging
       if dragging {
+        self.snapGeneration += 1
+        self.placing = false
         PrivateAPI.shared.setBackgroundCursor(.closedHand)
       } else {
-        self?.snapToTopRailIfClose()
+        if self.layoutDeferredDuringDrag {
+          self.layoutDeferredDuringDrag = false
+          self.layout()
+        }
+        self.snapToTopRailIfClose()
         PrivateAPI.shared.setBackgroundCursor(.arrow)
       }
     }
+    let handleDragMove: (NSPoint) -> Void = { [weak self] origin in
+      self?.dragMoved(to: origin)
+    }
+    background.onReset = { [weak self] in self?.place(at: nil) }
+    background.onDragStateChanged = handleDragState
+    background.onDragMove = handleDragMove
     card.onReset = { [weak self] in self?.place(at: nil) }
+    card.onDragStateChanged = handleDragState
+    card.onDragMove = handleDragMove
 
     answerView.isEditable = false
     answerView.isSelectable = true
@@ -736,6 +870,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
     answerScroll.autohidesScrollers = true
     answerScroll.scrollerStyle = .overlay
     card.addContentSubview(answerScroll)
+    showAnswer.action = { [weak self] in
+      guard let self else { return }
+      self.answerExpanded.toggle()
+      self.answerView.scroll(.zero)
+      self.layout()
+    }
+    card.addContentSubview(showAnswer)
+    background.onClick = { [weak self] in
+      guard let self, !self.composing else { return false }
+      self.morphing { self.summon() }
+      return true
+    }
 
     stack.addSubview(background)
     stack.addSubview(card)
@@ -743,6 +889,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
     NotificationCenter.default.addObserver(
       forName: NSWindow.didMoveNotification, object: panel, queue: .main
     ) { [weak self] _ in self?.userMoved() }
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
+    ) { [weak self] _ in
+      guard let self, self.composing, self.listening, !self.typed else { return }
+      self.collapse()
+    }
 
     pointerHover.addObserver { [weak self] p in self?.updateBackgroundHoverCursor(at: p) }
   }
@@ -800,7 +952,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let inside = panel.frame.contains(cocoa)
     if inside != hoveringPill {
       hoveringPill = inside
-      if !composing { layout() }
+      if !composing && !draggingPill { layout() }
     }
     if inside {
       let desired = cursorShape(at: globalPoint)
@@ -837,6 +989,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       reply(["event": "opened"])
     }
     composing = true
+    collapsedForVoice = false
     history.resetNavigation()
     present(anchorAgain: !panel.isVisible)
     panel.makeKeyAndOrderFront(nil)
@@ -844,9 +997,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   func dismiss() {
+    speaker.stopSpeaking(at: .immediate)
     reply(["event": "closed"])
     clearAnswer()
     composing = false
+    collapsedForVoice = false
     editor.string = ""
     history.resetNavigation()
     giveBackKeyboard()
@@ -881,7 +1036,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     guard panel.isVisible else { return }
     layout()
     // An answer in the pill's line needs time to be read; a bare "Done" does not.
-    let answered = !["Done", "Stopped", "Failed", ""].contains(word)
+    let answered = !["Done", "Stopped", "Failed", "Mic off", ""].contains(word)
     if !composing && !listening && answer.isEmpty { fadeOut(after: answered ? 10 : 2.5) }
   }
 
@@ -942,6 +1097,51 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private var typed: Bool { !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+  /// Shrinks the composer to the listening pill; listening carries on.
+  private func collapse() {
+    morphing {
+      composing = false
+      collapsedForVoice = true
+      editor.string = ""
+      history.resetNavigation()
+      panel.makeFirstResponder(nil)
+      giveBackKeyboard()
+      layout()
+    }
+  }
+
+  private func restoreComposer() {
+    guard collapsedForVoice else { return }
+    collapsedForVoice = false
+    composing = true
+  }
+
+  /// Runs `change` with the pill springing from its current size to the one it lays out.
+  private func morphing(_ change: () -> Void) {
+    if panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      morph = (background.frame.size, CACurrentMediaTime())
+      morphTimer?.invalidate()
+      morphTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+        guard let self else { return timer.invalidate() }
+        if let morph = self.morph, CACurrentMediaTime() - morph.start >= Self.morphSeconds {
+          self.morph = nil
+          timer.invalidate()
+        }
+        self.layout()
+      }
+    }
+    change()
+  }
+
+  private func morphed(_ target: NSSize) -> NSSize {
+    guard let morph else { return target }
+    let t = min(1, (CACurrentMediaTime() - morph.start) / Self.morphSeconds) - 1
+    let spring = 1 + 1.8 * t * t * t + 0.8 * t * t  // ease out with a slight overshoot
+    return NSSize(
+      width: morph.from.width + (target.width - morph.from.width) * spring,
+      height: morph.from.height + (target.height - morph.from.height) * spring)
+  }
+
   // MARK: Layout
 
   private func measureEditorHeight(width: CGFloat) -> CGFloat {
@@ -953,6 +1153,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func layout() {
+    // Never fight the user's pointer by rewriting panel.frame while a drag is active.
+    if draggingPill {
+      layoutDeferredDuringDrag = true
+      return
+    }
     let big = composing
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
@@ -960,7 +1165,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let saysSomething = !status.isEmpty && !done && !stopped
     let shownStatus =
       listening && !composing && heardText.isEmpty
-      ? (saysSomething ? status : "Listening…") : listening ? heardText : status
+      ? (saysSomething && status != "Listening" ? status : "") : listening ? heardText : status
     let font = big ? Self.composerFont : Self.font
     func width(_ text: String) -> CGFloat {
       text.isEmpty ? 0 : ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8
@@ -996,23 +1201,31 @@ final class Launcher: NSObject, NSTextViewDelegate {
       : stopped ? "stop.circle.fill" : nil
     let badgeWidth: CGFloat = badgeName == nil ? 0 : 14 + 5
     let meterWidth: CGFloat = listening ? 14 + 8 : 0
+    let streamWidth: CGFloat = streamingFrames ? 16 + 6 : 0
 
-    let w: CGFloat =
+    let targetWidth: CGFloat =
       big
       ? Self.composerWidth
-      : min(320, max(120, textLeft + meterWidth + badgeWidth + width(shownStatus)
-        + (right.isEmpty ? 12 : 10 + buttonsWidth + inset)))
+      : listening
+        ? min(Self.listeningMaxWidth, max(Self.listeningMinWidth, textLeft + meterWidth + streamWidth + badgeWidth
+          + width(shownStatus) + (shownStatus.isEmpty ? 0 : 10) + buttonsWidth + inset))
+        : min(320, max(120, textLeft + meterWidth + streamWidth + badgeWidth + width(shownStatus)
+          + (right.isEmpty ? 12 : 10 + buttonsWidth + inset)))
 
     // Compute multiline height when composing
     let prefixWidth: CGFloat = big && !(typed || listening || shownStatus.isEmpty) ? min(width(shownStatus), 130) : 0
-    let textRight = right.isEmpty ? w - 12 : (w - inset - buttonsWidth - 8)
-    let editorLeft = textLeft + meterWidth + (badgeName != nil && !typed ? badgeWidth : 0)
+    var textRight = right.isEmpty ? targetWidth - 12 : (targetWidth - inset - buttonsWidth - 8)
+    let editorLeft = textLeft + meterWidth + streamWidth + (badgeName != nil && !typed ? badgeWidth : 0)
       + (prefixWidth > 0 ? prefixWidth + 17 : 0)
     let editorW = max(80, textRight - editorLeft)
     let editorH = big ? measureEditorHeight(width: editorW) : 0
-    let h: CGFloat = big
+    let targetHeight: CGFloat = big
       ? max(Self.composerMinHeight, min(Self.composerMaxEditorHeight, editorH + 18))
       : (working ? Self.activityHeight : Self.compactHeight)
+    let size = morphed(NSSize(width: targetWidth, height: targetHeight))
+    let w = size.width
+    let h = size.height
+    textRight += w - targetWidth
 
     var x = w - inset
     for button in [mic, send, stop, close] { button.isHidden = !right.contains { $0 === button } }
@@ -1036,6 +1249,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
       cursor += 14 + 8
     } else {
       meter.rest()
+    }
+    streamBadge.isHidden = !streamingFrames
+    if streamingFrames {
+      streamBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 16, height: 14)
+      cursor += 16 + 6
     }
     badge.isHidden = badgeName == nil || (big && typed)
     if let badgeName, !badge.isHidden {
@@ -1065,7 +1283,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       editor.frame.size.width = editorScroll.contentSize.width
       editor.needsDisplay = true
     } else {
-      label.isHidden = false
+      label.isHidden = shownStatus.isEmpty
       divider.isHidden = true
       editorScroll.isHidden = true
       label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: max(0, textRight - cursor), height: labelHeight)
@@ -1076,10 +1294,21 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let cardWidth = Self.composerWidth
     let pad: CGFloat = 14
     var cardHeight: CGFloat = 0
+    var overflows = false
+    let linkHeight: CGFloat = 18
     if answering, let container = answerView.textContainer, let manager = answerView.layoutManager {
       container.containerSize = NSSize(width: cardWidth - pad * 2, height: .greatestFiniteMagnitude)
       manager.ensureLayout(for: container)
-      cardHeight = min(260, ceil(manager.usedRect(for: container).height) + pad * 2 - 4)
+      let full = ceil(manager.usedRect(for: container).height) + pad * 2 - 4
+      overflows = full > Self.cardMaxHeight
+      if !overflows {
+        cardHeight = full
+      } else if answerExpanded {
+        let room = (panel.screen ?? screenUnderPointer()).visibleFrame.height - h - 16
+        cardHeight = min(full + linkHeight, room)
+      } else {
+        cardHeight = Self.cardMaxHeight
+      }
     }
     card.isHidden = !answering
     let fullWidth = answering ? max(w, cardWidth) : w
@@ -1103,7 +1332,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
     background.needsLayout = true
     if answering {
       card.frame = NSRect(x: (fullWidth - cardWidth) / 2, y: h + 8, width: cardWidth, height: cardHeight)
-      answerScroll.frame = card.bounds.insetBy(dx: pad, dy: pad - 2)
+      answerScroll.frame = NSRect(
+        x: pad, y: pad - 2, width: cardWidth - pad * 2,
+        height: cardHeight - (pad - 2) * 2 - (overflows ? linkHeight : 0))
+      showAnswer.isHidden = !overflows
+      showAnswer.title = answerExpanded ? "Show less" : "Show full answer"
+      showAnswer.frame = NSRect(x: pad, y: cardHeight - linkHeight - 6, width: 110, height: linkHeight)
       answerView.frame.size.width = answerScroll.contentSize.width
       card.needsLayout = true
     }
@@ -1125,7 +1359,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func handleEscapeInEditor() {
-    if editor.string.isEmpty { dismiss() } else { editor.string = ""; history.resetNavigation(); layout() }
+    if editor.string.isEmpty { listening ? collapse() : dismiss() } else { editor.string = ""; history.resetNavigation(); layout() }
   }
 
   private func recallPreviousPrompt() {
@@ -1149,6 +1383,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     // Return with nothing typed sends what has been said so far, without waiting for a pause.
     if text.isEmpty, listening, (endpointer.careful || realtimeActive) {
       flushHeard()
+      collapse()
       return
     }
     guard !text.isEmpty else { return }
@@ -1165,15 +1400,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
     }
     sendPrompt(text)
     giveBackKeyboard()
-    layout()
+    if listening { collapse() } else { layout() }
   }
 
   private func sendPrompt(_ text: String, revises: Bool = false, voice: (start: TimeInterval, end: TimeInterval)? = nil) {
     failed = false
+    speaker.stopSpeaking(at: .immediate)
+    let interrupt = VoiceIntent.interrupts(text, revises: revises)
     var event: [String: Any] = [
       "event": "prompt",
       "text": text,
-      "generation": stopSignal.request(),
+      "interrupt": interrupt,
+      "generation": stopSignal.request(interrupt: interrupt),
       "sentAt": ProcessInfo.processInfo.systemUptime,
     ]
     if revises { event["revises"] = true }
@@ -1183,6 +1421,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     }
     clearAnswer()
     reply(event)
+    heardText = ""
     working = true
     status = "Sending"
     blossom.setState(voice: listening, thinking: true, speech: 0)
@@ -1191,6 +1430,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance) {
     failed = false
+    speaker.stopSpeaking(at: .immediate)
     let now = ProcessInfo.processInfo.systemUptime
     var event: [String: Any] = [
       "event": "utterance",
@@ -1199,7 +1439,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
       "final": utterance.final,
       "continuation": utterance.continuation,
       "text": utterance.text,
-      "generation": stopSignal.request(interrupt: !utterance.continuation),
+      "interrupt": utterance.interrupt,
+      "generation": stopSignal.request(interrupt: utterance.interrupt),
       "sentAt": now,
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
@@ -1235,6 +1476,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let next = Array(text)
     if answerShown > next.count || Array(next.prefix(answerShown)) != Array(answer.prefix(answerShown)) {
       answerShown = 0
+      answerView.scroll(.zero)
     }
     answer = next
     if answer.isEmpty { return clearAnswer() }
@@ -1256,7 +1498,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     answerShown = min(answerShown, answer.count)
     answerView.string = String(answer.prefix(answerShown))
     layout()
-    answerView.scrollToEndOfDocument(nil)
   }
 
   private func clearAnswer() {
@@ -1264,8 +1505,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
     typingTimer = nil
     answer = []
     answerShown = 0
+    answerExpanded = false
     answerView.string = ""
+    answerView.scroll(.zero)
     if panel.isVisible { layout() }
+  }
+
+  // MARK: Speaking
+
+  private let speaker = AVSpeechSynthesizer()
+
+  /// Reads a reply aloud, cutting off the one before. Empty only cuts it off.
+  func speak(_ text: String) {
+    speaker.stopSpeaking(at: .immediate)
+    if !text.isEmpty { speaker.speak(AVSpeechUtterance(string: text)) }
   }
 
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
@@ -1274,14 +1527,17 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if listening {
       stopListening()
     } else {
+      // The microphone would hear a reply being read aloud.
+      speaker.stopSpeaking(at: .immediate)
       listening = true
       realtimeActive = realtimeVoice
       endpointer = VoiceEndpointer(careful: carefulVoice)
       realtimeEndpointer = RealtimeVoiceEndpointer()
-      heardText = realtimeActive ? "Listening" : ""
+      heardText = ""
       VoiceSounds.shared.playStart()
       blossom.setState(voice: true, thinking: working, speech: 0)
       present(anchorAgain: !panel.isVisible)
+      if composing && !typed { collapse() }
       endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
         self?.endpoint()
       }
@@ -1308,10 +1564,32 @@ final class Launcher: NSObject, NSTextViewDelegate {
             self?.endpointTimer?.invalidate()
             self?.endpointTimer = nil
             self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
+            self?.restoreComposer()
             self?.problem(message)
           }
         })
     }
+  }
+
+  /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
+  /// whether it is listening now, or nil when the pill can't show it.
+  func setListening(_ on: Bool) -> Bool? {
+    switch ListeningChange.from(
+      listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
+    {
+    case .none: break
+    case .refuse: return nil
+    case .start:
+      toggleListening()
+      guard panel.isVisible else {
+        stopListening()
+        return nil
+      }
+    case .stop:
+      stopListening()
+      if !working { composing ? say("Mic off") : agentFinished("Mic off") }
+    }
+    return listening
   }
 
   private func stopListening() {
@@ -1323,6 +1601,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     listener.stop()
     flushHeard()
     heardText = ""
+    restoreComposer()
     if !working && !composing { agentFinished(status) } else { layout() }
   }
 
@@ -1342,7 +1621,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       return
     }
     endpointer.heard(text, final: final, at: now)
-    stillTalking()
+    if isMeaningfulUtterance(text) { stillTalking() }
     let shown = endpointer.shown
     if !shown.isEmpty {
       heardText = String(shown.suffix(48))
@@ -1365,6 +1644,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .finalize:
       listener.finalize()
     case .send(let utterance):
+      guard isMeaningfulUtterance(utterance.text) else { return }
       if utterance.final { history.record(utterance.text) }
       sendUtterance(utterance)
     }
@@ -1375,6 +1655,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .finalize:
       listener.finalize()
     case .send(let text, let revises):
+      guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
       history.record(text)
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
@@ -1404,8 +1685,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if panel.isVisible { layout() }
   }
 
+  private func dragMoved(to origin: NSPoint) {
+    snapGeneration += 1
+    placing = true
+    panel.setFrameOrigin(origin)
+    shadowPanel.setFrameOrigin(NSPoint(x: origin.x - Self.shadowBleed, y: origin.y - Self.shadowBleed))
+    placing = false
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
+    top = p
+    pinned = fraction(of: p, on: panel.screen ?? screenUnderPointer())
+  }
+
   private func userMoved() {
-    guard !placing, panel.isVisible else { return }
+    guard !placing, !draggingPill, panel.isVisible else { return }
     let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
     let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
     top = p
@@ -1430,7 +1723,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let target = CGPoint(x: snappedX, y: railY)
     top = target
     pinned = fraction(of: target, on: screen)
-    NSAnimationContext.runAnimationGroup { ctx in
+    snapGeneration += 1
+    let mine = snapGeneration
+    placing = true
+    NSAnimationContext.runAnimationGroup({ ctx in
       ctx.duration = 0.22
       ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.15, 0.36, 1)
       let fullW = panel.frame.width
@@ -1438,10 +1734,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
       let dest = NSRect(
         origin: cocoaPoint(CGPoint(x: target.x - fullW / 2, y: target.y + fullH)),
         size: NSSize(width: fullW, height: fullH))
-      placing = true
       panel.animator().setFrame(dest, display: true)
       shadowPanel.animator().setFrame(dest.insetBy(dx: -Self.shadowBleed, dy: -Self.shadowBleed), display: true)
-      placing = false
+    }) { [weak self] in
+      if self?.snapGeneration == mine { self?.placing = false }
     }
   }
 
@@ -1584,12 +1880,23 @@ let globalHotkeys = GlobalHotkeys()
 // MARK: - Listening: On-Device SpeechAnalyzer + FFT SpeechEnvelope
 
 final class Listener {
+  private static let rebuildDebounceSeconds: TimeInterval = 0.15
+  private static let rebuildRetryDelays: [TimeInterval] = [0.2, 0.4, 0.8, 1.2]
+
+  private let audioQueue = DispatchQueue(label: "tandem.listener.audio")
   private var engine: AVAudioEngine?
+  private var configObserver: NSObjectProtocol?
+  private var defaultInputListener: AudioObjectPropertyListenerBlock?
+  private var pendingRebuild: DispatchWorkItem?
+  private var targetFormat: AVAudioFormat?
+  private var onLevelCallback: ((CGFloat) -> Void)?
+  private var onFailureCallback: ((String) -> Void)?
   private var continuation: AsyncStream<AnalyzerInput>.Continuation?
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
-  private let sampleLock = NSLock()
+  private let stateLock = NSLock()
+  private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
 
@@ -1598,9 +1905,11 @@ final class Listener {
     onFailure: @escaping (String) -> Void
   ) {
     stop()
-    sampleLock.withLock {
+    let currentSession: Int = stateLock.withLock {
+      sessionID += 1
       fedSamples = 0
       sampleRate = 0
+      return sessionID
     }
     task = Task { [weak self] in
       do {
@@ -1608,6 +1917,7 @@ final class Listener {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
           throw ListenFailure("Allow the microphone for TruHub")
         }
+        try Task.checkCancellation()
         let locale =
           await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
         let transcriber = SpeechTranscriber(
@@ -1619,81 +1929,206 @@ final class Listener {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
           throw ListenFailure("No audio format for speech")
         }
+        try Task.checkCancellation()
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
-          throw ListenFailure("Can't read the microphone")
-        }
-        input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
-          if let level = self?.envelope.process(buffer) { onLevel(level) }
-          let ratio = format.sampleRate / inputFormat.sampleRate
-          let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
-          guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-          var fed = false
-          var error: NSError?
-          converter.convert(to: out, error: &error) { _, status in
-            if fed {
-              status.pointee = .noDataNow
-              return nil
-            }
-            fed = true
-            status.pointee = .haveData
-            return buffer
-          }
-          if error == nil, out.frameLength > 0 {
-            let startSample: Int64 =
-              self?.sampleLock.withLock {
-                let s = self?.fedSamples ?? 0
-                self?.fedSamples = s + Int64(out.frameLength)
-                self?.sampleRate = format.sampleRate
-                return s
-              } ?? 0
-            let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
-            continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
+        guard let self else { return }
+
+        let started: Result<Void, Error> = self.audioQueue.sync {
+          guard self.isActive(currentSession) else { return .failure(CancellationError()) }
+          self.targetFormat = format
+          self.onLevelCallback = onLevel
+          self.onFailureCallback = onFailure
+          self.continuation = continuation
+          self.analyzer = analyzer
+          self.installDefaultInputListener(for: currentSession)
+          do {
+            try self.openEngineOnAudioQueue(for: currentSession)
+            return .success(())
+          } catch {
+            self.teardownOnAudioQueue()
+            return .failure(error)
           }
         }
-        engine.prepare()
-        try engine.start()
-        self?.engine = engine
-        self?.continuation = continuation
-        self?.analyzer = analyzer
+        try started.get()
+
         try await analyzer.start(inputSequence: stream)
         for try await result in transcriber.results {
+          guard self.isActive(currentSession) else { break }
           onText(String(result.text.characters), result.isFinal)
         }
       } catch is CancellationError {
       } catch let failure as ListenFailure {
-        onFailure(failure.message)
+        if self?.isActive(currentSession) == true { onFailure(failure.message) }
       } catch {
-        onFailure("Listening stopped: \(error.localizedDescription)")
+        if self?.isActive(currentSession) == true {
+          onFailure("Listening stopped: \(error.localizedDescription)")
+        }
       }
     }
   }
 
-  /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
-  func finalize() {
-    guard let analyzer else { return }
-    let through: CMTime? = sampleLock.withLock {
-      fedSamples > 0 && sampleRate > 0
-        ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
-        : nil
-    }
-    Task { try? await analyzer.finalize(through: through) }
+  private func isActive(_ session: Int) -> Bool {
+    stateLock.withLock { sessionID == session }
   }
 
-  func stop() {
+  private func installDefaultInputListener(for session: Int) {
+    removeDefaultInputListener()
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
+    }
+    if AudioObjectAddPropertyListenerBlock(
+      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block) == noErr
+    {
+      defaultInputListener = block
+    }
+  }
+
+  private func removeDefaultInputListener() {
+    guard let block = defaultInputListener else { return }
+    defaultInputListener = nil
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    AudioObjectRemovePropertyListenerBlock(
+      AudioObjectID(kAudioObjectSystemObject), &address, audioQueue, block)
+  }
+
+  private func teardownEngineOnAudioQueue() {
+    if let observer = configObserver {
+      NotificationCenter.default.removeObserver(observer)
+      configObserver = nil
+    }
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
     engine = nil
+  }
+
+  /// Creates a fresh AVAudioEngine bound to the current default input device so channel count and
+  /// sample rate always match hardware (an existing engine caches its old inputNode outputFormat).
+  private func openEngineOnAudioQueue(for session: Int) throws {
+    guard let format = targetFormat, let continuation, let onLevel = onLevelCallback else {
+      throw CancellationError()
+    }
+    teardownEngineOnAudioQueue()
+    envelope.reset()
+
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    let inputFormat = input.outputFormat(forBus: 0)
+    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+      let converter = AVAudioConverter(from: inputFormat, to: format)
+    else {
+      throw ListenFailure("Can't read the microphone")
+    }
+    input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+      guard let self, self.isActive(session), buffer.format == converter.inputFormat else { return }
+      let level = self.envelope.process(buffer)
+      onLevel(level)
+      let ratio = format.sampleRate / inputFormat.sampleRate
+      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
+      guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+      var fed = false
+      var error: NSError?
+      converter.convert(to: out, error: &error) { _, status in
+        if fed {
+          status.pointee = .noDataNow
+          return nil
+        }
+        fed = true
+        status.pointee = .haveData
+        return buffer
+      }
+      if error == nil, out.frameLength > 0 {
+        let startSample: Int64 = self.stateLock.withLock {
+          let s = self.fedSamples
+          self.fedSamples = s + Int64(out.frameLength)
+          self.sampleRate = format.sampleRate
+          return s
+        }
+        let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
+        continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
+      }
+    }
+    engine.prepare()
+    try engine.start()
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+    ) { [weak self] _ in
+      self?.audioQueue.async {
+        self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
+      }
+    }
+    self.engine = engine
+  }
+
+  private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {
+    guard isActive(session), continuation != nil else { return }
+    pendingRebuild?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.performRebuildOnAudioQueue(for: session, attempt: attempt)
+    }
+    pendingRebuild = work
+    audioQueue.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func performRebuildOnAudioQueue(for session: Int, attempt: Int) {
+    pendingRebuild = nil
+    guard isActive(session), continuation != nil else { return }
+    do {
+      try openEngineOnAudioQueue(for: session)
+    } catch {
+      if attempt < Self.rebuildRetryDelays.count {
+        scheduleRebuildOnAudioQueue(
+          for: session, delay: Self.rebuildRetryDelays[attempt], attempt: attempt + 1)
+        return
+      }
+      let onFailure = onFailureCallback
+      teardownOnAudioQueue()
+      if let onFailure {
+        let message = (error as? ListenFailure)?.message
+          ?? "Microphone switched and couldn't restart: \(error.localizedDescription)"
+        DispatchQueue.global(qos: .userInitiated).async { onFailure(message) }
+      }
+    }
+  }
+
+  private func teardownOnAudioQueue() {
+    pendingRebuild?.cancel()
+    pendingRebuild = nil
+    removeDefaultInputListener()
+    teardownEngineOnAudioQueue()
+    targetFormat = nil
+    onLevelCallback = nil
+    onFailureCallback = nil
     continuation?.finish()
     continuation = nil
     if let analyzer { Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() } }
     analyzer = nil
+  }
+
+  /// Makes the volatile text heard so far final through the last audio sample fed to the analyzer.
+  func finalize() {
+    let activeAnalyzer: SpeechAnalyzer? = audioQueue.sync { analyzer }
+    guard let activeAnalyzer else { return }
+    let through: CMTime? = stateLock.withLock {
+      fedSamples > 0 && sampleRate > 0
+        ? CMTime(value: fedSamples, timescale: CMTimeScale(sampleRate))
+        : nil
+    }
+    Task { try? await activeAnalyzer.finalize(through: through) }
+  }
+
+  func stop() {
+    stateLock.withLock { sessionID += 1 }
     task?.cancel()
     task = nil
+    audioQueue.sync { teardownOnAudioQueue() }
   }
 }
 

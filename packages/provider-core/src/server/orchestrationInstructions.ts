@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { hubOpenUiInstructionSections } from "@t3tools/openui/prompt";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
@@ -19,11 +20,22 @@ const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_wi
 const STUDIO_ROUTING = `- Creating or editing an image, vector art, an interface mockup, video, audio, or comments or form fields in a PDF for the user: Studio, before any provider design or artifact tool (e.g. Claude Artifacts) or a hand-written media file. \`studio_open_app\` (it opens project files by path), then \`studio_list_commands\` and \`studio_run_command\`; check with \`studio_inspect_app\`. The user watches, and the file stays in the project. Building UI in code, or a code edit to a project's own assets, stays a file edit.
 `;
 
+// Agents otherwise design interaction and motion from habit. Only servers with the `designCatalogEnabled`
+// setting serve `designcatalog_*`.
+const DESIGN_CATALOG_ROUTING = `- Designing or building interaction, motion, gesture or transition behavior: \`designcatalog_find_patterns\` first for real-app examples. Reference only; keep the project's design system.
+`;
+
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
   readonly widgetRouting?: boolean;
   readonly studioRouting?: boolean;
+  readonly designCatalogRouting?: boolean;
+  /** Rich-answer guidance, for servers with the `openUiEnabled` setting on. Its own sections. */
+  readonly openUiRouting?: boolean;
 }
+
+let openUiSections: ReadonlyArray<string> | undefined;
+const openUiInstructionSections = () => (openUiSections ??= hubOpenUiInstructionSections());
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const t3CodeOrchestrationSections = (
@@ -32,6 +44,8 @@ export const t3CodeOrchestrationSections = (
     themeRouting = false,
     widgetRouting = false,
     studioRouting = false,
+    designCatalogRouting = false,
+    openUiRouting = false,
   }: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
@@ -59,7 +73,7 @@ Ordinary coding tasks need no T3 tools.
 - In replies, mention a thread by its \`link\`, verbatim, never a title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-${widgetRouting ? WIDGET_ROUTING : ""}${studioRouting ? STUDIO_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
+${widgetRouting ? WIDGET_ROUTING : ""}${studioRouting ? STUDIO_ROUTING : ""}${designCatalogRouting ? DESIGN_CATALOG_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
     themeRouting
       ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`
@@ -70,6 +84,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${studioRouting ? STUDIO_ROUTING : ""}${th
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+  ...(openUiRouting ? openUiInstructionSections() : []),
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
@@ -126,6 +141,8 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Set only when on, so a session that never had it keeps its delivered digest. */
+  readonly openUi?: true;
 }
 
 export function t3AcpInstructions(state: T3AcpInstructionState): string {
@@ -137,7 +154,7 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
       ? [
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          t3CodeOrchestrationInstructions({ openUiRouting: state.openUi === true }).trim(),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -172,7 +189,8 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    input.previousState.toolExposure === input.state.toolExposure &&
+    input.previousState.openUi === input.state.openUi
   ) {
     return input.prompt;
   }
@@ -253,8 +271,14 @@ export function stripT3PromptInstructions(text: string): string {
   return text.slice(...t3UserTextRange(text));
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  openUi: boolean,
+) =>
+  (openUi
+    ? t3CodeOrchestrationInstructions({ openUiRouting: true })
+    : T3_CODE_ORCHESTRATION_INSTRUCTIONS) +
   (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
   (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
@@ -271,6 +295,9 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  /** Rich-answer guidance is on; sent with the orchestration text, or alone once it is on late. */
+  readonly openUi?: boolean;
+  readonly openUiInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
@@ -285,8 +312,17 @@ export function t3OrchestrationPrompt(input: {
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
+          input.openUi === true && input.openUiInstructionsDelivered !== true
+            ? openUiInstructionSections().join("\n\n")
+            : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.openUi === true,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -298,6 +334,7 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  openUi = false,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, openUi) : undefined;
 }

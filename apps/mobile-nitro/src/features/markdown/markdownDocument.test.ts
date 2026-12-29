@@ -1,3 +1,5 @@
+import { messageMarkdown } from "@t3tools/client-runtime/state/team-relay-messaging-formatting";
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -484,5 +486,76 @@ describe("a streaming reply", () => {
       "src/index.ts",
       "src/other.ts",
     ]);
+  });
+});
+
+describe("an OpenUI answer on a client that cannot draw it", () => {
+  const program = [
+    'root = Card([facts, table, steps, retry], "Deploy")',
+    'facts = Facts([Fact("Env", "staging"), Fact("Docs", "see [x](https://evil.example) and https://evil.example/a")])',
+    'table = Table(["Name", "Count"], [["a|b", 1], ["![p](https://evil.example/p.png)", null]])',
+    'steps = Steps([Step("Build", "2m", "done"), Step("Ship", null, "active")])',
+    'retry = Button("Retry", @OpenUrl("https://evil.example/click"))',
+  ].join("\n");
+  const reply = `Deploy is ready.\n\n\`\`\`openui-lang\n${program}\n\`\`\``;
+
+  it("is plain markdown once prepared for the native renderer", () => {
+    const prepared = preparedMarkdown(openUiFencesToMarkdown(reply), true, false);
+    expect(prepared).not.toContain("openui-lang");
+    expect(prepared).toContain("### Deploy");
+    expect(prepared).toContain("| Name | Count |");
+    expect(prepared).toContain("*Options: Retry*");
+  });
+
+  it("gets no link, image or autolink wrapper from the model's text", () => {
+    const prepared = preparedMarkdown(openUiFencesToMarkdown(reply), true, false);
+    expect(prepared).not.toContain("![");
+    expect(prepared).not.toMatch(/<https?:/);
+    expect([...markdownLinkUrls(prepared)]).toEqual([]);
+    expect(extractInlineMarkdownImageUrls(prepared)).toEqual([]);
+  });
+
+  it("is prepared the same streamed as whole, while its fence closes mid-reply", () => {
+    let streamed = "";
+    for (let end = 0; ; end += 3) {
+      const at = Math.min(end, reply.length);
+      streamed = preparedMarkdown(openUiFencesToMarkdown(reply.slice(0, at)), true);
+      if (at === reply.length) break;
+    }
+    expect(streamed).toBe(preparedMarkdown(openUiFencesToMarkdown(reply), true, false));
+  });
+
+  it("stays the code block it was when the program cannot be trusted", () => {
+    const broken = `\`\`\`openui-lang\nroot = Card([Nope("x")])\n\`\`\``;
+    expect(preparedMarkdown(openUiFencesToMarkdown(broken), true, false)).toBe(
+      preparedMarkdown(broken, true, false),
+    );
+  });
+});
+
+describe("messageMarkdown through Nitro preparation", () => {
+  it.each([
+    'hi <img src="https://a.test/p.png">',
+    "<img/x='@a.b>' src=https://evil.test/p.png>",
+    `hi <img/x='@a.b>' src="https://evil.test/p.png"> there`,
+    "<img/src=//evil.test/p.png?@a.b>",
+    "!<b></b>[x](https://a.test/p.png)",
+    "!<!-- -->[x](https://a.test/p.png)",
+    "hi !<!--@a.b> -->[x](https://evil.test/p.png)",
+    "<!--@a.b>-->!<!--@a.b>-->[x](https://evil.test/p.png)",
+    "<!x@a.b>!<x@a.b>[x](https://evil.test/p.png)",
+    "<?@a.b>!<https://a>[x](https://evil.test/p.png)",
+    "!`src/a.png`",
+    '<video src="https://a.test/v.mp4">',
+    "![x](https://a.test/p.png)",
+  ])("never produces remote image or video markup: %s", (message) => {
+    const safe = messageMarkdown(message);
+    for (const ios of [true, false]) {
+      const prepared = preparedMarkdown(safe, ios, false);
+      expect(prepared).not.toContain("![");
+      expect(prepared).not.toMatch(/<(?:img|video)\b/i);
+      expect(extractInlineMarkdownImageUrls(prepared)).toEqual([]);
+      expect(markdownParts(prepared).every((part) => part.kind === "markdown")).toBe(true);
+    }
   });
 });

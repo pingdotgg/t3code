@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import { bytesToHex, randomBytes } from "@noble/hashes/utils";
 import {
   TEAM_RELAY_THREAD_INVITE_PROMPT_CHANNEL_MAX_SECONDS,
@@ -25,6 +26,7 @@ import { KIND, signEvent, tagValue, threadReplyTags, type NostrEvent } from "./n
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
+import { isPersonalSlackThreadOrAncestor } from "./personalSlackTaint.ts";
 import {
   INVITE_TOPIC,
   REDEEM_TOPIC,
@@ -86,6 +88,7 @@ const make = Effect.gen(function* () {
   const host = yield* TeamRelayHost.TeamRelayHost;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   /** Requests already answered, by event id; the relay remembers the rest. */
@@ -198,6 +201,9 @@ const make = Effect.gen(function* () {
       .getThreadShell(action.threadId)
       .pipe(Effect.mapError(() => refused("The thread could not be read.")));
     if (shell === null) return yield* refused("No such thread.");
+    if (yield* isPersonalSlackThreadOrAncestor(sql, action.threadId)) {
+      return yield* refused("A thread that has read personal Slack cannot be shared in Ping.");
+    }
     const groupId = yield* host.ensureThread(action.threadId);
     const person = yield* chat.personSession;
     const now = yield* nowSeconds;
@@ -361,6 +367,10 @@ const make = Effect.gen(function* () {
     }
     const refusal = requestRefusal({ invite, request, state, now: yield* nowSeconds });
     if (refusal !== null) return yield* refuse(refusal);
+    if (yield* isPersonalSlackThreadOrAncestor(sql, threadId!)) {
+      if (state === "open") yield* close(invite, "revoked");
+      return yield* refuse("this thread has read personal Slack and cannot be shared");
+    }
     if (entry.removed.has(request.pubkey)) return yield* refuse("the owner removed your access");
     if (!(yield* isInvitee(invite, request.pubkey))) return yield* refuse("you weren't invited");
     const personId = yield* personIdOf(request.pubkey);

@@ -54,6 +54,9 @@ export const BOT_ACCESS_KEYS_NEED_OWNER_TAP = false;
 const BOT_ACCESS_SETTINGS_KEYS: ReadonlyArray<string> = [
   "requireConnectDeviceApproval",
   "enablePreviewTunnel",
+  "teamRelayUrl",
+  "teamRelayTruSphereUrl",
+  "teamRelayRemoteAccess",
 ];
 
 const invalid = (message: string) =>
@@ -504,7 +507,7 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
           return {
             status: "needs-owner-click" as const,
             url: started.url,
-            detail: "Open it in a browser on this machine to sign in to Messaging and TruSphere.",
+            detail: "Open it in a browser on this machine to sign in to Ping and TruSphere.",
             ...(yield* record("connections: TruSphere sign-in started", {})),
           };
         }

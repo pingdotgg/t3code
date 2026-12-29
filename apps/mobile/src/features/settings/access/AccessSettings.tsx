@@ -38,7 +38,7 @@ import { relayEnvironmentDiscovery } from "../../../state/relay";
 import { serverEnvironment } from "../../../state/server";
 import { environmentSession } from "../../../state/session";
 import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
+import { hasClerkCloudConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
 import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
@@ -51,7 +51,7 @@ const settingsAtom = createAccessSettingsAtom({
   preparedConnectionValueAtom: environmentSession.preparedConnectionValueAtom,
   linkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
-  cloudConfigured: hasCloudPublicConfig,
+  cloudConfigured: hasClerkCloudConfig,
 });
 
 const {

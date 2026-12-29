@@ -8,6 +8,7 @@ import {
   resolveHiddenNavigationTabs,
   resolveNavigationTabOrder,
   toggleNavigationTabVisibility,
+  unavailableNavigationTabs,
   visibleNavigationTabs,
 } from "./navigationTabs.ts";
 
@@ -23,6 +24,19 @@ describe("navigationTabs", () => {
       "pullRequests",
       "usage",
       "issues",
+    ]);
+  });
+
+  it("leaves Ping and Bots out until the person has them", () => {
+    expect(visibleNavigationTabs([], unavailableNavigationTabs([], []))).toEqual([
+      "threads",
+      "pullRequests",
+      "usage",
+    ]);
+    expect(visibleNavigationTabs([], unavailableNavigationTabs(["usage"], ["messaging"]))).toEqual([
+      "threads",
+      "messaging",
+      "pullRequests",
     ]);
   });
 

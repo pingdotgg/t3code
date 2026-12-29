@@ -166,7 +166,7 @@ const ConnectionStatusTool = Tool.make(CONNECTION_STATUS_TOOL, {
     IssueTrackerConnections.IssueTrackerConnections,
   ],
   description:
-    "List what this server is connected to: MCP servers and their sign-ins, Messaging and TruSphere, and issue trackers.",
+    "List what this server is connected to: MCP servers and their sign-ins, Ping and TruSphere, and issue trackers.",
   success: Schema.Struct({
     mcpServers: Schema.Array(Schema.Struct({ name: Schema.String, signIn: Schema.String })),
     messaging: Schema.Struct({ state: Schema.String, account: Schema.NullOr(Schema.String) }),

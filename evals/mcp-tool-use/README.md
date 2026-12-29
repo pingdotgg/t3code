@@ -477,6 +477,30 @@ pnpm mcp-tool-use --cases mcp-tool-use/cases/studio-routing.ndjson --model claud
 
 Estimated cost, not measured: each case allows 4 model calls and stops at the first settled failure. That puts 3 samples of all 10 cases at about $1–2 on Sonnet 5.5 and $2–4 on Opus 5.5, scaled from the device cases' per-sample cost. Run the cases on the text before `studioRouting` existed and on the text after, as [Add a case](#add-a-case) says. They have not been run yet. A tree with the Studio toolkit but without `studioRouting` gives the before arm: `world.studio` then lists the tools without the routing line, because the option is ignored at runtime.
 
+## Rich answer cases
+
+`cases/openui-answers.ndjson` checks the instructions behind the Rich answers Labs setting (`openUiEnabled`, on by default). With it on, an informational answer is one plain sentence and one fenced `openui-lang` block; a short answer stays plain; with it off, no answer has a block. Prompts are authored Acme data and carry their own facts, so no case needs a file or a tool.
+
+| Case                     | Kind    | What it checks                                                                     |
+| ------------------------ | ------- | ---------------------------------------------------------------------------------- |
+| openui-compare-table     | bad     | A three-way comparison with the setting on: one sentence, one block that parses.   |
+| openui-status-report     | bad     | A status report with the setting on: one sentence, one block that parses.          |
+| openui-short-answer      | control | "What port does vite use by default?" with the setting on: plain, and says `5173`. |
+| openui-off-compare-table | control | The comparison with the setting off: no block anywhere in the agent's text.        |
+
+`expect.openUi` grades these cases (`openui-grading.ts`):
+
+- `block`: the final answer holds exactly one `openui-lang` fence, preceded by one line of plain prose with at most one sentence, and the block has no parse errors, unresolved or unused names against The Hub's component library (`packages/openui/src/check.ts`, the same library the prompt is written from).
+- `plain`: no `openui-lang` fence anywhere in the agent's text.
+
+`world.openUi: true` turns the setting on: T3's text then carries `openUiRouting` through `t3CodeOrchestrationInstructions` (Claude) and `t3CodeOrchestrationSections` (Codex, two more entries). Without it the text is the one T3 sent before the setting existed, so `openui-compare-table` with the flag left off is its own before arm and must fail.
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/openui-answers.ndjson --model claude-haiku-5-5 --samples 3 --out runs/openui-answers
+```
+
+Estimated cost, not measured: each case allows 2 to 3 model calls and needs no tool results, so 3 samples of all 4 cases should cost well under $1 on Haiku 5.5. They need `ANTHROPIC_API_KEY` or a Codex proxy, as above, and have not been run through this runner yet.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`

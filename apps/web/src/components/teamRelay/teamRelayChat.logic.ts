@@ -1,5 +1,5 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
-import { draftMentions } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { draftMentions, otherPeople } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { isTimelineActivity } from "@t3tools/client-runtime/state/team-relay-thread-invites";
 import {
   TEAM_RELAY_MAX_UPLOAD_BYTES,
@@ -142,12 +142,7 @@ export function displayName(pubkey: string, people: ReadonlyArray<TeamRelayChatP
   return people.find((person) => person.pubkey === pubkey)?.displayName ?? pubkey.slice(0, 8);
 }
 
-/** People to start a conversation with: one entry each, never this person's own keys. */
-export function otherPeople(overview: Pick<TeamRelayChatOverview, "me" | "people">) {
-  return overview.people.filter(
-    (person) => person.pubkey !== overview.me && person.sameAs === undefined,
-  );
-}
+export { otherPeople };
 
 export function channelPeople(overview: Pick<TeamRelayChatOverview, "me" | "people">) {
   return otherPeople(overview).filter((person) => person.botCanJoinChannels !== false);

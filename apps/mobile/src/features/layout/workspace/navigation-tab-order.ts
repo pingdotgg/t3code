@@ -28,26 +28,43 @@ export function isSharedSlotTab(value: unknown): value is SharedSlotTab {
 }
 
 /**
- * Pull requests and issues share one slot in the tab bar. The open one holds it, or else the one
- * opened last; this returns the other, which the bar leaves out.
+ * The destinations that get a labeled slot in the bottom row. Everything else (pull requests,
+ * issues, usage) lives on the More page, so the row stays a few clear places that never shift
+ * under the thumb. Work joins this list when its screen ships.
  */
-export function sharedSlotAbsentee(
-  selected: NavigationTab,
-  last: unknown,
-  hidden: readonly unknown[] = [],
-): SharedSlotTab {
-  let holder = isSharedSlotTab(selected) ? selected : last === "issues" ? last : "pullRequests";
-  if (hidden.includes(holder)) holder = holder === "issues" ? "pullRequests" : "issues";
-  return holder === "issues" ? "pullRequests" : "issues";
+export const BOTTOM_ROW_TABS = ["threads", "messaging", "bots"] as const;
+export type BottomRowTab = (typeof BOTTOM_ROW_TABS)[number];
+
+export type Place = NavigationTab | "settings" | "work";
+
+export const PLACE_ENABLED: Readonly<Record<Place, boolean>> = {
+  threads: true,
+  messaging: true,
+  bots: true,
+  work: true,
+  pullRequests: true,
+  issues: true,
+  usage: true,
+  settings: true,
+  workflows: false,
+};
+
+function inBottomRow(tab: NavigationTab): tab is BottomRowTab {
+  return BOTTOM_ROW_TABS.some((candidate) => candidate === tab);
 }
 
-export function effectiveHiddenNavigationTabs(
-  saved: readonly unknown[] | undefined,
-  selected: NavigationTab,
-  last: unknown,
-) {
-  const hidden = resolveHiddenNavigationTabs(saved);
-  return [...hidden, sharedSlotAbsentee(selected, last, hidden)];
+export function workspacePlaces(tabs: readonly NavigationTab[], access = PLACE_ENABLED): Place[] {
+  const places: Place[] = tabs.filter((tab) => access[tab]);
+  const lastPrimary = places.findLastIndex((place) => BOTTOM_ROW_TABS.some((tab) => tab === place));
+  if (access.work) places.splice(lastPrimary + 1, 0, "work");
+  if (access.settings) places.push("settings");
+  return places;
+}
+
+export function selectedPlace(tab: NavigationTab, route?: string): Place {
+  if (route?.startsWith("Settings")) return "settings";
+  if (route === "Thread") return "threads";
+  return tab;
 }
 
 export function navigationCustomizationAvailable(
@@ -58,7 +75,7 @@ export function navigationCustomizationAvailable(
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
-  messaging: msg({ context: "navigation tab, team chat channels and direct messages" })`Messaging`,
+  messaging: msg({ context: "navigation tab, team chat channels and direct messages" })`Ping`,
   bots: msg({ context: "navigation tab, the user's AI bots" })`Bots`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
@@ -103,19 +120,22 @@ export function toggleNavigationTabVisibility(
 
 export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
   const excluded = resolveHiddenNavigationTabs(hidden);
-  return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
+  return resolveNavigationTabOrder(saved).filter(
+    (tab) => PLACE_ENABLED[tab] && !excluded.includes(tab),
+  );
 }
 
 export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],
   capacity = 4,
-) {
-  return enabledNavigationTabs(saved, hidden).slice(0, capacity);
+): readonly NavigationTab[] {
+  return enabledNavigationTabs(saved, hidden).filter(inBottomRow).slice(0, capacity);
 }
 
+/** Enabled destinations that are not in the bottom row; the More page lists them. */
 export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).slice(4);
+  return enabledNavigationTabs(saved, hidden).filter((tab) => !inBottomRow(tab));
 }
 
 export function selectedNavigationTab(

@@ -67,9 +67,9 @@ export function MessagingSignInCard({
       <Button
         size="xs"
         variant="outline"
-        render={<Link to="/settings/messaging" onClick={onNavigate} />}
+        render={<Link to="/settings/ping" onClick={onNavigate} />}
       >
-        <T>Open Settings → Messaging</T>
+        <T>Open Settings → Ping</T>
       </Button>
     </div>
   );

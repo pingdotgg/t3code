@@ -1,6 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { EventId, MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  NodeId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Effect from "effect/Effect";
@@ -71,6 +78,43 @@ it.effect("a message from another agent cannot inherit the owner's permission", 
     const asker = yield* threads.askerForMessage(threadId, messageId);
     assert.isFalse(BotThreads.canRunUnfenced("personal", asker));
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an ordinary scheduled task aimed at a bot's chat counts as an automated routine turn",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* BotThreads.BotThreads;
+      const threadId = yield* seedBot("bot:scheduled-main");
+      const messageId = MessageId.make("from-scheduled-task");
+      const source = {
+        creationSource: "web" as const,
+        scheduledTaskId: ScheduledTaskId.make("task:nightly-check"),
+      };
+      assert.isTrue(BotThreads.isExternalMessage(source));
+      yield* threads.recordContinuation({ threadId, messageId, source });
+      const asker = yield* threads.askerForMessage(threadId, messageId);
+      assert.strictEqual(asker.automated, true);
+      assert.strictEqual(asker.channel, BotThreads.T3_OWNER_ASKER.channel);
+      assert.strictEqual(asker.id, BotThreads.T3_OWNER_ASKER.id);
+
+      // An agent-created scheduled task keeps its external agent identity (never automated owner).
+      const agentMessageId = MessageId.make("from-agent-scheduled-task");
+      const agentSource = {
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        scheduledTaskId: ScheduledTaskId.make("task:agent-created"),
+      };
+      yield* threads.recordContinuation({
+        threadId,
+        messageId: agentMessageId,
+        source: agentSource,
+      });
+      const agentAsker = yield* threads.askerForMessage(threadId, agentMessageId);
+      assert.strictEqual(agentAsker.channel, "agent");
+      assert.isFalse(BotThreads.canRunUnfenced("personal", agentAsker));
+      assert.isFalse(BotThreads.ownerGatewayTurn(agentAsker));
+    }).pipe(Effect.provide(layer)),
 );
 
 const startTurn = Effect.fn("startTurn")(function* (threadId: ThreadId, parentThreadId?: ThreadId) {

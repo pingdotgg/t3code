@@ -57,7 +57,14 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     });
   }
   const display = input.display;
+  // The planner sees only this result, so what its hidden calls were due to tell it comes along.
+  let tandemRules: string | undefined;
   const look = desktop.observe({ display }, caller).pipe(
+    Effect.tap((seen) =>
+      Effect.sync(() => {
+        tandemRules = seen.tandemRules ?? tandemRules;
+      }),
+    ),
     Effect.map(({ screenshot }) => ({
       data: screenshot.data,
       width: screenshot.width,
@@ -126,6 +133,7 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
       yield* fail(acted.failure.message, shown);
       break;
     }
+    tandemRules = acted.success.tandemRules ?? tandemRules;
     const failed = acted.success.results.find((result) => result.status === "failed");
     if (acted.success.stopped !== undefined) {
       stopped = acted.success.stopped;
@@ -166,5 +174,6 @@ export const run = Effect.fn("DesktopSteps.run")(function* (
     steps,
     ...(escalation === undefined ? {} : { escalation }),
     ...(stopped === undefined ? {} : { stopped }),
+    ...(tandemRules === undefined ? {} : { tandemRules }),
   } satisfies DesktopStepResult;
 });

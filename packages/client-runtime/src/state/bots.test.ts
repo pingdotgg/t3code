@@ -5,6 +5,8 @@ import { BotSecretRequestError, type BotSecretRequest } from "@t3tools/contracts
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  botActivityLabel,
+  botGroups,
   botKillSwitchRows,
   botKillSwitchSettled,
   botSecretRequestFailure,
@@ -113,5 +115,74 @@ describe("botSecretRequestFailure", () => {
     ]) {
       expect(botSecretRequestFailure(failure)).toBe("Could not save the secret. Try again.");
     }
+  });
+});
+
+describe("botActivityLabel", () => {
+  it("keeps credentials and internal tool names out of activity summaries", () => {
+    expect(
+      botActivityLabel({ kind: "admin", subject: "secret:GITHUB_SYNC_TOKEN", outcome: "used" }),
+    ).toBe("Accessed a saved credential");
+    expect(
+      botActivityLabel({
+        kind: "tool",
+        subject: "dynamic_tool:mcp__t3-code__unwatch_pull_request",
+        outcome: "completed",
+      }),
+    ).toBe("Stopped watching a pull request");
+    expect(
+      botActivityLabel({
+        kind: "future_action",
+        subject: "secret:PRIVATE",
+        outcome: "private-path",
+      }),
+    ).toBe("Other bot activity");
+  });
+
+  it("only describes a successful operation when it completed", () => {
+    const action = { kind: "tool", subject: "pull_request_create:162", outcome: "completed" };
+    expect(botActivityLabel(action)).toBe("Opened PR #162");
+    expect(botActivityLabel({ ...action, outcome: "failed" })).toBe("An action failed");
+    expect(botActivityLabel({ ...action, subject: "dynamic_tool:mcp__git__sync_upstream" })).toBe(
+      "Synced with upstream",
+    );
+    expect(botActivityLabel({ ...action, kind: "approval", outcome: "asked" })).toBe(
+      "Asked for approval",
+    );
+  });
+});
+
+describe("botGroups", () => {
+  const lists = [
+    { environmentId: EnvironmentId.make("first"), bots: [{ id: BotId.make("a"), name: "Local" }] },
+    { environmentId: EnvironmentId.make("second"), bots: [{ id: BotId.make("b"), name: "Build" }] },
+  ];
+  const overview = {
+    me: "me",
+    people: [
+      { pubkey: "human", displayName: "Builder" },
+      { pubkey: "team", displayName: "Build reports", bot: true, botCanJoinChannels: true },
+      { pubkey: "local", displayName: " BUILD ", bot: true, botCanJoinChannels: true },
+      { pubkey: "disabled", displayName: "Disabled", bot: true, botCanJoinChannels: false },
+      { pubkey: "legacy", displayName: "Alpha", bot: true },
+      { pubkey: "alias", sameAs: "team", displayName: "Alias", bot: true },
+    ],
+  } as const;
+
+  it("shows live team and older host bots below owned bots without a search", () => {
+    const groups = botGroups(lists, overview, "");
+    expect(groups.own).toHaveLength(2);
+    expect(groups.team.map((person) => person.pubkey)).toEqual(["legacy", "team"]);
+  });
+  it("matches names and de-duplicates owned bots across machines", () => {
+    const groups = botGroups(lists, overview, " BuILd ");
+    expect(groups.own.map((group) => group.environmentId)).toEqual(["second"]);
+    expect(groups.team.map((person) => person.pubkey)).toEqual(["team"]);
+    expect(botGroups(lists, overview, "alias").empty).toBe(true);
+  });
+  it("handles team-only, disconnected and empty results", () => {
+    expect(botGroups([], overview, "alpha").empty).toBe(false);
+    expect(botGroups(lists, null, "Local").team).toEqual([]);
+    expect(botGroups([], null, "").empty).toBe(true);
   });
 });

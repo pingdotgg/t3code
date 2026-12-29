@@ -151,7 +151,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     tracking.defer(startMainAppLocationTracking(router));
 
     await userEvent.click(screen.getByRole("button", { name: /^Ping/ }));
-    await expect.poll(() => router.state.location.pathname).toBe("/messaging/chat");
+    await expect.poll(() => router.state.location.pathname).toBe("/ping/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
 
     await userEvent.click(screen.getByRole("button", { name: /^Agents/ }));
@@ -223,14 +223,14 @@ describe("SidebarModeSwitching (Stream S1)", () => {
   it("syncs sidebarMode on external deep links via syncSidebarModeForPath", () => {
     using _env = setup();
     expect(useSidebarModeStore.getState().mode).toBe("code");
-    syncSidebarModeForPath("/messaging/chat");
+    syncSidebarModeForPath("/ping/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     syncSidebarModeForPath("/bots/local/bot-1");
     expect(useSidebarModeStore.getState().mode).toBe("bots");
     syncSidebarModeForPath(THREAD_PATH);
     expect(useSidebarModeStore.getState().mode).toBe("code");
     // Modal pages keep the current sidebar mode untouched
-    syncSidebarModeForPath("/messaging/people");
+    syncSidebarModeForPath("/ping/people");
     syncSidebarModeForPath("/settings/general");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
   });

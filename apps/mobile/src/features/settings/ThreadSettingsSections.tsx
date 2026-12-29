@@ -130,11 +130,11 @@ export function SettingsLabsRouteScreen() {
           description={m(backgroundCompactionDescription)}
         />
         <MachineBetaSection
-          title={gt`Tandem: real-time voice (experimental)`}
-          icon="mic"
-          tandem
-          setting="desktopControlRealtimeVoice"
-          description={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
+          title={gt`Tandem`}
+          icon="cursorarrow.click"
+          capability="desktopControl"
+          setting="enableDesktopControl"
+          description={gt`Your agents can see the Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the model providers in use. Once it's on, its settings are in Settings → Tandem.`}
         />
       </ScrollView>
     </SettingsScreen>
@@ -336,22 +336,24 @@ type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
-  | "desktopControlRealtimeVoice";
+  | "enableDesktopControl";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
   title,
   icon,
   capability,
-  tandem,
   setting,
   description,
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups";
-  /** Only Macs with Tandem on, under its own title rather than "Beta: …". */
-  readonly tandem?: boolean;
+  /** `desktopControl` is a server feature flag, and its section isn't labeled a beta. */
+  readonly capability?:
+    | "fastWorktreeCheckout"
+    | "deleteOldToolCalls"
+    | "threadGroups"
+    | "desktopControl";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
@@ -362,10 +364,9 @@ function MachineBetaSection({
       environment.connection.phase === "connected" &&
       environment.serverConfig != null &&
       (capability === undefined ||
-        environment.serverConfig.environment.capabilities[capability] === true) &&
-      (!tandem ||
-        (hasFeatureFlag(environment.serverConfig, "desktopControl") &&
-          environment.serverConfig.settings.enableDesktopControl)),
+        (capability === "desktopControl"
+          ? hasFeatureFlag(environment.serverConfig, capability)
+          : environment.serverConfig.environment.capabilities[capability] === true)),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -375,7 +376,9 @@ function MachineBetaSection({
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
-      <SettingsSection title={tandem ? title : gt`Beta: ${{ feature: title }}`}>
+      <SettingsSection
+        title={capability === "desktopControl" ? title : gt`Beta: ${{ feature: title }}`}
+      >
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);
@@ -395,10 +398,7 @@ function MachineBetaSection({
                 void updateSettings({
                   environmentId: environment.environmentId,
                   input: {
-                    patch:
-                      value && setting === "desktopControlRealtimeVoice"
-                        ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
-                        : { [setting]: value },
+                    patch: { [setting]: value },
                   },
                 })
               }

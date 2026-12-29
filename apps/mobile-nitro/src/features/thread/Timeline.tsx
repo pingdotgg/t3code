@@ -63,6 +63,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -102,6 +103,7 @@ import {
   citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
+import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -985,14 +987,15 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
-  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
+  // This client has no OpenUI renderer, so a reply's `openui-lang` block is shown as ordinary markdown.
+  const shownText = useMemo(() => blankCodexQuestionFences(openUiFencesToMarkdown(text)), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown
+        <AssistantMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           text={shownText}
@@ -1435,7 +1438,7 @@ function WorkRowDetail(props: {
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
         {text ? (
-          <MessageMarkdown
+          <AssistantMarkdown
             threadRef={threadRef}
             workspaceRoot={workspaceRoot}
             text={text}
@@ -1914,7 +1917,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <MessageMarkdown
+        <AssistantMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           onCite={onCite}
@@ -2181,11 +2184,11 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown
+      <AssistantMarkdown
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
         onCite={onCite}
-        text={props.text}
+        text={openUiFencesToMarkdown(props.text)}
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>

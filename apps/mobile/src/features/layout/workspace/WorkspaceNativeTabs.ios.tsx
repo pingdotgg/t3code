@@ -2,7 +2,8 @@ import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
   NAVIGATION_TAB_ICONS,
-  useEnabledNavigationTabs,
+  useHiddenNavigationTabs,
+  useNavigationTabOrder,
 } from "./navigation-tabs";
 import {
   useEffect,
@@ -18,7 +19,11 @@ import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import type { NavigationTab } from "./navigation-tab-order";
+import {
+  overflowNavigationTabs,
+  visibleNavigationTabs,
+  type NavigationTab,
+} from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   pinnedWorkspaceTabsAtom,
@@ -162,9 +167,10 @@ export function WorkspaceNativeTabs(props: {
   const gt = useGT();
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
-  const order = useEnabledNavigationTabs();
-  const primaryTabs = order.slice(0, 4);
-  const overflow = order[4];
+  const order = useNavigationTabOrder();
+  const hiddenTabs = useHiddenNavigationTabs();
+  const primaryTabs = visibleNavigationTabs(order, hiddenTabs);
+  const overflow = overflowNavigationTabs(order, hiddenTabs)[0];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -245,14 +251,12 @@ export function WorkspaceNativeTabs(props: {
                 key={slot}
                 screenKey={slot}
                 title=""
-                tabBarItemAccessibilityLabel={
-                  settings ? gt`Settings` : m(WORKSPACE_TAB_LABELS[tab])
-                }
+                tabBarItemAccessibilityLabel={settings ? gt`More` : m(WORKSPACE_TAB_LABELS[tab])}
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: settings
-                    ? { type: "sfSymbol", name: "gearshape" }
+                    ? { type: "sfSymbol", name: "square.grid.2x2" }
                     : tab === "pullRequests"
                       ? {
                           type: "imageSource",

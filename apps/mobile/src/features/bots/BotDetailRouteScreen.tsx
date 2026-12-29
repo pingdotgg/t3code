@@ -1,4 +1,5 @@
 import {
+  botActivityLabel,
   botFailure,
   botKillSwitchRows,
   botKillSwitchSettled,
@@ -12,27 +13,30 @@ import {
   type BotKillSwitchResult,
   type BotRoutineSummary,
 } from "@t3tools/contracts/bots";
-import { type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
+import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/EmptyState";
+import { ScreenEmptyState } from "../../components/ui/ScreenEmptyState";
 import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { botsEnvironment } from "./botsState";
 
-export type BotDetailParams = { readonly environmentId: string; readonly botId: string };
+export type BotDetailParams = {
+  readonly environmentId: string;
+  readonly botId: string;
+  readonly raw?: boolean;
+};
 
 const KILL_SWITCH_SYSTEM_LABELS: Readonly<Record<string, string | Msg>> = {
   worker: msg({ context: "kill switch system" })`Bot worker`,
@@ -57,18 +61,32 @@ const KILL_SWITCH_STATUS: Readonly<Record<BotKillSwitchRow["status"], string | M
 
 export function BotDetailRouteScreen({ route }: StaticScreenProps<BotDetailParams>) {
   const gt = useGT();
+  const navigation = useNavigation();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const list = useEnvironmentQuery(botsEnvironment.list({ environmentId, input: {} }));
   const bot = list.data?.bots.find((candidate) => candidate.id === route.params.botId);
   if (bot === undefined) {
-    return list.data === null && list.error === null ? null : (
-      <EmptyState
-        variant="plain"
-        title={gt`Bot not found`}
-        detail={list.error ?? gt`It may have been deleted on its computer.`}
-      />
+    return (
+      <>
+        <AppBar title={gt`Bot settings`} onBack={() => navigation.goBack()} />
+        {list.data === null && list.error === null ? null : (
+          <ScreenEmptyState
+            title={gt`Bot not found`}
+            detail={list.error ?? gt`It may have been deleted on its computer.`}
+          />
+        )}
+      </>
     );
   }
+  if (route.params.raw)
+    return (
+      <View className="flex-1 bg-screen">
+        <AppBar title={gt`Raw log`} onBack={() => navigation.goBack()} />
+        <ScreenScrollView contentInsetAdjustmentBehavior="automatic">
+          <AuditLog raw environmentId={environmentId} bot={bot} />
+        </ScreenScrollView>
+      </View>
+    );
   return <BotDetail environmentId={environmentId} bot={bot} />;
 }
 
@@ -76,32 +94,13 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
   const { environmentId, bot } = props;
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const openThread = useOpenThread();
   const setEnabled = useAtomCommand(botsEnvironment.setEnabled, {
     label: "Bots",
     reportFailure: false,
   });
-  const message = useAtomCommand(botsEnvironment.message, { label: "Bots", reportFailure: false });
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const navigation = useNavigation();
   const on = botRunState(bot) === "on";
-
-  const send = async () => {
-    setSending(true);
-    setFailure(null);
-    const result = await message({
-      environmentId,
-      input: { botId: bot.id, text: draft.trim() },
-    });
-    setSending(false);
-    if (result._tag === "Success") {
-      setDraft("");
-      openThread({ environmentId, threadId: result.value.threadId });
-    } else {
-      setFailure(botFailure(squashAtomCommandFailure(result)) ?? gt`Couldn't reach the bot.`);
-    }
-  };
 
   const toggle = async (enabled: boolean) => {
     const result = await setEnabled({ environmentId, input: { id: bot.id, enabled } });
@@ -110,77 +109,45 @@ function BotDetail(props: { readonly environmentId: EnvironmentId; readonly bot:
   };
 
   return (
-    <ScreenScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
-    >
-      <NativeStackScreenOptions options={{ title: bot.name }} />
-      <View className="gap-1 px-5 pb-4 pt-3">
-        <View className="flex-row items-center justify-between">
-          <Text
-            className={cn(
-              "font-t3-medium text-base",
-              on ? "text-primary" : "text-foreground-muted",
-            )}
-          >
-            {on ? gt`On` : gt`Off`}
-          </Text>
-          <NativeSwitch
-            accessibilityLabel={
-              on ? gt`Stop ${{ name: bot.name }}` : gt`Start ${{ name: bot.name }}`
-            }
-            value={bot.enabled}
-            onValueChange={(enabled) => void toggle(enabled)}
-          />
-        </View>
-        <Text className="text-sm text-foreground-muted">
-          {bot.kind === "team" ? gt`Team bot` : gt`Personal bot`}
-          {" · "}
-          {gt`Owner: ${{ owner: bot.owner }}`}
-        </Text>
-      </View>
-
-      <Section title={gt`Chat`}>
-        {bot.latestThreadId === undefined ? null : (
-          <View className="flex-row px-5 pb-2">
-            <Button
-              label={gt`Open last conversation`}
-              tone="secondary"
-              size="compact"
-              onPress={() => {
-                if (bot.latestThreadId !== undefined)
-                  openThread({ environmentId, threadId: bot.latestThreadId });
-              }}
+    <View className="flex-1 bg-background">
+      <AppBar title={bot.name} onBack={() => navigation.goBack()} />
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
+      >
+        <View className="gap-1 px-5 pb-4 pt-3">
+          <View className="flex-row items-center justify-between">
+            <Text
+              className={cn(
+                "font-t3-medium text-base",
+                on ? "text-primary" : "text-foreground-muted",
+              )}
+            >
+              {on ? gt`On` : gt`Off`}
+            </Text>
+            <NativeSwitch
+              accessibilityLabel={
+                on ? gt`Stop ${{ name: bot.name }}` : gt`Start ${{ name: bot.name }}`
+              }
+              value={bot.enabled}
+              onValueChange={(enabled) => void toggle(enabled)}
             />
           </View>
-        )}
-        <View className="flex-row items-end gap-2 px-5">
-          <TextInput
-            accessibilityLabel={gt`Message ${{ name: bot.name }}`}
-            className="max-h-32 min-h-10 flex-1 rounded-2xl border border-border-subtle px-3 py-2 text-base text-foreground"
-            multiline
-            editable={on}
-            placeholder={on ? gt`Ask ${{ name: bot.name }} something` : gt`Turn the bot on to chat`}
-            value={draft}
-            onChangeText={setDraft}
-          />
-          <Button
-            label={gt`Send`}
-            size="compact"
-            disabled={!on || draft.trim().length === 0}
-            loading={sending}
-            onPress={() => void send()}
-          />
+          <Text className="text-sm text-foreground-muted">
+            {bot.kind === "team" ? gt`Team bot` : gt`Personal bot`}
+            {" · "}
+            {gt`Owner: ${{ owner: bot.owner }}`}
+          </Text>
         </View>
-        {failure === null ? null : (
-          <Text className="px-5 pt-2 text-sm text-danger-foreground">{failure}</Text>
-        )}
-      </Section>
 
-      <Routines environmentId={environmentId} bot={bot} />
-      <KillSwitch environmentId={environmentId} bot={bot} />
-      <AuditLog environmentId={environmentId} bot={bot} />
-    </ScreenScrollView>
+        {failure === null ? null : (
+          <Text className="px-5 pb-3 text-sm text-danger-foreground">{failure}</Text>
+        )}
+        <Routines environmentId={environmentId} bot={bot} />
+        <KillSwitch environmentId={environmentId} bot={bot} />
+        <AuditLog environmentId={environmentId} bot={bot} />
+      </ScreenScrollView>
+    </View>
   );
 }
 
@@ -205,15 +172,17 @@ function Routines(props: { readonly environmentId: EnvironmentId; readonly bot: 
   const routines = overview.data?.routines ?? [];
   return (
     <Section title={gt`Routines`}>
+      {overview.data ? (
+        <Text className="px-5 pb-1 text-xs text-foreground-muted">
+          {gt`Spent today: $${{ spent: overview.data.spentTodayUsd.toFixed(2) }}`}
+        </Text>
+      ) : null}
       {overview.error !== null ? (
         <Text className="px-5 text-sm text-danger-foreground">{overview.error}</Text>
       ) : overview.data === null ? null : routines.length === 0 ? (
         <Text className="px-5 text-sm text-foreground-muted">{gt`This bot has no routines.`}</Text>
       ) : (
         <>
-          <Text className="px-5 pb-1 text-xs text-foreground-muted">
-            {gt`Spent today: $${{ spent: overview.data.spentTodayUsd.toFixed(2) }}`}
-          </Text>
           {routines.map((routine) => (
             <RoutineRow key={routine.taskId} routine={routine} />
           ))}
@@ -356,8 +325,15 @@ function KillSwitch(props: { readonly environmentId: EnvironmentId; readonly bot
   );
 }
 
-function AuditLog(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
+function AuditLog(props: {
+  readonly raw?: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+}) {
   const gt = useGT();
+  const navigation = useNavigation();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
   const audit = useEnvironmentQuery(
     botsEnvironment.auditList({
       environmentId: props.environmentId,
@@ -365,19 +341,45 @@ function AuditLog(props: { readonly environmentId: EnvironmentId; readonly bot: 
     }),
   );
   const entries = audit.data?.entries ?? [];
-  if (audit.data === null || entries.length === 0) return null;
+  if (audit.error)
+    return <Text className="px-5 text-danger-foreground">{gt`Could not load activity`}</Text>;
+  if (!audit.data) return null;
   return (
-    <Section title={gt`Recent activity`}>
-      {entries.map((entry) => (
-        <View key={entry.id} className="flex-row gap-2 border-b border-border-subtle px-5 py-1.5">
-          <Text className="w-20 text-xs text-foreground-muted">
-            <RelativeTime timestamp={entry.at} />
-          </Text>
-          <Text className="min-w-0 flex-1 text-xs text-foreground" numberOfLines={2}>
-            {entry.kind} · {entry.subject} · {entry.outcome}
-          </Text>
-        </View>
-      ))}
-    </Section>
+    <View style={{ paddingBottom: props.raw ? insets.bottom + 16 : 0 }}>
+      <Section title={gt`Recent activity`}>
+        {entries.length === 0 ? (
+          <Text className="px-5 text-foreground-muted">{gt`No activity yet`}</Text>
+        ) : null}
+        {entries.map((entry) => (
+          <View key={entry.id} className="flex-row gap-2 border-b border-border-subtle px-5 py-1.5">
+            <Text className="w-20 text-xs text-foreground-muted">
+              <RelativeTime timestamp={entry.at} />
+            </Text>
+            <Text className="min-w-0 flex-1 text-xs text-foreground" selectable={props.raw}>
+              {props.raw
+                ? `${entry.kind} · ${entry.subject} · ${entry.outcome}`
+                : botActivityLabel(entry, m)}
+            </Text>
+          </View>
+        ))}
+        {!props.raw && entries.length > 0 ? (
+          <View className="px-5 pt-2">
+            <Button
+              label={gt`Show raw log`}
+              tone="secondary"
+              onPress={() =>
+                navigation.dispatch(
+                  StackActions.push("BotDetail", {
+                    environmentId: props.environmentId,
+                    botId: props.bot.id,
+                    raw: true,
+                  }),
+                )
+              }
+            />
+          </View>
+        ) : null}
+      </Section>
+    </View>
   );
 }

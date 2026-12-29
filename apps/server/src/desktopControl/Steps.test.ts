@@ -28,6 +28,7 @@ const setup = (options: {
 }) => {
   const acted: Array<string> = [];
   const desktop = Layer.succeed(DesktopControl.DesktopControl, {
+    snapshot: () => Effect.die("unused"),
     observe: () =>
       Effect.succeed({
         display: 0,
@@ -50,6 +51,20 @@ const setup = (options: {
       return isUnavailable(result) ? Effect.fail(result) : Effect.succeed(result);
     },
     openLauncher: Effect.void,
+    pillThread: Effect.undefined,
+    setListening: () =>
+      Effect.fail(
+        new DesktopControlUnavailableError({ reason: "Steps never use the microphone." }),
+      ),
+    useThread: () =>
+      Effect.fail(new DesktopControlUnavailableError({ reason: "Steps never move the pill." })),
+    extended: () => Effect.succeed({}),
+    speakReply: () =>
+      Effect.fail(new DesktopControlUnavailableError({ reason: "desktop_step never replies" })),
+    show: () =>
+      Effect.fail(
+        new DesktopControlUnavailableError({ reason: "Steps never show a reader card." }),
+      ),
   });
   const actor = Layer.succeed(Actor.Actor, {
     configured: Effect.succeed(options.configured ?? true),
@@ -192,6 +207,54 @@ describe("desktop_step", () => {
         setup({ configured: false }).layer,
       ).pipe(Effect.flip);
       expect(off.message).toContain("no actor model");
+    }),
+  );
+});
+
+describe("Actor.parseLocateReply", () => {
+  const ultrawide = { data: "jpeg", width: 1568, height: 656 };
+
+  it.effect("accepts Qwen3-VL [x, y] pair in x and scales its 0-1000 coordinates", () =>
+    Effect.gen(function* () {
+      const normalized = Actor.usesNormalizedGrid("qwen/qwen3-vl-30b-a3b-instruct");
+      expect(normalized).toBe(true);
+      expect(Actor.usesNormalizedGrid("claude-haiku-4-5")).toBe(false);
+
+      const first = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [820, 213], "y": 213}',
+        { normalized },
+      );
+      expect(first).toEqual({ kind: "found", x: 1286, y: 140 });
+
+      const second = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [557, 122], "y": 122}',
+        { normalized },
+      );
+      expect(second).toEqual({ kind: "found", x: 873, y: 80 });
+
+      const pairOnly = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": [500, 500]}',
+        {
+          normalized,
+        },
+      );
+      expect(pairOnly).toEqual({ kind: "found", x: 784, y: 328 });
+
+      const box = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "bbox_2d": [400, 200, 600, 400]}',
+        { normalized },
+      );
+      expect(box).toEqual({ kind: "found", x: 784, y: 197 });
+
+      const rawPixels = yield* Actor.parseLocateReply(
+        ultrawide,
+        '{"found": true, "x": 1287, "y": 143}',
+      );
+      expect(rawPixels).toEqual({ kind: "found", x: 1287, y: 143 });
     }),
   );
 });

@@ -1,12 +1,17 @@
 import { useLocale } from "gt-react";
 
-import { ExtensionHostProvider, useExtensionAvailable } from "./ExtensionHostProvider";
+import { ExtensionHostProvider, useExtensionVisibility } from "./ExtensionHostProvider";
 import { translateExtensionMessage, useWebExtension } from "./webExtension";
+
+/** Whether to show the extension's mode: it runs here, and the person may open some of it. */
+export function useExtensionModeAvailable(): boolean {
+  return useExtensionVisibility()?.mode === true;
+}
 
 /** The extension mode's label in the current locale, or null while the mode is not available. */
 export function useExtensionModeLabel(): string | null {
   const locale = useLocale();
-  const available = useExtensionAvailable();
+  const available = useExtensionModeAvailable();
   const extension = useWebExtension();
   if (!available || extension?.mode == null) return null;
   return translateExtensionMessage(extension.catalogs, locale, extension.mode.label);

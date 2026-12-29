@@ -94,6 +94,7 @@ export type T3McpToolSummaryAction =
   | "browser"
   | "device"
   | "studio"
+  | "design-catalog"
   | "html-preview"
   | "html-render"
   | "desktop"
@@ -384,6 +385,28 @@ const T3_MCP_TOOL_DEFINITIONS = {
   studio_list_packs: tool(["List", "Listing", "Listed", "instrument packs"], "studio"),
   studio_run_command: tool(["Run", "Running", "Ran", "a Studio command"], "studio"),
   studio_inspect_app: tool(["Inspect", "Inspecting", "Inspected", "the Studio app"], "studio"),
+  designcatalog_find_patterns: tool(["Find", "Finding", "Found", "UI patterns"], "design-catalog"),
+  designcatalog_search_interactions: tool(
+    ["Search", "Searching", "Searched", "recorded interactions"],
+    "design-catalog",
+  ),
+  designcatalog_get_guide: tool(
+    ["Read", "Reading", "Read", "an interaction guide"],
+    "design-catalog",
+  ),
+  designcatalog_get_media: tool(
+    ["Get", "Getting", "Got", "interaction recording links"],
+    "design-catalog",
+  ),
+  designcatalog_list_apps: tool(["List", "Listing", "Listed", "reference apps"], "design-catalog"),
+  designcatalog_list_tags: tool(
+    ["List", "Listing", "Listed", "interaction tags"],
+    "design-catalog",
+  ),
+  designcatalog_refresh_catalog: tool(
+    ["Refresh", "Refreshing", "Refreshed", "the design catalog"],
+    "design-catalog",
+  ),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",
@@ -498,6 +521,23 @@ const T3_MCP_TOOL_DEFINITIONS = {
   desktop_act: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   desktop_remember: tool(["Update", "Updating", "Updated", "Tandem memory"], "desktop-memory"),
   desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
+  tandem_speak_reply: tool(["Reply", "Replying", "Replied", "on your Mac"], "desktop"),
+  tandem_listening: tool(["Change", "Changing", "Changed", "Tandem's microphone"], "desktop"),
+  tandem_use_thread: tool(["Move", "Moving", "Moved", "Tandem to a thread"], "desktop"),
+  tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
+  tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),
+  tandem_update_task: tool(["Update", "Updating", "Updated", "a Tandem task"], "desktop"),
+  tandem_show_answer: tool(["Show", "Showing", "Showed", "a Tandem answer"], "desktop"),
+  tandem_read_screen: tool(["Read", "Reading", "Read", "your screen"], "desktop"),
+  tandem_act_element: tool(["Use", "Using", "Used", "your screen"], "desktop"),
+  tandem_list_windows: tool(["List", "Listing", "Listed", "your windows"], "desktop"),
+  tandem_manage_window: tool(["Arrange", "Arranging", "Arranged", "a window"], "desktop"),
+  tandem_list_tabs: tool(["List", "Listing", "Listed", "your browser tabs"], "desktop"),
+  tandem_manage_tab: tool(["Manage", "Managing", "Managed", "a browser tab"], "desktop"),
+  tandem_list_routines: tool(["List", "Listing", "Listed", "Tandem routines"], "desktop"),
+  tandem_save_routine: tool(["Save", "Saving", "Saved", "a Tandem routine"], "desktop"),
+  tandem_run_routine: tool(["Run", "Running", "Ran", "a Tandem routine"], "desktop"),
+  tandem_capture_media: tool(["Capture", "Capturing", "Captured", "your screen"], "desktop"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),

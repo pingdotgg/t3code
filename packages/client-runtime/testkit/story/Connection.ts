@@ -285,22 +285,27 @@ export const Connection = {
 
   injectStorageFault(
     fault:
-      | { readonly hook: "registrationRemove"; readonly times?: number; readonly message: string }
+      | {
+          readonly hook: "registrationRemove" | "cacheClear";
+          readonly times?: number;
+          readonly message: string;
+        }
       | { readonly hook: "credentialPut" | "prPermissionWrite"; readonly message: string }
       | { readonly hook: "credentialPut" | "prPermissionWrite"; readonly clear: true },
   ): StoryStep {
     return doStep(`configure storage fault (${fault.hook})`, (state) => {
-      if (fault.hook === "registrationRemove") {
+      if (fault.hook === "registrationRemove" || fault.hook === "cacheClear") {
         let remaining = fault.times ?? 1;
-        state.storage.beforeRegistrationRemove = () =>
+        const operation =
+          fault.hook === "cacheClear" ? "clear-environment" : ("remove-connection" as const);
+        const failFirst = () =>
           remaining-- > 0
             ? Effect.fail(
-                new Persistence.ConnectionPersistenceError({
-                  operation: "remove-connection",
-                  message: fault.message,
-                }),
+                new Persistence.ConnectionPersistenceError({ operation, message: fault.message }),
               )
             : Effect.void;
+        if (fault.hook === "cacheClear") state.storage.beforeCacheClear = failFirst;
+        else state.storage.beforeRegistrationRemove = failFirst;
         return;
       }
       const hook =

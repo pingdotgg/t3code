@@ -259,7 +259,7 @@ describe("SendToBotDialogView", () => {
     await expect
       .element(
         page.getByText(
-          "Over Messaging this would continue your old conversation. A handoff always starts a new one; message it from Messaging instead.",
+          "Over Ping this would continue your old conversation. A handoff always starts a new one; message it from Ping instead.",
         ),
       )
       .toBeVisible();

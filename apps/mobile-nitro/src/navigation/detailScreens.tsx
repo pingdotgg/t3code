@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { BotDetailScreen } from "../features/bots/BotDetailScreen.tsx";
+import { NewMessageScreen } from "../features/messaging/MessagingScreen.tsx";
 import { MessagingConversationScreen } from "../features/messaging/MessagingConversationScreen.tsx";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -285,6 +286,11 @@ export function detailScreens(m: MessageResolver) {
         options={{ title: m(msg("Background work")) }}
       />
       <DetailStack.Screen
+        name="NewMessage"
+        component={NewMessageScreen}
+        options={{ title: m(msg("New message")) }}
+      />
+      <DetailStack.Screen
         name="MessagingConversation"
         component={MessagingConversationScreen}
         getId={({ params }) => `${params.conversationKey}:${params.thread ?? ""}`}
@@ -295,7 +301,9 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="BotDetail"
         component={BotDetailScreen}
-        getId={({ params }) => `${params.environmentId}:${params.botId}`}
+        getId={({ params }) =>
+          `${params.environmentId}:${params.botId}:${params.page ?? "settings"}`
+        }
         options={{ title: m(msg({ context: "screen title, one bot" })`Bot`) }}
       />
       <DetailStack.Screen

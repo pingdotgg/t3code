@@ -1,3 +1,4 @@
+import { usePlacesButton } from "../../layout/workspace/PlacesButton";
 import { useRoute } from "@react-navigation/native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -34,6 +35,7 @@ export function SettingsScreen(
   },
 ) {
   const route = useRoute();
+  const leading = usePlacesButton();
   const workspace = useWorkspaceTabControls();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
@@ -47,6 +49,7 @@ export function SettingsScreen(
   return (
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
       <AppBar
+        leading={workspaceRoot ? leading : undefined}
         title={props.title}
         subtitle={props.subtitle}
         actions={props.actions}

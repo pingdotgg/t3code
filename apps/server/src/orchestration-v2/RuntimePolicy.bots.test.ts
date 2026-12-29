@@ -751,7 +751,7 @@ it.effect("updates identity across account switches and sign-out without stale p
 
       const signedOut = (yield* resolve(botThreadId, codex)).bot!.instructions;
       assert.include(signedOut, "could not verify");
-      assert.include(signedOut, "Settings → Messaging");
+      assert.include(signedOut, "Settings → Ping");
       assert.notInclude(signedOut, "Casey Guest");
       assert.notInclude(signedOut, "old@example.test");
     }).pipe(
@@ -826,7 +826,7 @@ it.effect(
           const error = yield* resolve(botThreadId, instanceId, "dm-2").pipe(Effect.flip);
           assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
           assert.strictEqual(error.reason, "owner-dm-account-mismatch");
-          assert.include(error.message, "Settings → Messaging");
+          assert.include(error.message, "Settings → Ping");
           assert.notInclude(error.message, "person-1");
           assert.notInclude(error.message, "person-2");
         }
@@ -846,7 +846,7 @@ it.effect(
           const error = yield* resolve(botThreadId, instanceId, "dm-3").pipe(Effect.flip);
           assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
           assert.strictEqual(error.reason, "owner-dm-signed-out");
-          assert.include(error.message, "Settings → Messaging");
+          assert.include(error.message, "Settings → Ping");
         }
 
         // Timeout fails closed.
@@ -858,7 +858,7 @@ it.effect(
         const timedOut = yield* Fiber.join(fiber);
         assert.instanceOf(timedOut, RuntimePolicy.RuntimePolicyBotRefusedError);
         assert.strictEqual(timedOut.reason, "owner-dm-unverified");
-        assert.include(timedOut.message, "Settings → Messaging");
+        assert.include(timedOut.message, "Settings → Ping");
 
         // Blank/unverifiable personId fails closed.
         mode = "blank-id";

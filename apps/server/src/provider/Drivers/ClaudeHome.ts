@@ -82,6 +82,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
     // servers that check for it leave out their app-only tools.
     CLAUDE_CODE_MCP_APPS_HOST: "1",
+    // After a few silent steps Claude Code tells the agent to say what it is doing. T3 Code shows
+    // each step itself, and Tandem's rules ask for silence, so it only adds unwanted messages.
+    CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so

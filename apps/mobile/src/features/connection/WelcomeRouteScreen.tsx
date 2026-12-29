@@ -1,4 +1,5 @@
-import { useAuth } from "@clerk/expo";
+import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
+import { useCloudAccount } from "../cloud/useCloudAccount";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -42,12 +43,15 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
+  const { isSignedIn, mode } = useCloudAccount();
+  const isTruSphere = mode === "team-relay";
+  const signIn = isTruSphere
+    ? gt`Sign in with TruSphere`
+    : gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const paired = useAtomValue(
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.entries.size > 0,
@@ -117,7 +121,9 @@ export function WelcomeRouteScreen() {
             className="text-center font-t3-bold"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25, color: colors.foreground }}
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            {isTruSphere
+              ? gt`Welcome to ${{ product: "The Hub" }}`
+              : gt`Welcome to ${{ product: "T3 Code" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"
@@ -125,26 +131,32 @@ export function WelcomeRouteScreen() {
           >
             {gt`Sign in once to connect to all your computers.`}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={signIn}
-            onPress={openAccount}
-            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
-            style={{ backgroundColor: colors.foreground }}
-          >
-            <Text
-              className="shrink text-center font-t3-bold"
-              style={{ fontSize: 17, color: colors.background }}
+          {isTruSphere ? (
+            <View className="mt-9 w-full">
+              <TruSphereSignInButton variant="welcome" onPress={openAccount} />
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={signIn}
+              onPress={openAccount}
+              className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
+              style={{ backgroundColor: colors.foreground }}
             >
-              {signIn}
-            </Text>
-            <SymbolView
-              name="arrow.right"
-              size={17}
-              weight="semibold"
-              tintColor={colors.background}
-            />
-          </Pressable>
+              <Text
+                className="shrink text-center font-t3-bold"
+                style={{ fontSize: 17, color: colors.background }}
+              >
+                {signIn}
+              </Text>
+              <SymbolView
+                name="arrow.right"
+                size={17}
+                weight="semibold"
+                tintColor={colors.background}
+              />
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={pair}
@@ -179,7 +191,7 @@ let uncoverSignOut: (() => void) | null = null;
  * route cannot fade itself: a modal cross-dissolve dims both screens over the black window.
  */
 export function WelcomeAfterSignOut() {
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn } = useCloudAccount();
   const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
     catalog.isReady ? catalog.entries.size === 0 : undefined,
   );

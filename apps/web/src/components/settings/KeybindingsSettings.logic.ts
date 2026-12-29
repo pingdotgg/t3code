@@ -622,7 +622,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "projectSearch.toggle": msg("Project Search: Toggle"),
   "usage.open": msg("Usage: Toggle"),
   "code.open": msg("Sidebar: Show Agents"),
-  "teamRelay.open": msg("Sidebar: Show Messaging"),
+  "teamRelay.open": msg("Sidebar: Show Ping"),
   "bots.open": msg("Sidebar: Show Bots"),
   "bots.new": msg("Bots: New Bot"),
   "studio.open": msg("Studio: Open"),
@@ -679,6 +679,9 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "view.reopenClosed": msg("Reopen Closed Tab"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
+  "messaging.search": msg("Ping: Search"),
+  "messaging.previous": msg("Ping: Previous"),
+  "messaging.next": msg("Ping: Next"),
 };
 
 export function commandLabel(

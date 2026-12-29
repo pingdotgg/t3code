@@ -22,7 +22,6 @@ import { isMacPlatform } from "~/lib/utils";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { DraftInput } from "../ui/draft-input";
 import { BotsSection } from "./BotsSettings";
 import { BotsProactiveGateRows } from "./BotsProactiveGateSettings";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -30,10 +29,6 @@ import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-fi
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
-import { SecretInput } from "./SecretInput";
-import { TandemCursorSettings } from "./TandemCursorSettings";
-import { TandemMemorySettings } from "./TandemMemorySettings";
-import { TandemModelSettings } from "./TandemModelSettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -77,6 +72,8 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <StudioRow />
+        <DesignCatalogRow />
+        <OpenUiRow />
         <BotsRow />
         <BotsProactiveGateRows />
         <BackgroundCompactionRow />
@@ -421,13 +418,59 @@ function StudioRow() {
       serverScoped
       {...searchableSetting("studio")}
       settingKeys={["studioEnabled"]}
-      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it.`}
+      description={gt`Edit images, vector art, interface designs, video, audio and PDFs with the Craft apps, in a Studio tab beside any thread or in its own window. Agents can drive the open app. Each app downloads once, the first time you open it. Turn off to hide Studio and its agent tools.`}
       control={
         <ScopedSwitch
           settingKeys={["studioEnabled"]}
           checked={settings.studioEnabled}
           onCheckedChange={(checked) => updateSettings({ studioEnabled: Boolean(checked) })}
           aria-label={gt`Studio`}
+        />
+      }
+    />
+  );
+}
+
+function OpenUiRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("openui")}
+      settingKeys={["openUiEnabled"]}
+      description={gt`Agents answer with cards, tables, steps and forms instead of long text, and chat draws them. Short replies stay plain. A reply that needs your input, such as a form or a button, is drafted into the composer for you to review and send.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["openUiEnabled"]}
+          checked={settings.openUiEnabled}
+          onCheckedChange={(checked) => updateSettings({ openUiEnabled: Boolean(checked) })}
+          aria-label={gt`Rich answers`}
+        />
+      }
+    />
+  );
+}
+
+function DesignCatalogRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("design-catalog")}
+      settingKeys={["designCatalogEnabled"]}
+      description={gt`Agents can look up 2,400+ recorded real-app interactions, with guides, when they design or build UI: gestures, transitions and motion. The server downloads the catalog from GitHub the first time an agent uses it, then keeps a local copy. Turn off to hide the tools.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["designCatalogEnabled"]}
+          checked={settings.designCatalogEnabled}
+          onCheckedChange={(checked) => updateSettings({ designCatalogEnabled: Boolean(checked) })}
+          aria-label={gt`Design pattern catalog`}
         />
       }
     />
@@ -603,125 +646,33 @@ function DesktopControlRow() {
     )
   )
     return null;
-  const keySaved =
-    typeof settings.desktopControlClickFinderKey !== "string" ||
-    settings.desktopControlClickFinderKey !== "";
+  const description = gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`;
   return (
-    <>
-      <SettingsRow
-        serverScoped
-        {...searchableSetting("desktop-control")}
-        settingKeys={["enableDesktopControl"]}
-        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`}
-        control={
-          <ScopedSwitch
-            settingKeys={["enableDesktopControl"]}
-            checked={settings.enableDesktopControl}
-            onCheckedChange={(checked) =>
-              updateSettings({ enableDesktopControl: Boolean(checked) })
-            }
-            aria-label={gt`Tandem`}
-          />
-        }
-      />
-      {settings.enableDesktopControl ? (
-        <>
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("desktop-control-careful-voice")}
-            settingKeys={["desktopControlCarefulVoice"]}
-            description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.`}
-            control={
-              <ScopedSwitch
-                settingKeys={["desktopControlCarefulVoice"]}
-                checked={settings.desktopControlCarefulVoice}
-                onCheckedChange={(checked) => {
-                  const enabled = Boolean(checked);
-                  updateSettings(
-                    enabled
-                      ? { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false }
-                      : { desktopControlCarefulVoice: false },
-                  );
-                }}
-                aria-label={gt`Wait for finished sentences`}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            {...searchableSetting("desktop-control-realtime-voice")}
-            settingKeys={["desktopControlRealtimeVoice"]}
-            description={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
-            control={
-              <ScopedSwitch
-                settingKeys={["desktopControlRealtimeVoice"]}
-                checked={settings.desktopControlRealtimeVoice}
-                onCheckedChange={(checked) => {
-                  const enabled = Boolean(checked);
-                  updateSettings(
-                    enabled
-                      ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
-                      : { desktopControlRealtimeVoice: false },
-                  );
-                }}
-                aria-label={gt`Real-time voice (experimental)`}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            title={gt`Click finder URL`}
-            settingKeys={["desktopControlClickFinderUrl"]}
-            description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
-            control={
-              <DraftInput
-                size="sm"
-                className="w-full @min-[32rem]/settings-row:w-56"
-                value={settings.desktopControlClickFinderUrl}
-                placeholder="http://host:8091"
-                spellCheck={false}
-                aria-label={gt`Click finder URL`}
-                onCommit={(next) => updateSettings({ desktopControlClickFinderUrl: next.trim() })}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            title={gt`Click finder key`}
-            settingKeys={["desktopControlClickFinderKey"]}
-            description={gt`Sent as a bearer token to the click finder above. Kept in this server's secret store.`}
-            control={
-              <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                <SecretInput
-                  size="sm"
-                  className="min-w-0 flex-1"
-                  configured={keySaved}
-                  value=""
-                  aria-label={gt`Click finder key`}
-                  onCommit={(desktopControlClickFinderKey) =>
-                    updateSettings({ desktopControlClickFinderKey })
-                  }
-                />
-                {keySaved ? (
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost-destructive"
-                    onClick={() => updateSettings({ desktopControlClickFinderKey: "" })}
-                    aria-label={gt`Clear click finder key`}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
-                ) : null}
-              </div>
-            }
-          />
-          <TandemCursorSettings />
-          <TandemMemorySettings />
-          <TandemModelSettings />
-        </>
-      ) : null}
-    </>
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("desktop-control")}
+      settingKeys={["enableDesktopControl"]}
+      description={
+        settings.enableDesktopControl ? (
+          <>
+            {description}{" "}
+            <Link to="/settings/tandem" className="underline underline-offset-2">
+              <T>Configure Tandem</T>
+            </Link>
+          </>
+        ) : (
+          description
+        )
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["enableDesktopControl"]}
+          checked={settings.enableDesktopControl}
+          onCheckedChange={(checked) => updateSettings({ enableDesktopControl: Boolean(checked) })}
+          aria-label={gt`Tandem`}
+        />
+      }
+    />
   );
 }
 

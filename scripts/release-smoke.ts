@@ -40,6 +40,7 @@ const workspaceFiles = [
   // The build-time extension slot: its API and the no-op default the apps resolve without one.
   "packages/extension-api/package.json",
   "packages/extension-default/package.json",
+  "packages/openui/package.json",
   "packages/shared/package.json",
   "packages/ssh/package.json",
   "packages/tailscale/package.json",

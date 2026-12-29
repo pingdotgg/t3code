@@ -493,17 +493,15 @@ final class InteractivePlatterView: NSView {
   /** The glass's content view: layers added here draw on top of the glass, not under it. */
   let inner = NSView()
   var onDragged: ((CGPoint) -> Void)?
-  private var dragOriginWindow: NSPoint = .zero
-  private var dragOriginFrame: NSRect = .zero
+  private var lastDragScreen: NSPoint = .zero
 
-  init(markID: Int, frame: NSRect, tint: NSColor?, cornerRadius: CGFloat) {
+  init(markID: Int, size: NSSize, tint: NSColor?, cornerRadius: CGFloat) {
     self.markID = markID
-    // -40 pt bleed container so Liquid Glass glow/shadow never clips (matches Skydive PlatterGlassView).
-    super.init(frame: frame.insetBy(dx: -40, dy: -40))
+    super.init(frame: NSRect(origin: .zero, size: size))
     wantsLayer = true
-    glass.frame = CGRect(x: 40, y: 40, width: frame.width, height: frame.height)
+    glass.frame = bounds
     glass.style = .regular
-    glass.cornerRadius = min(cornerRadius, min(frame.width, frame.height) / 2)
+    glass.cornerRadius = min(cornerRadius, min(size.width, size.height) / 2)
     glass.tintColor = tint
     inner.frame = glass.bounds
     inner.wantsLayer = true
@@ -513,40 +511,33 @@ final class InteractivePlatterView: NSView {
 
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Moves and resizes the glass without animating, for a card whose words grow in place.
-  func reshape(to rect: NSRect, cornerRadius: CGFloat) {
-    frame = rect.insetBy(dx: -40, dy: -40)
-    glass.frame = CGRect(x: 40, y: 40, width: rect.width, height: rect.height)
-    glass.cornerRadius = min(cornerRadius, min(rect.width, rect.height) / 2)
+  /// Resizes the glass without animating, for a card whose words grow in place.
+  func reshape(to size: NSSize, cornerRadius: CGFloat) {
+    frame = NSRect(origin: .zero, size: size)
+    glass.frame = bounds
+    glass.cornerRadius = min(cornerRadius, min(size.width, size.height) / 2)
     inner.frame = glass.bounds
   }
 
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let local = convert(point, from: superview)
-    return glass.frame.contains(local) ? self : nil
-  }
-
   override func mouseDown(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
-    dragOriginWindow = event.locationInWindow
-    dragOriginFrame = frame
+    lastDragScreen = NSEvent.mouseLocation
   }
 
   override func mouseDragged(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
-    let cur = event.locationInWindow
-    let dx = cur.x - dragOriginWindow.x
-    // In flipped coordinates inside a non-flipped window, Y is inverted relative to locationInWindow.
-    let dy = -(cur.y - dragOriginWindow.y)
-    frame = NSRect(
-      x: dragOriginFrame.origin.x + dx,
-      y: dragOriginFrame.origin.y + dy,
-      width: dragOriginFrame.width,
-      height: dragOriginFrame.height)
-    onDragged?(CGPoint(x: dx, y: dy))
+    let cur = NSEvent.mouseLocation
+    let dx = cur.x - lastDragScreen.x
+    let dyCocoa = cur.y - lastDragScreen.y
+    lastDragScreen = cur
+    if let window {
+      window.setFrameOrigin(
+        NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dyCocoa))
+    }
+    onDragged?(CGPoint(x: dx, y: -dyCocoa))
   }
 }
 
@@ -580,9 +571,9 @@ final class InkClosePanel {
 
   var windowNumber: Int { shown ? panel.windowNumber : 0 }
 
-  func show(for mark: Mark) {
+  func show(for mark: Mark, bounds: CGRect? = nil) {
     targetMarkID = mark.id
-    let b = mark.globalBounds
+    let b = bounds ?? mark.globalBounds
     let topRight = CGPoint(x: b.maxX - 10, y: b.minY - 10)
     let cocoa = cocoaPoint(topRight)
     panel.setFrameOrigin(NSPoint(x: cocoa.x - 13, y: cocoa.y - 13))
@@ -750,6 +741,9 @@ final class LocalAnnotationBoard {
     let strokeLayer: CAShapeLayer?
     let strokePathPoints: [CGPoint]
     let platterView: InteractivePlatterView?
+    /// Each interactive platter gets its own card-sized panel so the full-display ink panel stays
+    /// `ignoresMouseEvents = true` and never swallows clicks outside the card.
+    var platterPanel: NSPanel? = nil
     let textLayer: CATextLayer?
     var fullAttributed: NSAttributedString?
     /// Which side of its anchor a callout chose (see calloutFrame).
@@ -757,6 +751,7 @@ final class LocalAnnotationBoard {
   }
 
   fileprivate var nodes: [MarkNode] = []
+  private var pointerPassthroughActive = false
   private var displayLink: CADisplayLink?
   private var activeRasterJob: (
     tool: String, points: [CGPoint], color: NSColor, size: Double, speed: Double,
@@ -784,14 +779,50 @@ final class LocalAnnotationBoard {
   }
 
   var isEmpty: Bool { nodes.isEmpty && !raster.hasInk && activeRasterJob == nil }
-  var hasInteractivePlatters: Bool { nodes.contains { $0.platterView != nil } }
+  var platterWindowNumbers: [Int] {
+    nodes.compactMap { node in
+      guard let p = node.platterPanel, p.windowNumber > 0 else { return nil }
+      return p.windowNumber
+    }
+  }
 
   private func local(_ p: CGPoint) -> CGPoint {
     CGPoint(x: p.x - display.bounds.origin.x, y: p.y - display.bounds.origin.y)
   }
 
+  private func cocoaFrame(forLocal rect: NSRect) -> NSRect {
+    let globalMinX = display.bounds.origin.x + rect.minX
+    let globalMaxY = display.bounds.origin.y + rect.maxY
+    return NSRect(origin: cocoaPoint(CGPoint(x: globalMinX, y: globalMaxY)), size: rect.size)
+  }
+
+  private func globalBounds(of panel: NSPanel) -> CGRect {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let f = panel.frame
+    return CGRect(x: f.minX, y: mainHeight - f.maxY, width: f.width, height: f.height)
+  }
+
+  private func makePlatterPanel(localRect: NSRect, view: InteractivePlatterView, levelOffset: Int) -> NSPanel {
+    let p = overlayPanel(frame: cocoaFrame(forLocal: localRect), levelOffset: levelOffset)
+    p.isExcludedFromWindowsMenu = true
+    p.ignoresMouseEvents = pointerPassthroughActive
+    p.contentView = view
+    return p
+  }
+
   func setPointerPassthrough(_ on: Bool) {
-    panel.ignoresMouseEvents = on || !hasInteractivePlatters
+    pointerPassthroughActive = on
+    // Full-display ink panel stays `ignoresMouseEvents = true` unconditionally; only card panels toggle.
+    for node in nodes {
+      node.platterPanel?.ignoresMouseEvents = on
+    }
+  }
+
+  func closeAllPanels() {
+    panel.orderOut(nil)
+    for node in nodes {
+      node.platterPanel?.orderOut(nil)
+    }
   }
 
   func add(mark: Mark) {
@@ -802,25 +833,33 @@ final class LocalAnnotationBoard {
 
     let node = buildNode(for: mark)
     nodes.append(node)
-    if let platterView = node.platterView {
-      rootView.addSubview(platterView)
-      // Subview layers land above the hand-added ink layers, so words drawn on a platter would sit
-      // under the glass and blur. Glass stays at the back; labels and arrows draw on top of it.
-      platterView.layer?.zPosition = -1
-      // Keep interactive platters clickable unless pointerPassthrough is active.
-      panel.ignoresMouseEvents = false
+    // Typing and tracing run on rootView's display link, which only fires while this panel is on
+    // screen. Ordered before a card's own panel, so the card stays on top.
+    panel.orderFrontRegardless()
+    if let platterPanel = node.platterPanel {
+      platterPanel.ignoresMouseEvents = pointerPassthroughActive
+      platterPanel.orderFrontRegardless()
+      if mark.duration > 0 {
+        platterPanel.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0.20
+          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
+          platterPanel.animator().alphaValue = 1
+        }
+      }
     } else {
       rootView.layer?.insertSublayer(node.layer, below: inkCursor.root)
     }
-    panel.orderFrontRegardless()
 
     // Start InkCursor nib tracing if the mark has an animated stroke or label.
     if mark.duration > 0 {
-      let nibColor = resolveColor(mark.color) ?? inkColor
-      if let first = node.strokePathPoints.first {
-        inkCursor.show(at: first, color: nibColor, radius: CGFloat(max(4, (mark.stroke ?? 4) * 0.75)))
-      } else if let first = mark.points.first {
-        inkCursor.show(at: local(first), color: nibColor, radius: 5.5)
+      if node.platterPanel == nil {
+        let nibColor = resolveColor(mark.color) ?? inkColor
+        if let first = node.strokePathPoints.first {
+          inkCursor.show(at: first, color: nibColor, radius: CGFloat(max(4, (mark.stroke ?? 4) * 0.75)))
+        } else if let first = mark.points.first {
+          inkCursor.show(at: local(first), color: nibColor, radius: 5.5)
+        }
       }
       ensureDisplayLink()
     }
@@ -887,7 +926,8 @@ final class LocalAnnotationBoard {
       return true
     }
     guard let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "callout" }),
-      let platter = nodes[idx].platterView, let tl = nodes[idx].textLayer
+      let platter = nodes[idx].platterView, let platterPanel = nodes[idx].platterPanel,
+      let tl = nodes[idx].textLayer
     else { return false }
     let mark = nodes[idx].mark
     let layout = calloutLayout(mark, text: text)
@@ -897,7 +937,8 @@ final class LocalAnnotationBoard {
       keeping: nodes[idx].calloutSide)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    platter.reshape(to: rect, cornerRadius: CGFloat(mark.corner ?? 18))
+    platterPanel.setFrame(cocoaFrame(forLocal: rect), display: true)
+    platter.reshape(to: rect.size, cornerRadius: CGFloat(mark.corner ?? 18))
     tl.frame = CGRect(origin: layout.textOrigin, size: layout.textSize)
     tl.string = layout.attributed
     CATransaction.commit()
@@ -927,19 +968,19 @@ final class LocalAnnotationBoard {
       }
     }
     if isEmpty {
-      panel.ignoresMouseEvents = true
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
         if self?.isEmpty == true { self?.panel.orderOut(nil) }
       }
-    } else {
-      panel.ignoresMouseEvents = !hasInteractivePlatters
     }
     return removed
   }
 
-  func mark(at globalPoint: CGPoint) -> Mark? {
-    for node in nodes.reversed() where node.mark.globalBounds.contains(globalPoint) {
-      return node.mark
+  func mark(at globalPoint: CGPoint) -> (mark: Mark, bounds: CGRect)? {
+    for node in nodes.reversed() {
+      let bounds = node.platterPanel.map { globalBounds(of: $0) } ?? node.mark.globalBounds
+      if bounds.contains(globalPoint) {
+        return (node.mark, bounds)
+      }
     }
     return nil
   }
@@ -947,17 +988,18 @@ final class LocalAnnotationBoard {
   /// Blur-dissolve removal (`DrawingRemovalContent` parity): snapshots retiring layer and dissolves with blur+fade.
   private func retireNode(at index: Int, animated: Bool) {
     let node = nodes.remove(at: index)
-    if let platter = node.platterView {
+    if let platterPanel = node.platterPanel {
+      platterPanel.ignoresMouseEvents = true
       if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         NSAnimationContext.runAnimationGroup({ ctx in
           ctx.duration = 0.22
           ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
-          platter.animator().alphaValue = 0
+          platterPanel.animator().alphaValue = 0
         }) {
-          platter.removeFromSuperview()
+          platterPanel.orderOut(nil)
         }
       } else {
-        platter.removeFromSuperview()
+        platterPanel.orderOut(nil)
       }
       return
     }
@@ -1036,15 +1078,9 @@ final class LocalAnnotationBoard {
       let rect = NSRect(origin: o, size: mark.size)
       let tint = mark.background == "none" ? nil : resolveColor(mark.background)
       let corner = CGFloat(mark.corner ?? 16)
-      let platter = InteractivePlatterView(markID: mark.id, frame: rect, tint: tint, cornerRadius: corner)
-      platter.alphaValue = mark.duration > 0 ? 0 : 1
-      if mark.duration > 0 {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.20
-          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
-          platter.animator().alphaValue = 1
-        }
-      }
+      let platter = InteractivePlatterView(markID: mark.id, size: rect.size, tint: tint, cornerRadius: corner)
+      // Sits one level below the full-display ink panel (levelOffset 1) so labels/arrows draw on top.
+      let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 0)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
         let old = self.nodes[idx].mark.points[0]
@@ -1052,7 +1088,8 @@ final class LocalAnnotationBoard {
       }
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
-        strokePathPoints: [], platterView: platter, textLayer: nil, fullAttributed: nil)
+        strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
+        textLayer: nil, fullAttributed: nil)
 
     case "callout":
       let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
@@ -1062,7 +1099,7 @@ final class LocalAnnotationBoard {
       let attributed = layout.attributed
       let tint = mark.background == "none" ? nil : resolveColor(mark.background)
       let platter = InteractivePlatterView(
-        markID: mark.id, frame: rect, tint: tint, cornerRadius: CGFloat(mark.corner ?? 18))
+        markID: mark.id, size: rect.size, tint: tint, cornerRadius: CGFloat(mark.corner ?? 18))
       let tl = CATextLayer()
       tl.frame = CGRect(origin: layout.textOrigin, size: layout.textSize)
       tl.isWrapped = true
@@ -1070,14 +1107,7 @@ final class LocalAnnotationBoard {
       tl.contentsScale = scale
       tl.string = mark.duration > 0 ? NSAttributedString(string: "") : attributed
       platter.inner.layer?.addSublayer(tl)
-      platter.alphaValue = mark.duration > 0 ? 0 : 1
-      if mark.duration > 0 {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.20
-          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
-          platter.animator().alphaValue = 1
-        }
-      }
+      let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 1)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
         let old = self.nodes[idx].mark.points[0]
@@ -1085,8 +1115,8 @@ final class LocalAnnotationBoard {
       }
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
-        strokePathPoints: [], platterView: platter, textLayer: tl, fullAttributed: attributed,
-        calloutSide: side)
+        strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
+        textLayer: tl, fullAttributed: attributed, calloutSide: side)
 
     case "bubble":
       let layout = bubbleLayout(mark.text ?? "")
@@ -1384,7 +1414,7 @@ final class LocalAnnotationBoard {
   }
 }
 
-/// Flipped container view that lets clicks pass through everywhere except interactive subviews (platters).
+/// Flipped root view for the click-through full-display ink panel.
 private final class FlippedPassthroughView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1399,6 +1429,8 @@ final class InkEngine {
   private var boards: [CGDirectDisplayID: LocalAnnotationBoard] = [:]
   private let closePanel = InkClosePanel()
   private var nextID = 1
+  /// The card the last reply went into.
+  private var lastAnswered: Int?
 
   init() {
     pointerHover.addObserver { [weak self] globalPoint in
@@ -1411,7 +1443,7 @@ final class InkEngine {
   }
 
   var interactiveWindowNumbers: [Int] {
-    var ids: [Int] = boards.values.filter(\.hasInteractivePlatters).map { $0.panel.windowNumber }
+    var ids: [Int] = boards.values.flatMap(\.platterWindowNumbers)
     let cw = closePanel.windowNumber
     if cw > 0 { ids.append(cw) }
     return ids
@@ -1425,7 +1457,7 @@ final class InkEngine {
 
   func rebuild() {
     let existingMarks = marks
-    for board in boards.values { board.panel.orderOut(nil) }
+    for board in boards.values { board.closeAllPanels() }
     boards.removeAll()
     for display in displays() {
       boards[display.id] = LocalAnnotationBoard(display: display)
@@ -1483,19 +1515,29 @@ final class InkEngine {
     return removed
   }
 
-  func updateCallout(name: String, text: String) -> Bool {
-    boards.values.contains { $0.updateCallout(name: name, text: text) }
-  }
-
   /// The agent's reply in words: into the callout it opened with this name, else a white bubble
-  /// below the pill, grown in place as words arrive. Empty text takes it away.
-  func answer(_ text: String, name: String, below anchor: CGPoint) {
+  /// below the pill, grown in place as words arrive. Empty text takes it away. `working` is the
+  /// display the user is on; a card from an earlier reply elsewhere closes.
+  func answer(_ text: String, name: String, below anchor: CGPoint, on working: CGDirectDisplayID) {
     if text.isEmpty {
       _ = clear(id: nil, name: name)
       return
     }
-    if updateCallout(name: name, text: text) { return }
-    _ = add(["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
+    let card = marks.last { $0.name == name && ["bubble", "callout"].contains($0.shape) }
+    if let card,
+      reusesAnswerCard(
+        id: card.id, display: card.displayID, lastAnswered: lastAnswered, working: working),
+      boards[card.displayID]?.updateCallout(name: name, text: text) == true
+    {
+      for (display, board) in boards where display != card.displayID {
+        _ = board.clear(id: nil, name: name)
+      }
+      lastAnswered = card.id
+      return
+    }
+    if card != nil { _ = clear(id: nil, name: name) }
+    lastAnswered = add(
+      ["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
   }
 
   func setPointerPassthrough(_ on: Bool) {
@@ -1510,7 +1552,7 @@ final class InkEngine {
     }
     if closePanel.contains(globalPoint) { return }
     if let board = board(for: globalPoint), let hit = board.mark(at: globalPoint) {
-      closePanel.show(for: hit)
+      closePanel.show(for: hit.mark, bounds: hit.bounds)
     } else {
       closePanel.hide()
     }

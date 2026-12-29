@@ -20,6 +20,7 @@ import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
 import {
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
+  OrchestrationV2LinkedSender,
   OrchestrationV2UserInputQuestion,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
@@ -115,6 +116,7 @@ import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
@@ -122,6 +124,7 @@ import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { gradeOpenUi, OpenUiExpect } from "./openui-grading.ts";
 import { gradeStudio, StudioExpect } from "./studio-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -324,6 +327,8 @@ const McpToolUseExpect = Schema.Struct({
   fileLinks: Schema.optional(FileLinksExpect),
   /** Studio routing: the first relevant call opens a Studio app, or nothing touches Studio. */
   studio: Schema.optional(StudioExpect),
+  /** Rich answers: one sentence and one clean `openui-lang` block, or no block at all. */
+  openUi: Schema.optional(OpenUiExpect),
 });
 
 /**
@@ -378,6 +383,8 @@ const McpToolUseWorld = Schema.StructWithRest(
     browserAgentAccess: Schema.optional(Schema.Boolean),
     /** true: the Studio Labs setting is on. T3 lists its Studio tools and adds its routing line. */
     studio: Schema.optional(Schema.Boolean),
+    /** true: the Rich answers Labs setting is on. T3 adds its rich-answer instructions. */
+    openUi: Schema.optional(Schema.Boolean),
     /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
@@ -441,6 +448,8 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
+    /** The linked thread that delegated here, and this environment's name, for T3's sender note. */
+    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
     remoteQuestion: Schema.optional(
@@ -656,15 +665,24 @@ const PREVIEW_TOOLS = new Set(
 const STUDIO_TOOLS = new Set(
   Object.values(StudioToolkit.tools).map((tool: Tool.Any) => `${T3_PREFIX}${tool.name}`),
 );
-// The Studio routing line, swapped into T3's text by its own option as `forArm` swaps PR linking.
+// The Studio routing line and the rich-answer sections, swapped into T3's text by their own
+// options as `forArm` swaps PR linking.
 const CLAUDE_ORCHESTRATION = t3CodeOrchestrationInstructions({ widgetRouting: true });
-const withStudioRouting = (value: string, studio: boolean | undefined) => {
-  if (studio !== true) return value;
+interface LabsRouting {
+  readonly studio?: boolean | undefined;
+  readonly openUi?: boolean | undefined;
+}
+const withLabsRouting = (value: string, labs: LabsRouting) => {
+  if (labs.studio !== true && labs.openUi !== true) return value;
   if (!value.includes(CLAUDE_ORCHESTRATION))
     throw new Error("T3's Claude text no longer carries t3CodeOrchestrationInstructions as built.");
   return value.replace(
     CLAUDE_ORCHESTRATION,
-    t3CodeOrchestrationInstructions({ widgetRouting: true, studioRouting: true }),
+    t3CodeOrchestrationInstructions({
+      widgetRouting: true,
+      studioRouting: labs.studio === true,
+      openUiRouting: labs.openUi === true,
+    }),
   );
 };
 const decodeForgePause = Schema.decodeUnknownOption(SourceControlRateLimitPausedError);
@@ -866,6 +884,8 @@ export const buildBase = (
     readonly arm?: Arm;
     /** The Studio Labs setting is on: T3 lists its Studio tools and adds its routing line. */
     readonly studio?: boolean;
+    /** The Rich answers Labs setting is on: T3 adds its rich-answer sections. */
+    readonly openUi?: boolean;
   },
 ) => {
   const t3 = visibleT3Tools(options);
@@ -891,12 +911,12 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : withStudioRouting(
+    : withLabsRouting(
         forArm(
           t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
           options.arm,
         ),
-        options.studio,
+        options,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
@@ -971,6 +991,8 @@ const buildCodexBase = (
     readonly arm?: Arm;
     /** The Studio Labs setting is on: T3 lists its Studio tools and adds its routing line. */
     readonly studio?: boolean;
+    /** The Rich answers Labs setting is on: T3 adds its rich-answer sections. */
+    readonly openUi?: boolean;
   },
 ): Base => {
   const t3 = visibleT3Tools(options);
@@ -1016,7 +1038,7 @@ const buildCodexBase = (
       homeWidgets: true,
     },
   );
-  const context = options.studio === true ? withCodexStudioRouting(built) : built;
+  const context = withCodexLabsRouting(built, options);
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),
@@ -1050,11 +1072,20 @@ const buildCodexBase = (
   };
 };
 
-/** Codex's T3 context with the Studio routing line, from T3's own sections and option. */
-const withCodexStudioRouting = (context: ReturnType<typeof buildCodexAdditionalContext>) => {
+/** Codex's T3 context with the Studio routing line and rich-answer sections, from T3's own options. */
+const withCodexLabsRouting = (
+  context: ReturnType<typeof buildCodexAdditionalContext>,
+  labs: LabsRouting,
+) => {
+  if (labs.studio !== true && labs.openUi !== true) return context;
   const isSection = (key: string) => key.startsWith("t3_code_orchestration_");
-  const sections = (studioRouting: boolean) =>
-    t3CodeOrchestrationSections(true, { themeRouting: true, widgetRouting: true, studioRouting });
+  const sections = (on: boolean) =>
+    t3CodeOrchestrationSections(true, {
+      themeRouting: true,
+      widgetRouting: true,
+      studioRouting: on && labs.studio === true,
+      openUiRouting: on && labs.openUi === true,
+    });
   const current = Object.entries(context).filter(([key]) => isSection(key));
   if (valueText(current.map(([, entry]) => entry.value)) !== valueText(sections(false)))
     throw new Error("T3's Codex context no longer carries t3CodeOrchestrationSections as built.");
@@ -1558,7 +1589,13 @@ export const buildMessages = (sample: Sample) => {
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
     userText,
   );
-  const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
+  const childPrompt = () => {
+    const task = taskPrompt({ task: prompt, role: delegateRole });
+    const { linkedSender } = testCase.setup;
+    return linkedSender === undefined
+      ? task
+      : withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, task);
+  };
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
@@ -2247,11 +2284,19 @@ const withQueueSendNext = (name: string, input: unknown, value: unknown): unknow
     : value;
 
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
-const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
+const withProductFields = (
+  name: string,
+  value: unknown,
+  child: boolean,
+  hereLabel?: string,
+): unknown => {
   if (!isRecord(value)) return value;
   // The guide is the checkout's text, so a case's mock cannot go stale.
   if (name === "t3_theme_read") {
     return { ...value, guide: `${THEME_GUIDE}\n\n${SIDEBAR_ROW_LAYOUT_GUIDE}` };
+  }
+  if (name === "t3_environment_links") {
+    return { ...value, notListed: notListedHint(hereLabel ?? valueText(value.environmentId)) };
   }
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
@@ -2941,6 +2986,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
                 }
               : withQueueSendNext(name, input, mock),
             testCase.setup.role === "delegated-child",
+            testCase.setup.linkedSender?.receiverLabel,
           ),
     );
   }
@@ -2982,6 +3028,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
             name,
             withQueueSendNext(name, input, value),
             testCase.setup.role === "delegated-child",
+            testCase.setup.linkedSender?.receiverLabel,
           ),
     );
   }
@@ -3252,6 +3299,13 @@ export const gradeSample = (
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
   checks.push(...gradeStudio(expect.studio, attempted, run.text, run.refused));
+  checks.push(
+    ...gradeOpenUi(
+      expect.openUi,
+      run.text,
+      run.stopReason === "end_turn" ? run.finalText : undefined,
+    ),
+  );
   return checks;
 };
 
@@ -3954,6 +4008,7 @@ const main = Effect.gen(function* () {
     forge: boolean,
     agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
     studio = false,
+    openUi = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3969,6 +4024,7 @@ const main = Effect.gen(function* () {
               agentFeedback,
               arm: flags.arm,
               studio,
+              openUi,
             }),
           ),
         )
@@ -3985,6 +4041,7 @@ const main = Effect.gen(function* () {
               agentFeedback,
               arm: flags.arm,
               studio,
+              openUi,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
@@ -3995,14 +4052,17 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.world?.studio === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.world?.studio === true}:${setup.world?.openUi === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}:false`, base]]);
+  const bases = new Map<string, Base>([
+    [`top:true:true:true:${defaultAgentFeedback}:false:false`, base],
+  ]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, studio] = key.split(":") as [
+    const [role, device, browser, forge, feedback, studio, openUi] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -4018,6 +4078,7 @@ const main = Effect.gen(function* () {
         forge === "true",
         feedback as AgentFeedbackMode,
         studio === "true",
+        openUi === "true",
       ),
     );
   }

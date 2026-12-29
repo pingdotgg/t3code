@@ -87,6 +87,7 @@ import {
   TYPING_THROTTLE_SECONDS,
   typingDraft,
 } from "./presence.ts";
+import { messageableBotPubkeys } from "./botVisibility.ts";
 import { loadDirectory, withDirectorySameAs, type DirectoryPerson } from "./directory.ts";
 import { openReadCursors } from "./readCursors.ts";
 import { DELETED_TOPIC, HOST_TOPIC, parseInvite, redeemTags } from "./threadInvites.ts";
@@ -681,6 +682,7 @@ const make = Effect.gen(function* () {
       botDirectory,
       directory,
       hostBeats,
+      myPersonId,
     ] = yield* Effect.all(
       [
         s.connection.query([{ kinds: [KIND.groupMetadata] }]),
@@ -689,7 +691,11 @@ const make = Effect.gen(function* () {
         s.connection.query([{ kinds: [KIND.profile] }]),
         s.connection.query([{ kinds: [KIND.chat, KIND.threadActivity], limit: RECENT_LIMIT }]),
         relay.myPermissions,
-        relay.bots.pipe(Effect.orElseSucceed(() => [])),
+        relay.bots.pipe(
+          // Without the directory every bot is dropped below, so say so rather than show none quietly.
+          Effect.tapError((error) => Effect.logWarning("Team Relay bot directory failed", error)),
+          Effect.orElseSucceed(() => []),
+        ),
         loadDirectory(relay),
         // Shared threads' host liveness and deletion (kind 4011 `host` activity).
         s.connection
@@ -702,6 +708,11 @@ const make = Effect.gen(function* () {
             { kinds: [KIND.threadActivity], "#t": [DELETED_TOPIC] },
           ])
           .pipe(Effect.orElseSucceed((): ReadonlyArray<NostrEvent> => [])),
+        relay.call("teamrelay.whoami", []).pipe(
+          Effect.flatMap(decodeIdentity),
+          Effect.map((identity): string | undefined => identity.personId),
+          Effect.orElseSucceed((): string | undefined => undefined),
+        ),
         loadConfidential(s),
       ],
       { concurrency: "unbounded" },
@@ -724,10 +735,20 @@ const make = Effect.gen(function* () {
         const h = tagValue(created, "h");
         if (ref && h) refs.set(h, ref);
       }
+    const latest = new Map<string, NostrEvent>();
     const lastActivity = new Map<string, number>();
     for (const event of recent) {
       if (isHostBeat(event)) continue;
       const h = tagValue(event, "h");
+      if (h && event.kind === KIND.chat) {
+        const previous = latest.get(h);
+        if (
+          !previous ||
+          event.created_at > previous.created_at ||
+          (event.created_at === previous.created_at && event.id > previous.id)
+        )
+          latest.set(h, event);
+      }
       if (h) lastActivity.set(h, Math.max(lastActivity.get(h) ?? 0, event.created_at));
     }
     const membersByGroup = newestByD(members);
@@ -742,6 +763,13 @@ const make = Effect.gen(function* () {
     }
     const channels: Array<TeamRelayChatChannel> = [];
     const byGroup = newestByD(metadata);
+    const preview = (message: TeamRelayChatMessage) => ({
+      author: mainKey(s, message.author),
+      text: message.content.trim().replace(/\s+/gu, " ").slice(0, 180),
+    });
+    // Resolve edits in one batch without fetching reactions or replies for the inbox.
+    const projected = yield* s.messages.project([...latest.values()], false, true);
+    const previews = new Map(projected.map((message) => [message.id, preview(message)]));
     const totals = yield* countUnread(s, byGroup.keys(), recent);
     // A live message or deletion during the queries invalidates the snapshot for later reads.
     if (revision === s.revision) s.counts = totals;
@@ -764,7 +792,9 @@ const make = Effect.gen(function* () {
             ? "public"
             : "private";
       if (grant && level === undefined) continue;
+      const lastMessage = previews.get(latest.get(groupId)?.id ?? "");
       channels.push({
+        ...(lastMessage ? { lastMessage } : {}),
         groupId,
         name: tagValue(meta, "name") ?? groupId,
         ...(about === undefined ? {} : { about }),
@@ -787,10 +817,16 @@ const make = Effect.gen(function* () {
         lastActivityAt: lastActivity.get(groupId) ?? meta.created_at,
       });
     }
-    const peers = new Map<string, number>();
+    const peers = new Map<string, TeamRelayChatMessage>();
     for (const entry of s.confidential.values()) {
       const { peer, message } = confidentialView(s, entry);
-      peers.set(peer, Math.max(peers.get(peer) ?? 0, message.createdAt));
+      const previous = peers.get(peer);
+      if (
+        !previous ||
+        message.createdAt > previous.createdAt ||
+        (message.createdAt === previous.createdAt && message.id > previous.id)
+      )
+        peers.set(peer, message);
     }
     const people = new Map<string, string>();
     const pictures = new Map<string, string>();
@@ -807,7 +843,17 @@ const make = Effect.gen(function* () {
     // Approval can precede the first profile. The directory also includes pending, disabled
     // and personal bots visible to the owner or an admin, never channel invite targets.
     const teamBots = new Set<string>();
+    // An Admin's bot list and profile list hold everyone's bots. A bot this person cannot message
+    // is left out of the people list entirely: its name, key and photo go to no client.
+    const allowedBots = messageableBotPubkeys(botDirectory, myPersonId);
+    for (const pubkey of bots) {
+      if (allowedBots.has(pubkey)) continue;
+      bots.delete(pubkey);
+      people.delete(pubkey);
+      pictures.delete(pubkey);
+    }
     for (const bot of botDirectory) {
+      if (!allowedBots.has(bot.pubkey)) continue;
       bots.add(bot.pubkey);
       if (bot.kind !== "team" || teamRelayBotState(bot) !== "live") continue;
       teamBots.add(bot.pubkey);
@@ -822,7 +868,11 @@ const make = Effect.gen(function* () {
       confidentialMode: permissions.confidentialMode,
       channels: channels.sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       confidentialPeers: [...peers]
-        .map(([peer, lastActivityAt]) => ({ peer, lastActivityAt }))
+        .map(([peer, message]) => ({
+          peer,
+          lastActivityAt: message.createdAt,
+          lastMessage: preview(message),
+        }))
         .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
       people: [...people].map(([pubkey, displayName]) => {
         const main = sameAs.get(pubkey);
@@ -861,6 +911,24 @@ const make = Effect.gen(function* () {
       } satisfies TeamRelayChatHistory;
     }
     const groupId = input.conversation.groupId;
+    if (input.threadRootId !== undefined) {
+      const inGroup = { kinds: [KIND.chat], "#h": [groupId] };
+      const [root, replies] = yield* Effect.all(
+        [
+          s.connection.query([{ ...inGroup, ids: [input.threadRootId], limit: 1 }]),
+          s.connection.query([{ ...inGroup, "#e": [input.threadRootId], limit: PAGE, ...until }]),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return {
+        messages: yield* s.messages.project(
+          [...root, ...[...replies].sort((a, b) => a.created_at - b.created_at)],
+          true,
+        ),
+        activity: [],
+        hasMore: replies.length >= PAGE,
+      } satisfies TeamRelayChatHistory;
+    }
     // Receipts only matter beside the newest messages, and only while this person shares theirs.
     const withReceipts =
       input.before === undefined && input.cursor === undefined && (yield* chatSettings).receipts;

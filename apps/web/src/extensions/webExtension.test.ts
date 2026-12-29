@@ -1,3 +1,4 @@
+import type { ExtensionHost, ExtensionVisibility } from "@t3tools/extension-api/web";
 import { describe, expect, it } from "vite-plus/test";
 
 import { registerWebExtension } from "../../../../packages/extension-api/fixtures/example/web";
@@ -6,6 +7,7 @@ import {
   matchExtensionRoute,
   parseExtensionPath,
   translateExtensionMessage,
+  visibleExtensionCommands,
   webExtension,
 } from "./webExtension";
 
@@ -22,6 +24,30 @@ describe("the web extension registry", () => {
     expect(extension.commands.map((command) => command.id)).toEqual(["open"]);
     expect(translateExtensionMessage(extension.catalogs, "de", "mode.label")).toBe("Beispiel");
     expect(translateExtensionMessage(extension.catalogs, "de", "home.title")).toBe("Example home");
+  });
+});
+
+describe("an extension's permission check", () => {
+  const collect = (visibility: ExtensionVisibility) =>
+    collectWebExtension("example", (ctx) => {
+      registerWebExtension(ctx);
+      ctx.setVisibility(() => ({ subscribe: () => () => {}, get: () => visibility }));
+    });
+  const offered = (visibility: ExtensionVisibility) => {
+    const extension = collect(visibility);
+    const answer = extension.visibility?.({} as ExtensionHost).get() ?? null;
+    return visibleExtensionCommands(extension, answer).map((command) => command.id);
+  };
+
+  it("offers only the commands the person may use", () => {
+    expect(offered({ mode: true, command: () => true, hostPage: () => null })).toEqual(["open"]);
+    expect(offered({ mode: true, command: () => false, hostPage: () => null })).toEqual([]);
+  });
+
+  it("offers nothing while the extension is not available", () => {
+    expect(
+      visibleExtensionCommands(collectWebExtension("example", registerWebExtension), null),
+    ).toEqual([]);
   });
 });
 

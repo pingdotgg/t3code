@@ -1,12 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
+import { hubOpenUiInstructionSections } from "@t3tools/openui/prompt";
 
 import {
+  mayContainT3PromptInstructions,
   stripT3PromptInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3AcpInstructions,
   t3AcpPromptWithInstructions,
   t3CodeOrchestrationInstructions,
+  t3CodeOrchestrationSections,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -16,6 +20,148 @@ describe("T3 Studio routing", () => {
   it("reaches only agents of a server with Studio on", () => {
     assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "studio_open_app");
     assert.include(t3CodeOrchestrationInstructions({ studioRouting: true }), "studio_open_app");
+  });
+});
+
+describe("T3 rich answers (OpenUI)", () => {
+  const RICH_ANSWERS = "## Rich answers (OpenUI)";
+  const acpState = {
+    interactionMode: "default",
+    hasT3Mcp: true,
+    hasDeviceTools: false,
+    hasBrowserTools: false,
+  } as const;
+  const orchestrationInput = {
+    prompt: "Compare the three options.",
+    hasT3Mcp: true,
+    hasDeviceTools: false,
+    hasBrowserTools: false,
+    orchestrationDelivered: false,
+    deviceInstructionsDelivered: false,
+    browserInstructionsDelivered: false,
+  } as const;
+
+  it("leaves every instruction untouched while the setting is off", () => {
+    assert.equal(
+      t3CodeOrchestrationInstructions({ openUiRouting: false }),
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+    );
+    assert.deepEqual(
+      t3CodeOrchestrationSections(true, { openUiRouting: false }),
+      t3CodeOrchestrationSections(true),
+    );
+    assert.equal(
+      t3OrchestrationSystemPrompt(true, true, true, false),
+      t3OrchestrationSystemPrompt(true, true, true),
+    );
+    assert.equal(
+      t3OrchestrationPrompt({ ...orchestrationInput, openUi: false }),
+      t3OrchestrationPrompt(orchestrationInput),
+    );
+    assert.include(t3AcpInstructions(acpState), T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    for (const text of [
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      t3OrchestrationSystemPrompt(true, true, true) ?? "",
+      t3OrchestrationPrompt(orchestrationInput),
+      t3AcpInstructions(acpState),
+      t3AcpPromptWithInstructions({ prompt: "Hi.", state: acpState }),
+    ]) {
+      assert.notInclude(text, RICH_ANSWERS);
+      assert.notInclude(text, "openui-lang");
+    }
+  });
+
+  it("adds both sections as their own entries, each under Codex's 4,000-byte cap", () => {
+    const off = t3CodeOrchestrationSections(true);
+    const on = t3CodeOrchestrationSections(true, { openUiRouting: true });
+    assert.deepEqual(on.slice(0, off.length), off);
+    assert.deepEqual(on.slice(off.length), hubOpenUiInstructionSections());
+    assert.lengthOf(on.slice(off.length), 2);
+    for (const section of on.slice(off.length)) {
+      assert.isBelow(Buffer.byteLength(section, "utf8"), 4_000);
+    }
+    assert.include(t3CodeOrchestrationInstructions({ openUiRouting: true }), RICH_ANSWERS);
+    assert.include(t3OrchestrationSystemPrompt(true, false, false, true), RICH_ANSWERS);
+    assert.isUndefined(t3OrchestrationSystemPrompt(false, false, false, true));
+  });
+
+  it("follows the setting for ACP agents in both directions", () => {
+    const on = { ...acpState, openUi: true } as const;
+    assert.include(t3AcpInstructions(on), RICH_ANSWERS);
+    assert.include(t3AcpPromptWithInstructions({ prompt: "Hi.", state: on }), RICH_ANSWERS);
+    assert.equal(
+      t3AcpPromptWithInstructions({ prompt: "Again.", state: on, previousState: on }),
+      "Again.",
+    );
+    assert.include(
+      t3AcpPromptWithInstructions({ prompt: "Now on.", state: on, previousState: acpState }),
+      RICH_ANSWERS,
+    );
+    const turnedOff = t3AcpPromptWithInstructions({
+      prompt: "Now off.",
+      state: acpState,
+      previousState: on,
+    });
+    assert.include(turnedOff, "<t3_code_instructions>");
+    assert.notInclude(turnedOff, RICH_ANSWERS);
+  });
+
+  it("reaches Cursor with the orchestration text, or once when turned on mid-conversation", () => {
+    const first = t3OrchestrationPrompt({ ...orchestrationInput, openUi: true });
+    assert.include(first, RICH_ANSWERS);
+    assert.include(first, "## T3 Code orchestration");
+
+    const late = t3OrchestrationPrompt({
+      ...orchestrationInput,
+      orchestrationDelivered: true,
+      openUi: true,
+      openUiInstructionsDelivered: false,
+    });
+    assert.include(late, RICH_ANSWERS);
+    assert.notInclude(late, "## T3 Code orchestration");
+
+    assert.equal(
+      t3OrchestrationPrompt({
+        ...orchestrationInput,
+        orchestrationDelivered: true,
+        openUi: true,
+        openUiInstructionsDelivered: true,
+      }),
+      orchestrationInput.prompt,
+    );
+  });
+
+  it("strips the sections, and the block inside them, from a displayed prompt", () => {
+    const state = { ...acpState, openUi: true } as const;
+    const wrapped = t3AcpPromptWithInstructions({ prompt: "Compare them.", state });
+    assert.include(wrapped, "```openui-lang");
+    assert.equal(stripT3PromptInstructions(wrapped), "Compare them.");
+    assert.isTrue(mayContainT3PromptInstructions(wrapped));
+    // A display cut can end inside the example block.
+    assert.isTrue(mayContainT3PromptInstructions(wrapped.slice(0, 1_200)));
+
+    for (const delivered of [false, true]) {
+      const cursor = t3OrchestrationPrompt({
+        ...orchestrationInput,
+        orchestrationDelivered: delivered,
+        openUi: true,
+      });
+      assert.include(cursor, "```openui-lang");
+      assert.equal(stripT3PromptInstructions(cursor), "Compare the three options.");
+    }
+
+    const quoted = `Why does this say Rich answers?\n${wrapped}`;
+    assert.equal(stripT3PromptInstructions(quoted), quoted);
+  });
+});
+
+describe("T3 design catalog routing", () => {
+  it("reaches only agents of a server with the design catalog on", () => {
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "designcatalog_find_patterns");
+    assert.include(
+      t3CodeOrchestrationInstructions({ designCatalogRouting: true }),
+      "designcatalog_find_patterns",
+    );
   });
 });
 

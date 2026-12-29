@@ -262,7 +262,8 @@ export function useStudioDocument(input: {
     ): Promise<StudioFileWriteOutcome> => {
       const written: StudioWrite = signal?.aborted
         ? { status: "failed", cause: "late" }
-        : await write(target, bytes, true, signal);
+        : // Agents save plain output files; the server keeps the path in the workspace and caps the size.
+          await write(target, bytes, false, signal);
       if (written.status !== "failed") return written;
       if (written.cause === "late") {
         const path = target.relativePath;
@@ -272,7 +273,7 @@ export function useStudioDocument(input: {
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control write files through this scope's confirm-and-save flow
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets agent control write files through this scope's signed-save flow
   useEffect(() => registerStudioFileWriter(scope, writeForAgent), [scope, writeForAgent]);
 
   const save = useStableCallback(async (file: StudioSaveFile) => {

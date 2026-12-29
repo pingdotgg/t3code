@@ -1,12 +1,13 @@
 export type AndroidNavigationStyle = "one-ui" | "material";
 
+/** Split views offer a Material rail or floating One UI controls. */
 export function resolveAndroidNavigationStyle(
   preference: AndroidNavigationStyle | undefined,
-  manufacturer: string | null,
   previewEnabled: boolean,
 ): AndroidNavigationStyle {
-  return (
-    preference ??
-    (manufacturer?.toLowerCase() === "samsung" || previewEnabled ? "one-ui" : "material")
-  );
+  return preference ?? (previewEnabled ? "one-ui" : "material");
+}
+
+export function canOpenPlaces(usesSplitView: boolean, route: string | undefined) {
+  return !usesSplitView && (route === "Home" || route === "Settings");
 }

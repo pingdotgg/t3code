@@ -568,6 +568,15 @@ describe("settings mutation authorization", () => {
             patch: { requireConnectDeviceApproval: false },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        // Whoever answers at these addresses decides which phones get in.
+        for (const patch of [
+          { teamRelayUrl: "wss://attacker.example" },
+          { teamRelayTruSphereUrl: "https://attacker.example" },
+          { teamRelayRemoteAccess: true },
+        ])
+          expect(
+            yield* client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
+          ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
         // A reference names any secret the store holds, and the host entry names where it goes.
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({

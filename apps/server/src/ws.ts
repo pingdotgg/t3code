@@ -192,7 +192,9 @@ import * as StudioFigcraftSession from "./studio/StudioFigcraftSession.ts";
 import * as StudioSave from "./studio/StudioSave.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
+import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -1321,6 +1323,10 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.desktopOpenLauncher,
+  WS_METHODS.desktopClickFinderStatus,
+  WS_METHODS.desktopUseThread,
+  WS_METHODS.desktopTandemTasksList,
+  WS_METHODS.desktopTandemTasksUpdate,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2368,6 +2374,8 @@ export const layerServerConfigWsRpc = (options: {
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const desktopLauncher = yield* Effect.serviceOption(DesktopControl.DesktopLauncher);
+      const clickFinder = yield* Effect.serviceOption(ClickFinder.ClickFinder);
+      const tandemTasks = yield* Effect.serviceOption(TandemTaskLedger.TandemTaskLedger);
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2615,6 +2623,19 @@ export const layerServerConfigWsRpc = (options: {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
         [WS_METHODS.desktopOpenLauncher]: () => DesktopControl.openLauncher(desktopLauncher),
+        [WS_METHODS.desktopClickFinderStatus]: () => ClickFinder.statusOf(clickFinder),
+        [WS_METHODS.desktopUseThread]: ({ threadId }) =>
+          DesktopControl.useThread(desktopLauncher, threadId),
+        [WS_METHODS.desktopTandemTasksList]: (input) =>
+          TandemTaskLedger.fromOption(tandemTasks, (ledger) =>
+            Effect.all([ledger.list(input), DesktopControl.pillThread(desktopLauncher)]).pipe(
+              Effect.map(([found, pillThreadId]) =>
+                pillThreadId === undefined ? found : { ...found, pillThreadId },
+              ),
+            ),
+          ),
+        [WS_METHODS.desktopTandemTasksUpdate]: (input) =>
+          TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.update(input)),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -3836,6 +3857,7 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayStartTruSphereSignIn]: (input) =>
             teamRelay.startTruSphereSignIn(input),
           [WS_METHODS.teamRelayConnectTruSphere]: () => teamRelay.connectTruSphere,
+          [WS_METHODS.teamRelayPersonalSlack]: (input) => teamRelay.personalSlack(input),
           [WS_METHODS.teamRelayCompleteTruSphereSignIn]: (input) =>
             teamRelay.completeTruSphereSignIn(input),
           [WS_METHODS.teamRelayCancelTruSphereSignIn]: (input) =>
@@ -4170,28 +4192,26 @@ const layerWsRpc = (
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>
-            serverAuth.listClientSessions(currentSessionId).pipe(
-              Effect.map((sessions) =>
-                EnvironmentAuth.clientSessionLabel(
-                  sessions.find((session) => session.current)?.client,
+            workflows
+              .answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                serverAuth.listClientSessions(currentSessionId).pipe(
+                  Effect.map((sessions) =>
+                    EnvironmentAuth.clientSessionLabel(
+                      sessions.find((session) => session.current)?.client,
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+                  // The label names it to others; the session tells its own client the answer is its own.
+                  Effect.map((label) => ({ label, sessionId: currentSessionId })),
                 ),
-              ),
-              Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
-              // The label names it to others; the session tells its own client the answer is its own.
-              Effect.map((label) => ({ label, sessionId: currentSessionId })),
-              Effect.flatMap((answeredBy) =>
-                workflows.answer(
-                  input.runId,
-                  input.name,
-                  {
-                    choice: input.choice,
-                    ...(input.reason === undefined ? {} : { reason: input.reason }),
-                  },
-                  answeredBy,
-                ),
-              ),
-              Effect.mapError(toWorkflowRequestError),
-            ),
+              )
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>

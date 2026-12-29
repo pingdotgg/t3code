@@ -11,6 +11,7 @@ import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 
 import * as TeamRelay from "./TeamRelay.ts";
+import * as TeamRelayConnect from "./TeamRelayConnect.ts";
 import * as TeamRelayHttp from "./http.ts";
 
 class TeamRelayTestApi extends HttpApi.make("environment").add(
@@ -32,6 +33,7 @@ const handlerFor = (
           truSphereSignInKind: () => Effect.succeed(kind),
         }),
       ),
+      Layer.provide(Layer.mock(TeamRelayConnect.TeamRelayConnect)({})),
       Layer.provide(
         HttpPlatform.layer.pipe(
           Layer.provideMerge(NodeServices.layer),
@@ -64,7 +66,7 @@ describe("TruSphere return route", () => {
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
       expect(response.headers.get("content-type")).toContain("text/html");
-      expect(yield* Effect.promise(() => response.text())).toContain("Signed in to Team Relay");
+      expect(yield* Effect.promise(() => response.text())).toContain("Signed in to Ping");
       expect(forms).toEqual([{ state: "s1", idToken: "tok.en" }]);
       yield* Effect.promise(dispose);
     }),
@@ -106,14 +108,14 @@ describe("TruSphere return route", () => {
         only.handler(post("state=s4&idToken=t")).then((response) => response.text()),
       );
       expect(page).toContain("TruSphere connection didn’t finish");
-      expect(page).not.toContain("Team Relay sign-in");
+      expect(page).not.toContain("Ping sign-in");
       yield* Effect.promise(only.dispose);
 
       const relay = handlerFor(refuse, "relay");
       const relayPage = yield* Effect.promise(() =>
         relay.handler(post("state=s5&idToken=t")).then((response) => response.text()),
       );
-      expect(relayPage).toContain("Team Relay sign-in didn’t finish");
+      expect(relayPage).toContain("Ping sign-in didn’t finish");
       yield* Effect.promise(relay.dispose);
     }),
   );

@@ -47,6 +47,7 @@ import {
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
   visibleNavigationTabs,
+  unavailableNavigationTabs,
 } from "./navigation/navigationTabs.ts";
 import { routePresentation } from "./navigation/routePresentations.ts";
 import {
@@ -59,6 +60,7 @@ import {
 } from "./navigation/rootNavigation.ts";
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
+import { installTabAccess } from "./navigation/tabAccess.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
@@ -81,7 +83,10 @@ const TabStack = createSheetSplitNavigator<TabStackRoutes>();
 
 /** Selector-scoped visible tab list so unrelated preference changes never re-render TabsScreen. */
 const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
-  visibleNavigationTabs(prefs.navigationTabOrder, prefs.hiddenNavigationTabs).join(","),
+  visibleNavigationTabs(
+    prefs.navigationTabOrder,
+    unavailableNavigationTabs(prefs.hiddenNavigationTabs, prefs.accessibleNavigationTabs),
+  ).join(","),
 ).pipe(Atom.keepAlive);
 
 function ChatsTab() {
@@ -227,10 +232,12 @@ export function App() {
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
+    const stopTabAccess = installTabAccess();
     const stopIdleThreadPages = installIdleThreadPages();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
       stopMovedThreadDrafts();
+      stopTabAccess();
       stopIdleThreadPages();
       stopStoreUpdateChecks();
       stopDraftFlush();

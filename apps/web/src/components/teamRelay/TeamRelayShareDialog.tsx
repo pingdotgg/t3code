@@ -163,13 +163,13 @@ function TeamRelayShareDialog({
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            <T>Share on Team Relay</T>
+            <T>Share in Ping</T>
           </DialogTitle>
           <DialogDescription>
             <T>
-              People you share with see this thread in Team Relay and act only within their level.
-              This server checks the level on every action. Shared threads are stored on the relay,
-              so your org&apos;s retention and legal holds cover them.
+              People you share with see this thread in Ping and act only within their level. This
+              server checks the level on every action. Shared threads are stored on the relay, so
+              your org&apos;s retention and legal holds cover them.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -384,8 +384,8 @@ function TeamRelayShareDialog({
             ) : null}
             {data?.invites && data.invites.length > 0 ? (
               <div className="grid gap-1">
-                <p className="font-medium text-xs">{gt`Invites in Messaging`}</p>
-                <ul className="grid gap-1" aria-label={gt`Invites in Messaging`}>
+                <p className="font-medium text-xs">{gt`Invites in Ping`}</p>
+                <ul className="grid gap-1" aria-label={gt`Invites in Ping`}>
                   {data.invites.map((invite) => {
                     const channel = overview?.channels.find(
                       (candidate) => candidate.groupId === invite.conversation,
@@ -460,7 +460,7 @@ function TeamRelayShareDialog({
               onClick={() => setInviting(true)}
             >
               <MessagesSquareIcon aria-hidden />
-              <T>Share to Messaging</T>
+              <T>Share to Ping</T>
             </Button>
           ) : null}
           <Button size="sm" onClick={onClose} disabled={busy}>

@@ -12,6 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, msg } from "gt-react";
 import { useState, type ReactNode } from "react";
 
+import { useExtensionVisibility } from "~/extensions/ExtensionHostProvider";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -23,7 +24,7 @@ import { FailureNote, useTeamRelayAdmin } from "../settings/teamRelayCommon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
-import { isRelayAdminRole } from "./comms.logic";
+import { isRelayAdminRole, orgBotAccess } from "./comms.logic";
 
 const STATE_LABELS = {
   live: msg({ context: "bot state" })`Live`,
@@ -48,6 +49,7 @@ export function CommsBots({
   readonly status: TeamRelayStatus | null;
 }) {
   const messages = useMessages();
+  const { approvals } = orgBotAccess(useExtensionVisibility(), status?.identity?.orgRole ?? null);
   const bots = useEnvironmentQuery(
     teamRelayEnvironment.bots({ environmentId, input: {} }),
     messages,
@@ -74,7 +76,7 @@ export function CommsBots({
       <BotsSection />
       <RoutineImportSection />
       <BotRoutinesSection />
-      {admin && bots.data ? (
+      {approvals && bots.data ? (
         <ApprovalsSection environmentId={environmentId} bots={bots.data} ownerName={ownerName} />
       ) : null}
       <ToolAccessSection />
@@ -117,7 +119,7 @@ function DirectorySection({
     const groupId = result.value.groupId;
     if (groupId)
       void navigate({
-        to: "/messaging/chat",
+        to: "/ping/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId }) },
       });
   };

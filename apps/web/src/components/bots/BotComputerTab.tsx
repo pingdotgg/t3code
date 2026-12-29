@@ -239,8 +239,8 @@ function BotComputerTab({ trusphereBotId }: { readonly trusphereBotId: string })
           <EmptyDescription>
             <T>
               Bot computers run on TruSphere. Add your TruSphere address in{" "}
-              <Link to="/settings/messaging" className="underline">
-                Settings → Messaging
+              <Link to="/settings/ping" className="underline">
+                Settings → Ping
               </Link>
               .
             </T>

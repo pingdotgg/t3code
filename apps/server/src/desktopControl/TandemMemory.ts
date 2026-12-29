@@ -4,7 +4,7 @@ import {
   type DesktopRememberResult,
   type TandemMemoryAbout,
 } from "@t3tools/contracts/desktopControl";
-import { type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -91,10 +91,13 @@ export const memoryForPrompt = (text: string): string | undefined => {
 export class TandemMemory extends Context.Service<
   TandemMemory,
   {
-    /** The memory on a thread's first desktop call of each run; undefined after that or while off. */
-    readonly forTurn: (
+    /**
+     * The memory, when the thread has not been sent it as it stands in this `epoch` of its context
+     * (see ContextEpoch); undefined otherwise or while off.
+     */
+    readonly forThread: (
       threadId: ThreadId | undefined,
-      run: RunId | null,
+      epoch: string,
     ) => Effect.Effect<string | undefined>;
     readonly remember: (
       input: DesktopRememberInput,
@@ -104,20 +107,21 @@ export class TandemMemory extends Context.Service<
 
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
-  const seen = new Map<ThreadId, RunId | null>();
+  const sent = new Map<ThreadId, string>();
   const current = settings.getSettings.pipe(
     Effect.mapError(() => refuse("The Hub could not read Tandem memory.")),
   );
 
-  const forTurn: TandemMemory["Service"]["forTurn"] = Effect.fn("TandemMemory.forTurn")(
-    function* (threadId, run) {
+  const forThread: TandemMemory["Service"]["forThread"] = Effect.fn("TandemMemory.forThread")(
+    function* (threadId, epoch) {
       const now = yield* current.pipe(Effect.orElseSucceed(() => null));
       if (now === null || !now.tandemMemoryEnabled) return undefined;
-      if (threadId !== undefined) {
-        if (seen.has(threadId) && seen.get(threadId) === run) return undefined;
-        seen.set(threadId, run);
-      }
-      return memoryForPrompt(now.tandemMemory);
+      const memory = memoryForPrompt(now.tandemMemory);
+      if (threadId === undefined || memory === undefined) return memory;
+      const key = `${epoch}\n${memory}`;
+      if (sent.get(threadId) === key) return undefined;
+      sent.set(threadId, key);
+      return memory;
     },
   );
 
@@ -126,7 +130,7 @@ const make = Effect.gen(function* () {
       const before = yield* current;
       if (!before.tandemMemoryEnabled) {
         return yield* refuse(
-          "Tandem memory is turned off in The Hub's Settings > Labs > Tandem. Carry on without it.",
+          "Tandem memory is turned off in The Hub's Settings → Tandem. Carry on without it.",
         );
       }
       const next = rememberIn(before.tandemMemory, input);
@@ -144,7 +148,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return TandemMemory.of({ forTurn, remember });
+  return TandemMemory.of({ forThread, remember });
 });
 
 export const layer = Layer.effect(TandemMemory, make);

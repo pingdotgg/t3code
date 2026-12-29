@@ -1,0 +1,159 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import {
+  resolveReportedProviderEnabled,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
+import { hasFeatureFlag } from "./state/server.ts";
+
+export interface TandemModelChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly selection: ModelSelection;
+}
+
+type TandemConfigLike = Pick<ServerConfig, "featureFlags" | "settings">;
+
+/** True when a Mac server offers Tandem and the user has it turned on. */
+export function isTandemEnabled(config: TandemConfigLike | null | undefined): boolean {
+  return hasFeatureFlag(config, "desktopControl") && config?.settings.enableDesktopControl === true;
+}
+
+/** Careful voice and real-time voice are mutually exclusive. */
+export function tandemVoiceModePatch(
+  setting: "desktopControlCarefulVoice" | "desktopControlRealtimeVoice",
+  enabled: boolean,
+): ServerSettingsPatch {
+  if (!enabled) return { [setting]: false };
+  return setting === "desktopControlRealtimeVoice"
+    ? { desktopControlRealtimeVoice: true, desktopControlCarefulVoice: false }
+    : { desktopControlCarefulVoice: true, desktopControlRealtimeVoice: false };
+}
+
+/** Choices for `desktopControlStreamFps`; 0 is off. */
+export const TANDEM_STREAM_FPS_OPTIONS = [0, 1, 2] as const;
+
+function modelChoiceId(instanceId: ProviderInstanceId, model: string): string {
+  return `${instanceId}\0${model}`;
+}
+
+/** Parses an id returned by `tandemActorModelOptions` / `tandemPlannerModelOptions`. */
+export function parseTandemModelChoiceId(id: string): ModelSelection | null {
+  const sep = id.indexOf("\0");
+  if (sep <= 0 || sep >= id.length - 1) return null;
+  return {
+    instanceId: id.slice(0, sep) as ProviderInstanceId,
+    model: id.slice(sep + 1),
+  };
+}
+
+function providerLabelFor(provider: ServerConfig["providers"][number]): string {
+  return resolveProviderInstanceDisplayName({
+    instanceId: provider.instanceId,
+    driver: provider.driver,
+    displayName: provider.displayName,
+  });
+}
+
+function modelLabelFor(slug: string, name?: string): string {
+  return name || slug;
+}
+
+function listTandemModels(
+  config: ServerConfig,
+  kind: "actor" | "planner",
+  current: ModelSelection | null,
+): ReadonlyArray<TandemModelChoice> {
+  const choices: TandemModelChoice[] = [];
+  const seen = new Set<string>();
+  const { settings } = config;
+  const isGenerator = (instanceId: ProviderInstanceId) =>
+    Object.hasOwn(settings.textGenerators, instanceId);
+
+  for (const provider of config.providers) {
+    const generator = isGenerator(provider.instanceId);
+    if (kind === "actor") {
+      if (!generator || provider.supportsTextGeneration === false) continue;
+    } else if (generator) {
+      continue;
+    }
+    if (
+      !generator &&
+      isProviderDriverKind(provider.driver) &&
+      !isManagedDriverAllowed(config.managedPolicy, provider.driver)
+    ) {
+      continue;
+    }
+    const enabled = resolveReportedProviderEnabled(settings, null, provider);
+    const available =
+      enabled &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      !(provider.driver === "antigravity" && provider.availability === "unavailable");
+    const providerLabel = providerLabelFor(provider);
+    for (const model of provider.models) {
+      const isCurrent =
+        current !== null &&
+        current.instanceId === provider.instanceId &&
+        (current.model === model.slug || model.aliases?.includes(current.model) === true);
+      if (!available && !isCurrent) continue;
+      const id = modelChoiceId(provider.instanceId, model.slug);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      choices.push({
+        id,
+        label: `${providerLabel} · ${modelLabelFor(model.slug, model.name)}`,
+        selection: { instanceId: provider.instanceId, model: model.slug },
+      });
+    }
+  }
+
+  if (current !== null) {
+    const id = modelChoiceId(current.instanceId, current.model);
+    if (!seen.has(id)) {
+      const provider = config.providers.find(
+        (candidate) => candidate.instanceId === current.instanceId,
+      );
+      const providerLabel = provider ? providerLabelFor(provider) : current.instanceId;
+      choices.unshift({
+        id,
+        label: `${providerLabel} · ${current.model}`,
+        selection: current,
+      });
+    }
+  }
+
+  return choices;
+}
+
+/** Fast vision API models available for Tandem's actor slot. */
+export function tandemActorModelOptions(config: ServerConfig): ReadonlyArray<TandemModelChoice> {
+  return listTandemModels(config, "actor", config.settings.desktopControlActorModelSelection);
+}
+
+/** Coding-agent models available for Tandem's planner slot. */
+export function tandemPlannerModelOptions(config: ServerConfig): ReadonlyArray<TandemModelChoice> {
+  return listTandemModels(config, "planner", config.settings.desktopControlPlannerModelSelection);
+}
+
+/** Human-readable label for a saved Tandem model selection, or null when off/default. */
+export function formatTandemModelSelection(
+  config: ServerConfig,
+  selection: ModelSelection | null,
+): string | null {
+  if (selection === null) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  if (!provider) return selection.model;
+  const providerLabel = providerLabelFor(provider);
+  const model =
+    provider.models.find((candidate) => candidate.slug === selection.model) ??
+    provider.models.find((candidate) => candidate.aliases?.includes(selection.model));
+  return `${providerLabel} · ${modelLabelFor(selection.model, model?.name)}`;
+}

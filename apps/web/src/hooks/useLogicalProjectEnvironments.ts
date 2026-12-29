@@ -6,7 +6,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
-  deriveLogicalProjectKeyFromSettings,
+  selectGroupProjectPerEnvironment,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
@@ -16,6 +16,8 @@ import { useClientSettings } from "./useSettings";
 export function useLogicalProjectEnvironments(
   activeProject: EnvironmentProject | null,
   scratchDraft: boolean,
+  /** An unsent chat can move machine, so each machine offers the chat's own folder of the repository. */
+  unsentChat = false,
 ): readonly EnvironmentOption[] {
   const { environments } = useEnvironments();
   const allProjects = useProjects();
@@ -63,16 +65,16 @@ export function useLogicalProjectEnvironments(
   ) {
     pushEnvironment(activeProject.environmentId, activeProject.id);
   } else {
-    const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
-    const seen = new Set<string>();
-    for (const p of allProjects) {
-      if (seen.has(p.environmentId)) continue;
-      if (isBotsProject(p, environmentById.get(p.environmentId)?.serverConfig?.botsWorkspaceRoot)) {
-        continue;
-      }
-      if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
-      seen.add(p.environmentId);
-      pushEnvironment(p.environmentId, p.id);
+    for (const project of selectGroupProjectPerEnvironment(
+      activeProject,
+      allProjects.filter(
+        (p) =>
+          !isBotsProject(p, environmentById.get(p.environmentId)?.serverConfig?.botsWorkspaceRoot),
+      ),
+      projectGroupingSettings,
+      { sameFolder: unsentChat },
+    )) {
+      pushEnvironment(project.environmentId, project.id);
     }
   }
   envs.sort((a, b) => {

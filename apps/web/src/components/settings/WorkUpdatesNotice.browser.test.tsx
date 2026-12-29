@@ -27,7 +27,7 @@ describe("Work update copy in Settings → Updates", () => {
       .element(screen.getByTestId("description"))
       .toHaveTextContent("Connect to TruSphere to get Work updates. Open TruSphere connection");
     const link = screen.getByTestId("work-updates-connect");
-    await expect.element(link).toHaveAttribute("href", "/settings/messaging#trusphere-connection");
+    await expect.element(link).toHaveAttribute("href", "/settings/ping#trusphere-connection");
   });
 
   it("says when Work updates are off for this person", async () => {

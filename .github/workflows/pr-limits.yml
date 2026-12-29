@@ -7,11 +7,8 @@ name: PR Limits
 # PR_LIMITS_ENFORCE is "true". Until then every run logs what it would do. A
 # sweep reads the variable once when it starts; to stop one, cancel the run.
 
+# The fork runs this only when someone starts it (Actions → Run workflow): no automatic checks on pull requests.
 on:
-  pull_request_target:
-    types: [opened, reopened]
-  schedule:
-    - cron: "23 5 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -26,7 +23,7 @@ jobs:
   open-limit:
     name: Open PR limit
     if: github.event_name == 'pull_request_target'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: read
       pull-requests: write
@@ -52,7 +49,7 @@ jobs:
   sweep:
     name: Conflict and close windows
     if: github.event_name != 'pull_request_target'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: read
       pull-requests: write

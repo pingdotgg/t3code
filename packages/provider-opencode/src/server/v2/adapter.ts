@@ -6135,22 +6135,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         harness: "OpenCode",
         runtimePolicy: turnInput.runtimePolicy,
       };
-      const guidance = [
-        t3OrchestrationSystemPrompt(
-          mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
-          mcpSession?.capabilities?.has("preview") === true,
-        ),
-        mcpAvailable
-          ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
-          : undefined,
-      ];
-      const withGuidance = (runtimeInstructions: string) =>
-        [runtimeInstructions, ...guidance]
+      const withGuidance = (runtimeInstructions: string, openUi: boolean) =>
+        [
+          runtimeInstructions,
+          t3OrchestrationSystemPrompt(
+            mcpAvailable,
+            mcpSession?.capabilities?.has("device") === true,
+            mcpSession?.capabilities?.has("preview") === true,
+            openUi,
+          ),
+          mcpAvailable
+            ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
+            : undefined,
+        ]
           .filter((part) => part !== undefined && part.length > 0)
           .join("\n\n");
       // A subagent can run another model or variant than its thread, so its copy names neither.
-      const forSubagents = withGuidance(buildRuntimeInstructions(runtime));
+      // Its answer goes to its parent, so it carries no rich-answer guidance either.
+      const forSubagents = withGuidance(buildRuntimeInstructions(runtime), false);
       if (forSubagents !== state.subagentInstructions?.value) {
         state.subagentInstructions = { value: forSubagents, sessions: new Set() };
       }
@@ -6160,6 +6162,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           model: turnInput.modelSelection.model,
           reasoningEffort: variant,
         }),
+        turnInput.openUi === true,
       );
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({

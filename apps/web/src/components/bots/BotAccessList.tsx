@@ -132,7 +132,7 @@ export function BotAccessList({
             <SelectTrigger aria-label={gt`Add a person`}>
               <SelectValue
                 placeholder={
-                  candidatesFailed ? gt`Couldn't load people from Team Relay` : gt`Add a person`
+                  candidatesFailed ? gt`Couldn't load people from Ping` : gt`Add a person`
                 }
               />
             </SelectTrigger>

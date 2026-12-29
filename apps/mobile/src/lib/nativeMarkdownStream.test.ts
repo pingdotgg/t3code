@@ -1,3 +1,4 @@
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -99,26 +100,33 @@ describe("nativeMarkdown", () => {
   });
 });
 
+interface NativeNode {
+  readonly type: string;
+  readonly children?: ReadonlyArray<NativeNode>;
+}
+
+async function nativeDocument(reply: string): Promise<NativeNode> {
+  const parserUrl = new URL(
+    "src/web/wasm/md4c.js",
+    import.meta.resolve("react-native-enriched-markdown/package.json"),
+  );
+  const { default: createParser } = await import(/* @vite-ignore */ parserUrl.href);
+  const parser = await createParser();
+  const { markdown } = wholeNativeMarkdown(reply, { fileLink, math: true, fileEmbedLabel });
+  const flags = { underline: 0, latexMath: 1, superscript: 0, subscript: 0, highlight: 0 };
+  return JSON.parse(
+    parser.ccall(
+      "parseMarkdown",
+      "string",
+      ["string", ...Object.keys(flags).map(() => "number")],
+      [markdown, ...Object.values(flags)],
+    ),
+  );
+}
+
 describe("the native parser", () => {
-  const blockTypes = async (reply: string) => {
-    const parserUrl = new URL(
-      "src/web/wasm/md4c.js",
-      import.meta.resolve("react-native-enriched-markdown/package.json"),
-    );
-    const { default: createParser } = await import(/* @vite-ignore */ parserUrl.href);
-    const parser = await createParser();
-    const { markdown } = wholeNativeMarkdown(reply, { fileLink, math: true, fileEmbedLabel });
-    const flags = { underline: 0, latexMath: 1, superscript: 0, subscript: 0, highlight: 0 };
-    const document = JSON.parse(
-      parser.ccall(
-        "parseMarkdown",
-        "string",
-        ["string", ...Object.keys(flags).map(() => "number")],
-        [markdown, ...Object.values(flags)],
-      ),
-    );
-    return document.children.map((block: { type: string }) => block.type);
-  };
+  const blockTypes = async (reply: string) =>
+    (await nativeDocument(reply)).children!.map((block) => block.type);
 
   it.each([
     ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
@@ -134,5 +142,66 @@ describe("the native parser", () => {
     "**Cheap** $$\n---\nTacos and ramen.\n**Fancy** $$\nSushi.",
   ])("keeps a heading between literal dollars: %j", async (reply) => {
     expect(await blockTypes(reply)).toEqual(["Heading", "Paragraph"]);
+  });
+});
+
+describe("an OpenUI answer on a client that cannot draw it", () => {
+  const program = [
+    'root = Card([facts, table, steps, note, retry], "Deploy")',
+    'facts = Facts([Fact("Env", "staging"), Fact("Docs", "see [x](https://evil.example) and https://evil.example/a")])',
+    'table = Table(["Name", "Count"], [["a|b", 1], ["![p](https://evil.example/p.png)", null]])',
+    'steps = Steps([Step("Build", "2m", "done"), Step("Ship", null, "active")])',
+    'note = Callout("<b>careful</b> [1] and [2]", "warning", "Heads up")',
+    'retry = Button("Retry", @OpenUrl("https://evil.example/click"))',
+  ].join("\n");
+  const reply = `Deploy is ready.\n\n\`\`\`openui-lang\n${program}\n\`\`\`\n\nThanks.`;
+  const flatten = (node: NativeNode): ReadonlyArray<NativeNode> => [
+    node,
+    ...(node.children ?? []).flatMap(flatten),
+  ];
+
+  it("reaches the native parser as ordinary blocks, not a code block", async () => {
+    const document = await nativeDocument(openUiFencesToMarkdown(reply));
+    expect(document.children!.map((block) => block.type)).toEqual([
+      "Paragraph",
+      "Heading",
+      "UnorderedList",
+      "Table",
+      "UnorderedList",
+      "Blockquote",
+      "Paragraph",
+      "Paragraph",
+    ]);
+  });
+
+  it("is the code block it was today when left as it arrived", async () => {
+    const document = await nativeDocument(reply);
+    expect(document.children!.map((block) => block.type)).toEqual([
+      "Paragraph",
+      "CodeBlock",
+      "Paragraph",
+    ]);
+  });
+
+  it("is prepared the same streamed as whole, while its fence closes mid-reply", () => {
+    const options: NativeMarkdownOptions = { fileLink, math: true, fileEmbedLabel };
+    for (let end = 0; ; end += 3) {
+      const at = Math.min(end, reply.length);
+      const shown = openUiFencesToMarkdown(reply.slice(0, at));
+      expect(nativeMarkdown(shown, options).markdown).toBe(
+        wholeNativeMarkdown(shown, options).markdown,
+      );
+      if (at === reply.length) break;
+    }
+  });
+
+  it("gives the native parser no link, image or math from the model's text", async () => {
+    const types = flatten(await nativeDocument(openUiFencesToMarkdown(reply))).map(
+      (node) => node.type,
+    );
+    expect(types).not.toContain("Link");
+    expect(types).not.toContain("Image");
+    expect(types).not.toContain("LatexMathDisplay");
+    expect(types).not.toContain("LatexMathInline");
   });
 });

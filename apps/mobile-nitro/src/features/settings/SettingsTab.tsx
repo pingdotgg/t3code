@@ -39,6 +39,7 @@ import {
   TextGeneratorModelsScreen,
   TextGeneratorScreen,
 } from "./TextGeneratorScreens.tsx";
+import { TandemScreen } from "./TandemScreen.tsx";
 import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
@@ -75,6 +76,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { IntegrationsScreen } from "./IntegrationsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
@@ -124,6 +126,8 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardTandemScreen = standardSettings(TandemScreen);
+const StandardIntegrationsScreen = standardSettings(IntegrationsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -495,6 +499,18 @@ export function SettingsTab() {
         options={{ title: m(msg("Labs")) }}
       />
       <SettingsStack.Screen
+        name="Tandem"
+        component={StandardTandemScreen}
+        getId={() => "Tandem"}
+        options={{ title: m(msg("Tandem")) }}
+      />
+      <SettingsStack.Screen
+        name="Integrations"
+        component={StandardIntegrationsScreen}
+        getId={() => "Integrations"}
+        options={{ title: m(msg("Integrations")) }}
+      />
+      <SettingsStack.Screen
         name="Archive"
         component={ArchiveScreen}
         getId={() => "Archive"}
@@ -528,7 +544,7 @@ export function SettingsTab() {
         name="OverflowMessaging"
         component={MessagingScreen}
         getId={() => "OverflowMessaging"}
-        options={{ title: m(msg({ context: "navigation tab" })`Messaging`) }}
+        options={{ title: m(msg({ context: "navigation tab" })`Ping`) }}
       />
       <SettingsStack.Screen
         name="OverflowBots"

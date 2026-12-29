@@ -19,6 +19,7 @@ import {
   registerReadAloudFeed,
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
+import { openUiFencesToMarkdown } from "@t3tools/openui/toMarkdown";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
@@ -2246,7 +2247,10 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
-  const renderedText = liveText ?? message.text;
+  const answer = liveText ?? message.text;
+  // This row draws plain markdown, so an `openui-lang` block is shown, and read aloud, as ordinary
+  // markdown. Copy and share keep what the agent wrote, since escapes would only get in a paste.
+  const renderedText = useMemo(() => openUiFencesToMarkdown(answer), [answer]);
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
@@ -2293,14 +2297,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         <View className="mt-1 flex-row items-center gap-1">
           <CopyTextButton
             accessibilityLabel={m(msg("Copy message"))}
-            text={renderedText}
+            text={answer}
             onBeforeCopy={props.onCancelPendingWorkRowCopy}
             tintColor={iconSubtleColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
           <AssistantShareButton
-            text={renderedText}
+            text={answer}
             iconColor={iconSubtleColor}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
@@ -2333,7 +2337,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const gallery =
     message.streaming && liveText !== null && liveText !== message.text
       ? messageImageGallery(
-          { ...message, text: renderedText },
+          { ...message, text: answer },
           {
             environmentId: props.environmentId,
             threadId: props.threadId,
@@ -2551,7 +2555,7 @@ function renderFeedEntry(
       <View className="mb-1 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
-            markdown={entry.text}
+            markdown={openUiFencesToMarkdown(entry.text)}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
             onCiteAssistantText={props.onCiteAssistantText}

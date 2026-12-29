@@ -2,6 +2,7 @@ import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  teamRelayConversationKey,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
   type TeamRelayPresenceStatus,
@@ -17,6 +18,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
+  runAtomCommand,
+  squashAtomCommandFailure,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -74,6 +77,12 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     org,
     holds,
     ...chat,
+    personalSlack: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:personal-slack",
+      tag: WS_METHODS.teamRelayPersonalSlack,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+    }),
     /** Who and which channels an officer can pick; the relay audits each read, so read on open. */
     complianceDirectory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:compliance-directory",
@@ -387,4 +396,29 @@ const isTeamRelayError = Schema.is(TeamRelayError);
 export function teamRelayFailure(error: unknown): string | null {
   if (isTeamRelayError(error)) return error.detail;
   return error instanceof Error ? error.message : null;
+}
+
+export async function startMessagingDm(
+  registry: AtomRegistry.AtomRegistry,
+  relay: ReturnType<typeof createTeamRelayEnvironmentAtoms>,
+  environmentId: EnvironmentId,
+  pubkey: string,
+  fallback: string,
+) {
+  const result = await runAtomCommand(
+    registry,
+    relay.chatAction,
+    { environmentId, input: { _tag: "startDm", people: [pubkey] } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure")
+    return { error: teamRelayFailure(squashAtomCommandFailure(result)) ?? fallback };
+  if (result.value.groupId === undefined) return { error: fallback };
+  return {
+    params: {
+      environmentId,
+      conversationKey: teamRelayConversationKey({ _tag: "group", groupId: result.value.groupId }),
+      focusComposer: true,
+    },
+  };
 }
