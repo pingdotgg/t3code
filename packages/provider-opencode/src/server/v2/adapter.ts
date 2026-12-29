@@ -798,7 +798,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
-const FOREIGN_SCRIPT_CHECK_INTERVAL = "30 seconds";
+const UNOWNED_SCRIPT_CHECK_INTERVAL = "30 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
@@ -949,8 +949,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
-  /** Scripts that were stopped or died with their server, but that OpenCode can still list as running. */
-  const endedScripts = new Set<string>();
+  /** The owned server each unfinished script was seen launching on. OpenCode lists it after that server is gone. */
+  const scriptServers = new Map<string, OpenCode2Server.OpenCode2Connection["client"]>();
+  /** Stopped scripts that no owned server launched. OpenCode can ignore the cancel and still list them. */
+  const stoppedScripts = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -980,10 +982,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     },
   ) {
     let connection = initial.connection;
-    /** Older than T3's own server, so another OpenCode process ran them and may still. */
-    const foreignScripts = new Set<string>();
-    /** Set from an owned server's exit until recovery succeeds, across reconnect attempts. */
-    let scriptServerExited = false;
     const supportsNativeGoals = () => compareSemverVersions(connection.version, "2.2.5") >= 0;
     nativeGoalSupport = supportsNativeGoals();
     const goalHoldsTurn = (state: ThreadState) =>
@@ -997,6 +995,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return goalHoldsTurn(state);
     };
     let client = connection.client;
+    /** Trails `client` until a reconnect has recovered: what it reads back ran on the server before. */
+    let launchServer = client;
+    const diedWithServer = (id: string) =>
+      scriptServers.has(id) && scriptServers.get(id) !== connection.client;
     const sessionScope = yield* Effect.scope;
     const platform = yield* HostProcess.Platform;
     const directoryKey = (directory: string) => {
@@ -1712,6 +1714,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ![...state.reports.values()].some((entry) => entry.childId === id)
         ) {
           state.scriptJobs.add(id);
+          if (connection.processExit !== undefined) scriptServers.set(id, launchServer);
           yield* syncRosterAncestors(state);
         }
       }
@@ -2464,10 +2467,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
-      // OpenCode accepts a cancel for a job its process does not run, and changes nothing.
-      if (connection.startedAt === undefined || scriptServerExited || foreignScripts.has(id))
-        endedScripts.add(id);
-      foreignScripts.delete(id);
+      if (!scriptServers.has(id)) stoppedScripts.add(id);
+      else if (!diedWithServer(id)) scriptServers.delete(id);
       state.scriptJobs.delete(id);
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
@@ -4099,6 +4100,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         state.scriptJobs.delete(id);
+        scriptServers.delete(id);
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
           inboxId,
@@ -4999,15 +5001,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // Nothing reports the end of a script that another OpenCode process runs.
-    const watchForeignScripts = (state: ThreadState): Effect.Effect<void> =>
+    const watchUnownedScripts = (state: ThreadState): Effect.Effect<void> =>
       Effect.suspend(() =>
         streamFailure === undefined ? recoverScripts(state) : Effect.void,
       ).pipe(
-        Effect.delay(FOREIGN_SCRIPT_CHECK_INTERVAL),
+        Effect.delay(UNOWNED_SCRIPT_CHECK_INTERVAL),
         Effect.repeat({
           while: () =>
             threads.get(state.sessionId) === state &&
-            [...state.scriptJobs].some((id) => foreignScripts.has(id)),
+            [...state.scriptJobs].some((id) => !scriptServers.has(id)),
         }),
         Effect.asVoid,
       );
@@ -5017,7 +5019,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const discovery = state.pendingScriptDiscovery;
       const known = [...state.scriptJobs];
-      const serverStartedAt = connection.startedAt ?? 0;
       const inventory = yield* connection.runningScripts(state.sessionId).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -5032,34 +5033,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (inventory !== undefined) {
             const running = new Set(
               inventory.data
-                .filter((job) => job.sessionID === state.sessionId && !endedScripts.has(job.id))
+                .filter(
+                  (job) =>
+                    job.sessionID === state.sessionId &&
+                    !stoppedScripts.has(job.id) &&
+                    !diedWithServer(job.id),
+                )
                 .map((job) => job.id),
             );
             if (discovery !== undefined) {
               delete state.pendingScriptDiscovery;
-              let foreign = false;
-              for (const { id, time } of inventory.data) {
-                if (!running.has(id) || discovery.has(id)) continue;
-                state.scriptJobs.add(id);
-                if (time !== undefined && time.started < serverStartedAt) {
-                  foreignScripts.add(id);
-                  foreign = true;
-                }
+              for (const id of running) {
+                if (!discovery.has(id)) state.scriptJobs.add(id);
               }
-              if (foreign) yield* Effect.forkIn(watchForeignScripts(state), sessionScope);
+              if (
+                connection.processExit !== undefined &&
+                [...state.scriptJobs].some((id) => !scriptServers.has(id))
+              )
+                yield* Effect.forkIn(watchUnownedScripts(state), sessionScope);
             }
             for (const id of known) {
-              if (running.has(id)) continue;
-              state.scriptJobs.delete(id);
-              foreignScripts.delete(id);
+              if (!running.has(id)) state.scriptJobs.delete(id);
             }
           }
-          if (scriptServerExited) {
-            for (const id of known) {
-              if (foreignScripts.has(id) || !state.scriptJobs.delete(id)) continue;
-              endedScripts.add(id);
-            }
-          }
+          for (const id of known) if (diedWithServer(id)) state.scriptJobs.delete(id);
           yield* syncRosterAncestors(state);
         }),
       );
@@ -5237,7 +5234,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.as(true),
           Effect.raceFirst(Effect.succeed(false)),
         ));
-      if (serverExited) scriptServerExited = true;
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -5279,7 +5275,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* next.processExit === undefined
         ? reconcile(serverExited).pipe(Effect.timeout(RECONCILE_TIMEOUT))
         : whileAlive(next.processExit, reconcile(serverExited));
-      scriptServerExited = false;
+      launchServer = next.client;
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.

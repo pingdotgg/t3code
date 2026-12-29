@@ -240,7 +240,6 @@ export const replayServer = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -273,13 +272,26 @@ export const replayServer = (
       external: options?.external ?? false,
       environment: {},
     };
+    let retired = 0;
+    const processes = new Map<number, typeof connection.client>();
     const lend = () => {
       const exits = controller.exits;
+      // A new process gets a new client; a dropped stream (its own processExit) keeps it.
+      const generation = retired + (options?.processExit === undefined ? exits : 0);
+      const client = processes.get(generation) ?? { ...connection.client };
+      processes.set(generation, client);
       const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
       return {
         ...connection,
-        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
-        ...(options?.startedAt === undefined ? {} : { startedAt: options.startedAt }),
+        client,
+        ...(options?.external
+          ? {}
+          : {
+              processExit: options?.processExit ?? exited,
+              retire: Effect.sync(() => {
+                retired += 1;
+              }),
+            }),
       };
     };
     const borrowers = options?.borrowers;
@@ -309,7 +321,6 @@ const makeReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
@@ -371,7 +382,6 @@ export const openCode2ReplayAdapter = (
   options?: {
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
-    readonly startedAt?: number;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;

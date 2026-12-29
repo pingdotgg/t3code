@@ -2,7 +2,6 @@ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/sna
 // One OpenCode 2 process serves all directories; share it across instance threads.
 import type { OpenCodeClient } from "@opencode/client/effect";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -29,8 +28,6 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly environment: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
-  /** When an owned process was first reached; it ran nothing before this. */
-  readonly startedAt?: number;
   /** Ends an owned process once its borrowers let go, and lends it to no one else. */
   readonly retire?: Effect.Effect<void>;
 }
@@ -164,7 +161,6 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     password: Redacted.Redacted,
     external: boolean,
   ) {
-    const startedAt = yield* Clock.currentTimeMillis;
     const api = yield* opencode.connect({ baseUrl: url, password });
     const version = yield* verifyServer(api.client, input.environment);
     return {
@@ -172,7 +168,6 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
       url,
       version,
       external,
-      ...(external ? {} : { startedAt }),
       environment: input.environment,
     } satisfies OpenCode2Connection;
   });

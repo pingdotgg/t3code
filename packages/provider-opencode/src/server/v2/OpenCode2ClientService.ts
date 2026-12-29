@@ -64,7 +64,6 @@ export const ScriptJobs = Schema.Struct({
       id: Schema.String,
       sessionID: Schema.String,
       status: Schema.Literal("running"),
-      time: Schema.optional(Schema.Struct({ started: Schema.Number })),
     }),
   ),
 });

@@ -2796,6 +2796,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const launchScript = (jobID: string) => [
+    ...promptSeq(),
+    execStart(),
+    ...toolOk("call-script", "execute", { code: "work()" }, [{ type: "text", text: "Running" }], {
+      jobID,
+    }),
+    execOk(),
+  ];
+
   it.effect("drops scripts whose server exited even when its replacement still lists them", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
@@ -2814,7 +2823,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...openRequests(),
           ...activeSeq(),
           ...inventory,
-          ...reqData("job.list", query, [job]),
+          ...reqData("job.list", query, []),
+          ...instructionsPut(SESSION),
+          ...launchScript("cm_orphan"),
           ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
@@ -2823,7 +2834,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           // The job row outlives its process; only the exited server could have finished it.
           ...reqData("job.list", query, [job]),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...instructionsPut(SESSION),
           ...promptSeq(),
           execOk(),
         ],
@@ -2840,6 +2850,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
+      yield* thread.turn("run it");
       assert.isTrue(
         yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
       );
@@ -2852,21 +2863,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
-    "keeps another process's scripts when T3's server exits, until cleared or stopped",
+    "keeps scripts of unknown origin when T3's server exits, until cleared or stopped",
     () =>
       Effect.gen(function* () {
         const query = { sessionID: SESSION, kind: "codemode", status: "running" };
-        const job = (id: string, started: number) => ({
+        const job = (id: string) => ({
           id,
           kind: "codemode",
           sessionID: SESSION,
           status: "running",
-          time: { started },
         });
-        // Started before T3's server, so a shared OpenCode service may still run them.
-        const service = job("cm_service", 998);
-        const cleared = job("cm_cleared", 999);
-        const managed = job("cm_managed", 1_000);
+        // T3 only ever sees these two listed, so a shared OpenCode service may still run them.
+        const service = job("cm_service");
+        const cleared = job("cm_cleared");
+        const managed = job("cm_managed");
         const gate = makeProviderReplayGate(["server-gone"]);
         const inventory = [
           ...req("rpc.call", "<any>", { output: null }),
@@ -2882,7 +2892,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             ...opening,
             ...resume,
-            ...reqData("job.list", query, [service, cleared, managed]),
+            ...reqData("job.list", query, [service, cleared]),
+            ...instructionsPut(SESSION),
+            ...launchScript(managed.id),
             ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
@@ -2891,11 +2903,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...reqData("job.list", query, [service, cleared, managed]),
             ...reqData("job.list", query, [service, managed]),
             // OpenCode accepts this and changes nothing when another process runs the job.
-            ...req("job.cancel", { id: "cm_service" }),
+            ...req("job.cancel", { id: service.id }),
             ...resume,
             ...reqData("job.list", query, [service, managed]),
           ],
-          { version: "2.3.1", startedAt: 1_000, replayGate: gate },
+          { version: "2.3.1", replayGate: gate },
         );
         const { session } = harness;
         const awaitTasks = (ids: ReadonlyArray<string>) =>
@@ -2908,20 +2920,60 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const thread = yield* harness.ensureThread({
           existingProviderThread: baseProviderThread(yield* DateTime.now),
         });
+        yield* thread.turn("run it");
         const providerThread = thread.currentProviderThread();
-        assert.deepEqual(
-          providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
-          ["cm_service", "cm_cleared", "cm_managed"],
-        );
+        yield* awaitTasks([service.id, cleared.id, managed.id]);
         gate.release("server-gone");
-        yield* awaitTasks(["cm_service", "cm_cleared"]);
+        yield* awaitTasks([service.id, cleared.id]);
         yield* TestClock.adjust("30 seconds");
-        yield* awaitTasks(["cm_service"]);
-        yield* session.stopTask!({ providerThread, taskId: "cm_service" });
+        yield* awaitTasks([service.id]);
+        yield* session.stopTask!({ providerThread, taskId: service.id });
         yield* session.unloadThread!({ providerThread });
         const resumed = yield* session.resumeThread({ providerThread });
         assert.deepEqual(resumed.pendingBackgroundTasks ?? [], []);
       }),
+  );
+
+  it.effect("does not bring back scripts of a server Force stop retired", () =>
+    Effect.gen(function* () {
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const job = { id: "cm_retired", kind: "codemode", sessionID: SESSION, status: "running" };
+      const resume = [
+        ...opening,
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq(),
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const adapter = yield* openCode2ReplayAdapter(
+        [
+          ...resume,
+          ...reqData("job.list", query, []),
+          ...instructionsPut(SESSION),
+          ...launchScript(job.id),
+          ...resume,
+          ...reqData("job.list", query, [job]),
+        ],
+        { version: "2.3.1" },
+      );
+      const open = AdapterHarness.open(adapter, {
+        threadId,
+        providerSessionId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const existingProviderThread = baseProviderThread(yield* DateTime.now);
+      yield* Effect.gen(function* () {
+        const harness = yield* open;
+        const thread = yield* harness.ensureThread({ existingProviderThread });
+        yield* thread.turn("run it");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        yield* harness.session.retireProcess!;
+      }).pipe(Effect.scoped);
+      const thread = yield* (yield* open).ensureThread({ existingProviderThread });
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+    }),
   );
 
   it.effect("keeps a rejected steer unconfirmed through Stop", () =>
