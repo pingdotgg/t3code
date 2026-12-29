@@ -362,6 +362,7 @@ function changesRecord(
   return (
     (event.type === "turn-item.updated" ||
       event.type === "message.updated" ||
+      event.type === "plan.updated" ||
       event.type === "subagent.updated") &&
     ids.has(event.payload.id)
   );
@@ -702,7 +703,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Atomic with concurrent history meta updates: never get-then-set the whole
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
-    const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
+    yield* SubscriptionRef.update(state, (previous) => {
       if (replacesHistory) snapshotGeneration += 1;
       const history =
         options?.history !== undefined
@@ -730,18 +731,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history)) {
-      const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
-      yield* queuePersist(
-        snapshotToPersist(
-          snapshotSequence,
-          eventLogId,
-          thread,
-          next.history,
-          yield* Ref.get(acceptsBoundedSocketSnapshots),
-        ),
-      );
-    }
+    yield* queueSettled;
   });
 
   const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>

@@ -1,4 +1,4 @@
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -150,6 +150,19 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
     const row = (n: number, status: "completed" | "running" = "completed") =>
       Thread.workItem(`joined-${n}`, runId, n, { status });
     const ids = (...rows: ReadonlyArray<number>) => rows.map((n) => `joined-${n}`);
+    // The page leaves out this row but holds its message.
+    const reply = Thread.turnMessage("joined-2", "message-joined-2", runId, 2, "Hello there");
+    const streaming = { text: "Hello", streaming: true };
+    const heldReply = {
+      item: { ...reply.item, ...streaming, status: "running", completedAt: null },
+      message: { ...reply.message, ...streaming },
+    } as typeof reply;
+    const replyEvent = {
+      threadId: THREAD_ID,
+      runId,
+      nodeId: reply.item.nodeId!,
+      occurredAt: THREAD.updatedAt,
+    };
     let requests = 0;
 
     return Story.make({ name: "thread-page-joins", hosts: [box] })(
@@ -160,7 +173,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
             requests === 1 ? ([9, [row(3), row(4)]] as const) : ([20, [row(8)]] as const);
           return Thread.boundedSnapshot(
             sequence,
-            Thread.projection({ title: "Newest page", turnItems }),
+            Thread.projection({ title: "Newest page", messages: [reply.message], turnItems }),
             4,
             { historyCursor: "above-page", hasMoreHistory: true },
           );
@@ -171,12 +184,15 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Thread.push(
         box,
         Thread.snapshot(
-          6,
-          Thread.projection({ turnItems: [row(1, "running"), row(2), row(3, "running")] }),
+          3,
+          Thread.projection({
+            messages: [heldReply.message],
+            turnItems: [row(1, "running"), heldReply.item, row(3, "running")],
+          }),
         ),
         Thread.synced(),
       ),
-      Thread.await(box, THREAD_ID, { status: "live", sequence: 6 }),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 3 }),
       Connection.setEndpoint(box, { socketOpenDelay: "1 second" }),
       Story.Host.dropSockets(box),
       Story.settle(),
@@ -187,9 +203,40 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
 
       // The rows above the page are as old as the cursor, so the resume starts there.
-      Thread.acceptSub(box, { match: { afterSequence: 6 } }),
+      Thread.acceptSub(box, { match: { afterSequence: 3 } }),
       Thread.push(
         box,
+        {
+          kind: "event",
+          sequence: 4,
+          event: {
+            ...replyEvent,
+            id: EventId.make("event-reply-message"),
+            type: "message.updated",
+            payload: heldReply.message,
+          },
+        },
+        {
+          kind: "event",
+          sequence: 5,
+          event: {
+            ...replyEvent,
+            id: EventId.make("event-reply-item"),
+            type: "turn-item.updated",
+            payload: heldReply.item,
+          },
+        },
+        {
+          kind: "text-delta",
+          sequence: 6,
+          target: "message",
+          id: reply.message.id,
+          mirrorItemId: reply.item.id,
+          offset: 5,
+          chunk: " there",
+          occurredAt: THREAD.updatedAt,
+          done: true,
+        },
         Thread.workItemEvent(THREAD_ID, runId, 7, "joined-1", 1),
         Thread.titleEvent(THREAD, 8, "Already in the page"),
         Thread.synced(),
@@ -199,7 +246,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         title: "Newest page",
         sequence: 9,
         visibleItems: ids(1, 2, 3, 4),
-        itemStatus: { "joined-1": "completed", "joined-3": "completed" },
+        itemStatus: { "joined-1": "completed", "joined-2": "completed", "joined-3": "completed" },
       }),
 
       // Turns are missing between the rows held and this page.

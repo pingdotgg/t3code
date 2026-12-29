@@ -23,6 +23,7 @@ import {
   applyHistoryRangeMeta,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
+  heldRowsAbovePage,
   historyGapSeamsByRow,
   MAX_AUTO_CONTINUE_HISTORY_BYTES,
   MAX_AUTO_CONTINUE_HISTORY_ITEMS,
@@ -271,6 +272,14 @@ describe("threadHistoryMerge", () => {
       historyCursor: "before-40",
       gaps: [{ cursor: "before-90", seamItemId: "item-90", afterOrdinal: 50, ordinal: 91 }],
     });
+  });
+
+  it("joins rows held inside a page's gap only to a page whose prompt is held too", () => {
+    const held = [row(90), row(94), row(95)];
+    const page = [row(1), row(95)];
+    const gaps = [{ seamItemId: "item-95", ordinal: 96, afterOrdinal: 2, cursor: "before-95" }];
+    expect(heldRowsAbovePage([row(1), ...held], page, gaps)).toEqual([row(1), row(90), row(94)]);
+    expect(heldRowsAbovePage(held, page, gaps)).toBeNull();
   });
 
   it("prepends older rows and dedupes by source identity", () => {

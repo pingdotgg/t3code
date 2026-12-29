@@ -64,10 +64,25 @@ export function heldRowsAbovePage(
     held.some(({ item }) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal),
   );
   if (filled === undefined && page.some((row) => row.sourceItemId === oldest.seamItemId)) return [];
+  // The rows held inside the gap cannot go above a prompt that is older than they are.
+  if (filled !== undefined && !held.some(({ item }) => item.ordinal === filled.afterOrdinal)) {
+    return null;
+  }
   const joinId = (filled ?? oldestHistorySeam(page))?.seamItemId;
   const join = held.findIndex((row) => row.sourceItemId === joinId);
   return join === -1 ? null : held.slice(0, join);
 }
+
+/**
+ * A row's ID and that of the message or plan its text streams into. One replayed change can carry
+ * both, so a record belongs to its row, also when a page without the row holds a newer copy.
+ */
+const streamedIds = (item: OrchestrationV2TurnItem): ReadonlyArray<string> =>
+  "messageId" in item
+    ? [item.id, item.messageId]
+    : item.type === "proposed_plan"
+      ? [item.id, item.planId]
+      : [item.id];
 
 /** Puts the held rows that `heldRowsAbovePage` found back above the page, with their records. */
 export function keepHeldRowsAbovePage(
@@ -82,14 +97,12 @@ export function keepHeldRowsAbovePage(
 } {
   const inPage = new Set<string>([
     ...page.data.visibleTurnItems.map((row) => row.sourceItemId),
-    ...page.data.turnItems.map((item) => item.id),
-    ...page.data.messages.map((message) => message.id),
+    ...page.data.turnItems.flatMap(streamedIds),
     ...page.data.subagents.map((agent) => agent.id),
   ]);
   const heldIds = new Set<string>();
   for (const { sourceItemId, item } of above) {
-    heldIds.add(sourceItemId);
-    if ("messageId" in item) heldIds.add(item.messageId);
+    for (const id of [sourceItemId, ...streamedIds(item)]) heldIds.add(id);
     if (item.type === "subagent") heldIds.add(item.subagentId);
   }
   for (const id of inPage) heldIds.delete(id);

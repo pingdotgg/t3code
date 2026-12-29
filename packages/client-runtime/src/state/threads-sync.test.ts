@@ -1338,6 +1338,36 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect("does not save rows above a newer page before the resume brought their changes", () =>
+      Effect.gen(function* () {
+        const recent = command("recent-command", "completed", 0, 3);
+        const harness = yield* makeHarness({
+          cached: cachedProjection([...cached.turnItems, recent]),
+          cachedHistory,
+          completionMarker: true,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { snapshotSequence: 9, projection: cachedItem(recent) },
+            history: { historyCursor: "above-page", hasMoreHistory: true },
+          },
+          ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+        });
+        yield* SubscriptionRef.set(harness.connecting, Option.some(PREPARED));
+        yield* awaitThreadState(harness.observed, (value) => value.sequence === 9);
+        yield* awaitSubscriptionCount(harness, 2);
+
+        yield* harness.reconcilePendingWork;
+        yield* TestClock.adjust("1 second");
+        expect(statuses(yield* SubscriptionRef.get(harness.threadState)).pending).toEqual([]);
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(harness.savedThreads)).toMatchObject([{ snapshotSequence: 9 }]);
+      }),
+    );
+
     it.effect("keeps items the server still runs or does not return", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
