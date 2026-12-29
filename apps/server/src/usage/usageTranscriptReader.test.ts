@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
-import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, describe, it, vi } from "@effect/vitest";
 
 import { TEST_FORMATS } from "./usageTestFormats.ts";
 import {
@@ -228,6 +228,21 @@ describe("incomplete compressed transcripts", () => {
     await NodeFSP.writeFile(filePath, bytes);
 
     assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
+  });
+
+  it("gives up on a zero-filled archive without a read per empty block", async () => {
+    const filePath = NodePath.join(dir, "archived.jsonl.zst");
+    // After a frame header, zeros parse as an endless run of empty, non-final raw blocks.
+    await NodeFSP.writeFile(filePath, Buffer.concat([first.subarray(0, 6), Buffer.alloc(65_536)]));
+    const probe = await NodeFSP.open(filePath, "r");
+    const reads = vi.spyOn(Object.getPrototypeOf(probe), "read");
+    try {
+      assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
+      assert.isBelow(reads.mock.calls.length, 100);
+    } finally {
+      reads.mockRestore();
+      await probe.close();
+    }
   });
 
   it("reads a complete frame of empty content as no usage", async () => {
