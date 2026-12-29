@@ -72,6 +72,9 @@ export interface WebExtensionApi {
       ]
     >;
     readonly onRemoved: BrowserEvent<[tabId: number, info: unknown]>;
+    /** A tab leaving its window, or arriving in another. */
+    readonly onDetached?: BrowserEvent<[tabId: number, info: unknown]>;
+    readonly onAttached?: BrowserEvent<[tabId: number, info: unknown]>;
     readonly onActivated: BrowserEvent<[info: { tabId: number; windowId: number }]>;
   };
   readonly windows: {

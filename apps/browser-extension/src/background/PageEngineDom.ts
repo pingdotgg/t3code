@@ -52,6 +52,10 @@ export async function evaluateInPage(
   const blockedByPolicy = (error: unknown) =>
     error instanceof EvalError ||
     /unsafe-eval|content security policy|blocked by csp/i.test(message(error));
+  // The marker comes first, and a directive counts only at the very start.
+  const strict = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(["'])use strict\1\s*(?:;|\n|$)/.test(
+    expression,
+  );
   try {
     let value: unknown;
     try {
@@ -59,7 +63,9 @@ export async function evaluateInPage(
       // Indirect, so it runs as a script of the page's own; the first statement marks that
       // it ran, which tells a syntax error from one the script threw.
       // oxlint-disable-next-line no-eval -- evaluate exists to run the agent's script
-      value = (0, eval)(`void (globalThis[${JSON.stringify(RAN)}] = true);${expression}`);
+      value = (0, eval)(
+        `${strict ? '"use strict";' : ""}void (globalThis[${JSON.stringify(RAN)}] = true);${expression}`,
+      );
     } catch (error) {
       if (!(error instanceof SyntaxError) || host[RAN] === true) throw error;
       const AsyncFunction = (async () => undefined).constructor as new (
@@ -179,7 +185,8 @@ export const layer = (api: WebExtensionApi) => {
 
   /**
    * A PNG data URL of the tab. Without `captureTab` (Safari) the capture is of whatever its
-   * window shows, so it counts only while the tab is the one showing, before and after.
+   * window shows, so it counts only when the tab was the one showing all along: any tab that
+   * was switched to, or moved between windows, meanwhile may be what it shows.
    */
   const captureOne = Effect.fnUntraced(function* (tabId: number) {
     const captureTab = api.tabs.captureTab?.bind(api.tabs);
@@ -196,14 +203,33 @@ export const layer = (api: WebExtensionApi) => {
     const notShowing = executionFailure(
       "This browser captures only the tab its window shows. Ask the user to switch to the agent's tab, then retry.",
     );
+    let changed = false;
+    const onChange = () => {
+      changed = true;
+    };
+    const { onActivated, onAttached, onDetached } = api.tabs;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        onActivated.addListener(onChange);
+        onAttached?.addListener(onChange);
+        onDetached?.addListener(onChange);
+      }),
+      () =>
+        Effect.sync(() => {
+          onActivated.removeListener(onChange);
+          onAttached?.removeListener(onChange);
+          onDetached?.removeListener(onChange);
+        }),
+    );
     const before = yield* showing;
     if (!before.active) return yield* notShowing;
     const dataUrl = yield* call("tabs.captureVisibleTab", () =>
       captureVisible(before.windowId, { format: "png" }),
     ).pipe(Effect.mapError(fromApiError));
-    if (!(yield* showing).active) return yield* notShowing;
+    const after = yield* showing;
+    if (changed || !after.active || after.windowId !== before.windowId) return yield* notShowing;
     return dataUrl;
-  });
+  }, Effect.scoped);
 
   // Each frame gets its own, so no frame of an agent tab blocks on a dialog either.
   const install = (tabId: number, native: boolean) =>
