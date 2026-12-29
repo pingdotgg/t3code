@@ -131,6 +131,8 @@ export function deriveThreadCheckpointSummaries(
 
 interface ChangedPaths {
   readonly paths: ReadonlySet<string>;
+  /** Basename to unique nested path, or null when multiple nested paths share a basename. */
+  byBasename?: ReadonlyMap<string, string | null>;
   /** A turn that lists only some of its files can hide another file with the same name. */
   readonly truncated: boolean;
 }
@@ -168,6 +170,19 @@ function changedPathsOf(
   return changed;
 }
 
+function basenamesOf(changed: ChangedPaths): ReadonlyMap<string, string | null> {
+  if (changed.byBasename !== undefined) return changed.byBasename;
+  const byBasename = new Map<string, string | null>();
+  for (const path of changed.paths) {
+    const slash = path.lastIndexOf("/");
+    if (slash < 0) continue;
+    const basename = path.slice(slash + 1);
+    byBasename.set(basename, byBasename.has(basename) ? null : path);
+  }
+  changed.byBasename = byBasename;
+  return byBasename;
+}
+
 /**
  * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
  * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
@@ -185,23 +200,21 @@ export function findLatestTurnChangingFile<
 ): { readonly summary: Summary; readonly path: string } | null {
   // Checkpoints list `src/foo.ts`; a link can say `./src/foo.ts`.
   const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
+  const isBasename = needsWorkspaceBasenameLookup(linkPath);
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
-    const { paths, truncated } = changedPathsOf(summary);
-    let found: ReadonlyArray<string> = [];
-    if (paths.has(linkPath)) found = [linkPath];
-    else if (needsWorkspaceBasenameLookup(linkPath)) {
-      const suffix = `/${linkPath}`;
-      const matches: Array<string> = [];
-      for (const changed of paths) if (changed.endsWith(suffix)) matches.push(changed);
-      found = matches;
+    const changed = changedPathsOf(summary);
+    if (changed.paths.has(linkPath)) {
+      return { summary, path: linkPath };
     }
-    const [path] = found;
-    if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
-      return { summary, path };
+    // Never fall back to an older turn past an incomplete or ambiguous one.
+    if (changed.truncated) return null;
+    if (isBasename) {
+      const match = basenamesOf(changed).get(linkPath);
+      if (match !== undefined) {
+        return match === null ? null : { summary, path: match };
+      }
     }
-    // Never fall back to an older turn past an ambiguous or incomplete one.
-    if (found.length > 0 || truncated) return null;
   }
   return null;
 }

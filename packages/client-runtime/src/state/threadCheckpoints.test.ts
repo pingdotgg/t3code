@@ -183,6 +183,13 @@ describe("findLatestTurnChangingFile", () => {
     expect(
       findLatestTurnChangingFile([older, turn(["a/user.ts", "b/user.ts"])], "user.ts"),
     ).toBeNull();
+    expect(
+      findLatestTurnChangingFile([older, turn(["a/user.ts", "b/user.ts", "c/user.ts"])], "user.ts"),
+    ).toBeNull();
+    expect(
+      findLatestTurnChangingFile([older, turn(["user.ts", "a/user.ts"])], "user.ts")?.path,
+    ).toBe("user.ts");
+    expect(findLatestTurnChangingFile([older, turn(["x.ts"], true)], "x.ts")?.path).toBe("x.ts");
     expect(findLatestTurnChangingFile([older, turn(["x.ts"], true)], "math.ts")).toBeNull();
     expect(
       findLatestTurnChangingFile(
