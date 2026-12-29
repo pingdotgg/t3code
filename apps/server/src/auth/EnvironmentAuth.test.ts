@@ -539,6 +539,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("keeps a pairing link usable when recording the DPoP proof fails", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const key = makeDpopKey();
+        const pairing = yield* serverAuth.issuePairingCredential({
+          scopes: ["orchestration:read"],
+        });
+        const redeem = (
+          consumeProof: Effect.Effect<void, EnvironmentAuth.ServerAuthInvalidCredentialError>,
+        ) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            pairing.credential,
+            undefined,
+            requestMetadata,
+            { proofKeyThumbprint: key.thumbprint, consumeProof },
+          );
+        const replay = new EnvironmentAuth.ServerAuthInvalidCredentialError({
+          dpopFailureReason: "replay",
+        });
+
+        expect(yield* Effect.flip(redeem(Effect.fail(replay)))).toBe(replay);
+        expect((yield* serverAuth.listPairingLinks()).map((link) => link.id)).toContain(pairing.id);
+        expect((yield* redeem(Effect.void)).token_type).toBe("DPoP");
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("preserves pairing grants after rejecting scopes they do not grant", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
