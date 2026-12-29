@@ -3213,8 +3213,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }),
     );
 
-  // Checks out the checkpoint's submodules whose checkout is gone, at the commit it recorded. They
-  // have no edits or branch to lose. Nested ones follow the root's submodule.recurse, as in Git.
+  // Checks out the checkpoint's submodules whose folder is missing or empty, at the commit it
+  // recorded. Nested ones follow the root's submodule.recurse, as in Git.
   const repopulateSubmodules = Effect.fn("GitVcsDriver.checkpoints.repopulateSubmodules")(
     function* (
       cwd: string,
@@ -3269,6 +3269,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* Effect.gen(function* () {
           if (yield* fileSystem.exists(path.join(checkout, ".git"))) {
             return yield* repopulateSubmodules(checkout, checkpoint);
+          }
+          // Files without a checkout, as after a deinit, are in no checkpoint.
+          if (
+            (yield* fileSystem.exists(checkout)) &&
+            (yield* fileSystem.readDirectory(checkout)).length > 0
+          ) {
+            return;
           }
           // Without a local clone, Git would fail and leave a broken .git file behind.
           if (!(yield* fileSystem.exists(path.join(modulesDir, name)))) return;

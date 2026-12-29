@@ -2723,6 +2723,26 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       const ref = yield* git(cwd, ["for-each-ref", "refs/t3"]);
       assert.strictEqual(ref.stdout, "");
     }
+
+    // No checkpoint holds files in a deinitialized submodule's folder, so a restore leaves them.
+    yield* git(root, ["checkout", "HEAD", "--", ".gitmodules"]);
+    yield* git(root, ["config", "submodule.active", "."]);
+    yield* git(root, ["submodule", "deinit", "-f", "--", "library"]);
+    yield* fileSystem.writeFileString(files[1]!, "local file\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
+    yield* fileSystem.writeFileString(files[0]!, "changed\n");
+    const prepared = yield* driver.checkpoints.prepareRestore!({ cwd: root, checkpointRef });
+    assert.isDefined(prepared);
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: copyRef });
+    yield* driver.checkpoints.restoreCheckpoint({
+      cwd: root,
+      checkpointRef,
+      prepared,
+      currentCheckpointRef: copyRef,
+    });
+    assert.strictEqual(yield* fileSystem.readFileString(files[0]!), "original\n");
+    assert.strictEqual(yield* fileSystem.readFileString(files[1]!), "local file\n");
+    assert.isFalse(yield* fileSystem.exists(path.join(libraryCheckout, ".git")));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
