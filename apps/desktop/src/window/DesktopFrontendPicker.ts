@@ -147,7 +147,14 @@ export const pickCustomFrontend = Effect.fn("desktop.menu.pickCustomFrontend")(f
       }
     });
     picker.webContents.on("before-input-event", (_, input) => {
-      if (input.key === "Escape") picker.close();
+      if (
+        input.type === "keyDown" &&
+        input.key === "Escape" &&
+        !(input.isAutoRepeat || input.isComposing) &&
+        !(input.control || input.alt || input.meta || input.shift)
+      ) {
+        picker.close();
+      }
     });
     picker.webContents.on("preferred-size-changed", (_, size) => {
       if (picker.isDestroyed()) return;
