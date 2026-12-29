@@ -27,6 +27,7 @@ import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state"
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { useConnectTunnelSwitch } from "~/cloud/useConnectTunnelSwitch";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
@@ -238,6 +239,7 @@ function useGate(environment: EnvironmentPresentation) {
   const environmentId = environment.environmentId;
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const controller = useCloudLinkController(environmentId);
+  const tunnel = useConnectTunnelSwitch();
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
     environmentId === usePrimaryEnvironmentId() ||
@@ -309,11 +311,19 @@ function useGate(environment: EnvironmentPresentation) {
   };
   const turnOn = async () => {
     setConnecting(true);
-    const ok = await controller.reconcileCloudState({
-      managedTunnel: true,
-      publish: controller.publishAgentActivity,
-    });
-    if (!ok) setConnecting(false);
+    // Cloud apps need the public address, so a machine that is linked without a tunnel gets one.
+    const ok = controller.connectOn
+      ? await tunnel.switchTunnel({ environmentId, enabled: true })
+      : await controller.reconcileCloudState({
+          connect: true,
+          publish: controller.publishAgentActivity,
+        });
+    controller.linkState.refresh();
+    const latest = ok ? await readState({ target: { environmentId } }) : null;
+    // At the tunnel limit the machine is linked without one, so no tunnel is on its way.
+    if (latest?._tag !== "Success" || !isManagedTunnelActive(latest.value, undefined)) {
+      setConnecting(false);
+    }
   };
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
   // spend the one automatic check.
@@ -361,7 +371,8 @@ function useGate(environment: EnvironmentPresentation) {
     refreshList: () => void refreshDiscovery(),
     turnOn,
     operationError: controller.operationError,
-    tunnelLimit: controller.tunnelLimit,
+    // The link's own limit outlives a tunnel turned on after it.
+    tunnelLimit: connecting ? null : (tunnel.limitReached?.limit ?? controller.tunnelLimit),
   };
 }
 

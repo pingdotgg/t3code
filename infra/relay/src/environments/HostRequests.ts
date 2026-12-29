@@ -725,6 +725,7 @@ const make = Effect.gen(function* () {
       status: effectiveStatus(row, now),
       expiresAt: row.expiresAt,
       challenge,
+      ...(challenge === null ? {} : { directAccess: true }),
     }) satisfies RelayHostRequestHostView;
 
   const challengeRequest = (row: HostRequestRow) => ({
@@ -915,7 +916,12 @@ const make = Effect.gen(function* () {
 
       const result = yield* linker.link({
         userId: approverUserId,
-        request: { proof: input.proof, ...challengeRequest(row) },
+        request: {
+          proof: input.proof,
+          ...challengeRequest(row),
+          // Approving remote access covers reaching the machine without a tunnel too.
+          directAccessEnabled: row.managedTunnelsEnabled,
+        },
       });
       return {
         cloudUserId: approverUserId,
@@ -923,6 +929,10 @@ const make = Effect.gen(function* () {
         endpoint: result.endpoint,
         endpointRuntime: result.endpointRuntime,
         environmentCredential: result.environmentCredential,
+        directAccess: result.directAccess,
+        ...(result.tunnelLimitReached === undefined
+          ? {}
+          : { tunnelLimitReached: result.tunnelLimitReached }),
       };
     },
   );

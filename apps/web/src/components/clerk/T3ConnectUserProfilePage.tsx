@@ -1,5 +1,10 @@
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  connectMachineAccess,
+  connectMachineSummary,
+  tunnelsToFree,
+} from "@t3tools/client-runtime/relay";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -16,13 +21,26 @@ import {
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "@t3tools/client-runtime/relay";
+import {
+  type ConnectTunnelSwitch,
+  useConnectTunnelSwitch,
+} from "../../cloud/useConnectTunnelSwitch";
+import { useEnvironmentConnected } from "../../state/environments";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { T3ConnectHostRequests } from "../cloud/HostRequests";
-import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
+import {
+  T3CHAT_SUBSCRIPTION_URL,
+  TunnelOffConfirmation,
+  TunnelSwapPicker,
+  TunnelUsageMeter,
+  tunnelUpgradeCopy,
+} from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { stackedThreadToast } from "../ui/toastHelpers";
 import {
@@ -47,45 +65,113 @@ function linkedAtLabel(
       );
 }
 
-function endpointLabel(
-  environment: RelayClientEnvironmentRecord,
-  resolve: MessageResolver,
-): string {
-  return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+/** Turning a tunnel on asks the machine, so this device has to be connected to it. */
+function TunnelToggle({
+  environment,
+  tunnel,
+  disabled,
+  onTurnOff,
+}: {
+  readonly environment: RelayClientEnvironmentRecord;
+  readonly tunnel: ConnectTunnelSwitch;
+  readonly disabled: boolean;
+  readonly onTurnOff: () => void;
+}) {
+  const gt = useGT();
+  const connected = useEnvironmentConnected(environment.environmentId);
+  const access = connectMachineAccess(environment);
+  if (access === "none") return null;
+  const on = access === "tunnel";
+  const blocked = on
+    ? environment.directAccess
+      ? null
+      : gt`Update T3 Code on ${{ machine: environment.label }} to use it without a tunnel.`
+    : connected
+      ? null
+      : gt`Connect this device to ${{ machine: environment.label }} first. Only the machine can start its tunnel.`;
+  const control = (
+    <Switch
+      aria-label={gt`Tunnel for ${{ machine: environment.label }}`}
+      checked={on}
+      disabled={blocked !== null || disabled}
+      onCheckedChange={(enabled) =>
+        enabled
+          ? void tunnel.switchTunnel({ environmentId: environment.environmentId, enabled: true })
+          : onTurnOff()
+      }
+    />
+  );
+  return (
+    <div className="flex h-7 items-center gap-2 text-xs text-muted-foreground">
+      <span aria-hidden>
+        <T>Tunnel</T>
+      </span>
+      {blocked === null ? (
+        control
+      ) : (
+        <SharedTooltipTrigger
+          render={<span className="inline-flex">{control}</span>}
+          label={blocked}
+        />
+      )}
+    </div>
+  );
 }
 
 function T3ConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
+  readonly environments: ReadonlyArray<RelayClientEnvironmentRecord>;
+  readonly tunnel: ConnectTunnelSwitch;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
   readonly onConfirmationChange: (open: boolean) => void;
   readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
 }) {
-  const { environment } = props;
+  const { environment, tunnel } = props;
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const [confirmingTunnelOff, setConfirmingTunnelOff] = useState(false);
+  const limitReached =
+    tunnel.limitReached?.environmentId === environment.environmentId ? tunnel.limitReached : null;
+  const { environmentId } = environment;
+  const pending = tunnel.pendingId !== null;
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
-        <div className="flex items-start gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
           <div className="min-w-0 flex-1">
             <h3 dir="auto" className="truncate text-sm leading-4.5 font-medium text-foreground">
               {environment.label}
             </h3>
             <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-              {linkedAtLabel(environment.linkedAt, locale, m)} · {endpointLabel(environment, m)}
+              {[
+                linkedAtLabel(environment.linkedAt, locale, m),
+                connectMachineSummary(environment, m),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
-          <CollapsibleTrigger
-            render={
-              <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
-                <T>Deregister</T>
-              </Button>
-            }
-          />
+          <div className="flex shrink-0 items-center justify-between gap-4">
+            <TunnelToggle
+              environment={environment}
+              tunnel={tunnel}
+              disabled={props.mutationPending || pending}
+              onTurnOff={() => setConfirmingTunnelOff(true)}
+            />
+            <CollapsibleTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="destructive-outline"
+                  disabled={props.mutationPending || pending}
+                >
+                  <T>Deregister</T>
+                </Button>
+              }
+            />
+          </div>
         </div>
 
         <CollapsiblePanel>
@@ -105,8 +191,8 @@ function T3ConnectEnvironmentRow(props: {
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
+                  T3 Connect access will be revoked and any tunnel will be removed. Local
+                  connections on your devices are not changed.
                 </T>
               </p>
               <div className="mt-4 flex justify-end gap-2">
@@ -121,7 +207,7 @@ function T3ConnectEnvironmentRow(props: {
                 <Button
                   size="sm"
                   variant="destructive"
-                  disabled={props.mutationPending}
+                  disabled={props.mutationPending || pending}
                   onClick={() => props.onDeregister(environment)}
                 >
                   {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
@@ -131,6 +217,35 @@ function T3ConnectEnvironmentRow(props: {
           </div>
         </CollapsiblePanel>
       </Collapsible>
+      {confirmingTunnelOff && connectMachineAccess(environment) === "tunnel" ? (
+        <div className="pt-3">
+          <TunnelOffConfirmation
+            environmentId={environmentId}
+            machine={environment.label}
+            pending={pending}
+            onCancel={() => setConfirmingTunnelOff(false)}
+            onConfirm={async () => {
+              if (await tunnel.switchTunnel({ environmentId, enabled: false })) {
+                setConfirmingTunnelOff(false);
+              }
+            }}
+          />
+        </div>
+      ) : null}
+      {limitReached !== null ? (
+        <div className="pt-3">
+          <TunnelSwapPicker
+            machine={environment.label}
+            limit={limitReached.limit}
+            candidates={tunnelsToFree(props.environments, environmentId)}
+            pending={pending}
+            onCancel={tunnel.dismissLimit}
+            onPick={(insteadOf) =>
+              void tunnel.switchTunnel({ environmentId, enabled: true, insteadOf })
+            }
+          />
+        </div>
+      ) : null}
     </ClerkUserProfileRow>
   );
 }
@@ -231,7 +346,7 @@ export function T3ConnectUserProfilePage() {
       toastManager.add({
         type: "success",
         title: gt`Server deregistered`,
-        description: gt`T3 Connect access was revoked and a host space is now available.`,
+        description: gt`T3 Connect access was revoked.`,
       });
       return;
     }
@@ -273,6 +388,7 @@ export function T3ConnectUserProfilePage() {
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
+  const tunnel = useConnectTunnelSwitch();
   const usage = useManagedTunnelUsage();
   const hostRequests = useManagedRelayHostRequests();
   const refreshAll = () => {
@@ -316,6 +432,8 @@ export function T3ConnectUserProfilePage() {
               <T3ConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
+                environments={environments}
+                tunnel={tunnel}
                 confirmationOpen={
                   confirming?.environmentId === environment.environmentId &&
                   confirming.linkedAt === environment.linkedAt

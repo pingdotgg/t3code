@@ -104,7 +104,7 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthRelayWriteScope,
     title: msg("Manage relay"),
-    description: msg("Update relay preferences or unlink T3 Connect."),
+    description: msg("Update relay preferences, turn the tunnel on or off, or unlink T3 Connect."),
   },
   {
     scope: AuthRelayConfigureScope,

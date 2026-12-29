@@ -249,6 +249,7 @@ function CloudEnvironmentRow(props: {
   const presentation = availableCloudEnvironmentPresentation(
     {
       isStatusPending: props.environment.availability === "checking",
+      hasTunnel: props.environment.availability !== "unchecked",
       status: props.environment.status,
       statusError: props.environment.error,
       statusErrorTraceId: props.environment.traceId,

@@ -8,7 +8,7 @@ import {
   createAccessSettingsAtom,
   createAccessSettingWriter,
   isAccessSettingSaving,
-  tunnelOffQuestion,
+  connectOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
@@ -78,7 +78,7 @@ const {
 
 const ICONS: Record<AccessSettingId, string> = {
   approval: "checkmark.shield",
-  tunnel: "globe",
+  connect: "globe",
   preview: "desktopcomputer",
   activity: "bell.badge",
   webhooks: "tray.and.arrow.down",
@@ -105,11 +105,11 @@ export function AccessSettingsSection(props: {
   return (
     <GroupedSection separated title={m(msg("Settings"))}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
-        const account = id === "tunnel" || id === "activity" || id === "webhooks";
+        const account = id === "connect" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
         if (presence === "hidden") return null;
         if (account && !signedIn) {
-          return id === "tunnel" ? (
+          return id === "connect" ? (
             <MatrixListRow
               key={id}
               leading={<Icon name={ICONS[id]} size={22} color={theme.icon} />}
@@ -215,8 +215,8 @@ function AccessSwitch(props: {
   const change = async (on: boolean) => {
     const environments = state.writes(on);
     const question =
-      id === "tunnel" && !on
-        ? tunnelOffQuestion(
+      id === "connect" && !on
+        ? connectOffQuestion(
             settings.filter(({ environment }) =>
               environments.some(({ environmentId }) => environmentId === environment.environmentId),
             ),

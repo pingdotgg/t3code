@@ -26,8 +26,15 @@ import * as Connectivity from "../connection/connectivity.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import { connectMachineAccess } from "./tunnels.ts";
 
-export type RelayEnvironmentAvailability = "checking" | "online" | "offline" | "error";
+/** "unchecked" is a machine without a tunnel: only this device can tell whether it answers. */
+export type RelayEnvironmentAvailability =
+  | "checking"
+  | "online"
+  | "offline"
+  | "error"
+  | "unchecked";
 
 export interface RelayDiscoveredEnvironment {
   readonly environment: RelayClientEnvironmentRecord;
@@ -183,6 +190,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     clerkToken: string,
     environment: RelayClientEnvironmentRecord,
   ) {
+    if (connectMachineAccess(environment) !== "tunnel") {
+      yield* clearOfflineReport(environment.environmentId);
+      yield* updateEnvironment(generation, environment.environmentId, () => ({
+        environment,
+        availability: "unchecked",
+        status: Option.none(),
+        error: Option.none(),
+      }));
+      return;
+    }
     const result = yield* relay
       .getEnvironmentStatus({
         clerkToken,

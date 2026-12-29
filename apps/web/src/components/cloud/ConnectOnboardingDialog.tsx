@@ -21,6 +21,7 @@ import {
 import { isRestoredAccount } from "~/cloud/managedAuth";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { isConnectOn } from "@t3tools/client-runtime/t3-connect-state";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
@@ -182,7 +183,7 @@ function ConfiguredConnectOnboardingDialog() {
       linkStateData.linkRevoked !== true &&
       linkStateData.cloudUserId === openForAccount
     ) {
-      setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
+      setExposeEnvironment(isConnectOn(linkStateData, undefined));
       setPublishAgentActivity(linkStateData.publishAgentActivity);
     }
   }
@@ -227,7 +228,7 @@ function ConfiguredConnectOnboardingDialog() {
     }
     setIsApplying(true);
     const ok = await controller.reconcileCloudState({
-      managedTunnel: exposeEnvironment,
+      connect: exposeEnvironment,
       publish: publishAgentActivity,
     });
     setIsApplying(false);

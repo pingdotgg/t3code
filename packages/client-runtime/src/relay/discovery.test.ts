@@ -37,6 +37,9 @@ const environments = [
       providerKind: "cloudflare_tunnel",
     },
     linkedAt: "2026-06-01T00:00:00.000Z",
+    directAccess: true,
+    tunnelActive: true,
+    routes: [],
   },
   {
     environmentId: EnvironmentId.make("environment-2"),
@@ -47,6 +50,9 @@ const environments = [
       providerKind: "cloudflare_tunnel",
     },
     linkedAt: "2026-06-01T00:00:00.000Z",
+    directAccess: true,
+    tunnelActive: true,
+    routes: [],
   },
 ] satisfies ReadonlyArray<RelayClientEnvironmentRecord>;
 
@@ -131,6 +137,10 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     approveHostRequest: () => Effect.die("unused"),
     rejectHostRequest: () => Effect.die("unused"),
     connectEnvironment: () => Effect.die("unused"),
+    createConnectGrant: () => Effect.die("unused"),
+    verifyConnectGrant: () => Effect.die("unused"),
+    turnOffEnvironmentTunnel: () => Effect.die("unused"),
+    handOverEnvironmentTunnel: () => Effect.die("unused"),
     registerDevice: () => Effect.die("unused"),
     unregisterDevice: () => Effect.die("unused"),
     registerLiveActivity: () => Effect.die("unused"),

@@ -32,6 +32,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isRouteWithoutTunnel } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -43,7 +44,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
 import { pairRouteDirectly } from "~/connection/onboarding";
 import { cn } from "~/lib/utils";
-import type { EnvironmentPresentation } from "~/state/environments";
+import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -66,6 +67,7 @@ export function EnvironmentRoutesList({
   const order: Array<string> = shownPending === null ? savedIds : [...shownPending];
   const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
   const routes = order.flatMap((id) => byId.get(id) ?? []);
+  const discovery = useRelayEnvironmentDiscovery();
 
   const gt = useGT();
   const messages = useMessages();
@@ -151,6 +153,7 @@ ${{ address }}`,
                 position={index + 1}
                 inUse={connectionRouteId(route.target) === activeRouteId}
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
+                withoutTunnel={isRouteWithoutTunnel(discovery, route)}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
                 pairingRouteId={pairingRouteId}
@@ -179,6 +182,7 @@ function SortableRouteRow({
   position,
   inUse,
   refused,
+  withoutTunnel,
   removable,
   onRemove,
   pairingRouteId,
@@ -188,6 +192,7 @@ function SortableRouteRow({
   readonly position: number;
   readonly inUse: boolean;
   readonly refused: boolean;
+  readonly withoutTunnel: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
   readonly pairingRouteId: string | null;
@@ -231,6 +236,11 @@ function SortableRouteRow({
             </span>
           ) : null}
         </p>
+        {withoutTunnel ? (
+          <p className="text-2xs text-muted-foreground">
+            <T>No tunnel</T>
+          </p>
+        ) : null}
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
             {address}

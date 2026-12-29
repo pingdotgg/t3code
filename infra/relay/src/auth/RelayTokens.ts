@@ -20,8 +20,10 @@ import * as CloudMintSigner from "./CloudMintSigner.ts";
 
 const LINK_CHALLENGE_TYP = "t3-link-challenge+jwt";
 const ACCESS_TOKEN_TYP = "t3-relay-dpop-access+jwt";
+const TUNNEL_HANDOVER_TYP = "t3-tunnel-handover+jwt";
 const LINK_CHALLENGE_KIND = "environment_link_challenge";
 export const RELAY_DPOP_ACCESS_TOKEN_TTL = "30 minutes";
+export const TUNNEL_HANDOVER_TTL = "10 minutes";
 
 const LinkChallengeClaims = Schema.Struct({
   kind: Schema.Literal(LINK_CHALLENGE_KIND),
@@ -36,6 +38,20 @@ const LinkChallengeClaims = Schema.Struct({
   managedTunnelsEnabled: Schema.Boolean,
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
+
+/** The owner's permission for one machine to take over another's tunnel, and only that tunnel. */
+const TunnelHandoverClaims = Schema.Struct({
+  sub: Schema.String,
+  from: Schema.String,
+  tunnelId: Schema.String,
+  to: Schema.String,
+});
+
+export interface TunnelHandover {
+  readonly userId: string;
+  readonly from: string;
+  readonly tunnelId: string;
+}
 
 const RelayDpopAccessTokenClaims = Schema.Struct({
   iss: Schema.String,
@@ -90,6 +106,20 @@ export class RelayTokens extends Context.Service<
       readonly userId: string;
       readonly request: RelayEnvironmentLinkChallengeRequest;
     }) => Effect.Effect<LinkChallengeClaims | null>;
+    readonly issueTunnelHandover: (input: {
+      readonly userId: string;
+      readonly from: string;
+      readonly tunnelId: string;
+      readonly to: string;
+      readonly jti: string;
+      readonly issuedAtEpochSeconds: number;
+      readonly expiresAtEpochSeconds: number;
+    }) => Effect.Effect<string, RelayJwtError>;
+    /** Null unless the owner let `to` take over a tunnel. */
+    readonly verifyTunnelHandover: (input: {
+      readonly token: string;
+      readonly to: string;
+    }) => Effect.Effect<TunnelHandover | null>;
     readonly issueDpopAccessToken: (input: {
       readonly userId: string;
       readonly proofKeyThumbprint: string;
@@ -154,6 +184,44 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const issueTunnelHandover: RelayTokens["Service"]["issueTunnelHandover"] = Effect.fn(
+    "relay.tokens.issue_tunnel_handover",
+  )(function* (input) {
+    return yield* mint.sign({
+      typ: TUNNEL_HANDOVER_TYP,
+      payload: {
+        iss: issuer,
+        aud: issuer,
+        sub: input.userId,
+        jti: input.jti,
+        iat: input.issuedAtEpochSeconds,
+        exp: input.expiresAtEpochSeconds,
+        from: input.from,
+        tunnelId: input.tunnelId,
+        to: input.to,
+      },
+    });
+  });
+
+  const verifyTunnelHandover: RelayTokens["Service"]["verifyTunnelHandover"] = Effect.fn(
+    "relay.tokens.verify_tunnel_handover",
+  )((input) =>
+    mint
+      .verify(TunnelHandoverClaims, {
+        token: input.token,
+        typ: TUNNEL_HANDOVER_TYP,
+        issuer,
+        audience: issuer,
+        maxTokenAge: TUNNEL_HANDOVER_TTL,
+      })
+      .pipe(
+        Effect.map(({ sub, from, tunnelId, to }) =>
+          to === input.to ? { userId: sub, from, tunnelId } : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      ),
+  );
+
   const issueDpopAccessToken: RelayTokens["Service"]["issueDpopAccessToken"] = Effect.fn(
     "relay.tokens.issue_dpop_access_token",
   )(function* (input) {
@@ -206,6 +274,8 @@ const make = Effect.gen(function* () {
     resolveDpopAccessTokenScopes,
     issueLinkChallenge,
     verifyLinkChallenge,
+    issueTunnelHandover,
+    verifyTunnelHandover,
     issueDpopAccessToken,
     verifyDpopAccessToken,
   });

@@ -210,6 +210,7 @@ function readSessionClerkToken(
 
 const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to T3 Connect before deregistering an environment."),
+  "switch-tunnel": msg("Sign in to T3 Connect before changing a tunnel."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
   "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
@@ -249,6 +250,41 @@ export const deregisterManagedRelayEnvironment = Effect.fn(
       ),
     );
   }
+});
+
+/** False when the machine would become unreachable: its T3 Code accepts devices only through a tunnel. */
+export const turnOffManagedRelayTunnel = Effect.fn(
+  "clientRuntime.managedRelaySession.turnOffTunnel",
+)(function* (
+  registry: AtomRegistry.AtomRegistry,
+  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+) {
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "switch-tunnel");
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return (yield* relay.turnOffEnvironmentTunnel({
+    clerkToken,
+    environmentId: input.environmentId,
+  })).ok;
+});
+
+/** Lets `to` take over the machine's tunnel, if it has one. `ok` is as in turnOffManagedRelayTunnel. */
+export const handOverManagedRelayTunnel = Effect.fn(
+  "clientRuntime.managedRelaySession.handOverTunnel",
+)(function* (
+  registry: AtomRegistry.AtomRegistry,
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly to: EnvironmentId;
+  },
+) {
+  const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "switch-tunnel");
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return yield* relay.handOverEnvironmentTunnel({
+    clerkToken,
+    environmentId: input.environmentId,
+    to: input.to,
+  });
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

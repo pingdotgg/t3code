@@ -304,7 +304,10 @@ export const User = {
 
   listEnvironments: (
     user: Runner.UserRef,
-    options?: { readonly auth?: "session" | "oauth" | "none" | "invalid" },
+    options?: {
+      readonly auth?: "session" | "oauth" | "none" | "invalid";
+      readonly version?: 1 | 2;
+    },
   ): Runner.StoryStep => {
     const auth = options?.auth ?? "session";
     return step("user", `${user.userId} lists environments (${auth})`, (state) =>
@@ -317,7 +320,7 @@ export const User = {
         } else if (auth === "invalid") {
           headers.authorization = "Bearer not-a-valid-token";
         }
-        yield* state.http("GET", "/v1/environments", { headers });
+        yield* state.http("GET", `/v${options?.version ?? 1}/environments`, { headers });
       }),
     );
   },
@@ -328,6 +331,7 @@ export const User = {
       readonly notificationsEnabled?: boolean;
       readonly liveActivitiesEnabled?: boolean;
       readonly managedTunnelsEnabled?: boolean;
+      readonly directAccessEnabled?: boolean;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} requests link challenge`, (state) =>
@@ -362,6 +366,7 @@ export const User = {
       readonly notificationsEnabled?: boolean;
       readonly liveActivitiesEnabled?: boolean;
       readonly managedTunnelsEnabled?: boolean;
+      readonly directAccessEnabled?: boolean;
       readonly origin?: RelayManagedEndpointOrigin;
       readonly endpoint?: {
         readonly httpBaseUrl: string;
@@ -399,6 +404,9 @@ export const User = {
           ...(options?.managedTunnelsEnabled === undefined
             ? {}
             : { managedTunnelsEnabled: options.managedTunnelsEnabled }),
+          ...(options?.directAccessEnabled === undefined
+            ? {}
+            : { directAccessEnabled: options.directAccessEnabled }),
           ...(options?.origin === undefined ? {} : { origin: options.origin }),
           ...(options?.endpoint === undefined ? {} : { endpoint: options.endpoint }),
         });
@@ -416,6 +424,9 @@ export const User = {
             notificationsEnabled: options?.notificationsEnabled ?? true,
             liveActivitiesEnabled: options?.liveActivitiesEnabled ?? true,
             managedTunnelsEnabled: options?.managedTunnelsEnabled ?? true,
+            ...(options?.directAccessEnabled === undefined
+              ? {}
+              : { directAccessEnabled: options.directAccessEnabled }),
             ...(options?.renewOnly === undefined ? {} : { renewOnly: options.renewOnly }),
           }),
         });
@@ -432,6 +443,7 @@ export const User = {
       readonly notificationsEnabled?: boolean;
       readonly liveActivitiesEnabled?: boolean;
       readonly managedTunnelsEnabled?: boolean;
+      readonly directAccessEnabled?: boolean;
       readonly origin?: RelayManagedEndpointOrigin;
       readonly endpoint?: {
         readonly httpBaseUrl: string;
@@ -468,6 +480,69 @@ export const User = {
         const identity = state.ensureUser(user);
         yield* state.http("DELETE", `/v1/client/environment-links/${host.id}/tunnel`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
+        });
+      }),
+    ),
+
+  turnOffTunnel: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+    step("user", `${user.userId} turns off the tunnel of ${host.id}`, (state) =>
+      state
+        .http("POST", `/v1/client/environment-links/${host.id}/tunnel/off`, {
+          headers: { authorization: `Bearer ${state.ensureUser(user).sessionToken}` },
+        })
+        .pipe(Effect.asVoid),
+    ),
+
+  /** Lets `to` take over the tunnel of `from`. Later handover steps use the token this returns. */
+  handOverTunnel: (
+    user: Runner.UserRef,
+    from: Runner.HostRef,
+    to: Runner.HostRef,
+  ): Runner.StoryStep =>
+    step("user", `${user.userId} lets ${to.id} take over the tunnel of ${from.id}`, (state) =>
+      state
+        .http("POST", `/v1/client/environment-links/${from.id}/tunnel/handover`, {
+          headers: {
+            authorization: `Bearer ${state.ensureUser(user).sessionToken}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({ to: to.id }),
+        })
+        .pipe(
+          Effect.map(({ body }) => {
+            state.lastHandover = (body as { readonly handover?: string }).handover;
+          }),
+        ),
+    ),
+
+  /** Gets a grant, has the host (or `answeredBy`) sign the answer, and asks the relay to check it. */
+  connectDirectly: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly dpop?: Runner.DpopRef; readonly answeredBy?: Runner.HostRef },
+  ): Runner.StoryStep =>
+    step("user", `${user.userId} signs in to ${host.id} without its tunnel`, (state) =>
+      Effect.gen(function* () {
+        const dpopRef = options?.dpop ?? DEFAULT_DPOP;
+        const thumbprint = state.ensureDpop(dpopRef).key.thumbprint;
+        const path = `/v1/environments/${host.id}/connect-grant`;
+        const granted = yield* state.dpopHttp(user, dpopRef, "POST", path, {
+          body: { clientProofKeyThumbprint: thumbprint },
+        });
+        if (granted.status !== 200) return;
+        const { grant } = granted.body as { readonly grant: string };
+        const claims = Crypto.decodeBase64UrlJson(grant.split(".")[1] ?? "") as {
+          readonly nonce: string;
+        };
+        const answer = yield* Crypto.signMintResponse({
+          host: state.ensureHost(host),
+          ...(options?.answeredBy ? { signer: state.ensureHost(options.answeredBy) } : {}),
+          nowSeconds: yield* state.nowSeconds,
+          clientProofKeyThumbprint: thumbprint,
+          requestNonce: claims.nonce,
+        });
+        yield* state.dpopHttp(user, dpopRef, "POST", `${path}/verify`, {
+          body: { grant, ...answer },
         });
       }),
     ),
@@ -888,6 +963,68 @@ export const Host = {
           }
         }
       }),
+    ),
+
+  setTunnel: (
+    host: Runner.HostRef,
+    enabled: boolean,
+    options?: { readonly handover?: boolean; readonly cloudUser?: Runner.UserRef },
+  ): Runner.StoryStep =>
+    step("host", `${host.id} turns its tunnel ${enabled ? "on" : "off"}`, (state) =>
+      Effect.gen(function* () {
+        const linked = state.getLinkedHost(host);
+        const cloudUserId = (options?.cloudUser ?? linked.owner).userId;
+        const origin = { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
+        const proof = yield* Crypto.signRecoveryProof({
+          host: state.ensureHost(host),
+          cloudUserId,
+          nowSeconds: yield* state.nowSeconds,
+          action: "recover",
+          origin,
+        });
+        yield* state.http("PUT", `/v1/environments/${host.id}/tunnel`, {
+          headers: {
+            authorization: `Bearer ${linked.environmentCredential}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({
+            cloudUserId,
+            enabled,
+            origin,
+            proof,
+            handover: options?.handover ? state.lastHandover : undefined,
+          }),
+        });
+      }),
+    ),
+
+  completeHandover: (host: Runner.HostRef): Runner.StoryStep =>
+    step("host", `${host.id} has its tunnel connected and completes the handover`, (state) =>
+      state
+        .http("POST", `/v1/environments/${host.id}/tunnel/handover`, {
+          headers: {
+            authorization: `Bearer ${state.getLinkedHost(host).environmentCredential}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({ handover: state.lastHandover }),
+        })
+        .pipe(Effect.asVoid),
+    ),
+
+  publishRoutes: (
+    host: Runner.HostRef,
+    routes: ReadonlyArray<{ readonly kind: string; readonly httpBaseUrl: string }>,
+  ): Runner.StoryStep =>
+    step("host", `${host.id} publishes ${routes.length} routes`, (state) =>
+      state
+        .http("PUT", `/v1/environments/${host.id}/routes`, {
+          headers: {
+            authorization: `Bearer ${state.getLinkedHost(host).environmentCredential}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({ routes }),
+        })
+        .pipe(Effect.asVoid),
     ),
 
   publishActivity: (

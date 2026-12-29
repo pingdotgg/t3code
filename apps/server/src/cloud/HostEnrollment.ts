@@ -345,13 +345,18 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
   return record;
 });
 
+type LinkApprovedHost<E, R> = (
+  record: LocalHostRequest,
+  approval: { readonly challenge: string; readonly directAccess: boolean | undefined },
+) => Effect.Effect<unknown, E, R>;
+
 /**
  * One poll of the open request. Hands an approval challenge to `link` and returns the request ID
  * to keep polling, or null when nothing is left to poll. `link` marks the request linked through
  * `activateHostRequest`.
  */
 export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(function* <E, R>(
-  link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
+  link: LinkApprovedHost<E, R>,
 ) {
   const record = yield* readLocalHostRequest;
   if (record === null || !isActiveHostRequestStatus(record.status)) return null;
@@ -395,7 +400,9 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   yield* update({ status: view.status, expiresAt: view.expiresAt, lastError: null });
   if (view.challenge === null)
     return isActiveHostRequestStatus(view.status) ? record.requestId : null;
-  const linked = yield* Effect.exit(link(record, view.challenge));
+  const linked = yield* Effect.exit(
+    link(record, { challenge: view.challenge, directAccess: view.directAccess }),
+  );
   if (linked._tag === "Failure") {
     const error = Cause.squash(linked.cause);
     yield* update({ lastError: error instanceof Error ? error.message : "Linking failed." });
@@ -417,7 +424,7 @@ const FAST_POLL_WINDOW = Duration.minutes(30);
  * later still lands within a minute. Never ends: the CLI can file a new request at any time.
  */
 export const runHostEnrollment = Effect.fn("cloud.host_enrollment.run")(function* <E, R>(
-  link: (record: LocalHostRequest, challenge: string) => Effect.Effect<unknown, E, R>,
+  link: LinkApprovedHost<E, R>,
 ) {
   let activeRequestId: string | null = null;
   let activeSince: number | null = null;

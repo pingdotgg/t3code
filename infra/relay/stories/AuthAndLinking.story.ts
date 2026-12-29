@@ -246,6 +246,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
                   },
                   proof,
                   endpoint: proof.endpoint,
+                  directAccess: false,
                   renews: seen,
                 });
                 expect(saved).toBe(false);

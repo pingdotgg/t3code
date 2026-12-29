@@ -2,6 +2,7 @@ import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentLinkRequest,
+  RelayEnvironmentRoute,
   RelayManagedEndpoint,
 } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
@@ -9,7 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, exists, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
@@ -23,7 +24,10 @@ import {
   type ManagedEndpointAllocation,
 } from "./ManagedEndpointAllocations.ts";
 
-export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
+export interface RelayLinkedEnvironmentRecord extends Omit<
+  RelayClientEnvironmentRecord,
+  "routes" | "tunnelActive"
+> {
   readonly environmentPublicKey: string;
 }
 
@@ -123,6 +127,7 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      readonly directAccess: boolean;
       /** The `linkedAt` of the only link this may change. Without it, any link is replaced. */
       readonly renews?: string | undefined;
     }) => Effect.Effect<boolean, EnvironmentLinkUpsertPersistenceError>;
@@ -179,6 +184,24 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly holdWebhooksWhileOffline: boolean;
     }) => Effect.Effect<void, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    readonly countForUser: (input: {
+      readonly userId: string;
+    }) => Effect.Effect<number, EnvironmentLinkListPersistenceError>;
+    /** False when the link is gone or only publishes agent activity, so nothing was saved. */
+    readonly saveRoutes: (input: {
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+      readonly routes: ReadonlyArray<RelayEnvironmentRoute>;
+    }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    /** False when the link is gone or its host does not accept devices without a tunnel. */
+    readonly setTunnel: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      /** The tunnel's address, or null to turn the tunnel off. */
+      readonly endpoint: RelayManagedEndpoint | null;
+      /** The host asked, which only one that accepts devices without a tunnel can. */
+      readonly fromHost?: boolean;
+    }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
     readonly updateLiveActivityPreference: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -218,6 +241,7 @@ const linkSelection = {
   endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
   endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
   endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+  directAccess: relayEnvironmentLinks.directAccessEnabled,
   createdAt: relayEnvironmentLinks.createdAt,
 };
 
@@ -229,7 +253,10 @@ const whereActiveLink = (input: { readonly userId: string; readonly environmentI
   );
 
 function toLinkedEnvironment(
-  row: Pick<typeof relayEnvironmentLinks.$inferSelect, keyof typeof linkSelection>,
+  row: Pick<
+    typeof relayEnvironmentLinks.$inferSelect,
+    Exclude<keyof typeof linkSelection, "directAccess">
+  > & { readonly directAccess: boolean },
 ): RelayLinkedEnvironmentRecord {
   return {
     environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
@@ -242,6 +269,7 @@ function toLinkedEnvironment(
     },
     environmentPublicKey: row.environmentPublicKey,
     linkedAt: row.createdAt,
+    directAccess: row.directAccess,
   };
 }
 
@@ -281,6 +309,10 @@ const make = Effect.gen(function* () {
               notificationsEnabled: request.notificationsEnabled,
               liveActivitiesEnabled: request.liveActivitiesEnabled,
               managedTunnelsEnabled: request.managedTunnelsEnabled,
+              directAccessEnabled: input.directAccess,
+              // The host reports again once it is linked.
+              routes: null,
+              routesUpdatedAt: null,
               createdByDeviceId: request.deviceId ?? null,
               updatedAt: now,
               holdWebhooksWhileOffline: inheritedHoldWebhooks,
@@ -316,7 +348,7 @@ const make = Effect.gen(function* () {
             }
             yield* db
               .update(relayEnvironmentLinks)
-              .set({ revokedAt: now, updatedAt: now })
+              .set({ revokedAt: now, updatedAt: now, routes: null, routesUpdatedAt: null })
               .where(
                 and(
                   eq(relayEnvironmentLinks.environmentId, environmentId),
@@ -374,9 +406,20 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          directAccess: relayEnvironmentLinks.directAccessEnabled,
+          routes: relayEnvironmentLinks.routes,
+          // Matches what the tunnel limit counts, so freeing a listed tunnel always frees a slot.
+          tunnelActive: sql<boolean>`${relayEnvironmentLinks.managedTunnelsEnabled} AND ${relayManagedEndpointAllocations.tunnelId} IS NOT NULL AND ${relayManagedEndpointAllocations.tunnelReleasedAt} IS NULL`,
           createdAt: relayEnvironmentLinks.createdAt,
         })
         .from(relayEnvironmentLinks)
+        .leftJoin(
+          relayManagedEndpointAllocations,
+          and(
+            eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+            eq(relayManagedEndpointAllocations.environmentId, relayEnvironmentLinks.environmentId),
+          ),
+        )
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
@@ -396,6 +439,9 @@ const make = Effect.gen(function* () {
                   row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
               },
               linkedAt: row.createdAt,
+              directAccess: row.directAccess,
+              tunnelActive: row.tunnelActive,
+              routes: row.routes ?? [],
             })),
           ),
           Effect.mapError(
@@ -503,6 +549,7 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          directAccess: relayEnvironmentLinks.directAccessEnabled,
           createdAt: relayEnvironmentLinks.createdAt,
           holdWebhooksWhileOffline: relayEnvironmentLinks.holdWebhooksWhileOffline,
         })
@@ -534,6 +581,7 @@ const make = Effect.gen(function* () {
               },
               environmentPublicKey: row.environmentPublicKey,
               linkedAt: row.createdAt,
+              directAccess: row.directAccess,
               holdWebhooksWhileOffline: row.holdWebhooksWhileOffline,
             })),
           ),
@@ -570,6 +618,107 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+    }),
+
+    countForUser: Effect.fn("relay.environment_links.count_for_user")(function* (input) {
+      return yield* db
+        .select({ links: count() })
+        .from(relayEnvironmentLinks)
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            isNull(relayEnvironmentLinks.revokedAt),
+          ),
+        )
+        .pipe(
+          Effect.map((rows) => rows[0]?.links ?? 0),
+          Effect.mapError(
+            (cause) => new EnvironmentLinkListPersistenceError({ userId: input.userId, cause }),
+          ),
+        );
+    }),
+
+    // Neither write touches updatedAt unless the tunnel changes: the tunnel limit reads it as the
+    // time the link last gave its tunnel up.
+    saveRoutes: Effect.fn("relay.environment_links.save_routes")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      const routesUpdatedAt = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* (
+        db
+          .update(relayEnvironmentLinks)
+          // Only a host that accepts devices without a tunnel reports its routes.
+          .set({ routes: input.routes, routesUpdatedAt, directAccessEnabled: true })
+          .where(
+            and(
+              eq(relayEnvironmentLinks.environmentId, input.environmentId),
+              eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+              isNull(relayEnvironmentLinks.revokedAt),
+              or(
+                eq(relayEnvironmentLinks.managedTunnelsEnabled, true),
+                eq(relayEnvironmentLinks.directAccessEnabled, true),
+              ),
+            ),
+          )
+          .returning({ environmentId: relayEnvironmentLinks.environmentId })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentLinkEnvironmentLookupPersistenceError({
+                  environmentId: input.environmentId,
+                  cause,
+                }),
+            ),
+          )
+      );
+      return rows.length > 0;
+    }),
+
+    setTunnel: Effect.fn("relay.environment_links.set_tunnel")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      const rows = yield* db
+        .update(relayEnvironmentLinks)
+        .set(
+          input.endpoint === null
+            ? {
+                endpointProviderKind: "manual",
+                managedTunnelsEnabled: false,
+                directAccessEnabled: true,
+                updatedAt,
+              }
+            : {
+                endpointHttpBaseUrl: input.endpoint.httpBaseUrl,
+                endpointWsBaseUrl: input.endpoint.wsBaseUrl,
+                endpointProviderKind: input.endpoint.providerKind,
+                managedTunnelsEnabled: true,
+                // A new device finds the machine through its tunnel now.
+                routes: null,
+                routesUpdatedAt: null,
+                updatedAt,
+              },
+        )
+        .where(
+          and(
+            eq(relayEnvironmentLinks.userId, input.userId),
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            isNull(relayEnvironmentLinks.revokedAt),
+            or(
+              eq(relayEnvironmentLinks.directAccessEnabled, true),
+              input.fromHost ? eq(relayEnvironmentLinks.managedTunnelsEnabled, true) : undefined,
+            ),
+          ),
+        )
+        .returning({ environmentId: relayEnvironmentLinks.environmentId })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkEnvironmentLookupPersistenceError({
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+      return rows.length > 0;
     }),
 
     updateLiveActivityPreference: Effect.fn(
@@ -612,6 +761,8 @@ const make = Effect.gen(function* () {
         .set({
           revokedAt,
           updatedAt: revokedAt,
+          routes: null,
+          routesUpdatedAt: null,
         })
         .where(
           and(

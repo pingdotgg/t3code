@@ -19,6 +19,8 @@ export interface AvailableCloudEnvironmentPresentation {
 export function availableCloudEnvironmentPresentation(
   input: {
     readonly isStatusPending: boolean;
+    /** Without a tunnel only this device can tell whether the machine answers. */
+    readonly hasTunnel: boolean;
     readonly status: RelayEnvironmentStatusResponse | null;
     readonly statusError: string | null;
     readonly statusErrorTraceId: string | null;
@@ -73,8 +75,10 @@ export function availableCloudEnvironmentPresentation(
     connectionError: null,
     connectionErrorTraceId: null,
     connectionState: "available",
-    statusText: input.isStatusPending
-      ? resolve(msg("Available · Checking relay status..."))
-      : resolve(msg("Available · Relay status unknown")),
+    statusText: !input.hasTunnel
+      ? resolve(msg("Available · LAN or Tailscale only"))
+      : input.isStatusPending
+        ? resolve(msg("Available · Checking relay status..."))
+        : resolve(msg("Available · Relay status unknown")),
   };
 }
