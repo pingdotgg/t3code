@@ -1,6 +1,6 @@
 import type { DesktopPreviewDialog } from "@t3tools/contracts/ipc";
 import { T, useGT } from "gt-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import { Button } from "~/components/ui/button";
@@ -18,6 +18,7 @@ export function DesktopPageDialog({
   readonly floating?: boolean;
 }) {
   const gt = useGT();
+  const originRef = useRef<HTMLElement | null>(null);
   const label = gt`Browser dialog`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announce the visible dialog without moving focus out of chat
   useEffect(() => {
@@ -41,9 +42,27 @@ export function DesktopPageDialog({
       aria-label={label}
       tabIndex={-1}
       ref={(node) => {
-        if (node && node.ownerDocument.activeElement?.getAttribute("data-preview-tab") === tabId) {
+        if (!node) return;
+        const doc = node.ownerDocument;
+        const active = doc.activeElement;
+        if (active instanceof HTMLElement && active.dataset.previewTab === tabId) {
+          originRef.current = active;
           node.focus({ preventScroll: true });
         }
+        return () => {
+          const page = originRef.current;
+          if (!page || !node.contains(doc.activeElement)) return;
+          // Wait for React to remove the card and clear inert on the guest.
+          queueMicrotask(() => {
+            if (
+              doc.activeElement === doc.body &&
+              page.isConnected &&
+              !page.closest('[inert], [aria-hidden="true"]')
+            ) {
+              page.focus({ preventScroll: true });
+            }
+          });
+        };
       }}
     >
       <div className="shrink-0 break-all text-xs text-muted-foreground" dir="ltr">
