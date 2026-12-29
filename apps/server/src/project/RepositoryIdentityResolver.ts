@@ -38,8 +38,6 @@ const DEFAULT_NEGATIVE_CACHE_TTL = Duration.minutes(1);
 const GIT_PROCESS_CONCURRENCY = 4;
 // `rev-parse`, two bare-repository probes, `remote` and `config`.
 const GIT_CHECKS_PER_FOLDER = 5;
-// On deep paths, let one Git process do the walk instead of scheduling a file call per level.
-const MAX_GIT_DISCOVERY_DEPTH = 16;
 // Filesystem discovery is optional. Give the entire walk one deadline, then let Git decide.
 const GIT_DISCOVERY_TIMEOUT = Duration.seconds(1);
 
@@ -363,9 +361,7 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
       if (!isFolder) return "missing";
-      return (yield* hasNoGitEntry(fileSystem, path, cwd, MAX_GIT_DISCOVERY_DEPTH))
-        ? "bare-only"
-        : "worktree";
+      return (yield* hasNoGitEntry(fileSystem, path, cwd)) ? "bare-only" : "worktree";
     }).pipe(
       Effect.timeout(GIT_DISCOVERY_TIMEOUT),
       Effect.orElseSucceed(() => "unknown"),

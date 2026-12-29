@@ -217,9 +217,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
         expect(runs).toEqual([]);
         expect(yield* resolver.resolve(child)).toBeNull();
-        // A deeply nested temp directory deliberately falls back to one Git probe.
-        const depth = (yield* fileSystem.realPath(child)).split(path.sep).length;
-        expect(runs).toEqual(depth > 16 ? [["-C", child, "rev-parse", "--show-toplevel"]] : []);
+        expect(runs).toEqual([]);
 
         yield* git(nonGitDir, ["init"]);
         yield* git(nonGitDir, ["remote", "add", "origin", "https://github.com/me/new.git"]);
@@ -240,21 +238,17 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       yield* git(root, ["init"]);
       yield* git(root, ["remote", "add", "origin", "https://github.com/me/parent.git"]);
 
-      for (const step of ["local", "ancestors"] as const) {
-        const started = yield* Deferred.make<void>();
-        const stall = Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
-        const resolver = yield* RepositoryIdentityResolver.make().pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            exists: step === "local" ? () => stall : fs.exists,
-            realPath: step === "ancestors" ? () => stall : fs.realPath,
-          }),
-        );
-        const lookup = yield* resolver.resolve(child).pipe(Effect.forkChild);
-        yield* Deferred.await(started);
-        yield* TestClock.adjust("2 seconds");
-        expect((yield* Fiber.join(lookup))?.canonicalKey).toBe("github.com/me/parent");
-      }
+      const started = yield* Deferred.make<void>();
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+      );
+      const lookup = yield* resolver.resolve(child).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* Fiber.join(lookup))?.canonicalKey).toBe("github.com/me/parent");
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
