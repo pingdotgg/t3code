@@ -39,7 +39,10 @@ type Keybindings = Parameters<typeof compileResolvedKeybindingsConfig>[0];
 /** The app open on thread-1, holding `timeline`, with `keybindings` added to the defaults. */
 const appOn = (
   timeline: Timeline,
-  options: { keybindings?: Keybindings; held?: Record<string, Uint8Array<ArrayBuffer>> } = {},
+  options: {
+    keybindings?: Keybindings;
+    held?: Record<string, Uint8Array<ArrayBuffer> | Effect.Effect<Uint8Array<ArrayBuffer>>>;
+  } = {},
 ) =>
   threadApp({
     url: `/local/${THREAD}`,
@@ -88,6 +91,29 @@ it.effect("Add to chat in a timeline image's preview stages it in the draft", ()
   }).pipe(
     Effect.provide(
       appOn({ projection: attachmentsTurn }, { held: { a: PNG_BYTES, b: PNG_BYTES } }),
+    ),
+  ),
+);
+
+it.effect("Add to chat on one picture leaves the gallery's other pictures addable", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    const preview = HtmlLocator.role("button", { name: "Preview b.png" });
+    yield* play.expect(preview).toExist();
+    yield* play.click(preview);
+    yield* play.expect(Locator.text("b.png (2/2)", { exact: false })).toExist();
+    // b.png's read never finishes, so its Add to chat stays busy.
+    yield* play.click(HtmlLocator.role("button", { name: "Add to chat" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Previous media" }));
+    yield* play.expect(Locator.text("a.png (1/2)", { exact: false })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Add to chat" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove a.png" })).toExist();
+  }).pipe(
+    Effect.provide(
+      appOn(
+        { projection: attachmentsTurn },
+        { held: { a: PNG_BYTES, b: Effect.never.pipe(Effect.as(PNG_BYTES)) } },
+      ),
     ),
   ),
 );

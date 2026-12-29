@@ -214,7 +214,7 @@ export const ImageLightboxMessage = UiSchema.TaggedEnum({
   FailedDrawing: {},
   ChangedAttachable: { attachable: Schema.Boolean },
   PressedAddToChat: {},
-  FinishedAddToChat: {},
+  FinishedAddToChat: { index: Schema.Number },
 });
 type ImageLightboxMessage = typeof ImageLightboxMessage.Type;
 const Msg = ImageLightboxMessage;
@@ -249,8 +249,8 @@ const Model = Schema.Struct({
   ),
   /** A composer for the gallery's `attachTo` thread takes previewed files. */
   attachable: Schema.Boolean,
-  /** Add to chat is reading the shown media. */
-  attaching: Schema.Boolean,
+  /** Gallery indexes whose media Add to chat is reading; another picture stays addable. */
+  attaching: Schema.Array(Schema.Number),
 });
 type Model = typeof Model.Type;
 
@@ -408,7 +408,10 @@ const mediaActionUrl = Effect.fn("ImageLightbox.mediaActionUrl")(function* (item
 /** apps/web's onAttachPreviewFile: the shown media read into the thread's draft. */
 export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
   "ui/ImageLightboxAttachMedia",
-  { args: { threadId: ThreadId, item: LightboxItem }, success: ImageLightboxMessage },
+  {
+    args: { threadId: ThreadId, item: LightboxItem, index: Schema.Number },
+    success: ImageLightboxMessage,
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -418,7 +421,7 @@ export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
         | ThreadApi.ThreadApi
         | MediaReader.MediaReader
       >();
-      return ({ threadId, item }) =>
+      return ({ threadId, item, index }) =>
         Effect.gen(function* () {
           const inbox = yield* PreviewComposerInbox;
           yield* inbox.attachPreviewFile(
@@ -434,7 +437,7 @@ export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
               Effect.provideContext(context),
             ),
           );
-          return Msg.FinishedAddToChat();
+          return Msg.FinishedAddToChat({ index });
         });
     }),
   );
@@ -463,7 +466,7 @@ const attachEnabled = (model: Model, canRead: boolean) => {
     (item.kind === "video" || !model.failed.includes(model.gallery.index)) &&
     model.drawing === null &&
     canRead &&
-    !model.attaching
+    !model.attaching.includes(model.gallery.index)
   );
 };
 
@@ -587,7 +590,7 @@ export const ImageLightboxRelay = Html.component({
       drawing: null,
       edited: {},
       attachable: false,
-      attaching: false,
+      attaching: [],
     }),
     update: {
       ReceivedGallery: ($, { gallery }) => {
@@ -603,7 +606,7 @@ export const ImageLightboxRelay = Html.component({
           drawing: null,
           edited: {},
           attachable: false,
-          attaching: false,
+          attaching: [],
         });
         return urls.length === 0 ? next : next.run(RevokeEditedUrls.make({ urls }));
       },
@@ -799,9 +802,13 @@ export const ImageLightboxRelay = Html.component({
         ) {
           return $.model;
         }
-        return $.evolve({ attaching: true }).run(AttachLightboxMedia.make({ threadId, item }));
+        const index = $.model.gallery.index;
+        return $.evolve({ attaching: (attaching) => [...attaching, index] }).run(
+          AttachLightboxMedia.make({ threadId, item, index }),
+        );
       },
-      FinishedAddToChat: ($) => $.evolve({ attaching: false }),
+      FinishedAddToChat: ($, { index }) =>
+        $.evolve({ attaching: (attaching) => attaching.filter((entry) => entry !== index) }),
     },
     subscriptions: ({ model }) => [
       relayed,
