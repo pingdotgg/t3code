@@ -593,8 +593,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # Give the browser tests four Vite servers for module transforms while
-  # keeping the same 16 vCPUs across the matrix. Each shard runs both projects.
+  # Browser tests are bound by the Vite server transforming modules for each
+  # file, not by Chromium, so four small runners (four Vite servers) beat two
+  # large ones with the same 16 vCPUs. release.yml mirrors this test, test_web,
+  # and test_server split.
   test_web:
     permissions:
       contents: read
@@ -622,7 +624,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-          # Lint saves the full store; avoid four more uploads on a miss.
+          # Lint always runs and saves the full store.
           save-pnpm-store: false
 
       # The browser project runs React tests in headless Chromium. Same cache key as

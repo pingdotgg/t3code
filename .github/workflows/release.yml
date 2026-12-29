@@ -178,8 +178,9 @@ jobs:
       - name: Check
         run: vp run check
 
-  # Keep tests on their own runners, using the same package split and server
-  # shards as CI (test, test_web, test_server in ci.yml). Keep the two in sync.
+  # Keep tests on their own runners, using the same package split and shards
+  # as CI (test, test_web, test_server in ci.yml). Keep the two in sync: the shard
+  # is part of the task cache key, so web tests that passed in CI replay here.
   test:
     name: Release tests
     needs: [preflight]
@@ -220,12 +221,12 @@ jobs:
     name: Release web tests ${{ matrix.shard }}
     needs: [preflight]
     if: ${{ !failure() && !cancelled() && needs.preflight.outputs.tag != '' }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -240,6 +241,8 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          # The quality job saves the full store.
+          save-pnpm-store: false
 
       - name: Resolve Playwright version
         id: playwright_version
