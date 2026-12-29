@@ -19,7 +19,7 @@ Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Se
 | **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                       |
 | **Zen**                | Also hides intermediate agent messages, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer). |
 
-In Zen on web and desktop, select the live thinking line to read the agent's full thoughts and intermediate messages for the current turn.
+In Zen, select the live thinking line to read the agent's full thoughts and intermediate messages for the current turn.
 
 Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 

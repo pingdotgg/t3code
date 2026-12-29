@@ -3312,6 +3312,102 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.getCopyText()).toContain(text);
 });
 
+it("opens Zen's live line to the turn's hidden thoughts", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const thought = (id: string, ordinal: number, text: string, streaming = false) => ({
+    ...base(id, at, ordinal),
+    type: "reasoning" as const,
+    ...(streaming ? { status: "running" as const, completedAt: null } : {}),
+    text,
+    streaming,
+  });
+  const reply = (id: string, ordinal: number, text: string, streaming = false) => ({
+    ...assistantMessage(at),
+    id: TurnItemId.make(id),
+    messageId: MessageId.make(id),
+    ordinal,
+    ...(streaming ? { status: "running" as const, completedAt: null } : {}),
+    text,
+    streaming,
+  });
+  const present = (
+    items: ReadonlyArray<OrchestrationV2TurnItem>,
+    expanded: ReadonlySet<string> = new Set(),
+    run = runId,
+  ) => {
+    const rows = deriveThreadFeedPresentation(
+      buildThreadFeed(items.map((item, position) => projected(item, position))),
+      { runId: run, status: "running", startedAt: at, completedAt: null },
+      new Set(),
+      expanded,
+      at,
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null },
+    );
+    const live = rows.find((row) => row.type === "thinking");
+    const details = rows.find((row) => row.type === "activity-group" && row.thoughts);
+    return {
+      live: live?.type === "thinking" ? live : undefined,
+      details,
+      thoughts:
+        details?.type === "activity-group"
+          ? details.activities.map(({ projectedItem }) => projectedItem.item.id)
+          : [],
+    };
+  };
+  const user = userMessage();
+  const first = thought("first", 1, "Read the logs. Then compare both runs.");
+  const tool = { ...command(at), ordinal: 2 };
+  const interim = reply("interim", 3, "Now fixing the parser.", true);
+
+  expect(present([user]).live).not.toHaveProperty("groupId");
+  const closed = present([user, first]);
+  expect(closed.live).toMatchObject({ expanded: false });
+  expect(closed.details).toBeUndefined();
+  // Its text arrives through the row's own subscription, not a new feed.
+  expect(present([user, thought("blank", 1, "", true)]).live).toHaveProperty("groupId");
+
+  const open = new Set([closed.live!.groupId!]);
+  const opened = present([user, first, tool, interim], open);
+  expect(opened.live).toMatchObject({ expanded: true, label: "Now fixing the parser." });
+  expect(opened.thoughts).toEqual(["first", "interim"]);
+
+  // A reply that stays on screen is not repeated.
+  const steer = {
+    ...userMessage(at),
+    id: TurnItemId.make("steer"),
+    messageId: MessageId.make("steer"),
+    ordinal: 2,
+    inputIntent: "steer" as const,
+  };
+  expect(
+    present([user, first, steer, reply("answer", 3, "Halfway."), reply("step", 4, "Back.")], open)
+      .thoughts,
+  ).toEqual(["first", "step"]);
+
+  const nextRun = RunId.make("run-2");
+  const next = present(
+    [
+      user,
+      first,
+      reply("done", 2, "Done."),
+      {
+        ...userMessage(at),
+        id: TurnItemId.make("follow-up"),
+        messageId: MessageId.make("follow-up"),
+        runId: nextRun,
+        ordinal: 3,
+      },
+      { ...thought("next", 4, "New question.", true), runId: nextRun },
+    ],
+    open,
+    nextRun,
+  );
+  expect(next.live).toMatchObject({ expanded: false });
+  expect(next.thoughts).toEqual([]);
+});
+
 it("keeps live streaming subscriptions when a reasoning or assistant preview starts formatting-only", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const latestRun: ThreadFeedLatestRun = {

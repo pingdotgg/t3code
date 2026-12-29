@@ -2380,7 +2380,11 @@ function renderFeedEntry(
     readonly locale: string;
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
-    readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
+    readonly onToggleWorkGroup: (
+      groupId: string,
+      anchorKey: string,
+      keepLiveFollow?: boolean,
+    ) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
@@ -2512,6 +2516,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "thinking") {
+    const { groupId } = entry;
     return (
       <ThreadThinkingRow
         detailRef={props.detailRef}
@@ -2522,6 +2527,13 @@ function renderFeedEntry(
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
         streamingSource={entry.streamingSource}
+        expanded={entry.expanded}
+        onToggle={
+          groupId === undefined
+            ? undefined
+            : // The last row, so holding it still at the live end would open the thoughts off screen.
+              () => props.onToggleWorkGroup(groupId, entry.id, true)
+        }
       />
     );
   }
@@ -3237,6 +3249,7 @@ function renderFeedEntry(
     <ThreadWorkLog
       onGroupResize={props.onWorkGroupResize}
       activities={entry.activities}
+      thoughts={entry.thoughts}
       continuesWorkLog={entry.continuesWorkLog}
       detailRef={props.detailRef}
       environmentId={props.environmentId}
@@ -5257,8 +5270,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(anchorKey, true);
+  const onToggleWorkGroup = (groupId: string, anchorKey: string, keepLiveFollow = false) => {
+    preserveDisclosurePosition(anchorKey, !keepLiveFollow);
     setInteractionState((current) => ({
       ...current,
       expandedWorkGroups: {

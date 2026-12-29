@@ -412,6 +412,7 @@ const WORK_TOGGLE_ROW = {
 } as const;
 const WORK_READ_OUTER = { flexDirection: "row", alignItems: "center" } as const;
 const WORK_READ_ROW = { ...WORK_TOGGLE_ROW, flex: 1 } as const;
+const THINKING_ROW = { ...WORK_TOGGLE_ROW, paddingLeft: 22, paddingRight: 16 } as const;
 const ACTIVITY_GROUP_CONT = { paddingLeft: 20, paddingRight: 16, paddingBottom: 0 } as const;
 const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4 } as const;
 const SENT_MESSAGE_OUTER = {
@@ -1250,8 +1251,8 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }>;
 }) {
   const m = useMessages();
-  const { threadRef } = useActions();
-  const { streamingSource } = props.entry;
+  const { threadRef, toggleGroup } = useActions();
+  const { groupId, streamingSource } = props.entry;
   const liveText = useAtomValue(
     streamingSource !== undefined
       ? streamingSource.type === "reasoning"
@@ -1262,24 +1263,23 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label =
     props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        minHeight: 32,
-        paddingLeft: 22,
-        paddingRight: 16,
-      }}
-    >
-      <ShimmerWorkContent
-        active
-        label={label}
-        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
-      />
-    </View>
+  const content = (
+    <ShimmerWorkContent
+      active
+      label={label}
+      icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+    />
   );
+  // A streaming thought can still be blank; there is nothing to open until it has text.
+  if (groupId !== undefined && (liveLabel ?? props.entry.label) !== undefined) {
+    return (
+      <Pressable onPress={() => toggleGroup(groupId)} layout={THINKING_ROW}>
+        {content}
+        <Chevron expanded={props.entry.expanded === true} collapsed="down" size={11} />
+      </Pressable>
+    );
+  }
+  return <View layout={THINKING_ROW}>{content}</View>;
 });
 
 const WorkToggle = memo(function WorkToggle(props: {
@@ -1378,7 +1378,7 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
-  readonly liveReasoningText?: string | null;
+  readonly liveText?: string | null;
 }) {
   const { row } = props;
   const m = useMessages();
@@ -1415,13 +1415,10 @@ function WorkRowDetail(props: {
   const fetched = props.fetched ?? AsyncResult.initial();
   const fetchedItem =
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
-  const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
-  if (reasoning) {
+  const { item } = row.projectedItem;
+  if (item.type === "reasoning" || item.type === "assistant_message") {
     const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
-    const text =
-      fetchedReasoning !== null
-        ? fetchedReasoning.text
-        : (props.liveReasoningText ?? reasoning.text);
+    const text = fetchedReasoning !== null ? fetchedReasoning.text : (props.liveText ?? item.text);
     const status =
       !row.fetchesDetail || fetchedReasoning !== null
         ? null
@@ -1437,7 +1434,7 @@ function WorkRowDetail(props: {
             threadRef={threadRef}
             workspaceRoot={workspaceRoot}
             text={text}
-            streaming={reasoning.streaming}
+            streaming={item.streaming}
           />
         ) : null}
         {status ? <DetailText text={status} /> : null}
@@ -1834,7 +1831,7 @@ const WorkRow = memo(function WorkRow(props: {
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
-        <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
+        <WorkRowDetail row={row} fetched={null} liveText={liveReasoningText} />
       )}
     </View>
   );
@@ -2053,6 +2050,26 @@ function ContextDivider(props: {
   );
 }
 
+/** One of Zen's hidden thoughts or interim replies, open as soon as its group is. */
+const ThoughtText = memo(function ThoughtText({ row }: { readonly row: ThreadFeedActivity }) {
+  const { threadRef } = useActions();
+  const { item } = row.projectedItem;
+  const liveText = useAtomValue(
+    row.lifecycleStatus !== "inProgress"
+      ? noStreamingText
+      : item.type === "reasoning" && item.streaming
+        ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
+        : item.type === "assistant_message" && item.streaming
+          ? environmentThreadDetails.assistantMessageTextAtom(threadRef, item.id)
+          : noStreamingText,
+  );
+  return row.fetchesDetail ? (
+    <FetchedWorkRowDetail row={row} />
+  ) : (
+    <WorkRowDetail row={row} fetched={null} liveText={liveText} />
+  );
+});
+
 const ActivityGroup = memo(function ActivityGroup(props: {
   readonly row: TimelineRow;
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
@@ -2104,9 +2121,13 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   }
   return (
     <View layout={entry.continuesWorkLog ? ACTIVITY_GROUP_CONT : ACTIVITY_GROUP_END}>
-      {entry.activities.map((activity) => (
-        <WorkRow key={activity.id} row={activity} expanded={expanded.has(activity.id)} />
-      ))}
+      {entry.activities.map((activity) =>
+        entry.thoughts ? (
+          <ThoughtText key={activity.id} row={activity} />
+        ) : (
+          <WorkRow key={activity.id} row={activity} expanded={expanded.has(activity.id)} />
+        ),
+      )}
     </View>
   );
 });

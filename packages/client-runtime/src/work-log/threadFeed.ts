@@ -278,6 +278,8 @@ type ThreadFeedEntryContent =
         readonly expanded: boolean;
         readonly summary: string;
       };
+      /** Zen's hidden thoughts and interim replies, read as one text rather than as work rows. */
+      readonly thoughts?: true;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
@@ -338,6 +340,12 @@ type ThreadFeedEntryContent =
       /** The starting provider's driver, whose logo replaces the thinking icon. */
       readonly providerStartingDriver?: string;
       readonly streamingSource?: ThreadFeedStreamingTextSource;
+      /**
+       * Opens the turn's hidden thoughts. Set before a streaming thought has text, which only its
+       * row sees arrive, so offer the disclosure once there is a thought to show.
+       */
+      readonly groupId?: string;
+      readonly expanded?: boolean;
     };
 
 export interface ThreadFeedLatestRun {
@@ -2394,6 +2402,65 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
     : { line: null, streamingSource: pendingStreamingSource };
 }
 
+const replyThoughts = new WeakMap<OrchestrationV2ProjectedTurnItem, ThreadFeedActivity>();
+let cachedThoughtsRow: Extract<ThreadFeedEntry, { readonly type: "activity-group" }> | null = null;
+
+/** The hidden text behind Zen's live line: what `liveAnswerPreview` reads, less replies on screen. */
+function zenLiveThoughts(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  rows: ReadonlyArray<ThreadFeedEntry>,
+  resolve: M,
+): Extract<ThreadFeedEntry, { readonly type: "activity-group" }> | null {
+  let boundary = feed.length - 1;
+  while (boundary >= 0 && !startsResponse(feed, boundary)) boundary -= 1;
+  const shownIds = new Set(rows.flatMap((row) => (row.type === "message" ? [row.message.id] : [])));
+  const activities = feed.slice(boundary + 1).flatMap((entry) => {
+    if (entry.type === "activity-group") {
+      return entry.activities.filter(
+        ({ workEntry, lifecycleStatus }) =>
+          workEntry.itemType === "reasoning" &&
+          (Boolean(workEntry.detail?.trim()) || lifecycleStatus === "inProgress"),
+      );
+    }
+    if (entry.type !== "message") return [];
+    const { message } = entry;
+    const row = message.projectedItem;
+    if (
+      message.role !== "assistant" ||
+      row === undefined ||
+      shownIds.has(message.id) ||
+      !(message.streaming || message.text.trim())
+    ) {
+      return [];
+    }
+    let thought = replyThoughts.get(row);
+    if (!thought) {
+      thought = toFeedActivity(row, null, resolve, undefined);
+      replyThoughts.set(row, thought);
+    }
+    return [thought];
+  });
+  if (activities.length === 0) return null;
+  // Keyed by what the turn answers, so new thoughts keep it open and the next turn starts closed.
+  const id = `thoughts:${feed[Math.max(boundary, 0)]!.id}`;
+  const details = activities.map((activity) => groupedDetailActivity(activity, false));
+  if (
+    cachedThoughtsRow?.id !== id ||
+    cachedThoughtsRow.activities.length !== details.length ||
+    details.some((activity, index) => activity !== cachedThoughtsRow!.activities[index])
+  ) {
+    cachedThoughtsRow = {
+      type: "activity-group",
+      thoughts: true,
+      id,
+      createdAt: details[0]!.createdAt,
+      runId: details[0]!.runId,
+      activities: details,
+    };
+  }
+  return cachedThoughtsRow;
+}
+
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
   readonly environmentId?: EnvironmentId;
@@ -2913,6 +2980,8 @@ export function deriveThreadFeedPresentation(
       ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
+      const thoughts = zen ? zenLiveThoughts(feed, result, resolve) : null;
+      const thoughtsExpanded = thoughts !== null && expandedWorkGroupIds.has(thoughts.id);
       result.push(
         thinkingRow(
           activeWorkStartedAt,
@@ -2922,8 +2991,11 @@ export function deriveThreadFeedPresentation(
           providerStartingLabel,
           latestRun?.providerStarting?.driver,
           zenPreview?.streamingSource,
+          thoughts?.id,
+          thoughtsExpanded,
         ),
       );
+      if (thoughtsExpanded) result.push(thoughts);
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
@@ -3064,6 +3136,8 @@ function thinkingRow(
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
   streamingSource?: ThreadFeedStreamingTextSource,
+  groupId?: string,
+  expanded = false,
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
@@ -3073,7 +3147,9 @@ function thinkingRow(
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
     cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
     cachedThinkingRow.streamingSource?.type !== streamingSource?.type ||
-    cachedThinkingRow.streamingSource?.itemId !== streamingSource?.itemId
+    cachedThinkingRow.streamingSource?.itemId !== streamingSource?.itemId ||
+    cachedThinkingRow.groupId !== groupId ||
+    (cachedThinkingRow.expanded ?? false) !== expanded
   ) {
     cachedThinkingRow = {
       type: "thinking",
@@ -3087,6 +3163,7 @@ function thinkingRow(
         ? {}
         : { providerStartingDriver }),
       ...(streamingSource === undefined ? {} : { streamingSource }),
+      ...(groupId === undefined ? {} : { groupId, expanded }),
     };
   }
   return cachedThinkingRow;

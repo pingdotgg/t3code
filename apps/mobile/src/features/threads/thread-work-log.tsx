@@ -123,6 +123,7 @@ import Animated, {
   FadeOut,
   LinearTransition,
   ReduceMotion,
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
@@ -534,6 +535,8 @@ export type RenderReasoning = (
 ) => ReactNode;
 
 interface ThreadWorkLogProps {
+  /** The rows are Zen's hidden thoughts and replies, which open at the newest text and follow it. */
+  readonly thoughts?: boolean | undefined;
   readonly onGroupResize: (key: string, height: number) => void;
   readonly continuesWorkLog?: boolean | undefined;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
@@ -611,8 +614,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   }
 
   if (
-    props.activities[0]?.groupedToolDetail &&
-    props.activities.every((row) => row.projectedItem.item.type === "reasoning")
+    props.thoughts ||
+    (props.activities[0]?.groupedToolDetail &&
+      props.activities.every((row) => row.projectedItem.item.type === "reasoning"))
   ) {
     return (
       <WorkLogBlock continues={props.continuesWorkLog}>
@@ -621,6 +625,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           detailRef={props.detailRef}
           environmentId={props.environmentId}
           edgeFadeColor={props.edgeFadeColor}
+          followEnd={props.thoughts === true}
           renderReasoning={props.renderReasoning}
         />
       </WorkLogBlock>
@@ -669,11 +674,14 @@ function ThreadReasoningGroupEntry(props: {
   readonly renderReasoning: RenderReasoning;
 }) {
   const gt = useGT();
-  const reasoning =
-    props.row.projectedItem.item.type === "reasoning" ? props.row.projectedItem.item : null;
-  const liveReasoningText = useAtomValue(
-    props.row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
-      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
+  const { item } = props.row.projectedItem;
+  const liveText = useAtomValue(
+    props.row.lifecycleStatus === "inProgress" && props.detailRef != null
+      ? item.type === "reasoning" && item.streaming
+        ? environmentThreadDetails.reasoningTextAtom(props.detailRef, item.id)
+        : item.type === "assistant_message" && item.streaming
+          ? environmentThreadDetails.assistantMessageTextAtom(props.detailRef, item.id)
+          : NO_STREAMING_TEXT
       : NO_STREAMING_TEXT,
   );
   const fetchedDetail = useTurnItemDetail(
@@ -686,7 +694,7 @@ function ThreadReasoningGroupEntry(props: {
   const text =
     fetchedReasoning !== null
       ? fetchedReasoning.text
-      : (liveReasoningText ?? props.row.workEntry.detail ?? "");
+      : (liveText ?? props.row.workEntry.detail ?? "");
   const status =
     !props.row.fetchesDetail || fetchedReasoning !== null
       ? null
@@ -707,18 +715,27 @@ function ThreadReasoningGroupEntry(props: {
   );
 }
 
+const THOUGHTS_END_THRESHOLD = 4;
+
 function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly environmentId: EnvironmentId;
   readonly edgeFadeColor: string;
+  readonly followEnd: boolean;
   readonly renderReasoning: RenderReasoning;
 }) {
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const atEnd = useSharedValue(true);
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((event) => {
     scrollOffset.set(event.contentOffset.y);
+    atEnd.set(
+      event.contentSize.height - event.layoutMeasurement.height - event.contentOffset.y <=
+        THOUGHTS_END_THRESHOLD,
+    );
   });
   const bottomFadeStyle = useAnimatedStyle(() => ({
     opacity: Math.min(
@@ -731,6 +748,7 @@ function ThreadReasoningGroup(props: {
   return (
     <View className="ml-7">
       <Animated.ScrollView
+        ref={scrollRef}
         nestedScrollEnabled
         className="max-h-96"
         contentContainerClassName="py-1"
@@ -741,6 +759,7 @@ function ThreadReasoningGroup(props: {
         }}
         onContentSizeChange={(_width, height) => {
           contentHeight.set(height);
+          if (props.followEnd && atEnd.get()) scrollRef.current?.scrollToEnd({ animated: false });
         }}
       >
         {props.activities.map((row) => (
@@ -1996,6 +2015,9 @@ export function ThreadThinkingRow(props: {
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
   readonly streamingSource?: ThreadFeedStreamingTextSource | undefined;
+  readonly expanded?: boolean | undefined;
+  /** Opens the turn's hidden thoughts; absent when there are none. */
+  readonly onToggle?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const liveText = useAtomValue(
@@ -2011,6 +2033,48 @@ export function ThreadThinkingRow(props: {
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
   const driver = props.providerStartingDriver;
+  const content = (
+    <ShimmeringWorkContent
+      icon={props.waitingOnSubagents ? "robot" : "brain"}
+      iconNode={
+        driver === undefined ? undefined : (
+          <View style={{ opacity: 0.7 }}>
+            <ProviderIcon provider={driver} size={14} />
+          </View>
+        )
+      }
+      iconSubtleColor={props.iconSubtleColor}
+      label={label}
+      showIcon
+    />
+  );
+  const { onToggle } = props;
+  // A streaming thought can still be blank; there is nothing to open until it has text.
+  if (onToggle && (liveLabel ?? props.label) !== undefined) {
+    const expanded = props.expanded === true;
+    return (
+      <WorkLogBlock layout="group-header">
+        <WorkLogPressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={label}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onToggle();
+          }}
+          rowSizing={props.rowSizing}
+        >
+          {content}
+          <ThreadDisclosureChevron
+            expanded={expanded}
+            collapsedDirection="down"
+            size={11}
+            tintColor={props.iconSubtleColor}
+          />
+        </WorkLogPressable>
+      </WorkLogBlock>
+    );
+  }
   return (
     <View
       accessible
@@ -2018,19 +2082,7 @@ export function ThreadThinkingRow(props: {
       className="-mx-1 min-h-8 flex-row items-center px-1.5 py-0"
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
-      <ShimmeringWorkContent
-        icon={props.waitingOnSubagents ? "robot" : "brain"}
-        iconNode={
-          driver === undefined ? undefined : (
-            <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
-            </View>
-          )
-        }
-        iconSubtleColor={props.iconSubtleColor}
-        label={label}
-        showIcon
-      />
+      {content}
     </View>
   );
 }
