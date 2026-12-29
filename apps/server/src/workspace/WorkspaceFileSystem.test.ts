@@ -942,6 +942,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("with keepExisting, writes under the first free name and never replaces a file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const write = (relativePath: string, byte: number) =>
+          workspaceFileSystem.writeBinaryFile({
+            cwd,
+            relativePath,
+            bytes: new Uint8Array([byte]),
+            keepExisting: true,
+          });
+
+        expect(yield* write("out/film.mp4", 1)).toEqual({ relativePath: "out/film.mp4" });
+        expect(yield* write("out/film.mp4", 2)).toEqual({ relativePath: "out/film (2).mp4" });
+        expect(yield* write("out/film.mp4", 3)).toEqual({ relativePath: "out/film (3).mp4" });
+        expect(yield* write("notes", 4)).toEqual({ relativePath: "notes" });
+        expect(yield* write("notes", 5)).toEqual({ relativePath: "notes (2)" });
+        const read = (relativePath: string) =>
+          fileSystem.readFile(path.join(cwd, relativePath)).pipe(Effect.map((bytes) => [...bytes]));
+        expect(yield* read("out/film.mp4")).toEqual([1]);
+        expect(yield* read("out/film (2).mp4")).toEqual([2]);
+        expect(yield* read("out/film (3).mp4")).toEqual([3]);
+        expect(yield* read("notes (2)")).toEqual([5]);
+      }),
+    );
+
     it.effect("refuses unknown workspaces, escapes and git's folders", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

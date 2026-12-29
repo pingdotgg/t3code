@@ -18,7 +18,11 @@ import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchema
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { StudioAgentCursorCommand, StudioAppConnection } from "./studioAgentCursorCapture";
-import type { StudioConnectionEntry, StudioFrameStatus } from "./studioConnections";
+import {
+  beginStudioAgentCall,
+  type StudioConnectionEntry,
+  type StudioFrameStatus,
+} from "./studioConnections";
 import type { StudioWrite } from "./studioDocumentLogic";
 import { studioTabOwnerKey, type StudioDocument } from "./studioStore";
 
@@ -262,14 +266,9 @@ async function open(
         error: "A pack import takes the pack alone, with appId, from the environment's pack route.",
       };
     }
-    return importInto(
-      win,
-      thread,
-      request.appId,
-      name,
-      request.timeoutMs,
-      () => ({ packPath, name }),
-      true,
+    const appId = request.appId;
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, appId, name, request.timeoutMs, () => ({ packPath, name }), true),
     );
   }
   if (request.import === true && request.attachment !== undefined) {
@@ -281,10 +280,12 @@ async function open(
         error: "import takes a path or an attachment, and appId to choose the app.",
       };
     }
-    return importInto(win, thread, attachmentAppId, name, request.timeoutMs, () => ({
-      attachmentId: id,
-      name,
-    }));
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, attachmentAppId, name, request.timeoutMs, () => ({
+        attachmentId: id,
+        name,
+      })),
+    );
   }
   if (request.import === true) {
     if (path === undefined || appId === undefined) {
@@ -293,8 +294,10 @@ async function open(
         error: "import takes a path, and appId when the file's type doesn't name the app.",
       };
     }
-    return importInto(win, thread, appId, path, request.timeoutMs, (cwd) =>
-      cwd === null ? null : { cwd, relativePath: path },
+    return importOnce(win, thread, request.importKey, () =>
+      importInto(win, thread, appId, path, request.timeoutMs, (cwd) =>
+        cwd === null ? null : { cwd, relativePath: path },
+      ),
     );
   }
   const replacesIn = (scope: string | null) =>
@@ -388,6 +391,44 @@ async function awaitOpened(
     ok: false,
     error: `${name} didn't open in this Hub window within ${Math.round(timeoutMs / 1000)}s.${hiddenWindowHint(win, appId)}`,
   };
+}
+
+/** Imports by agent key, per window: oldest first out past the cap. */
+const IMPORT_KEYS_KEPT = 200;
+const importsByKey = new WeakMap<
+  StudioAutomationWindow,
+  Map<string, Promise<StudioAutomationResponse>>
+>();
+
+/**
+ * Runs an import once per thread and `importKey`. A retry, even one sent while the first still
+ * runs, gets the first's answer; a failed import is forgotten, so its retry runs again.
+ */
+function importOnce(
+  win: StudioAutomationWindow,
+  thread: ScopedThreadRef,
+  importKey: string | undefined,
+  run: () => Promise<StudioAutomationResponse>,
+): Promise<StudioAutomationResponse> {
+  if (importKey === undefined) return run();
+  const imports = importsByKey.get(win) ?? new Map<string, Promise<StudioAutomationResponse>>();
+  importsByKey.set(win, imports);
+  const key = `${thread.threadId}\u0000${importKey}`;
+  const earlier = imports.get(key);
+  if (earlier !== undefined) return earlier;
+  const started = run().then(
+    (response) => {
+      if (!response.ok) imports.delete(key);
+      return response;
+    },
+    (error: unknown) => {
+      imports.delete(key);
+      throw error;
+    },
+  );
+  imports.set(key, started);
+  if (imports.size > IMPORT_KEYS_KEPT) imports.delete(imports.keys().next().value!);
+  return started;
 }
 
 /**
@@ -545,9 +586,11 @@ async function callApp(
     };
   }
   const release = win.keepAwake(scope);
+  const endCall = beginStudioAgentCall(scope);
   try {
     return await runInTab(win, request, request.method, scope, entry, cwd);
   } finally {
+    endCall();
     release();
   }
 }

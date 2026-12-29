@@ -150,6 +150,7 @@ export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
     readonly import?: boolean | undefined;
     readonly path?: string | undefined;
     readonly attachment?: string | undefined;
+    readonly idempotencyKey?: string | undefined;
   },
   /** Sends the `open` and reads the tab status the window answers with. */
   openTab: (
@@ -191,6 +192,7 @@ export const openPack = Effect.fn("StudioTools.openPack")(function* <R>(
       appId,
       import: true,
       pack: { id: entry.id, name: entry.asset, path: studioPackAssetPath(entry) },
+      ...(input.idempotencyKey === undefined ? {} : { importKey: input.idempotencyKey }),
       // Only into a tab of the caller's already showing the app: never a new or replaced one.
       expectAppId: appId,
     },

@@ -167,7 +167,15 @@ filesystem write scope, checked on the RPC) for a signed URL that expires in min
 to one workspace path and an exact size, then posts the bytes there
 ([StudioSave.ts](../../apps/server/src/studio/StudioSave.ts)). The write goes through
 `WorkspaceFileSystem.writeBinaryFile`, so it gets the same workspace checks as a text save.
-Large documents never travel over the WebSocket. Saves stop at 512 MB, and at 50 MB unless the
+Large documents never travel over the WebSocket.
+
+A save asks the user first unless it is a plain Save of the open document, or an agent's export.
+An agent's export is any save that arrives while an agent's call to the tab runs, or within a few
+seconds after it, that is neither a Save As nor the open document itself. Apps hand over what a
+command wrote at their next frame, after answering, hence the grace. It is written unasked beside the document with
+`keepExisting`, so it never replaces a file: the server writes under the first free name
+("film (2).mp4") with `O_EXCL`. FilmCraft marks no save as an export, so the name decides. A
+save the user starts during an agent's call is treated the same way, and that is accepted. Saves stop at 512 MB, and at 50 MB unless the
 request arrives on a direct route (`isDirectRouteRequest`: LAN or Tailscale, not T3 Connect or a
 public proxy), because a relay or tunnel has its own body limit.
 
@@ -239,6 +247,11 @@ Capabilities differ by app and version: some builds take the files bridge (open 
 files), some expose the page API (`window.<app>`, which agents drive), some both. Hosts report what
 the open app actually answered (`files`, `api` in `StudioTabStatus`), and what agents are told
 should come from that report. Never assume a capability from the app's name.
+
+An import takes an `idempotencyKey`. The window, which does the import, adds the file once per
+thread and key, and answers a retry with the first call's result, even while the first still
+runs, so a retry after a timeout never adds the file twice. The window forgets a failed import, and
+the keys don't survive a reload.
 
 `studio_run_command` is an exception to the MCP house standard's REVIEW-08: it has no
 confirmation step and no idempotency key. The commands are live edits in an app the user is

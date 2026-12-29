@@ -299,6 +299,11 @@ export const StudioCreateSaveUrlInput = Schema.Struct({
   cwd: Schema.String,
   relativePath: Schema.String,
   sizeBytes: Schema.Number,
+  /**
+   * Never replace a file: write under the first free name ("film (2).mp4"). The save then answers
+   * 200 with a StudioSaveWritten body naming the file it wrote.
+   */
+  keepExisting: Schema.optional(Schema.Boolean),
 });
 export type StudioCreateSaveUrlInput = typeof StudioCreateSaveUrlInput.Type;
 
@@ -308,6 +313,10 @@ export const StudioCreateSaveUrlResult = Schema.Struct({
   expiresAt: Schema.Number,
 });
 export type StudioCreateSaveUrlResult = typeof StudioCreateSaveUrlResult.Type;
+
+/** What a save issued with `keepExisting` wrote: the workspace-relative path it took. */
+export const StudioSaveWritten = Schema.Struct({ relativePath: Schema.String });
+export type StudioSaveWritten = typeof StudioSaveWritten.Type;
 
 export class StudioError extends Schema.TaggedError<StudioError>()("StudioError", {
   message: Schema.String,
@@ -356,6 +365,11 @@ export const StudioAutomationRequest = Schema.Struct({
    * text `data`) to, after the user confirms. The host then answers with a StudioSaveToReply.
    */
   saveTo: Schema.optional(Schema.String),
+  /**
+   * `open` with `import`: the agent's key for this import. The window adds the file once per key
+   * and thread, and answers a retry, even one sent while the first still runs, with the first's result.
+   */
+  importKey: Schema.optional(Schema.String),
   /** `request`: refuse unless the caller's tab the window picks shows this app. */
   expectAppId: Schema.optional(StudioAppId),
   timeoutMs: Schema.Number,

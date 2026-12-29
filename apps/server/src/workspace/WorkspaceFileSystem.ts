@@ -178,11 +178,16 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
-    /** Replaces a file with bytes, under the same checks and lock as `writeFile`. */
+    /**
+     * Replaces a file with bytes, under the same checks and lock as `writeFile`. With
+     * `keepExisting`, never replaces one: the bytes go under the first free name ("film (2).mp4"),
+     * and the result says which.
+     */
     readonly writeBinaryFile: (input: {
       readonly cwd: string;
       readonly relativePath: string;
       readonly bytes: Uint8Array;
+      readonly keepExisting?: boolean;
     }) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
@@ -191,6 +196,17 @@ export class WorkspaceFileSystem extends Context.Service<
     >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
+
+/** How many numbered names a write that keeps existing files tries before it gives up. */
+const MAX_KEPT_NAME_COPIES = 1000;
+
+/** "dir/film.mp4" as its `copy`th name, "dir/film (2).mp4"; a name with no extension ends in the number. */
+function numberedName(relativePath: string, copy: number): string {
+  const slash = Math.max(relativePath.lastIndexOf("/"), relativePath.lastIndexOf("\\"));
+  const dot = relativePath.lastIndexOf(".");
+  const stem = dot > slash + 1 ? relativePath.slice(0, dot) : relativePath;
+  return `${stem} (${copy})${relativePath.slice(stem.length)}`;
+}
 
 const UTF8_BOM = "\uFEFF";
 
@@ -870,10 +886,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const writeBinaryFile: WorkspaceFileSystem["Service"]["writeBinaryFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeBinaryFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
+  const writeBinaryFileAt = Effect.fn("WorkspaceFileSystem.writeBinaryFileAt")(function* (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly bytes: Uint8Array;
+    readonly keepExisting: boolean;
+  }) {
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
     const operationError =
@@ -889,26 +907,55 @@ export const make = Effect.gen(function* () {
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
+    if (input.keepExisting && replacesFile) return null;
     const write = Effect.gen(function* () {
       yield* fileSystem
         .makeDirectory(path.dirname(realTargetPath), { recursive: true })
         .pipe(Effect.mapError(operationError("make-directory", path.dirname(realTargetPath))));
-      yield* Effect.tryPromise({
+      return yield* Effect.tryPromise({
         // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
         try: () =>
           NodeFSP.writeFile(realTargetPath, input.bytes, {
             flag:
               NodeFS.constants.O_WRONLY |
               NodeFS.constants.O_CREAT |
-              NodeFS.constants.O_TRUNC |
+              // O_EXCL: a file that appeared since the check is kept, and the next name is tried.
+              (input.keepExisting ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
               (NodeFS.constants.O_NOFOLLOW ?? 0),
-          }),
+          }).then(() => true),
         catch: operationError("write-file", realTargetPath),
-      }).pipe(Effect.uninterruptible);
+      }).pipe(
+        Effect.catchIf(
+          (error) =>
+            input.keepExisting && (error.cause as NodeJS.ErrnoException)?.code === "EEXIST",
+          () => Effect.succeed(false),
+        ),
+        Effect.uninterruptible,
+      );
     });
-    yield* writeLocks.withLock(realTargetPath, write);
+    if (!(yield* writeLocks.withLock(realTargetPath, write))) return null;
     if (!replacesFile) yield* workspaceEntries.refresh(input.cwd);
     return { relativePath: target.relativePath };
+  });
+
+  const writeBinaryFile: WorkspaceFileSystem["Service"]["writeBinaryFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeBinaryFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const keepExisting = input.keepExisting === true;
+    for (let copy = 1; copy <= (keepExisting ? MAX_KEPT_NAME_COPIES : 1); copy++) {
+      const relativePath = copy === 1 ? input.relativePath : numberedName(input.relativePath, copy);
+      const written = yield* writeBinaryFileAt({ ...input, relativePath, keepExisting });
+      if (written !== null) return written;
+    }
+    return yield* new WorkspaceFileSystemOperationError({
+      workspaceRoot: input.cwd,
+      relativePath: input.relativePath,
+      resolvedPath: input.relativePath,
+      operationPath: input.relativePath,
+      operation: "write-file",
+      cause: new Error(`${MAX_KEPT_NAME_COPIES} files with this name are already there.`),
+    });
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, writeBinaryFile });

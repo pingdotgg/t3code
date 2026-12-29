@@ -77,6 +77,12 @@ const StudioOpenAppInput = Schema.Struct({
         "With `import`, instead of `path`: a studio_list_packs id. May download first; the call says when to repeat.",
     }),
   ),
+  idempotencyKey: Schema.optional(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({
+      description:
+        "With `import`: any id you choose for this import, e.g. logo-1. Reuse it to retry a call that timed out; the file is added once.",
+    }),
+  ),
 });
 
 const StudioOpenAppResult = Schema.Struct({

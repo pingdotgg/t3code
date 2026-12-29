@@ -20,6 +20,7 @@ import type { StudioHostConnection, StudioHostEvents, StudioSaveFile } from "./s
 import {
   postStudioSave,
   resolveStudioSaveTarget,
+  studioAgentExport,
   studioBasename,
   studioHandoffDocument,
   studioReason,
@@ -32,7 +33,11 @@ import {
   type StudioFileSource,
   type StudioFileWriteOutcome,
 } from "./studioAutomationDispatch";
-import { registerStudioFileReader, registerStudioFileWriter } from "./studioConnections";
+import {
+  registerStudioFileReader,
+  registerStudioFileWriter,
+  studioAgentCallActive,
+} from "./studioConnections";
 import { studioSession, useStudioStore, type StudioDocument } from "./studioStore";
 
 interface PendingHandoff {
@@ -221,13 +226,19 @@ export function useStudioDocument(input: {
       bytes: ArrayBuffer,
       confirm: boolean,
       signal?: AbortSignal,
+      keepExisting = false,
     ): Promise<StudioWrite> => {
       if (confirm && !(await confirmSave(target))) return { status: "declined" };
       if (signal?.aborted) return { status: "failed", cause: "late" };
       if (httpBaseUrl === null) return { status: "failed", cause: "offline" };
       const issued = await createSaveUrl({
         environmentId,
-        input: { cwd: target.cwd, relativePath: target.relativePath, sizeBytes: bytes.byteLength },
+        input: {
+          cwd: target.cwd,
+          relativePath: target.relativePath,
+          sizeBytes: bytes.byteLength,
+          ...(keepExisting ? { keepExisting: true } : {}),
+        },
       });
       if (issued._tag !== "Success") {
         return {
@@ -250,7 +261,9 @@ export function useStudioDocument(input: {
           detail: studioReason(posted.detail || `HTTP ${posted.status}`),
         };
       }
-      return { status: "saved" };
+      return posted.relativePath === undefined
+        ? { status: "saved" }
+        : { status: "saved", relativePath: posted.relativePath };
     },
   );
 
@@ -278,7 +291,17 @@ export function useStudioDocument(input: {
 
   const save = useStableCallback(async (file: StudioSaveFile) => {
     const current = studioSession(useStudioStore.getState().sessions, scope);
-    const target = resolveStudioSaveTarget({ document: current.document, workspaceRoot, file });
+    // An agent's export goes straight into the project, beside the document, under a free name.
+    const agentExport = studioAgentExport({
+      document: current.document,
+      file,
+      agentCall: studioAgentCallActive(scope),
+    });
+    const target = resolveStudioSaveTarget({
+      document: current.document,
+      workspaceRoot,
+      file: agentExport ? { ...file, export: true } : file,
+    });
     const fileName = studioBasename(file.name);
     if (target === null) {
       setNotice(gt`There is no project folder to save ${{ fileName }} in.`);
@@ -288,7 +311,9 @@ export function useStudioDocument(input: {
     const written = await write(
       target,
       file.bytes,
-      studioSaveNeedsConfirmation({ document: current.document, file }),
+      !agentExport && studioSaveNeedsConfirmation({ document: current.document, file }),
+      undefined,
+      agentExport,
     );
     // Declined: nothing is written and the app is not told `saved`, so it keeps its unsaved state.
     if (written.status === "declined") return;

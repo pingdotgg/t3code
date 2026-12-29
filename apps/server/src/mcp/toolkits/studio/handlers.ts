@@ -170,9 +170,11 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
     readonly path?: string | undefined;
     readonly import?: boolean | undefined;
     readonly attachment?: string | undefined;
+    readonly idempotencyKey?: string | undefined;
   },
   attachments: ThreadAttachments<R>,
 ) {
+  const importKey = input.idempotencyKey === undefined ? {} : { importKey: input.idempotencyKey };
   if (input.attachment !== undefined) {
     if (input.path !== undefined) {
       return yield* studioError("invalid-input", "Pass path or attachment, not both.");
@@ -197,7 +199,15 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
     }
     const tab = yield* openedTab(
       broker,
-      { threadId, operation: "open", appId, import: true, attachment, expectAppId: appId },
+      {
+        threadId,
+        operation: "open",
+        appId,
+        import: true,
+        attachment,
+        expectAppId: appId,
+        ...importKey,
+      },
       appId,
     );
     return { tab, imported: attachment.name, next: IMPORT_NEXT(appId, attachment.name) };
@@ -235,7 +245,7 @@ export const openApp = Effect.fn("StudioTools.openApp")(function* <R>(
       appId,
       ...(input.path === undefined ? {} : { path: input.path }),
       // Only into a tab of the caller's already showing the app: never a new or replaced one.
-      ...(importing ? { import: true, expectAppId: appId } : {}),
+      ...(importing ? { import: true, expectAppId: appId, ...importKey } : {}),
     },
     appId,
   );

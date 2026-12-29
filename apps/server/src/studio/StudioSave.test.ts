@@ -59,8 +59,12 @@ const serveSaveRoute = Effect.gen(function* () {
     }).pipe(Layer.provideMerge(layerDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
   );
   const client = Context.get(services, HttpClient.HttpClient);
-  const issue = (input: { cwd: string; relativePath: string; sizeBytes: number }) =>
-    StudioSave.issueStudioSaveUrl(input).pipe(Effect.provideContext(services));
+  const issue = (input: {
+    cwd: string;
+    relativePath: string;
+    sizeBytes: number;
+    keepExisting?: boolean;
+  }) => StudioSave.issueStudioSaveUrl(input).pipe(Effect.provideContext(services));
   const post = (relativeUrl: string, bytes: Uint8Array) =>
     client.execute(
       HttpClientRequest.post(relativeUrl).pipe(HttpClientRequest.bodyUint8Array(bytes)),
@@ -100,6 +104,30 @@ describe("StudioSave", () => {
 
       expect(response.status).toBe(204);
       expect(yield* fileState(path.join(cwd, "decks/q1.deck"))).toEqual([...bytes]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("an agent's export keeps an existing file and says the name it took", () =>
+    Effect.gen(function* () {
+      const { issue, post } = yield* serveSaveRoute;
+      const path = yield* Path.Path;
+      const cwd = yield* makeWorkspace;
+      const save = (byte: number) =>
+        Effect.gen(function* () {
+          const { relativeUrl } = yield* issue({
+            cwd,
+            relativePath: "out/film.mp4",
+            sizeBytes: 1,
+            keepExisting: true,
+          });
+          const response = yield* post(relativeUrl, new Uint8Array([byte]));
+          return { status: response.status, body: yield* response.json };
+        });
+
+      expect(yield* save(1)).toEqual({ status: 200, body: { relativePath: "out/film.mp4" } });
+      expect(yield* save(2)).toEqual({ status: 200, body: { relativePath: "out/film (2).mp4" } });
+      expect(yield* fileState(path.join(cwd, "out/film.mp4"))).toEqual([1]);
+      expect(yield* fileState(path.join(cwd, "out/film (2).mp4"))).toEqual([2]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
