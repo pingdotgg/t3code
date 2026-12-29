@@ -227,6 +227,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect(yield* resolver.resolve(child)).toBeNull();
         expect(runs).toEqual([]);
 
+        // Git before 2.38 also finds a Git directory in a parent, which has a HEAD but no .git.
+        const parentHead = path.join(nonGitDir, "HEAD");
+        yield* fileSystem.writeFileString(parentHead, "ref: refs/heads/main\n");
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(runs).toEqual([["-C", child, "rev-parse", "--show-toplevel"]]);
+        yield* fileSystem.remove(parentHead);
+
         yield* git(nonGitDir, ["init"]);
         yield* git(nonGitDir, ["remote", "add", "origin", "https://github.com/me/new.git"]);
         yield* TestClock.adjust("2 minutes");

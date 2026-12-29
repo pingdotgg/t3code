@@ -24,7 +24,6 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { hasNoGitEntry } from "../vcs/gitDiscovery.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -338,6 +337,30 @@ const statStamp = (fileSystem: FileSystem.FileSystem, target: string) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+// Git finds a worktree by its .git entry and, before 2.38, any Git directory by its HEAD, here or in
+// a parent. Reading a link fails with NotFound only when there is no entry at all, so a dangling
+// symlink counts as one. Every other outcome leaves the answer to Git.
+const hasNoGitDirectory = Effect.fn("RepositoryIdentityResolver.hasNoGitDirectory")(
+  function* (cwd: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let folder = yield* fileSystem.realPath(cwd);
+    while (true) {
+      for (const entry of [".git", "HEAD"]) {
+        const isMissing = yield* fileSystem.readLink(path.join(folder, entry)).pipe(
+          Effect.as(false),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+        );
+        if (!isMissing) return false;
+      }
+      const parent = path.dirname(folder);
+      if (parent === folder) return true;
+      folder = parent;
+    }
+  },
+  Effect.orElseSucceed(() => false),
+);
+
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
   function* (cwd: string, hadNoRepository: boolean) {
     const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -353,31 +376,9 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     );
     if (!isFolder) return null;
 
-    // A symlink counts even when its target is missing, as git reads a symlinked HEAD's target text.
-    const hasEntry = (entry: string) => {
-      const target = path.join(cwd, entry);
-      return fileSystem.exists(target).pipe(
-        Effect.flatMap((exists) =>
-          exists
-            ? Effect.succeed(true)
-            : fileSystem.readLink(target).pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              ),
-        ),
-        Effect.orElseSucceed(() => true),
-      );
-    };
-
     // Starting Git in a plain folder can take seconds on macOS. Only a folder Git already found
-    // nothing in pays for this walk; without a HEAD it is not a Git directory itself either.
-    if (
-      hadNoRepository &&
-      !(yield* hasEntry("HEAD")) &&
-      (yield* hasNoGitEntry(fileSystem, path, cwd))
-    ) {
-      return null;
-    }
+    // nothing in pays for this walk.
+    if (hadNoRepository && (yield* hasNoGitDirectory(cwd))) return null;
 
     // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
     const topLevelResult = yield* runGitProbe(processRunner, cwd, {
@@ -398,8 +399,21 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
       [".", "HEAD"],
       [".git", ".git"],
     ] as const) {
-      // An explicit --git-dir fails unless the folder has this entry.
-      if (!(yield* hasEntry(entry))) continue;
+      // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
+      // when its target is missing, as git reads a symlinked HEAD's target text.
+      const target = path.join(cwd, entry);
+      const hasEntry = yield* fileSystem.exists(target).pipe(
+        Effect.flatMap((exists) =>
+          exists
+            ? Effect.succeed(true)
+            : fileSystem.readLink(target).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              ),
+        ),
+        Effect.orElseSucceed(() => true),
+      );
+      if (!hasEntry) continue;
       const bareResult = yield* runGitProbe(processRunner, cwd, {
         command: "git",
         args: [
