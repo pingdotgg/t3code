@@ -26,6 +26,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly external: boolean;
   /** What a server T3 started inherits. An external one has its own. */
   readonly environment: NodeJS.ProcessEnv;
+  /** Names one owned process; its replacement has another. */
+  readonly processId?: string;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
   /** Ends an owned process once its borrowers let go, and lends it to no one else. */
@@ -203,6 +205,15 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     });
   }
 
+  // Unlike a pid or a port, never the same for two processes, also across T3 Code restarts.
+  const processTag = Base64Url.encode(yield* (yield* SecureRandom.SecureRandom).randomBytes(12));
+  let processCount = 0;
+  const processIds = new WeakMap<OpenCodeRuntime.OpenCodeServerProcess, string>();
+  const processIdOf = (server: OpenCodeRuntime.OpenCodeServerProcess) => {
+    const id = processIds.get(server) ?? `${processTag}-${(processCount += 1)}`;
+    processIds.set(server, id);
+    return id;
+  };
   const password = yield* generatePassword;
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
@@ -218,6 +229,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
         latest?.url === server.url
           ? use({
               ...latest,
+              processId: processIdOf(server),
               processExit: server.exitCode.pipe(Effect.asVoid),
               retire: owner.retire(server),
             })

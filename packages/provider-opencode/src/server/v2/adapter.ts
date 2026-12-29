@@ -309,8 +309,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
-  /** The scripts in `scriptJobs` this server started; only those are known to end with it. */
-  readonly startedScripts: Set<string>;
+  /** Scripts known only from OpenCode's list. Another process can end one without an event here. */
+  readonly listedScripts: Set<string>;
   /** Commands that died with the server, on the root thread until the agent is told. */
   readonly lostShells: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
@@ -800,6 +800,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const SCRIPT_WATCH_INTERVAL = "30 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
 // Other failures may still have admitted the prompt.
@@ -1150,7 +1151,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
-      startedScripts: new Set(),
+      listedScripts: new Set(),
       lostShells: [],
       imageJobs: new Map(),
       goalRevision: 0,
@@ -1708,7 +1709,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ![...state.reports.values()].some((entry) => entry.childId === id)
         ) {
           state.scriptJobs.add(id);
-          state.startedScripts.add(id);
+          if (connection.processId !== undefined) {
+            setScriptProcesses(state, { ...scriptProcessesOf(state), [id]: connection.processId });
+          }
           yield* syncRosterAncestors(state);
         }
       }
@@ -2272,6 +2275,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    const scriptProcessesOf = (state: ThreadState) =>
+      state.providerThread.nativeMetadata?.openCodeScriptProcesses ?? {};
+
+    const setScriptProcesses = (
+      state: ThreadState,
+      processes: Readonly<Record<string, string>>,
+    ) => {
+      const { openCodeScriptProcesses: _, ...rest } = state.providerThread.nativeMetadata ?? {};
+      state.providerThread = {
+        ...state.providerThread,
+        nativeMetadata:
+          Object.keys(processes).length === 0
+            ? rest
+            : { ...rest, openCodeScriptProcesses: processes },
+      };
+    };
+
+    /** A script ends with the managed server that started it, whatever OpenCode still lists. */
+    const scriptDied = (state: ThreadState, id: string) => {
+      const process = scriptProcessesOf(state)[id];
+      return process !== undefined && process !== connection.processId;
+    };
+
+    const forgetScript = (state: ThreadState, id: string) => {
+      state.scriptJobs.delete(id);
+      state.listedScripts.delete(id);
+      if (id in scriptProcessesOf(state)) {
+        const { [id]: _, ...processes } = scriptProcessesOf(state);
+        setScriptProcesses(state, processes);
+      }
+    };
+
     const refreshDirectory = Effect.fnUntraced(function* (state: ThreadState) {
       while (state.directoryInvalidation !== undefined) {
         const invalidation = state.directoryInvalidation;
@@ -2461,8 +2496,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       if (!state.scriptJobs.has(id)) return;
       yield* connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT));
-      state.scriptJobs.delete(id);
-      state.startedScripts.delete(id);
+      forgetScript(state, id);
       state.pendingScriptDiscovery?.add(id);
       state.stoppedChildren.add(id);
       yield* syncRosterAncestors(state);
@@ -2709,7 +2743,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       const previous = threads.get(childId);
       const reported = previous?.providerThread.nativeMetadata?.modelSelection;
-      const lost = previous?.providerThread.nativeMetadata?.openCodeLostScripts;
+      const processes = previous?.providerThread.nativeMetadata?.openCodeScriptProcesses;
       call.model =
         info?.model === undefined
           ? (call.model ?? reported?.model ?? null)
@@ -2752,12 +2786,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         forkedFrom: null,
         createdAt: now,
         updatedAt: now,
-        ...(reported === undefined && lost === undefined
+        ...(reported === undefined && processes === undefined
           ? {}
           : {
               nativeMetadata: {
                 ...(reported === undefined ? {} : { modelSelection: reported }),
-                ...(lost === undefined ? {} : { openCodeLostScripts: lost }),
+                ...(processes === undefined ? {} : { openCodeScriptProcesses: processes }),
               },
             }),
       };
@@ -3081,14 +3115,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         };
       }
       state.active = undefined;
-      // Another OpenCode process can end a script without this one hearing of it.
-      if (
-        threadDisposition === "reusable" &&
-        state.scriptJobs.size > 0 &&
-        compareSemverVersions(connection.version, "2.3.1") >= 0
-      ) {
-        yield* Effect.forkIn(recoverScripts(state), sessionScope);
-      }
       yield* stopSteerReconciliation(turn);
       for (const [inboxID, steer] of turn.steers) {
         state.strandedSteers.add(inboxID);
@@ -4108,8 +4134,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (stringField(payload.metadata, "source") === "codemode") {
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
-        state.scriptJobs.delete(id);
-        state.startedScripts.delete(id);
+        forgetScript(state, id);
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
           inboxId,
@@ -4816,7 +4841,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) {
         for (const call of runningCalls(state)) yield* settleCall(call, "failed");
         state.scriptJobs.clear();
-        state.startedScripts.clear();
+        state.listedScripts.clear();
         delete state.pendingScriptDiscovery;
         for (const [jobID, job] of state.imageJobs) {
           if (job.status !== "running") continue;
@@ -5010,35 +5035,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
-    const lostScriptsOf = (state: ThreadState) =>
-      state.providerThread.nativeMetadata?.openCodeLostScripts ?? [];
-
-    const setLostScripts = (state: ThreadState, ids: ReadonlyArray<string>) => {
-      if (ids.length === lostScriptsOf(state).length) return;
-      const { openCodeLostScripts: _, ...rest } = state.providerThread.nativeMetadata ?? {};
-      state.providerThread = {
-        ...state.providerThread,
-        nativeMetadata: ids.length === 0 ? rest : { ...rest, openCodeLostScripts: ids },
-      };
-    };
-
     // OpenCode keeps a dead server's scripts `running` in the database its replacement lists from.
-    // Ones it was not seen starting may run elsewhere, so only this session's lists skip them.
-    const loseScripts = Effect.fnUntraced(function* (state: ThreadState) {
-      if (state.scriptJobs.size === 0) return;
-      setLostScripts(state, [...new Set([...lostScriptsOf(state), ...state.startedScripts])]);
-      state.pendingScriptDiscovery ??= new Set();
-      for (const id of state.scriptJobs) state.pendingScriptDiscovery.add(id);
-      state.scriptJobs.clear();
-      state.startedScripts.clear();
+    const dropDeadScripts = Effect.fnUntraced(function* (state: ThreadState) {
+      const dead = [...state.scriptJobs].filter((id) => scriptDied(state, id));
+      if (dead.length === 0) return;
+      for (const id of dead) state.scriptJobs.delete(id);
       yield* syncRosterAncestors(state);
     });
+
+    const watchesScripts = (state: ThreadState) =>
+      state.listedScripts.values().some((id) => state.scriptJobs.has(id));
+
+    let watchingScripts = false;
+    // No event reaches this stream when another OpenCode process ends a script it ran.
+    const watchScripts: Effect.Effect<void> = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(SCRIPT_WATCH_INTERVAL);
+        const watched = [...threads.values()].filter(watchesScripts);
+        if (watched.length === 0) return;
+        for (const state of watched) yield* recoverScripts(state);
+      }
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          watchingScripts = false;
+        }),
+      ),
+    );
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
     ) {
       const discovery = state.pendingScriptDiscovery;
       const known = [...state.scriptJobs];
+      const recorded = Object.keys(scriptProcessesOf(state));
       const inventory = yield* connection.runningScripts(state.sessionId).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.retry({ times: 1, while: (error) => !isPermanentRecoveryError(error) }),
@@ -5056,22 +5086,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 .filter((job) => job.sessionID === state.sessionId)
                 .map((job) => job.id),
             );
-            // Forgotten once OpenCode stops listing them, so the list stays as short as its stale rows.
-            const lost = lostScriptsOf(state).filter((id) => running.has(id));
-            setLostScripts(state, lost);
             if (discovery !== undefined) {
               delete state.pendingScriptDiscovery;
               for (const id of running) {
-                if (!discovery.has(id) && !lost.includes(id)) state.scriptJobs.add(id);
+                if (discovery.has(id) || state.scriptJobs.has(id) || scriptDied(state, id))
+                  continue;
+                state.scriptJobs.add(id);
+                // This server reports the end of a script it started.
+                if (scriptProcessesOf(state)[id] === undefined) state.listedScripts.add(id);
               }
             }
             for (const id of known) {
-              if (running.has(id)) continue;
-              state.scriptJobs.delete(id);
-              state.startedScripts.delete(id);
+              if (!running.has(id)) forgetScript(state, id);
+            }
+            // A dead script's record is needed only for as long as OpenCode lists it.
+            const processes = Object.entries(scriptProcessesOf(state));
+            const listed = processes.filter(([id]) => running.has(id) || !recorded.includes(id));
+            if (listed.length < processes.length) {
+              setScriptProcesses(state, Object.fromEntries(listed));
             }
           }
           yield* syncRosterAncestors(state);
+          if (!watchingScripts && watchesScripts(state)) {
+            watchingScripts = true;
+            yield* Effect.forkIn(watchScripts, sessionScope);
+          }
         }),
       );
     });
@@ -5280,12 +5319,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           { concurrency: 4, discard: true },
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
-      if (serverExited) {
-        for (const shell of shells.values()) shell.serverExited = true;
-        yield* lock.withPermit(
-          Effect.forEach([...threads.values()], loseScripts, { discard: true }),
-        );
-      }
+      if (serverExited) for (const shell of shells.values()) shell.serverExited = true;
+      yield* lock.withPermit(
+        Effect.forEach([...threads.values()], dropDeadScripts, { discard: true }),
+      );
       for (const state of threads.values()) {
         yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
       }

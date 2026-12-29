@@ -277,7 +277,13 @@ export const replayServer = (
       const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
       return {
         ...connection,
-        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
+        ...(options?.external
+          ? {}
+          : {
+              // A test that passes its own exit signal keeps one process across stream drops.
+              processId: options?.processExit ? "replay" : `replay-${exits}`,
+              processExit: options?.processExit ?? exited,
+            }),
       };
     };
     const borrowers = options?.borrowers;

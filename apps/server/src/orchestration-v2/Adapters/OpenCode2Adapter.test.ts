@@ -2758,8 +2758,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...reqData("job.list", query, [{ ...job, id: "cm_running" }]),
           ...req("job.cancel", { id: "cm_running" }),
         ],
-        // Only the stream drops: scripts of a server that exited are not taken from its list.
-        { version: "2.3.1", replayGate: gate, processExit: Effect.never },
+        { version: "2.3.1", replayGate: gate },
       );
       const { session } = harness;
       const thread = yield* harness.ensureThread({
@@ -2801,6 +2800,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
       const job = { id: "cm_orphan", kind: "codemode", sessionID: SESSION, status: "running" };
+      const elsewhere = { ...job, id: "cm_elsewhere" };
       const gate = makeProviderReplayGate(["server-gone"]);
       const reconnecting = yield* Deferred.make<void>();
       let activeReads = 0;
@@ -2815,18 +2815,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...openRequests(),
           ...activeSeq(),
           ...inventory,
-          ...reqData("job.list", query, [job]),
+          ...reqData("job.list", query, [elsewhere]),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          ...toolOk("call-script", "execute", { code: "work()" }, [{ type: "text", text: "On" }], {
+            jobID: job.id,
+          }),
+          execOk(),
           ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...inventory,
           ...activeSeq(),
           // The job row outlives its process; only the exited server could have finished it.
-          ...reqData("job.list", query, [job]),
+          ...reqData("job.list", query, [job, elsewhere]),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...instructionsPut(SESSION),
           ...promptSeq(),
           execOk(),
+          ...req("job.cancel", { id: elsewhere.id }),
         ],
         {
           version: "2.3.1",
@@ -2841,69 +2848,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      assert.isTrue(
-        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+        [elsewhere.id, job.id],
       );
       gate.release("server-gone");
       yield* Deferred.await(reconnecting);
       // A turn waits for the reconnect, so recovery has settled once it ends.
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
-    }),
-  );
-
-  it.effect("remembers that a script it started ended with its server", () =>
-    Effect.gen(function* () {
-      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
-      const job = { id: "cm_started", kind: "codemode", sessionID: SESSION, status: "running" };
-      const gate = makeProviderReplayGate(["server-gone"]);
-      const inventory = [
-        ...req("rpc.call", "<any>", { output: null }),
-        ...reqData("job.list", { kind: "shell" }, []),
-      ];
-      const harness = yield* openHarness(
-        [
-          ...opening,
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-          ...openRequests(),
-          ...activeSeq(),
-          ...inventory,
-          ...reqData("job.list", query, []),
-          ...instructionsPut(SESSION),
-          ...promptSeq(),
-          execStart(),
-          ...toolOk("call-script", "execute", { code: "work()" }, [{ type: "text", text: "On" }], {
-            jobID: job.id,
-          }),
-          execOk(),
-          ...reqData("job.list", query, [job]),
-          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...inventory,
-          ...activeSeq(),
-          ...reqData("job.list", query, [job]),
-        ],
-        { version: "2.3.1", replayGate: gate },
-      );
-      const thread = yield* harness.ensureThread({
-        existingProviderThread: baseProviderThread(yield* DateTime.now),
-      });
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const providerThread = thread.currentProviderThread();
+      // One the exited server was not seen starting may run elsewhere, and Stop still reaches it.
       assert.deepEqual(
-        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
-        [job.id],
+        providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
+        [elsewhere.id],
       );
-      gate.release("server-gone");
-      const lost = yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
-      );
-      assert.deepEqual(lost.providerThread.nativeMetadata?.openCodeLostScripts, [job.id]);
+      yield* session.stopTask!({ providerThread, taskId: elsewhere.id });
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
     }),
   );
 
-  it.effect("leaves out a lost script on resume and reads the list again when a turn ends", () =>
+  it.effect("skips a script of an earlier server on load and notices a listed one ending", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };
       const job = { kind: "codemode", sessionID: SESSION, status: "running" };
@@ -2916,28 +2881,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("rpc.call", "<any>", { output: null }),
           ...reqData("job.list", { kind: "shell" }, []),
           ...reqData("job.list", query, [
-            { ...job, id: "cm_lost" },
+            { ...job, id: "cm_dead" },
             { ...job, id: "cm_elsewhere" },
           ]),
-          ...instructionsPut(SESSION),
-          ...promptSeq(),
-          execOk(),
           // Another OpenCode process ended it; this one's stream never said so.
           ...reqData("job.list", query, []),
         ],
         { version: "2.3.1" },
       );
+      // Force stop and a T3 Code restart both end the server with no session left to see it exit.
       const thread = yield* harness.ensureThread({
         existingProviderThread: {
           ...baseProviderThread(yield* DateTime.now),
-          nativeMetadata: { openCodeLostScripts: ["cm_lost"] },
+          nativeMetadata: { openCodeScriptProcesses: { cm_dead: "earlier-server" } },
         },
       });
       assert.deepEqual(
         thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
         ["cm_elsewhere"],
       );
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      // No turn and no stream event: the thread is idle when the other process ends the script.
+      yield* TestClock.adjust("30 seconds");
       yield* harness.awaitEventOf(
         "provider_thread.updated",
         (event) => event.providerThread.pendingBackgroundTasks?.length === 0,
