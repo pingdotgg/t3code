@@ -277,11 +277,6 @@ export function evaluatePullRequestWatch(
   const failedBefore = failedChecks;
   let toldFailed = false;
   if (checks.length > 0) {
-    // A run awaiting approval waits on a person, like a review, so only running checks count.
-    // An unfinished baseline read keeps the seed below for the next one.
-    checksPending =
-      checks.some((check) => check.status === "pending") ||
-      (checksBaseline && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
     toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
@@ -336,6 +331,16 @@ export function evaluatePullRequestWatch(
         return !finished.has(run) && !held.some((check) => workflowRunOf(check.url) === run);
       }),
     ];
+    // A run awaiting approval waits on a person, like a review, so only running checks count. A
+    // required check without a URL can be one of its jobs, which exist only once it is approved.
+    // An unfinished baseline read keeps the seed below for the next one.
+    const runHeld = awaitingApproval.some((key) => workflowRunOf(key) !== null);
+    checksPending =
+      checks.some(
+        (check) =>
+          check.status === "pending" && !(runHeld && check.required === true && check.url === null),
+      ) ||
+      (checksBaseline && unread && watch.checksPending === true);
   }
   const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
