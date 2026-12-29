@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
+  isCompactionCommandMessage,
   isMovedThreadId,
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
@@ -626,16 +627,35 @@ const make = Effect.gen(function* () {
         const sizeOf = (message: OrchestratorMcpImportedMessage) =>
           Buffer.byteLength(JSON.stringify(message)) + 1;
         let room = 4 * 1024 * 1024 - chunks.reduce((sum, message) => sum + sizeOf(message), 0);
+        // Automated prompts can fill a move by themselves. Hold room for the instructions the
+        // agent's history protects there: the first and the last the user typed.
+        const held = new Set<OrchestratorMcpImportedMessage>();
+        if (items.some((item) => item.sender !== undefined)) {
+          const typed = (item: OrchestratorMcpImportedMessage) =>
+            item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
+          for (const item of [items.find(typed), items.findLast(typed)]) {
+            if (item === undefined || held.has(item)) continue;
+            held.add(item);
+            const { context: _context, ...textOnly } = item;
+            room -= sizeOf(textOnly);
+          }
+        }
+        let slots = 2_000 - chunks.length - held.size;
+        let full = false;
         // Newest first, so recent context outlasts old messages. The cap keeps it from
         // taking the whole conversation's place.
         let contextRoom = 2 * 1024 * 1024;
         const messages: Array<OrchestratorMcpImportedMessage> = [];
         for (const item of items) {
-          if (messages.length + chunks.length === 2_000) break;
+          if (full && !held.has(item)) continue;
           const { context, ...textOnly } = item;
           const textBytes = sizeOf(textOnly);
-          if (textBytes > room) break;
-          room -= textBytes;
+          if (!held.has(item)) {
+            full = slots === 0 || textBytes > room;
+            if (full) continue;
+            slots -= 1;
+            room -= textBytes;
+          }
           const contextBytes = context === undefined ? 0 : sizeOf(item) - textBytes;
           if (!withContext || contextBytes > Math.min(room, contextRoom)) {
             messages.push(textOnly);
