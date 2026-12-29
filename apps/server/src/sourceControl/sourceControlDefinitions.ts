@@ -40,7 +40,9 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 // It may follow `cd x &&` and precede a redirect, and nothing after it belongs to the script.
-const SHELL_WRAPPER = /(?<!\S)\S*sh -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)/gu;
+// Past the first word only a shell's name counts, as `bash.exe`: `gh pr close -c "dup" 19` is none.
+const SHELL_WRAPPER =
+  /(?:^\S+|(?<!\S)\S*sh(?:\.exe)?) -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)/giu;
 const unwrapScript = (_: string, script: string) =>
   `\n${Array.from(
     script.matchAll(SCRIPT_PIECE),
@@ -61,30 +63,34 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     // same words to the same target, so only one inside a quote, as `"$(gh pr close 19)"`, is read.
     let readTo = 0;
     let quoted: Array<readonly [number, number]> = [];
+    let next = 0;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       const at = match.index;
-      if (at < readTo && !quoted.some(([from, to]) => from <= at && at < to)) continue;
+      while ((quoted[next]?.[1] ?? Infinity) <= at) next += 1;
+      if (at < readTo && (quoted[next]?.[0] ?? Infinity) > at) continue;
       const pieces: Array<readonly [number, number]> = [];
       let isText = false;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
-      // From the match's start, since Azure's match runs through `--id` to `--status`.
-      for (const token of command.slice(match.index).matchAll(SHELL_TOKEN)) {
+      // From the match's start, since Azure's match runs through `--id` to `--status`, and in
+      // place: a copy of the rest per mention is work that grows with the command.
+      SHELL_TOKEN.lastIndex = at;
+      for (let token = SHELL_TOKEN.exec(command); token; token = SHELL_TOKEN.exec(command)) {
         const [fragment, continuation, separator, double, single, tail, singleTail, bare] = token;
         if (continuation !== undefined) continue;
         if (separator !== undefined) break;
         // After `cd x && /bin/zsh -lc "`, a quote that seems to open a word closes the wrapper's.
         // Read only for a quoted separator, so every other command skips the look back.
         if ((tail ?? singleTail ?? bare) === undefined && /[;&|\n]/u.test(fragment)) {
-          const before = command.slice(outsideQuotes, match.index).replace(QUOTED_OR_ESCAPED, "");
+          const before = command.slice(outsideQuotes, at).replace(QUOTED_OR_ESCAPED, "");
           if (UNCLOSED_QUOTE.test(before)) break;
-          outsideQuotes = match.index;
+          outsideQuotes = at;
         }
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = token.index === end;
         end = token.index + fragment.length;
-        if (bare === undefined || /["']/u.test(bare)) pieces.push([at + token.index, at + end]);
+        if (bare === undefined || /["']/u.test(bare)) pieces.push([token.index, end]);
         if (continues || isText) {
           isText = false;
           continue;
@@ -100,9 +106,10 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
       }
       if (target === undefined) return "any";
       named.add(Number(target));
-      if (at + end > readTo) {
-        readTo = at + end;
+      if (end > readTo) {
+        readTo = end;
         quoted = pieces;
+        next = 0;
       }
     }
   }

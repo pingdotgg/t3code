@@ -48,6 +48,7 @@ it.each([
   ['gh pr merge --subject "a; b" --body "https://github.com/o/r/pull/19" 42', [42]],
   [`cd x && /bin/zsh -lc "gh pr merge --body \\"Fix A; fix B\\" 42" > "merge.log"`, [42]],
   ['gh pr close -c "dup; see 42" 19', [19]],
+  [`bash.exe -lc "gh pr merge --squash --subject \\"Release 19 notes\\" 42"`, [42]],
   ["gh pr merge \\\n  --squash \\\n  42", [42]],
   ["gh pr merge 42;gh pr view 19", [42]],
   [`cd x && /bin/zsh -lc "gh pr merge --squash" && echo "x 99"`, "any"],
