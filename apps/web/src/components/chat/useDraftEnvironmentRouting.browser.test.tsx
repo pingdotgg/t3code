@@ -461,9 +461,7 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it.each(["manual", "promoted"] as const)(
-  "keeps the machine for %s drafts",
-  async (kind) => {
+it.each(["manual", "promoted"] as const)("keeps the machine for %s drafts", async (kind) => {
     const { a, draftId, input, store } = setup();
     if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
     const guardedInput = {
