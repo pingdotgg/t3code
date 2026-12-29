@@ -1,3 +1,4 @@
+import { hasThreadArtifacts } from "@t3tools/client-runtime/thread-artifacts";
 import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -780,13 +781,9 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });
 
-function structureHasArtifacts(structure: ThreadStructure | null): boolean {
-  return (structure?.thread.artifacts?.length ?? 0) > 0;
-}
-
 /** False until the thread's own data has loaded: shells carry no artifacts. */
 export function useThreadHasArtifacts(ref: ScopedThreadRef | null): boolean {
-  return useThreadStructureValue(ref, structureHasArtifacts);
+  return useThreadStructureValue(ref, hasThreadArtifacts);
 }
 
 /** Whether the thread's projection or child shells show a subagent; holds while that answer does. */

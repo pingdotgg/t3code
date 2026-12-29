@@ -1,3 +1,4 @@
+import { hasThreadArtifacts } from "@t3tools/client-runtime/thread-artifacts";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -779,6 +780,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
+    ...(hasThreadArtifacts(thread?.projection ?? null)
+      ? [
+          {
+            id: "thread-artifacts",
+            title: m(msg("Artifacts")),
+            icon: "doc.text",
+            onPress: () => navigation.push("ThreadArtifacts", threadRef),
+          },
+        ]
+      : []),
     ...(canShowSideChats
       ? [
           {

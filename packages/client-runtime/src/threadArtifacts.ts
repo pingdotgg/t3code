@@ -1,4 +1,13 @@
 import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
+import type { ThreadOutline } from "./state/models.ts";
+
+export function selectThreadArtifacts(projection: ThreadOutline | null) {
+  return projection?.thread.artifacts;
+}
+
+export function hasThreadArtifacts(projection: ThreadOutline | null) {
+  return (selectThreadArtifacts(projection)?.length ?? 0) > 0;
+}
 
 /** Latest update first. */
 export function sortThreadArtifacts(
