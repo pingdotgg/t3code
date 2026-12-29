@@ -1478,6 +1478,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
+            <ExternalBrowserCard threadRef={threadRef} />
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1523,6 +1524,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
           >
             <ThreadHandoffCard thread={shell} />
+            <ExternalBrowserCard threadRef={threadRef} />
           </View>
         ) : (
           <Composer

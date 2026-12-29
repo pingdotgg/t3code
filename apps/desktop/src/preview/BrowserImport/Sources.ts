@@ -37,54 +37,6 @@ export interface BrowserImportSourceDefinition {
   readonly keychainService?: string;
   readonly keychainAccount?: string;
   readonly linuxSecretApplication?: string;
-  readonly launcher: BrowserLauncher;
-}
-
-/** How a page opens in this browser; an absent entry leaves that OS to the default browser. */
-export interface BrowserLauncher {
-  readonly macBundleId?: string;
-  /** Registered under Windows' App Paths, which `start` resolves. */
-  readonly windowsExecutable?: string;
-  readonly linuxExecutable?: string;
-}
-
-export interface BrowserLaunchCommand {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-  /** The browser itself, which keeps running; the others are launchers that exit with a status. */
-  readonly longRunning: boolean;
-}
-
-// Node hands cmd.exe an argument without spaces or quotes unquoted, where `&` and friends are
-// operators that a caret escapes. `%^` stops `%VAR%` expansion, which runs before carets are read.
-// An operator's own caret already follows its `%`: a second one would escape the first instead.
-const escapeForCmd = (value: string) =>
-  value.replace(/[&|<>()^]|%(?![&|<>()^])/g, (char) => (char === "%" ? "%^" : `^${char}`));
-
-/** `url` must already be a parsed http(s) URL, which percent-encodes spaces and quotes. */
-export function browserLaunchCommand(
-  launcher: BrowserLauncher,
-  platform: NodeJS.Platform,
-  url: string,
-): BrowserLaunchCommand | undefined {
-  if (platform === "darwin") {
-    return launcher.macBundleId === undefined
-      ? undefined
-      : { command: "open", args: ["-b", launcher.macBundleId, url], longRunning: false };
-  }
-  if (platform === "win32") {
-    return launcher.windowsExecutable === undefined
-      ? undefined
-      : {
-          command: "cmd.exe",
-          // `""` is the window title, which `start` would otherwise take from the first argument.
-          args: ["/d", "/c", "start", "", launcher.windowsExecutable, escapeForCmd(url)],
-          longRunning: false,
-        };
-  }
-  return launcher.linuxExecutable === undefined
-    ? undefined
-    : { command: launcher.linuxExecutable, args: [url], longRunning: true };
 }
 
 const macApplicationSupport = (
@@ -101,12 +53,10 @@ const chromiumSource = (input: {
   readonly linuxSegments?: ReadonlyArray<string>;
   readonly linuxSecretApplication?: string;
   readonly windowsSegments?: ReadonlyArray<string>;
-  readonly launcher: BrowserLauncher;
 }): BrowserImportSourceDefinition => ({
   id: input.id,
   name: input.name,
   engine: "chromium",
-  launcher: input.launcher,
   platforms: [
     "darwin" as NodeJS.Platform,
     ...(input.linuxSegments ? ["linux" as NodeJS.Platform] : []),
@@ -145,11 +95,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["Google", "Chrome"],
     linuxSegments: ["google-chrome"],
     linuxSecretApplication: "chrome",
-    launcher: {
-      macBundleId: "com.google.Chrome",
-      windowsExecutable: "chrome.exe",
-      linuxExecutable: "google-chrome",
-    },
   }),
   chromiumSource({
     id: "chromium",
@@ -159,7 +104,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["Chromium"],
     linuxSegments: ["chromium"],
     linuxSecretApplication: "chromium",
-    launcher: { macBundleId: "org.chromium.Chromium", linuxExecutable: "chromium" },
   }),
   chromiumSource({
     id: "edge",
@@ -169,11 +113,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["Microsoft Edge"],
     linuxSegments: ["microsoft-edge"],
     linuxSecretApplication: "msedge",
-    launcher: {
-      macBundleId: "com.microsoft.edgemac",
-      windowsExecutable: "msedge.exe",
-      linuxExecutable: "microsoft-edge",
-    },
   }),
   chromiumSource({
     id: "brave",
@@ -183,11 +122,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["BraveSoftware", "Brave-Browser"],
     linuxSegments: ["BraveSoftware", "Brave-Browser"],
     linuxSecretApplication: "brave",
-    launcher: {
-      macBundleId: "com.brave.Browser",
-      windowsExecutable: "brave.exe",
-      linuxExecutable: "brave-browser",
-    },
   }),
   chromiumSource({
     id: "vivaldi",
@@ -198,11 +132,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     linuxSegments: ["vivaldi"],
     // Vivaldi stores its Linux libsecret key under Chrome's application name.
     linuxSecretApplication: "chrome",
-    launcher: {
-      macBundleId: "com.vivaldi.Vivaldi",
-      windowsExecutable: "vivaldi.exe",
-      linuxExecutable: "vivaldi",
-    },
   }),
   chromiumSource({
     id: "opera",
@@ -212,11 +141,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     macSegments: ["com.operasoftware.Opera"],
     linuxSegments: ["opera"],
     linuxSecretApplication: "opera",
-    launcher: {
-      macBundleId: "com.operasoftware.Opera",
-      windowsExecutable: "opera.exe",
-      linuxExecutable: "opera",
-    },
   }),
   chromiumSource({
     id: "arc",
@@ -224,7 +148,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainService: "Arc Safe Storage",
     keychainAccount: "Arc",
     macSegments: ["Arc", "User Data"],
-    launcher: { macBundleId: "company.thebrowser.Browser" },
   }),
   chromiumSource({
     id: "helium",
@@ -236,14 +159,12 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     windowsSegments: ["imput", "Helium", "User Data"],
     // Helium retains Chromium's libsecret application name on Linux.
     linuxSecretApplication: "chromium",
-    launcher: { macBundleId: "net.imput.helium", linuxExecutable: "helium" },
   }),
   {
     id: "safari",
     name: "Safari",
     engine: "safari",
     platforms: ["darwin"],
-    launcher: { macBundleId: "com.apple.Safari" },
     userDataDirectory: (context) =>
       context.platform === "darwin"
         ? context.path.join(
@@ -262,11 +183,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     name: "Firefox",
     engine: "firefox",
     platforms: ["darwin", "win32", "linux"],
-    launcher: {
-      macBundleId: "org.mozilla.firefox",
-      windowsExecutable: "firefox.exe",
-      linuxExecutable: "firefox",
-    },
     userDataDirectory: (context) => {
       if (context.platform === "darwin") return macApplicationSupport(context, "Firefox");
       if (context.platform === "win32") {
@@ -285,7 +201,6 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     name: "Zen",
     engine: "firefox",
     platforms: ["darwin", "win32", "linux"],
-    launcher: { macBundleId: "app.zen-browser.zen" },
     userDataDirectory: (context) => {
       if (context.platform === "darwin") return macApplicationSupport(context, "zen");
       if (context.platform === "win32") {

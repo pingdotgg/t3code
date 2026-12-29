@@ -7,7 +7,6 @@ import type { BrowserImportSourceId, InstalledBrowser } from "@t3tools/contracts
 import {
   type ExternalBrowserTarget,
   externalBrowserExtensionArchivePath,
-  externalBrowserInstallScriptPath,
 } from "@t3tools/contracts/externalBrowser";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { msg, part, plural, T, useGT } from "gt-react";
@@ -49,9 +48,12 @@ import { toastManager } from "../ui/toast";
 import {
   type BrowserEntry,
   type BrowserEnvironmentHosts,
-  BrowserEnvironmentsDialog,
   groupBrowsers,
   isConnectedHost,
+  remoteInstallCommand,
+} from "./externalBrowsers.logic";
+import {
+  BrowserEnvironmentsDialog,
   isSafariBrowser,
   OfflineSummary,
   type PairingEnvironment,
@@ -89,7 +91,7 @@ const SOURCE_TARGETS: Readonly<Record<BrowserImportSourceId, ExternalBrowserTarg
   safari: "safari",
 };
 
-export type InstallOutcome =
+type InstallOutcome =
   | { readonly status: "remote" | "installing" }
   | { readonly status: "installed"; readonly directory: string; readonly inApp: boolean }
   | { readonly status: "failed"; readonly message: string | null };
@@ -197,7 +199,7 @@ function useInstallExtension(
   };
 }
 
-export function ExternalBrowserInstallMenuView({
+function ExternalBrowserInstallMenuView({
   local,
   httpBaseUrl,
   canInstall,
@@ -213,6 +215,11 @@ export function ExternalBrowserInstallMenuView({
   const [chosen, setChosen] = useState<
     (InstallOutcome & { readonly target: ExternalBrowserTarget }) | null
   >(null);
+
+  const command =
+    httpBaseUrl === null || chosen === null
+      ? null
+      : remoteInstallCommand(httpBaseUrl, chosen.target);
 
   const choose = async (target: ExternalBrowserTarget) => {
     if (!local) {
@@ -262,8 +269,7 @@ export function ExternalBrowserInstallMenuView({
             </p>
           ) : httpBaseUrl === null ? null : (
             <>
-              {/* Over plain HTTP anyone on the path could change a script piped into a shell. */}
-              {httpBaseUrl.startsWith("https:") ? (
+              {command !== null ? (
                 <>
                   <p>
                     <T>
@@ -271,9 +277,7 @@ export function ExternalBrowserInstallMenuView({
                       prints how to load it.
                     </T>
                   </p>
-                  <CommandBlock
-                    command={`curl -fsSL ${environmentEndpointUrl(httpBaseUrl, externalBrowserInstallScriptPath(chosen.target))} | sh`}
-                  />
+                  <CommandBlock command={command} />
                 </>
               ) : (
                 <p>
@@ -297,11 +301,7 @@ export function ExternalBrowserInstallMenuView({
                   />
                 }
               >
-                {httpBaseUrl.startsWith("https:") ? (
-                  <T>Or download the .zip</T>
-                ) : (
-                  <T>Download the .zip</T>
-                )}
+                {command !== null ? <T>Or download the .zip</T> : <T>Download the .zip</T>}
               </Button>
             </>
           )}
@@ -548,7 +548,7 @@ function YourBrowsers() {
   );
 }
 
-export function YourBrowsersView({
+function YourBrowsersView({
   browsers,
   environments,
   launchable,
@@ -673,9 +673,13 @@ function BrowserRow({
           <ConnectionStatusDot
             dotClassName={first === undefined ? "bg-muted-foreground/40" : "bg-success"}
           />
-          <span className="truncate text-sm font-medium text-foreground">{browser.name}</span>
+          <span dir="auto" className="truncate text-sm font-medium text-foreground">
+            {browser.name}
+          </span>
           {browser.detail === null ? null : (
-            <span className="truncate text-sm text-muted-foreground">· {browser.detail}</span>
+            <span className="truncate text-sm text-muted-foreground">
+              · <bdi>{browser.detail}</bdi>
+            </span>
           )}
           {isSafariBrowser(browser.name) ? (
             <Badge variant="outline" size="sm">
@@ -727,7 +731,7 @@ function BrowserRow({
 }
 
 /** Every manual way to pair, for one environment at a time, so the page does not repeat them per environment. */
-export function OtherWaysToPair({
+function OtherWaysToPair({
   environments,
   defaultOpen = false,
 }: {

@@ -302,31 +302,32 @@ describe("BrowserImport.openUrl", () => {
       const logger = Logger.make(({ message }) => {
         logged.push(NodeUtil.inspect(message, { depth: Infinity, showHidden: true }));
       });
-      const opened = yield* Effect.acquireUseRelease(
-        Effect.sync(() => vi.stubEnv("PATH", "/nonexistent")),
-        () =>
-          BrowserImport.BrowserImport.pipe(
-            Effect.flatMap((browserImport) =>
-              browserImport.openUrl({
-                sourceId: "chrome",
-                url: "http://127.0.0.1:3773/pair-browser#token=SECRET",
-              }),
-            ),
-            Effect.provide(
-              BrowserImport.layer.pipe(
-                Layer.provide(layerRejectedBeforeSession),
-                Layer.provide(DesktopManagedPolicy.layerTest()),
-                Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-                Layer.provide(NodeServices.layer),
-              ),
-            ),
+      const fileSystem = yield* FileSystem.FileSystem;
+      const bin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-open-url-" });
+      yield* fileSystem.writeFileString(`${bin}/google-chrome`, "#!/nonexistent/shell\n");
+      yield* fileSystem.chmod(`${bin}/google-chrome`, 0o755);
+      const opened = yield* BrowserImport.BrowserImport.pipe(
+        Effect.flatMap((browserImport) =>
+          browserImport.openUrl({
+            sourceId: "chrome",
+            url: "http://127.0.0.1:3773/pair-browser#token=SECRET",
+          }),
+        ),
+        Effect.provide(
+          BrowserImport.layer.pipe(
+            Layer.provide(layerRejectedBeforeSession),
+            Layer.provide(DesktopManagedPolicy.layerTest()),
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(Layer.succeed(HostProcess.Environment, { PATH: bin })),
+            Layer.provide(NodeServices.layer),
+            Layer.provideMerge(Logger.layer([logger])),
           ),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
-      ).pipe(Effect.provide(Logger.layer([logger])));
+        ),
+      );
 
       assert.isFalse(opened);
       assert.include(logged.join("\n"), "Could not open a page in a browser");
       assert.notInclude(logged.join("\n"), "SECRET");
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

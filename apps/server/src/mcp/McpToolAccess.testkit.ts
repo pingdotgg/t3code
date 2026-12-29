@@ -63,17 +63,20 @@ export const liveThreadShell = (
   };
 };
 
-export const liveThreadsLayer = Layer.effect(
-  ThreadManagement.ThreadManagementService,
-  Effect.map(ThreadManagement.ThreadManagementService, (real) =>
-    ThreadManagement.ThreadManagementService.of({
-      ...real,
-      getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-    }),
-  ),
-).pipe(
-  Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
-);
+/** The real thread service, with some of its reads answered by the test. */
+export const threadsLayer = (reads: Partial<ThreadManagement.ThreadManagementService["Service"]>) =>
+  Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+      ThreadManagement.ThreadManagementService.of({ ...real, ...reads }),
+    ),
+  ).pipe(
+    Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-threads" })),
+  );
+
+export const liveThreadsLayer = threadsLayer({
+  getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+});
 
 /**
  * Threads whose active run was started by one prompt, for code that asks what sent it.
@@ -86,29 +89,28 @@ export const threadRunLayer = (run: {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly shell?: Partial<OrchestrationV2ThreadShell>;
 }) =>
-  Layer.effect(
-    ThreadManagement.ThreadManagementService,
-    Effect.map(ThreadManagement.ThreadManagementService, (real) =>
-      ThreadManagement.ThreadManagementService.of({
-        ...real,
-        getThreadShell: (threadId) =>
-          Effect.succeed({
-            ...liveThreadShell(threadId, { activeRunId: run.runId, runtimeMode: run.runtimeMode }),
-            ...run.shell,
-          }),
-        getThreadRecords: () =>
-          Effect.succeed({ runs: [{ id: run.runId, userMessageId: run.userMessageId }] } as never),
-        getMessagesById: () =>
-          Effect.succeed(
-            new Map([
-              [run.userMessageId, { createdBy: "user", scheduledTaskId: run.scheduledTaskId }],
-            ]) as never,
-          ),
+  threadsLayer({
+    getThreadShell: (threadId) =>
+      Effect.succeed({
+        ...liveThreadShell(threadId, { activeRunId: run.runId, runtimeMode: run.runtimeMode }),
+        ...run.shell,
       }),
-    ),
-  ).pipe(
-    Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-thread-run" })),
-  );
+    getThreadRecords: () =>
+      Effect.succeed({
+        runs: [{ id: run.runId, ordinal: 1, startedAt: EPOCH, userMessageId: run.userMessageId }],
+        messages: [
+          {
+            id: run.userMessageId,
+            createdBy: "user",
+            creationSource: "web",
+            scheduledTaskId: run.scheduledTaskId,
+            createdAt: EPOCH,
+            updatedAt: EPOCH,
+          },
+        ],
+        turnItems: [],
+      } as never),
+  });
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,

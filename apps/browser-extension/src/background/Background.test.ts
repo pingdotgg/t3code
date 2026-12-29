@@ -1149,6 +1149,9 @@ it.effect("a local page whose own token is refused pairs none of the links it li
     const tab = yield* visitToPair(worker, withRemote("junk"));
     assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
     assert.include(urlOf(worker, tab), "#error=");
+    // Nor does the page pair with a server its link names in its own place.
+    yield* visit(worker, `${SERVER}/pair-browser?host=${encodeURIComponent(REMOTE)}#token=fresh`);
+    assert.deepStrictEqual(yield* pairedIds(worker), ["env-work"]);
   }),
 );
 
