@@ -4,7 +4,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
-import { matchMarkdownSelection } from "@t3tools/client-runtime/markdown-selection";
+import { createMarkdownSelectionMatcher } from "@t3tools/client-runtime/markdown-selection";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -226,6 +226,7 @@ function useSelectedRowIndices(container: HTMLElement | null) {
 }
 
 function markdownSelection(
+  matchSelection: ReturnType<typeof createMarkdownSelectionMatcher>,
   container: HTMLElement | null,
   text: string,
   loading: boolean,
@@ -253,6 +254,10 @@ function markdownSelection(
     return { range: { startLine: 1, endLine }, placement };
   }
 
+  const anchor = range.startContainer;
+  const note = (anchor instanceof Element ? anchor : anchor.parentElement)?.closest(
+    "[data-footnotes] li",
+  );
   const runs: string[] = [];
   let first = -1;
   let last = -1;
@@ -261,10 +266,14 @@ function markdownSelection(
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (
         node.parentElement?.closest(
-          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref]',
+          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref],.chat-markdown-file-link',
         )
       )
         continue;
+      if (node.parentElement?.closest("[data-footnotes] li") !== note) {
+        if (range.intersectsNode(node) && node.nodeValue?.trim()) return null;
+        continue;
+      }
       for (const match of (node.nodeValue ?? "").matchAll(/[^\r\n]+/g)) {
         const value = match[0].trim();
         if (!value) continue;
@@ -282,7 +291,7 @@ function markdownSelection(
     }
   }
   if (first < 0) return null;
-  const match = matchMarkdownSelection(text, runs, first, last);
+  const match = matchSelection(text, runs, first, last, !!note);
   if (!match) return null;
   const { source, start, end } = match;
   const startLine = countLineBreaks(source.slice(0, start)) + 1;
@@ -308,6 +317,7 @@ export function ChunkedMarkdown(props: {
     | undefined;
 }) {
   const { text, pieces } = props;
+  const [matchSelection] = useState(createMarkdownSelectionMatcher);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
@@ -492,7 +502,9 @@ export function ChunkedMarkdown(props: {
         <FileSelectionToolbar
           container={container}
           resetKey={text}
-          resolveSelection={() => markdownSelection(container, text, props.loading === true)}
+          resolveSelection={() =>
+            markdownSelection(matchSelection, container, text, props.loading === true)
+          }
           onQuote={(range) => {
             props.onQuoteSelection?.({ ...range, contents: text });
             container?.ownerDocument.getSelection()?.removeAllRanges();

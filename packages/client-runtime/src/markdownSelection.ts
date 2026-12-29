@@ -4,12 +4,12 @@ import { decodeHTMLStrict } from "entities";
 
 /** Decode prose only. Code displays entities literally and hidden comments
  * must not compete with visible text for a line number. */
-function markdownMatchSource(text: string) {
+function markdownMatchSource(text: string, notes: number[]) {
   const markdown = text.replace(/\r\n?/g, "\n");
   // A link definition's optional title is invisible. Leave footnote definitions
   // available because their prose is rendered at the end of the document.
   const tokens =
-    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$|\\([!-/:-@[-`{-~])|<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
+    /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$|\\([!-/:-@[-`{-~])|^( {0,3}\[\^[^\]\n]+\]:)|<!--|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gim;
   let match = tokens.exec(markdown);
   if (!match) return markdown;
   const blocks: MarkdownRange[] = [];
@@ -31,6 +31,8 @@ function markdownMatchSource(text: string) {
     result += markdown.slice(cursor, match.index);
     if (match[1] !== undefined) {
       result += match[1];
+    } else if (match[2] !== undefined) {
+      notes.push(result.length);
     } else if (match[0].trimStart().startsWith("[")) {
       result += " ";
     } else if (match[0] === "<!--") {
@@ -45,36 +47,63 @@ function markdownMatchSource(text: string) {
   return result + markdown.slice(cursor);
 }
 
-/** Match text runs in reading order. A passage has a reliable source line only when
- * walking from both ends agrees, including the context around repeated passages. */
-export function matchMarkdownSelection(
-  text: string,
-  runs: readonly string[],
-  first: number,
-  last: number,
-) {
-  // Entities and soft breaks in inline code can render exactly like a literal
-  // elsewhere. Keep line breaks in the decoded copy for line numbers and use
-  // the same offsets in its space-folded counterpart for matching.
-  const source = markdownMatchSource(text);
+function prepareMarkdown(text: string) {
+  const notes: number[] = [];
+  const source = markdownMatchSource(text, notes);
+  // Preserve offsets for line numbers even when inline code folds a soft break.
   const shown = source.includes("`") ? source.replaceAll("\n", " ") : source;
-  let left = 0;
-  let start = -1;
-  let end = -1;
-  for (let i = 0; i <= last; i++) {
-    const run = runs[i]!;
-    const offset = shown.indexOf(run, left);
-    if (offset < 0) return null;
-    if (i === first) start = offset;
-    if (i === last) end = offset;
-    left = offset + run.length;
+  if (!notes.length) return { source, body: shown, footer: "" };
+
+  // Footnotes render after the body, in reference order. Never let a definition
+  // satisfy a body run (or vice versa), even when their text is identical.
+  let body = "";
+  let footer = "";
+  let cursor = 0;
+  const definition = /[^\n]*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[^\n]*)*/y;
+  for (const start of notes) {
+    definition.lastIndex = start;
+    definition.exec(source);
+    const end = definition.lastIndex;
+    body += shown.slice(cursor, start) + " ".repeat(end - start);
+    footer += " ".repeat(start - cursor) + shown.slice(start, end);
+    cursor = end;
   }
-  let right = shown.length;
-  for (let i = runs.length - 1; i >= first; i--) {
-    const run = runs[i]!;
-    if (right < run.length) return null;
-    right = shown.lastIndexOf(run, right - run.length);
-    if (right < 0 || (i === first && right !== start) || (i === last && right !== end)) return null;
-  }
-  return { source, start, end: end + runs[last]!.length };
+  return { source, body: body + shown.slice(cursor), footer };
+}
+
+/** One lazy cache per preview. Selection, scrolling and submission reuse the same source. */
+export function createMarkdownSelectionMatcher() {
+  let cached: { text: string; prepared: ReturnType<typeof prepareMarkdown> } | undefined;
+  return (
+    text: string,
+    runs: readonly string[],
+    first: number,
+    last: number,
+    footnote: boolean,
+  ) => {
+    if (cached?.text !== text) cached = { text, prepared: prepareMarkdown(text) };
+    const { source, body, footer } = cached.prepared;
+    const shown = footnote ? footer : body;
+    // Both directions must agree, including the context around repeated passages.
+    let left = 0;
+    let start = -1;
+    let end = -1;
+    for (let i = 0; i <= last; i++) {
+      const run = runs[i]!;
+      const offset = shown.indexOf(run, left);
+      if (offset < 0) return null;
+      if (i === first) start = offset;
+      if (i === last) end = offset;
+      left = offset + run.length;
+    }
+    let right = shown.length;
+    for (let i = runs.length - 1; i >= first; i--) {
+      const run = runs[i]!;
+      if (right < run.length) return null;
+      right = shown.lastIndexOf(run, right - run.length);
+      if (right < 0 || (i === first && right !== start) || (i === last && right !== end))
+        return null;
+    }
+    return { source, start, end: end + runs[last]!.length };
+  };
 }
