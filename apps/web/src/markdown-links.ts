@@ -1,4 +1,5 @@
 import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
+import type { FileLinkOpenTarget } from "@t3tools/contracts/settings";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   inlineCodeFilePathCandidate,
@@ -26,9 +27,14 @@ export interface MarkdownFileLinkMeta {
 
 export function shouldOpenMarkdownFileLinkInEditor(
   event: Pick<MouseEvent, "metaKey" | "ctrlKey">,
+  preference?: FileLinkOpenTarget,
   platform?: string,
 ): boolean {
-  return isTerminalLinkActivation(event, platform);
+  const isModified = isTerminalLinkActivation(event, platform);
+  if (preference === "editor") {
+    return !isModified;
+  }
+  return isModified;
 }
 
 export function rewriteMarkdownFileUriHref(href: string | undefined): string | null {

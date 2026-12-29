@@ -1059,7 +1059,9 @@ const SETTINGS_ROWS = [
     id: "file-link-open-target",
     title: msg("Open file links in"),
     to: "/settings/chat",
-    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
+    searchTerms: [
+      msg("click file path chip preview dialog popup modal right panel side panel editor vs code"),
+    ],
   },
   {
     id: "provider-update-checks",
