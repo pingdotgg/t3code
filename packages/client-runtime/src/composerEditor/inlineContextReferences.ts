@@ -1,11 +1,13 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { flanksPunctuation, inlineMarkdownUnitMarks } from "./richText.ts";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -39,6 +41,20 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
+/** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
+export function draftPromptPreview(
+  prompt: string,
+  labelFor: Parameters<typeof replaceComposerContextReferences>[1],
+): string {
+  return (
+    assistantCitationsToPlainText(
+      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
+    )
+      .trim()
+      .split("\n", 1)[0] ?? ""
+  );
+}
+
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
 const STYLED_DELIMITER = /[*~`]/;
 
@@ -50,6 +66,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
     // A closing fence's code range also covers its trailing whitespace.
     const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
     if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
+  }
+  // The empty line drawn below a last-line divider is not in the prompt, so its caret sits here.
+  if (start === prompt.length && RULE_LINE.test(line) && !isInsideMarkdownCode(prompt, start)) {
+    return "\n";
   }
   const prev = prompt[start - 1] ?? " ";
   if (/\s/.test(prev)) return "";
@@ -114,10 +134,12 @@ export function appendInlineContextReference(
 
 export function removeInlineContextReference(
   prompt: string,
-  contextId: string,
+  contextId: string | ReadonlySet<string>,
 ): { prompt: string; cursor: number } {
-  const occurrences = collectComposerContextReferences(prompt).filter(
-    (candidate) => candidate.contextId === contextId,
+  const occurrences = collectComposerContextReferences(prompt).filter((candidate) =>
+    typeof contextId === "string"
+      ? candidate.contextId === contextId
+      : contextId.has(candidate.contextId),
   );
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;

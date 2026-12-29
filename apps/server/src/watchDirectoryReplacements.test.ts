@@ -38,7 +38,9 @@ const makeSilentWatchBackend = (options?: {
     },
     statIdentity: (file: string) => {
       const inode = options?.inodes?.get(file);
-      return inode !== undefined ? `0:${inode}:0` : defaultBackend.statIdentity(file);
+      return inode !== undefined
+        ? Effect.succeed(`0:${inode}:0`)
+        : defaultBackend.statIdentity(file);
     },
     realPath: (file: string) => {
       if (options?.missing?.has(file)) {
@@ -129,8 +131,8 @@ it.effect.each([
       links.set(entry, target);
       if (linkedStat === "missing") missing.add(entry);
       yield* TestClock.adjust("1 second");
-      assert.equal(yield* Queue.size(acquisitions), 1);
       yield* Queue.take(acquisitions);
+      assert.equal(yield* Queue.size(acquisitions), 0);
 
       // The link target's parent is watched now: replacing the target rearms its contents.
       const targetParent = listeners.get(path.dirname(target));
@@ -153,17 +155,25 @@ it.effect.each([
     yield* fs.makeDirectory(entry, { mode: 0o700 });
     const { backend, listeners } = makeSilentWatchBackend();
     const ready = yield* Deferred.make<void>();
-    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready)).pipe(
-      Effect.provideService(DirectoryWatchBackend, backend),
+    const checks = yield* Queue.unbounded<void>();
+    const pull = yield* watchDirectoryEntry(entry, ready).pipe(
+      Stream.provideService(DirectoryWatchBackend, {
+        ...backend,
+        statIdentity: (file) =>
+          backend.statIdentity(file).pipe(Effect.tap(() => Queue.offer(checks, undefined))),
+      }),
+      Stream.toPull,
     );
     const next = yield* pull.pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
     yield* Deferred.await(ready);
+    yield* Queue.take(checks);
 
     // Linux reports chmod on a directory as a "rename" of it in the parent watch.
     if (replace) {
       // Recreating in place can get back the same inode and birth time, so swap in a new directory.
       const replacement = path.join(root, "codex-home.next");
       yield* fs.makeDirectory(replacement, { mode: 0o700 });
+      yield* fs.rename(entry, path.join(root, "codex-home.old"));
       yield* fs.rename(replacement, entry);
     } else {
       yield* fs.chmod(entry, 0o700);
@@ -171,8 +181,51 @@ it.effect.each([
     const listener = listeners.get(root);
     assert.isDefined(listener);
     listener("rename", "codex-home");
+    yield* Queue.take(checks);
 
     yield* TestClock.adjust("1 second");
     assert.equal(Option.isSome(yield* Fiber.join(next)), expected);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "a named event during the first lookup", slowCheck: 1, filename: "codex-home" },
+  { name: "an unnamed event during a later lookup", slowCheck: 2, filename: null },
+])("reports $name and rechecks once after the burst", ({ slowCheck, filename }) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const root = path.resolve("/watch-burst");
+    const { backend, listeners } = makeSilentWatchBackend();
+    const ready = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let checks = 0;
+    const next = yield* watchDirectoryEntry(path.join(root, "codex-home"), ready).pipe(
+      Stream.provideService(DirectoryWatchBackend, {
+        ...backend,
+        statIdentity: () =>
+          Effect.gen(function* () {
+            if (++checks === slowCheck) {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+            }
+            return "same-directory";
+          }),
+      }),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    if (slowCheck > 1) {
+      yield* Deferred.await(ready);
+      listeners.get(root)?.("change", "codex-home");
+    }
+    yield* Deferred.await(started);
+    const notify = listeners.get(root);
+    assert.isDefined(notify);
+    notify("change", filename);
+    for (let i = 0; i < 20; i++) notify("change", "codex-home");
+    yield* Deferred.succeed(release, undefined);
+    assert.isTrue(Option.isSome(yield* Fiber.join(next)));
+    assert.equal(checks, slowCheck + 1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
