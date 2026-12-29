@@ -1,24 +1,26 @@
-import { type EnvironmentPresentation } from "@t3tools/client-runtime/connection";
-import { ENVIRONMENT_MACHINE_KIND_LABELS } from "@t3tools/client-runtime/environment-identity";
-import type {
-  EnvironmentStatusLine,
-  EnvironmentTone,
-} from "@t3tools/client-runtime/environment-page";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { environmentDraftKey, environmentPageLine } from "@t3tools/client-runtime/environment-page";
+import type { EnvironmentTone } from "@t3tools/client-runtime/environment-page";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import {
-  ENVIRONMENT_MACHINE_KINDS,
-  type EnvironmentMachineKind,
-} from "@t3tools/contracts/environment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, View, type ViewRef } from "nitro-ui-renderer";
 import { useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
+import { environmentDraftAtom } from "../../state/environmentDraft.ts";
+import { iconPickerAtom, renamingAtom } from "../../state/environmentEditing.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { useTextRoles } from "../../ui/typography.ts";
+import { dismissKeyboard } from "../../ui/uikit.ts";
+import { startRenaming } from "./environmentActions.ts";
+import { useEnvironmentPage } from "./environmentPage.ts";
 
 export function toneColor(theme: Theme, tone: EnvironmentTone): string {
   switch (tone) {
@@ -33,39 +35,63 @@ export function toneColor(theme: Theme, tone: EnvironmentTone): string {
   }
 }
 
-/** The machine on top of its page: its icon and name, both changed right where they are. */
-export function EnvironmentHeader(props: {
-  readonly presentation: EnvironmentPresentation;
-  readonly line: EnvironmentStatusLine;
-  /** The name being typed, or null while it only shows. */
-  readonly name: string | null;
-  readonly onRename: (() => void) | undefined;
-  readonly onChangeName: (name: string) => void;
-  readonly pickingIcon: boolean;
-  readonly onPressIcon: (() => void) | undefined;
-  readonly onPickIcon: (kind: EnvironmentMachineKind) => void;
-}) {
+const NAME_TEXT = { fontSize: 26, fontWeight: "bold", textAlign: "center" } as const;
+const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
+
+/**
+ * The machine on top of its page: its icon and name, both changed right where they are. It is as
+ * high in every state, so nothing under it moves.
+ */
+export function EnvironmentHeader() {
+  return (
+    <View layout={{ alignItems: "center", gap: 4, paddingTop: 8 }}>
+      <MachineIcon />
+      <Name />
+      <StatusLine />
+    </View>
+  );
+}
+
+function MachineIcon() {
   const m = useMessages();
   const theme = useTheme();
-  const size = useTextRoles();
-  const { entry, serverConfig } = props.presentation;
-  const { label } = entry.target;
-  const kind = resolveEnvironmentMachineKind(serverConfig);
-  const { name, line } = props;
-  const editable = props.onRename !== undefined || props.onPressIcon !== undefined;
+  const { presentation, access, pageRef } = useEnvironmentPage();
+  const { entry, serverConfig } = presentation;
+  const { environmentId, label } = entry.target;
+  const picking = useAtomValue(iconPickerAtom(environmentId)) !== null;
+  const tile = useRef<ViewRef | null>(null);
+  const press = () => {
+    const icon = tile.current?.getFrameInWindow();
+    const page = pageRef.current?.getFrameInWindow();
+    if (icon === undefined || page === undefined) return;
+    dismissKeyboard();
+    const draft = environmentDraftAtom(environmentDraftKey(environmentId, "name"));
+    // Only a name that was changed is worth coming back to.
+    if (appAtomRegistry.get(draft) === label) appAtomRegistry.set(draft, null);
+    appAtomRegistry.set(iconPickerAtom(environmentId), {
+      centerX: icon.x - page.x + icon.width / 2,
+      bottom: icon.y - page.y + icon.height,
+      pageWidth: page.width,
+    });
+  };
   const icon = (
     <>
       <View
+        ref={tile}
         layout={{ width: 72, height: 72, alignItems: "center", justifyContent: "center" }}
         style={{
-          background: props.pickingIcon ? theme.subtleStrong : theme.groupedCard,
+          background: picking ? theme.iconTile : theme.groupedCard,
           cornerRadius: 18,
           opacity: entry.enabled ? 1 : 0.5,
         }}
       >
-        <Icon name={MACHINE_SYMBOLS[kind]} size={34} color={theme.foreground} />
+        <Icon
+          name={MACHINE_SYMBOLS[resolveEnvironmentMachineKind(serverConfig)]}
+          size={34}
+          color={theme.foreground}
+        />
       </View>
-      {editable ? (
+      {access.canRename || access.canChangeIcon ? (
         <View
           layout={{
             position: "absolute",
@@ -76,143 +102,113 @@ export function EnvironmentHeader(props: {
             alignItems: "center",
             justifyContent: "center",
           }}
-          style={{ background: theme.subtleStrong, cornerRadius: 13 }}
+          style={{ background: theme.iconTile, cornerRadius: 13 }}
         >
           <Icon name="pencil" size={13} color={theme.foreground} />
         </View>
       ) : null}
     </>
   );
-  const nameText = (
-    <Text
-      fontSize={26}
-      fontWeight="bold"
-      color={theme.foreground}
-      numberOfLines={1}
-      ellipsizeMode="tail"
-    >
-      {label}
-    </Text>
+  const layout = { width: 80, height: 78, alignItems: "center" } as const;
+  return access.canChangeIcon ? (
+    <Pressable onPress={press} accessibilityTitle={m(msg("Change icon"))} layout={layout}>
+      {icon}
+    </Pressable>
+  ) : (
+    <View layout={layout}>{icon}</View>
   );
+}
+
+/** The drawn name keeps its place under the field, so both are as high and wide. */
+function Name() {
+  const m = useMessages();
+  const theme = useTheme();
+  const { presentation, access } = useEnvironmentPage();
+  const { environmentId, label } = presentation.entry.target;
+  const renaming = useAtomValue(renamingAtom(environmentId)) && access.canRename;
   return (
-    <View layout={{ alignItems: "center", gap: 4, paddingTop: 8 }}>
-      {props.onPressIcon === undefined ? (
-        <View layout={{ width: 80, height: 78, alignItems: "center" }}>{icon}</View>
-      ) : (
-        <Pressable
-          onPress={props.onPressIcon}
-          accessibilityTitle={m(msg("Change icon"))}
-          layout={{ width: 80, height: 78, alignItems: "center" }}
-        >
-          {icon}
-        </Pressable>
-      )}
-      {props.pickingIcon ? <IconPicker selected={kind} onPick={props.onPickIcon} /> : null}
-      {name !== null ? (
-        <NameField label={label} value={name} onChange={props.onChangeName} />
-      ) : props.onRename === undefined ? (
-        nameText
-      ) : (
-        <Pressable
-          onPress={props.onRename}
-          accessibilityTitle={m(msg`Rename ${{ environment: label }}`)}
-          layout={{ minHeight: 40, justifyContent: "center", maxWidth: "100%" }}
-        >
-          {nameText}
-        </Pressable>
-      )}
-      <Text
-        fontSize={size("footnote")}
-        color={name === null ? toneColor(theme, line.tone) : theme.muted}
-        numberOfLines={1}
-        ellipsizeMode="tail"
+    <View layout={{ alignSelf: "stretch" }}>
+      <Pressable
+        disabled={renaming || !access.canRename}
+        onPress={() => startRenaming(environmentId)}
+        {...(access.canRename && !renaming
+          ? { accessibilityTitle: m(msg`Rename ${{ environment: label }}`) }
+          : {})}
+        layout={{
+          minHeight: 46,
+          justifyContent: "center",
+          marginLeft: 16,
+          marginRight: 16,
+          paddingLeft: 12,
+          paddingRight: 12,
+        }}
       >
-        {name === null ? line.text : m(msg("Shown on all your devices"))}
-      </Text>
+        <Text
+          {...NAME_TEXT}
+          color={theme.foreground}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={{ opacity: renaming ? 0 : 1 }}
+        >
+          {label}
+        </Text>
+      </Pressable>
+      {renaming ? <NameField environmentId={environmentId} /> : null}
     </View>
   );
 }
 
-function NameField(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (name: string) => void;
-}) {
+function NameField({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const m = useMessages();
   const theme = useTheme();
+  const [name, setName] = useAtom(environmentDraftAtom(environmentDraftKey(environmentId, "name")));
   const focus = useRef<(() => void) | null>(null);
   useLayoutEffect(() => focus.current?.(), []);
   return (
     <View
-      layout={{
-        alignSelf: "stretch",
-        marginLeft: 32,
-        marginRight: 32,
-        paddingLeft: 14,
-        paddingRight: 14,
-      }}
+      layout={{ ...FILL, left: 16, right: 16, paddingLeft: 12, paddingRight: 12 }}
       style={{ background: theme.groupedCard, cornerRadius: 14 }}
     >
       <TextInput
+        {...NAME_TEXT}
         ref={(view) => {
           focus.current = view === null ? null : () => void view.focus();
         }}
-        defaultValue={props.value}
+        defaultValue={name ?? ""}
         // An empty name gives the environment its machine's name back.
         placeholder={m(msg("Machine name"))}
-        onTextChanged={({ text }) => props.onChange(text)}
-        layout={{ height: 46 }}
+        onTextChanged={({ text }) => setName(text)}
+        layout={{ height: "100%" }}
       />
     </View>
   );
 }
 
-const COLUMNS = 4;
-
-/** Every kind at once, since an icon is chosen by looking. One tap saves. */
-function IconPicker(props: {
-  readonly selected: EnvironmentMachineKind;
-  readonly onPick: (kind: EnvironmentMachineKind) => void;
-}) {
+/** Counts down to the next try by itself, so a second passing draws only this line. */
+function StatusLine() {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextRoles()("footnote");
+  const { presentation, access, state } = useEnvironmentPage();
+  const { entry } = presentation;
+  const renaming = useAtomValue(renamingAtom(entry.target.environmentId)) && access.canRename;
+  const focused = useIsFocused();
+  const { retryAt } = state;
+  const waiting = entry.enabled && !access.connected && retryAt !== null;
+  const retryInSeconds = useSecondClock(waiting && focused, (nowMs) =>
+    retryAt === null || nowMs === 0 ? 0 : Math.ceil((retryAt - nowMs) / 1000),
+  );
+  const line = environmentPageLine(presentation, access.route, waiting ? retryInSeconds : null, m);
   return (
-    <View
-      layout={{
-        alignSelf: "stretch",
-        flexDirection: "row",
-        flexWrap: "wrap",
-        padding: 10,
-        marginTop: 6,
-        marginBottom: 8,
-      }}
-      style={{ background: theme.groupedCard, cornerRadius: 22 }}
+    <Text
+      fontSize={size}
+      // Fixed, since a fallback font for some letters would make the line higher.
+      lineHeight={Math.round(size * 1.4)}
+      color={renaming ? theme.muted : toneColor(theme, line.tone)}
+      numberOfLines={1}
+      ellipsizeMode="tail"
     >
-      {ENVIRONMENT_MACHINE_KINDS.map((kind) => {
-        const selected = kind === props.selected;
-        const color = selected ? theme.primaryText : theme.foreground;
-        const label = m(ENVIRONMENT_MACHINE_KIND_LABELS[kind]);
-        return (
-          <Pressable
-            key={kind}
-            onPress={() => props.onPick(kind)}
-            accessibilityTitle={selected ? m(msg`${{ title: label }} (selected)`) : label}
-            layout={{
-              width: `${100 / COLUMNS}%`,
-              height: 72,
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-            }}
-            style={{ cornerRadius: 14, ...(selected ? { background: theme.subtleStrong } : {}) }}
-          >
-            <Icon name={MACHINE_SYMBOLS[kind]} size={24} color={color} />
-            <Text fontSize={11} color={selected ? color : theme.muted} numberOfLines={1}>
-              {label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+      {renaming ? m(msg("Shown on all your devices")) : line.text}
+    </Text>
   );
 }

@@ -8,7 +8,7 @@ import {
   type RefreshControl,
   View,
 } from "nitro-ui-renderer";
-import { type ReactNode, useEffect, useState } from "react";
+import { isValidElement, type ReactNode, useEffect, useState } from "react";
 
 import { KeyboardInset } from "./KeyboardInset.tsx";
 import { useSafeArea } from "./safeArea.ts";
@@ -28,12 +28,26 @@ const renderers: ListRenderers<Items> = {
   row: ({ item }) => <CardRow {...item.data} />,
 };
 
+/** An element with the same props draws the same, so its cell is left alone. */
+function sameNode(left: ReactNode, right: ReactNode): boolean {
+  if (left === right) return true;
+  if (!isValidElement<Record<string, unknown>>(left)) return false;
+  if (!isValidElement<Record<string, unknown>>(right)) return false;
+  if (left.type !== right.type || left.key !== right.key) return false;
+  const names = Object.keys(left.props);
+  return (
+    names.length === Object.keys(right.props).length &&
+    names.every((name) => Object.is(left.props[name], right.props[name]))
+  );
+}
+
 const createItems = () =>
   new ListDataSource<Items>({
     isContentEqualByType: {
-      block: (left, right) => left.data.node === right.data.node,
+      block: (left, right) =>
+        left.data.gap === right.data.gap && sameNode(left.data.node, right.data.node),
       row: (left, right) =>
-        left.data.node === right.data.node &&
+        sameNode(left.data.node, right.data.node) &&
         left.data.first === right.data.first &&
         left.data.last === right.data.last,
     },
@@ -56,6 +70,12 @@ function CardRow(props: Items["row"]) {
       }}
     >
       {props.node}
+      {last ? null : (
+        <View
+          layout={{ position: "absolute", left: 18, right: 0, bottom: 0, height: 1 }}
+          style={{ background: theme.separator }}
+        />
+      )}
     </View>
   );
 }
@@ -69,7 +89,8 @@ export interface PageBlock {
 
 /**
  * A settings page with one card whose rows the platform's own list drag reorders. Such rows have to
- * be cells of the page's List, so the page is given as blocks around them.
+ * be cells of the page's List, so the page is given as blocks around them. Give it nodes that read
+ * their own state: a node that changes hands the list a new row, a node that stays does not.
  */
 export function ReorderPage(props: {
   readonly before: ReadonlyArray<PageBlock>;

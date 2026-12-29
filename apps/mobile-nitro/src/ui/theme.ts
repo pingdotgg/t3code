@@ -5,6 +5,7 @@ import {
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
+  iconTileColor,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -245,6 +246,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
+    iconTile: iconTileColor(v["--color-grouped-card"], v["--color-subtle-strong"]),
     splitSelection: themeColorWithAlpha(
       v["--color-foreground"],
       appearance === "dark" ? 0.14 : 0.08,

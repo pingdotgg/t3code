@@ -1,7 +1,6 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   connectionErrorText,
-  type ConnectionRoute,
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
@@ -16,51 +15,52 @@ import {
   ENVIRONMENT_ACTIONS,
   environmentDraftKey,
   environmentPageActions,
-  environmentPageLine,
 } from "@t3tools/client-runtime/environment-page";
 import { connectionRouteKind } from "@t3tools/client-runtime/connection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
-import { type ReactNode, useState } from "react";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { type ReactNode, useRef, useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
-import { useSecondClock } from "../../lib/useSecondClock.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentDraftAtom } from "../../state/environmentDraft.ts";
+import { iconPickerAtom, renamingAtom, savingNameAtom } from "../../state/environmentEditing.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { type PageBlock, ReorderPage } from "../../ui/ReorderPage.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 import {
   reconnectEnvironment,
   runEnvironmentAction,
   saveEnvironmentIdentity,
   setEnvironmentEnabled,
   setEnvironmentPinned,
-  startRenaming,
   useConnectionDiagnosis,
   useEnvironmentAccess,
   useEnvironmentMcpUrl,
 } from "./environmentActions.ts";
 import { EnvironmentHeader, toneColor } from "./EnvironmentHeader.tsx";
+import { EnvironmentIconPicker } from "./EnvironmentIconPicker.tsx";
+import { EnvironmentPageContext, useEnvironmentPage } from "./environmentPage.ts";
 import { showReason } from "./ProblemRow.tsx";
 import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
 import { useEnvironmentUpdate } from "./useEnvironmentUpdate.ts";
@@ -83,125 +83,193 @@ export function EnvironmentScreen() {
   return <Environment presentation={presentation} />;
 }
 
+const ROUTE_ROW_HEIGHT = rem(3.5);
+
+// The same nodes for every render: what they show comes from the page's context.
+const BEFORE: ReadonlyArray<PageBlock> = [
+  { key: "header", node: <EnvironmentHeader /> },
+  { key: "update", node: <UpdateBlock />, gap: 0 },
+  { key: "problem", node: <ProblemBlock />, gap: 0 },
+  { key: "use", node: <UseBlock /> },
+  { key: "routes-title", node: <RoutesTitle />, gap: rem(0.5) },
+];
+const ADD_ROUTE: PageBlock = { key: "add-route", node: <AddRouteRow /> };
+const AFTER: ReadonlyArray<PageBlock> = [
+  { key: "routes-footer", node: <RoutesFooter /> },
+  { key: "about", node: <AboutBlock />, gap: 0 },
+  { key: "shared", node: <SharedBlock />, gap: 0 },
+];
+
 function Environment({ presentation }: { readonly presentation: EnvironmentPresentation }) {
-  const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { entry, connection, serverConfig } = presentation;
+  const { entry } = presentation;
   const { environmentId, label } = entry.target;
-  const outdated = entry.serverUpdateRequired === true;
   const access = useEnvironmentAccess(presentation);
-  const { connected } = access;
   const { state, diagnosis } = useConnectionDiagnosis(presentation);
-  const mcpUrl = useEnvironmentMcpUrl(presentation, connected);
-  const {
-    view: update,
-    check,
-    install,
-  } = useEnvironmentUpdate({
+  const update = useEnvironmentUpdate({
     environmentId,
     label,
-    connected,
-    outdated,
+    connected: access.connected,
+    outdated: entry.serverUpdateRequired === true,
   });
-
-  const focused = useIsFocused();
-  const { retryAt } = state;
-  const waiting = entry.enabled && !connected && retryAt !== null;
-  const retryInSeconds = useSecondClock(waiting && focused, (nowMs) =>
-    retryAt === null || nowMs === 0 ? 0 : Math.ceil((retryAt - nowMs) / 1000),
+  const routes = useRouteOrder(entry);
+  const pageRef = useRef<ViewRef | null>(null);
+  return (
+    <EnvironmentPageContext
+      value={{ presentation, access, state, diagnosis, update, routeIds: routes.ids, pageRef }}
+    >
+      <View ref={pageRef} layout={{ flex: 1 }}>
+        <EnvironmentBar />
+        <ReorderPage
+          before={BEFORE}
+          rows={routes.ids.map((id) => ({ key: id, node: <RouteRow routeId={id} /> }))}
+          rowHeight={ROUTE_ROW_HEIGHT}
+          lastRow={ADD_ROUTE}
+          after={AFTER}
+          sectionGap={SETTINGS_SECTION_GAP}
+          onMove={routes.move}
+        />
+        <EnvironmentIconPicker />
+      </View>
+    </EnvironmentPageContext>
   );
-  const line = environmentPageLine(presentation, access.route, waiting ? retryInSeconds : null, m);
+}
 
-  const [name, setName] = useAtom(environmentDraftAtom(environmentDraftKey(environmentId, "name")));
-  const renaming = access.canRename ? name : null;
-  const [saving, setSaving] = useState(false);
-  const [pickingIcon, setPickingIcon] = useState(false);
-  const saveName = async () => {
-    if (renaming === null) return;
-    dismissKeyboard();
-    const next = environmentNameToSave(renaming, label);
-    if (next === null) {
-      setName(null);
-      return;
-    }
-    setSaving(true);
-    const saved = await saveEnvironmentIdentity(
-      environmentId,
-      { environmentName: next },
-      m(msg`Could not rename ${{ environment: label }}`),
+function EnvironmentBar() {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { presentation, access, diagnosis } = useEnvironmentPage();
+  const { environmentId } = presentation.entry.target;
+  const mcpUrl = useEnvironmentMcpUrl(presentation, access.connected);
+  const renaming = useAtomValue(renamingAtom(environmentId)) && access.canRename;
+  const saving = useAtomValue(savingNameAtom(environmentId));
+  if (!renaming) {
+    return (
+      <NavigationBar
+        itemStyle="standard"
+        menu={{
+          title: m(msg("Environment actions")),
+          items: environmentPageActions({
+            enabled: access.actions.enabled,
+            hasMcpUrl: mcpUrl !== null,
+            hasDiagnostics: diagnosis !== null,
+          }).map((action) => ({
+            id: action,
+            title: m(ENVIRONMENT_ACTIONS[action].title),
+            icon: ENVIRONMENT_ACTIONS[action].icon,
+            destructive: action === "remove",
+            onPress: () => {
+              appAtomRegistry.set(iconPickerAtom(environmentId), null);
+              void runEnvironmentAction(action, environmentId, {
+                mcpUrl,
+                onRemoved: () => {
+                  if (navigation.isFocused()) navigation.goBack();
+                },
+              });
+            },
+          })),
+        }}
+      />
     );
-    setSaving(false);
-    // A name typed while this one was saved is kept.
-    if (saved) setName((current) => (current === renaming ? null : current));
-  };
-  const pickIcon = (kind: EnvironmentMachineKind) => {
-    setPickingIcon(false);
-    const detected = serverConfig?.environment.platform.machine ?? "server";
-    void saveEnvironmentIdentity(
-      environmentId,
-      { environmentIcon: kind === detected ? null : kind },
-      m(msg("Could not change the icon")),
-    );
-  };
-
-  const menuItems = environmentPageActions({
-    enabled: access.actions.enabled,
-    hasMcpUrl: mcpUrl !== null,
-    hasDiagnostics: diagnosis !== null,
-  }).map((action) => ({
-    id: action,
-    title: m(ENVIRONMENT_ACTIONS[action].title),
-    icon: ENVIRONMENT_ACTIONS[action].icon,
-    destructive: action === "remove",
-    onPress: () =>
-      void runEnvironmentAction(action, environmentId, {
-        mcpUrl,
-        onRemoved: () => {
-          if (navigation.isFocused()) navigation.goBack();
+  }
+  return (
+    <NavigationBar
+      itemStyle="standard"
+      actions={{
+        items: saving ? [] : [{ id: "cancel", title: m(msg("Cancel")), systemImage: "xmark" }],
+        onSelect: () => {
+          dismissKeyboard();
+          appAtomRegistry.set(nameDraftAtom(environmentId), null);
         },
-      }),
-  }));
-  const cancelRename = () => {
-    dismissKeyboard();
-    setName(null);
-  };
+      }}
+      confirm={{
+        label: m(msg("Save")),
+        busyLabel: saving ? m(msg("Saving…")) : undefined,
+        onPress: () => void saveName(presentation),
+      }}
+    />
+  );
+}
 
-  const { offer } = update;
-  const updateSection =
-    offer === null ? null : (
+const nameDraftAtom = (environmentId: EnvironmentId) =>
+  environmentDraftAtom(environmentDraftKey(environmentId, "name"));
+
+async function saveName({ entry }: EnvironmentPresentation) {
+  const { environmentId, label } = entry.target;
+  const draft = nameDraftAtom(environmentId);
+  const saving = savingNameAtom(environmentId);
+  const name = appAtomRegistry.get(draft);
+  if (name === null || appAtomRegistry.get(saving)) return;
+  dismissKeyboard();
+  const next = environmentNameToSave(name, label);
+  if (next === null) {
+    appAtomRegistry.set(draft, null);
+    return;
+  }
+  appAtomRegistry.set(saving, true);
+  const saved = await saveEnvironmentIdentity(
+    environmentId,
+    { environmentName: next },
+    mNow(msg`Could not rename ${{ environment: label }}`),
+  );
+  appAtomRegistry.set(saving, false);
+  // A name typed while this one was saved is kept.
+  if (saved && appAtomRegistry.get(draft) === name) appAtomRegistry.set(draft, null);
+}
+
+/** A block that isn't always there takes its space below along. */
+function OptionalBlock(props: { readonly children: ReactNode }) {
+  return <View layout={{ paddingBottom: SETTINGS_SECTION_GAP }}>{props.children}</View>;
+}
+
+function UpdateBlock() {
+  const m = useMessages();
+  const { view, check, install } = useEnvironmentPage().update;
+  const { offer } = view;
+  if (offer === null) return null;
+  const press = () => {
+    const { targetVersion, problem } = offer;
+    if (offer.kind === "install" && targetVersion !== null) {
+      if (problem === null) void install(targetVersion);
+      else void showReason(m(msg("Not updated")), problem, () => void install(targetVersion));
+    } else if (problem !== null) void showReason(offer.title, problem, check);
+    else check?.();
+  };
+  return (
+    <OptionalBlock>
       <GroupedSection {...(offer.footer === null ? {} : { footer: offer.footer })}>
-        <ActionRow
+        <GroupedRow
           icon="arrow.up.circle"
           title={offer.title}
-          busyTitle={offer.title}
-          busy={offer.kind === "running"}
-          spinner
-          line={offer.line ?? undefined}
-          onPress={() => {
-            const { targetVersion, problem } = offer;
-            if (offer.kind === "install" && targetVersion !== null) {
-              if (problem === null) void install(targetVersion);
-              else
-                void showReason(m(msg("Not updated")), problem, () => void install(targetVersion));
-            } else if (problem !== null) void showReason(offer.title, problem, check);
-            else check?.();
-          }}
+          {...(offer.line === null ? {} : { subtitle: offer.line, subtitleLines: 1 })}
+          {...(offer.kind === "running"
+            ? { disabled: true, accessory: <ActivityIndicator /> }
+            : { onPress: press })}
         />
       </GroupedSection>
-    );
+    </OptionalBlock>
+  );
+}
 
+function ProblemBlock() {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { presentation, access, diagnosis } = useEnvironmentPage();
+  const { entry, connection, serverConfig } = presentation;
+  const { environmentId, label } = entry.target;
+  const { connected } = access;
+  const outdated = entry.serverUpdateRequired === true;
   const error = connectionErrorText(connection, m);
   const unsupported = connection.phase === "unsupported" && !outdated;
   const awaitingApproval = entry.enabled && connection.awaitingApproval === true;
   const freeze = connected ? hostFreezeNotice(label, serverConfig?.lastEventLoopStall, m) : null;
-  const problemRows: ReactNode[] = [];
+  const rows: ReactNode[] = [];
   if (freeze !== null) {
-    problemRows.push(
+    rows.push(
       <ProblemLine key="freeze" title={freeze.title} reason={freeze.description} warning />,
     );
   }
   if (diagnosis !== null && !outdated && !awaitingApproval) {
-    problemRows.push(
+    rows.push(
       <GroupedRow
         key="diagnosis"
         icon="exclamationmark.triangle"
@@ -213,7 +281,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       />,
     );
   } else if (error !== null && entry.enabled && !connected && !outdated) {
-    problemRows.push(
+    rows.push(
       <ProblemLine
         key="error"
         title={
@@ -229,9 +297,10 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       />,
     );
   }
-  if (entry.enabled && !connected && !unsupported && !outdated && problemRows.length > 0) {
-    problemRows.push(
-      <ActionRow
+  if (rows.length === 0) return null;
+  if (entry.enabled && !connected && !unsupported && !outdated) {
+    rows.push(
+      <GroupedRow
         key="retry"
         icon="arrow.clockwise"
         title={m(msg("Try now"))}
@@ -239,142 +308,141 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
       />,
     );
   }
-
-  const routes = useRouteRows(presentation, access.route, state.lastFailure);
-  const before: PageBlock[] = [
-    {
-      key: "header",
-      node: (
-        <EnvironmentHeader
-          presentation={presentation}
-          line={line}
-          name={renaming}
-          onRename={access.canRename ? () => startRenaming(environmentId) : undefined}
-          onChangeName={setName}
-          pickingIcon={pickingIcon && access.canChangeIcon}
-          onPressIcon={
-            access.canChangeIcon ? () => setPickingIcon((picking) => !picking) : undefined
-          }
-          onPickIcon={pickIcon}
-        />
-      ),
-    },
-    ...(updateSection === null ? [] : [{ key: "update", node: updateSection }]),
-    ...(problemRows.length === 0
-      ? []
-      : [{ key: "problem", node: <GroupedSection>{problemRows}</GroupedSection> }]),
-    {
-      key: "use",
-      node: (
-        <GroupedSection
-          {...(entry.enabled
-            ? {}
-            : {
-                footer: m(
-                  msg("Its threads are hidden on this device. Nothing changes on the machine."),
-                ),
-              })}
-        >
-          <ToggleRow
-            icon="power"
-            title={m(msg("Use on this device"))}
-            value={access.actions.enabled}
-            disabled={!access.actions.canSwitch}
-            onChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
-          />
-          <ToggleRow
-            icon="pin"
-            title={m(msg("Pin to top"))}
-            value={entry.pinned === true}
-            onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
-          />
-        </GroupedSection>
-      ),
-    },
-    { key: "routes-title", node: <SectionTitle>{m(msg("Routes"))}</SectionTitle>, gap: rem(0.5) },
-  ];
-  const after: PageBlock[] = [
-    ...(routes.rows.length > 1
-      ? [
-          {
-            key: "routes-footer",
-            node: (
-              <SectionFooter>
-                {m(msg("Tried from top to bottom. Hold and drag to reorder."))}
-              </SectionFooter>
-            ),
-          },
-        ]
-      : []),
-    ...(connected
-      ? [
-          {
-            key: "about",
-            node: (
-              <GroupedSection>
-                <LinkedEnvironmentsRow
-                  environmentId={environmentId}
-                  onOpen={() => navigation.push("LinkedEnvironments", { environmentId })}
-                />
-                {update.version === null ? null : (
-                  <VersionRow version={update.version} note={update.note} onCheck={check} />
-                )}
-              </GroupedSection>
-            ),
-          },
-          { key: "shared", node: <SharedThreadsSection environmentId={environmentId} />, gap: 0 },
-        ]
-      : []),
-  ];
-
   return (
-    <View layout={{ flex: 1 }}>
-      {renaming === null ? (
-        <NavigationBar
-          itemStyle="standard"
-          menu={{ title: m(msg("Environment actions")), items: menuItems }}
-        />
-      ) : (
-        <NavigationBar
-          itemStyle="standard"
-          actions={{
-            items: saving ? [] : [{ id: "cancel", title: m(msg("Cancel")), systemImage: "xmark" }],
-            onSelect: cancelRename,
-          }}
-          confirm={{
-            label: m(msg("Save")),
-            busyLabel: saving ? m(msg("Saving…")) : undefined,
-            onPress: () => void saveName(),
-          }}
-        />
-      )}
-      <ReorderPage
-        before={before}
-        rows={routes.rows}
-        rowHeight={ROUTE_ROW_HEIGHT}
-        lastRow={{
-          key: "add-route",
-          node: (
-            <GroupedRow
-              icon="plus"
-              title={m(msg("Add route"))}
-              onPress={() => navigation.push("AddEnvironment", { routeFor: environmentId })}
-            />
-          ),
-        }}
-        after={
-          routes.rows.length > 1 || after.length === 0
-            ? after
-            : [{ key: "routes-gap", node: null }, ...after]
-        }
-        sectionGap={SETTINGS_SECTION_GAP}
-        onMove={routes.move}
-      />
-    </View>
+    <OptionalBlock>
+      <GroupedSection separated>{rows}</GroupedSection>
+    </OptionalBlock>
   );
 }
 
-const ROUTE_ROW_HEIGHT = rem(3.5);
+function UseBlock() {
+  const m = useMessages();
+  const { presentation, access } = useEnvironmentPage();
+  const { entry } = presentation;
+  const { environmentId } = entry.target;
+  return (
+    <GroupedSection
+      separated
+      {...(entry.enabled
+        ? {}
+        : {
+            footer: m(
+              msg("Its threads are hidden on this device. Nothing changes on the machine."),
+            ),
+          })}
+    >
+      <SwitchRow
+        icon="power"
+        title={m(msg("Use on this device"))}
+        value={access.actions.enabled}
+        disabled={!access.actions.canSwitch}
+        onChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
+      />
+      <SwitchRow
+        icon="pin"
+        title={m(msg("Pin to top"))}
+        value={entry.pinned === true}
+        onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
+      />
+    </GroupedSection>
+  );
+}
+
+function RoutesTitle() {
+  return <SectionTitle>{useMessages()(msg("Routes"))}</SectionTitle>;
+}
+
+function RoutesFooter() {
+  const m = useMessages();
+  return useEnvironmentPage().routeIds.length > 1 ? (
+    <SectionFooter>{m(msg("Tried from top to bottom. Hold and drag to reorder."))}</SectionFooter>
+  ) : null;
+}
+
+function AddRouteRow() {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { environmentId } = useEnvironmentPage().presentation.entry.target;
+  return (
+    <GroupedRow
+      icon="plus"
+      title={m(msg("Add route"))}
+      onPress={() => navigation.push("AddEnvironment", { routeFor: environmentId })}
+    />
+  );
+}
+
+function RouteRow({ routeId }: { readonly routeId: string }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { presentation, access, state } = useEnvironmentPage();
+  const { entry, refusedRouteIds } = presentation;
+  const { environmentId } = entry.target;
+  const relayOffline = useAtomValue(
+    relayEnvironmentDiscovery.stateValueAtom,
+    ({ environments }) =>
+      Option.getOrNull(environments.get(environmentId)?.status ?? Option.none())?.status ===
+      "offline",
+  );
+  const route = connectionRoutes(entry).find(({ target }) => connectionRouteId(target) === routeId);
+  if (route === undefined) return null;
+  const status = connectionRouteStatus(
+    route,
+    {
+      enabled: entry.enabled,
+      connected: access.route !== null,
+      active: access.route,
+      refusedRouteIds,
+      failure: state.lastFailure,
+      relayOffline,
+    },
+    m,
+  );
+  return (
+    <GroupedRow
+      icon={CONNECTION_ROUTE_ICONS[connectionRouteKind(route)]}
+      title={connectionRouteLabelText(route, m)}
+      {...(status === null
+        ? {}
+        : { detail: status.text, detailColor: toneColor(theme, status.tone) })}
+      chevron
+      onPress={() => navigation.push("EnvironmentRoute", { environmentId, routeId })}
+    />
+  );
+}
+
+function AboutBlock() {
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const { presentation, access, update } = useEnvironmentPage();
+  const { environmentId } = presentation.entry.target;
+  const canReadLinks = useEnvironmentScope(environmentId, AuthAccessReadScope);
+  const offersLinks = canReadLinks && offersLinkedEnvironments(presentation.serverConfig);
+  const { version, note } = update.view;
+  if (!access.connected || (!offersLinks && version === null)) return null;
+  return (
+    <OptionalBlock>
+      <GroupedSection separated>
+        {offersLinks ? (
+          <LinkedEnvironmentsRow
+            environmentId={environmentId}
+            onOpen={() => navigation.push("LinkedEnvironments", { environmentId })}
+          />
+        ) : null}
+        {version === null ? null : (
+          <VersionRow version={version} note={note} onCheck={update.check} />
+        )}
+      </GroupedSection>
+    </OptionalBlock>
+  );
+}
+
+function SharedBlock() {
+  const { presentation, access } = useEnvironmentPage();
+  return access.connected ? (
+    <SharedThreadsSection environmentId={presentation.entry.target.environmentId} />
+  ) : null;
+}
 
 function SectionTitle(props: { readonly children: string }) {
   const theme = useTheme();
@@ -403,6 +471,34 @@ function SectionFooter(props: { readonly children: string }) {
     >
       {props.children}
     </Text>
+  );
+}
+
+/** A switch as the page's other rows look. The whole row flips it. */
+function SwitchRow(props: {
+  readonly icon: string;
+  readonly title: string;
+  readonly value: boolean;
+  readonly disabled?: boolean;
+  readonly onChange: (value: boolean) => void;
+}) {
+  const disabled = props.disabled === true;
+  return (
+    <GroupedRow
+      icon={props.icon}
+      title={props.title}
+      disabled={disabled}
+      accessory={
+        <Switch
+          inRow
+          value={props.value}
+          disabled={disabled}
+          accessibilityTitle={props.title}
+          onChange={props.onChange}
+        />
+      }
+      onPress={() => props.onChange(!props.value)}
+    />
   );
 }
 
@@ -441,17 +537,13 @@ function ProblemLine(props: {
   );
 }
 
-function LinkedEnvironmentsRow(props: {
+function LinkedEnvironmentsRow({
+  environmentId,
+  onOpen,
+}: {
   readonly environmentId: EnvironmentPresentation["entry"]["target"]["environmentId"];
   readonly onOpen: () => void;
 }) {
-  const { environmentId } = props;
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canRead = useEnvironmentScope(environmentId, AuthAccessReadScope);
-  return canRead && offersLinkedEnvironments(config) ? <LinkCountRow {...props} /> : null;
-}
-
-function LinkCountRow({ environmentId, onOpen }: Parameters<typeof LinkedEnvironmentsRow>[0]) {
   const m = useMessages();
   const result = useAtomValue(peerLinkEnvironment.list({ environmentId, input: {} }));
   const links = AsyncResult.getOrElse(result, () => null)?.links ?? null;
@@ -485,7 +577,7 @@ function VersionRow(props: {
       ...(note.link === undefined
         ? []
         : [{ title: note.link.title, run: () => openUrl(note.link!.url) }]),
-      ...(onCheck === undefined ? [] : [{ title: m(msg("Try again")), run: onCheck }]),
+      ...(onCheck === undefined ? [] : [{ title: m(msg("Check again")), run: onCheck }]),
     ];
     const choice = await showAlert(note.title, note.text, [
       { title: m(msg("Close")), style: "cancel" },
@@ -504,68 +596,21 @@ function VersionRow(props: {
 }
 
 /** The saved routes in the order they are tried, and how a drag changes it. */
-function useRouteRows(
-  presentation: EnvironmentPresentation,
-  active: ConnectionRoute | null,
-  failure: ReturnType<typeof useConnectionDiagnosis>["state"]["lastFailure"],
-) {
-  const m = useMessages();
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { entry, refusedRouteIds } = presentation;
+function useRouteOrder(entry: EnvironmentPresentation["entry"]) {
   const { environmentId } = entry.target;
-  const relayOffline = useAtomValue(
-    relayEnvironmentDiscovery.stateValueAtom,
-    ({ environments }) =>
-      Option.getOrNull(environments.get(environmentId)?.status ?? Option.none())?.status ===
-      "offline",
-  );
-  const saved = connectionRoutes(entry);
-  const savedIds = saved.map((route) => connectionRouteId(route.target));
+  const savedIds = connectionRoutes(entry).map((route) => connectionRouteId(route.target));
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
   const shownPending = pendingRouteOrder(pending, savedIds);
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
-  const order = shownPending ?? savedIds;
-  const byId = new Map(saved.map((route) => [connectionRouteId(route.target), route]));
+  const ids = shownPending ?? savedIds;
   return {
-    rows: order.flatMap((id) => {
-      const route = byId.get(id);
-      if (route === undefined) return [];
-      const status = connectionRouteStatus(
-        route,
-        {
-          enabled: entry.enabled,
-          connected: active !== null,
-          active,
-          refusedRouteIds,
-          failure,
-          relayOffline,
-        },
-        m,
-      );
-      return [
-        {
-          key: id,
-          node: (
-            <GroupedRow
-              icon={CONNECTION_ROUTE_ICONS[connectionRouteKind(route)]}
-              title={connectionRouteLabelText(route, m)}
-              {...(status === null
-                ? {}
-                : { detail: status.text, detailColor: toneColor(theme, status.tone) })}
-              chevron
-              onPress={() => navigation.push("EnvironmentRoute", { environmentId, routeId: id })}
-            />
-          ),
-        },
-      ];
-    }),
+    ids,
     move: (id: string, by: number) => {
-      const from = order.indexOf(id);
+      const from = ids.indexOf(id);
       const to = from + by;
-      if (from === -1 || by === 0 || to < 0 || to >= order.length) return;
-      const next = [...order];
+      if (from === -1 || by === 0 || to < 0 || to >= ids.length) return;
+      const next = [...ids];
       const [moved] = next.splice(from, 1);
       next.splice(to, 0, moved!);
       setPending(next);

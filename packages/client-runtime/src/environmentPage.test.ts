@@ -37,6 +37,24 @@ it("offers an update only where the server can take it, and always asks for one 
       check: { fromVersion: "0.1.17", targetVersion: "0.1.19-nightly.20261229.1" },
     }).offer?.kind,
   ).toBe("blocked");
+  // Nightlies of one version differ only by build, which the short names leave out.
+  const nightly = view({
+    config: {
+      environment: {
+        serverVersion: "0.1.19-nightly.20261228.3",
+        capabilities: { serverSelfUpdate: "standalone" },
+      },
+    } as unknown as ServerConfig,
+    check: {
+      fromVersion: "0.1.19-nightly.20261228.3",
+      targetVersion: "0.1.19-nightly.20261229.6",
+    },
+  });
+  expect(nightly).toMatchObject({
+    version: "0.1.19 nightly",
+    note: { text: "0.1.19-nightly.20261228.3" },
+    offer: { title: "Update to 0.1.19 nightly", line: "A newer build of this version" },
+  });
   expect(view({ accessNote: "No permission." }).offer?.kind).toBe("blocked");
   // A server too old for this app says nothing until it is asked for an update.
   expect(view({ config: null, connected: false, outdated: true, check: null }).offer?.kind).toBe(

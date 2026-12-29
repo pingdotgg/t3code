@@ -718,3 +718,8 @@ export function getMobileThemePreviewColors(
     messageAction: themeColorToNativeColor(colors.messageAction),
   };
 }
+
+/** The tile behind a row's icon. In tinted themes the fills are close to the card's own color. */
+export function iconTileColor(card: string, fill: string): string {
+  return themeColorWithContrast(flattenThemeColor(fill, card), card, 1.3);
+}

@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { shortReleaseVersion } from "@t3tools/shared/cliRelease";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./connection/catalog.ts";
@@ -7,6 +8,7 @@ import type { ConnectionTarget, SupervisorConnectionState } from "./connection/m
 import { connectionListStatus, type EnvironmentPresentation } from "./connection/presentation.ts";
 import {
   connectionRouteId,
+  connectionRouteKind,
   type ConnectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
@@ -54,6 +56,8 @@ interface EnvironmentStatusInput {
   };
 }
 
+const isThisDevice = (route: ConnectionRoute) => connectionRouteKind(route) === "loopback";
+
 /** An environment's one line in the list: how it is reached, or what is wrong. */
 export function environmentListLine(
   { entry, connection }: EnvironmentStatusInput,
@@ -61,7 +65,12 @@ export function environmentListLine(
   resolve: M = mSource,
 ): EnvironmentStatusLine {
   if (entry.enabled && connection.phase === "connected" && route !== null) {
-    return { text: connectionRouteLabelText(route, resolve), tone: "muted" };
+    return {
+      text: isThisDevice(route)
+        ? resolve(msg("Connected on this device"))
+        : connectionRouteLabelText(route, resolve),
+      tone: "muted",
+    };
   }
   const failed = entry.enabled && connection.error !== null && connection.awaitingApproval !== true;
   return {
@@ -84,7 +93,11 @@ export function environmentPageLine(
       text:
         route === null
           ? connectionListStatus(connection, entry.enabled, resolve)
-          : resolve(msg`Connected through ${{ route: connectionRouteLabelText(route, resolve) }}`),
+          : isThisDevice(route)
+            ? resolve(msg("Connected on this device"))
+            : resolve(
+                msg`Connected through ${{ route: connectionRouteLabelText(route, resolve) }}`,
+              ),
       tone: "good",
     };
   }
@@ -258,7 +271,10 @@ export function environmentUpdateView(
   const target = denial === null ? (release?.targetVersion ?? null) : null;
   const upToDate = release !== null && release.targetVersion === null;
 
-  const note = ((): EnvironmentNote | null => {
+  const shortVersion = version === undefined ? null : shortReleaseVersion(version);
+  const shortTarget = target === null ? null : shortReleaseVersion(target);
+
+  const problemNote = ((): EnvironmentNote | null => {
     if (policy !== undefined) {
       const { organization, supportUrl } = policy;
       return {
@@ -275,6 +291,15 @@ export function environmentUpdateView(
       ? null
       : { title: resolve(msg("Could not check for updates")), text: input.checkError };
   })();
+  // The row shows a nightly's short name, so a tap shows the rest of it.
+  const note: EnvironmentNote | null =
+    version === undefined || version === shortVersion
+      ? problemNote
+      : {
+          ...problemNote,
+          title: problemNote?.title ?? "T3 Code",
+          text: [version, problemNote?.text].filter(Boolean).join("\n\n"),
+        };
 
   const suffix =
     denial !== null
@@ -299,7 +324,7 @@ export function environmentUpdateView(
       return { ...base, kind: "running", title };
     }
     if (!input.connected && !outdated) return null;
-    if (target === null) {
+    if (target === null || shortTarget === null) {
       if (!outdated) return null;
       return {
         ...base,
@@ -313,7 +338,12 @@ export function environmentUpdateView(
         problem: input.checkError,
       };
     }
-    const now = version === undefined ? null : resolve(msg`Now on ${{ version }}`);
+    const now =
+      shortVersion === null
+        ? null
+        : shortVersion === shortTarget
+          ? resolve(msg("A newer build of this version"))
+          : resolve(msg`Now on ${{ version: shortVersion }}`);
     const capabilities = config?.environment.capabilities;
     const refusal =
       (config === null
@@ -335,7 +365,7 @@ export function environmentUpdateView(
       return {
         ...base,
         kind: "blocked",
-        title: resolve(msg`Version ${{ version: target }} is available`),
+        title: resolve(msg`Version ${{ version: shortTarget }} is available`),
         line: resolve(msg("Can't be updated from here")),
         problem: blocked,
       };
@@ -344,7 +374,7 @@ export function environmentUpdateView(
     return {
       ...base,
       kind: "install",
-      title: resolve(msg`Update to ${{ version: target }}`),
+      title: resolve(msg`Update to ${{ version: shortTarget }}`),
       line: failure === null ? now : resolve(msg("The last try failed")),
       footer:
         capabilities?.serverSelfUpdate === "desktop-managed" && !outdated
@@ -355,7 +385,8 @@ export function environmentUpdateView(
   })();
 
   return {
-    version: version === undefined ? null : suffix === null ? version : `${version} · ${suffix}`,
+    version:
+      shortVersion === null || suffix === null ? shortVersion : `${shortVersion} · ${suffix}`,
     note,
     offer,
   };

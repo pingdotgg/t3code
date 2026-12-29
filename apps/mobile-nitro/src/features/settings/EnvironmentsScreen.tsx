@@ -109,13 +109,14 @@ export function EnvironmentsScreen() {
         {pinned.length === 0 ? null : (
           <GroupedSection
             key="pinned"
+            separated
             title={m(msg({ context: "section heading for pinned environments" })`Pinned`)}
           >
             {pinned.map(row)}
           </GroupedSection>
         )}
         {others.length === 0 ? null : (
-          <GroupedSection key="others" title={m(msg("On this device"))}>
+          <GroupedSection key="others" separated title={m(msg("On this device"))}>
             {others.map(row)}
           </GroupedSection>
         )}
@@ -172,7 +173,7 @@ function MachineTile(props: {
     <View layout={{ width: 40, height: 40 }} style={{ opacity: props.dimmed === true ? 0.5 : 1 }}>
       <View
         layout={{ width: 38, height: 38, alignItems: "center", justifyContent: "center" }}
-        style={{ background: theme.subtleStrong, cornerRadius: 10 }}
+        style={{ background: theme.iconTile, cornerRadius: 10 }}
       >
         <Icon name={MACHINE_SYMBOLS[props.kind]} size={20} color={theme.foreground} />
       </View>
@@ -180,14 +181,15 @@ function MachineTile(props: {
         <View
           layout={{
             position: "absolute",
-            right: -2,
-            bottom: -2,
-            width: 14,
-            height: 14,
+            right: 0,
+            bottom: 0,
+            width: 15,
+            height: 15,
             alignItems: "center",
             justifyContent: "center",
           }}
-          style={{ background: theme.groupedCard, cornerRadius: 7 }}
+          // The ring is the card showing around the dot.
+          style={{ background: theme.groupedCard, cornerRadius: 7.5 }}
         >
           <View
             layout={{ width: 10, height: 10 }}
@@ -310,7 +312,7 @@ function AccountSection() {
     } else if (choice === 2 && traceId) copyText(traceId);
   };
   return (
-    <GroupedSection title={m(msg`On your ${{ product: "T3 Connect" }} account`)}>
+    <GroupedSection separated title={m(msg`On your ${{ product: "T3 Connect" }} account`)}>
       {available.map((entry) => (
         <AvailableRow key={entry.environment.environmentId} entry={entry} />
       ))}

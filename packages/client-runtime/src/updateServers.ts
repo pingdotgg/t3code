@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf, shortReleaseVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
@@ -218,7 +218,7 @@ export function serverUpdatesText(
       )}`,
     ),
     line: plan.every(({ targetVersion }) => targetVersion === first.targetVersion)
-      ? resolve(msg`To ${{ version: first.targetVersion }}`)
+      ? resolve(msg`To ${{ version: shortReleaseVersion(first.targetVersion) }}`)
       : null,
   };
 }
