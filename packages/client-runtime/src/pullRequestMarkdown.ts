@@ -617,7 +617,7 @@ function splitBodyAt(
       markdown.push(line);
       continue;
     }
-    if (openFence === null) {
+    if (openFence === null && !HTML_COMMENT_START_PATTERN.test(line)) {
       for (const tag of line.matchAll(DETAILS_TAG_PATTERN))
         openDetails = Math.max(0, openDetails + (tag[1] ? -1 : 1));
     }
