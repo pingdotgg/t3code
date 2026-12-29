@@ -3271,8 +3271,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const checkout = path.join(cwd, entry);
         yield* Effect.gen(function* () {
           if (yield* fileSystem.exists(path.join(checkout, ".git"))) {
-            // A submodule's own checkpoint names the commits of the ones nested in it.
-            return yield* repopulateSubmodules(checkout, checkpointRef, checkpointRef);
+            // A submodule's own checkpoint names the commits of the ones nested in it. One without
+            // a checkpoint keeps its files, and its HEAD still records the nested commits.
+            const captured = yield* resolveCheckpointCommit(checkout, checkpointRef);
+            return yield* repopulateSubmodules(checkout, captured ?? "HEAD", checkpointRef);
           }
           // Files without a checkout, as after a deinit, are in no checkpoint.
           if (

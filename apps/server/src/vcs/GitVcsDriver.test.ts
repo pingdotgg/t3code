@@ -2698,11 +2698,13 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       );
     }
 
-    // A submodule initialized after the capture has no checkpoint; its edits and branch stay.
+    // A submodule initialized after the capture has no checkpoint; its edits and branch stay, and
+    // a checkout removed inside it comes back at the commit its HEAD records.
     yield* git(libraryCheckout, ["update-ref", "-d", checkpointRef]);
     yield* git(libraryCheckout, ["checkout", "-b", "local-work"]);
     yield* fileSystem.writeFileString(files[0]!, "changed\n");
     yield* fileSystem.writeFileString(files[1]!, "local edit\n");
+    yield* fileSystem.remove(path.join(libraryCheckout, "nested"), { recursive: true });
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
@@ -2712,6 +2714,7 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     );
     assert.strictEqual(yield* fileSystem.readFileString(files[0]!), "original\n");
     assert.strictEqual(yield* fileSystem.readFileString(files[1]!), "local edit\n");
+    assert.strictEqual(yield* fileSystem.readFileString(files[2]!), "original\n");
     assert.strictEqual(
       (yield* git(libraryCheckout, ["branch", "--show-current"])).stdout.trim(),
       "local-work",
