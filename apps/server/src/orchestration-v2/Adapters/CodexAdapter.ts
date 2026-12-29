@@ -10664,7 +10664,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 runId: turnInput.runId,
                 messageId: turnInput.message.messageId,
                 status: "pending",
-                ...(turnInput.reference === true ? { reference: true as const } : {}),
               } satisfies CodexSteerUpdate;
               pendingSteers.set(clientUserMessageId, {
                 update: pendingSteer,
@@ -10689,15 +10688,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   // A steer Codex did not take is not waiting to be read; the caller handles the
                   // failure. One the orchestrator requeues is reported unread instead.
                   Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId)
+                    pendingSteers.delete(clientUserMessageId) &&
+                    (turnInput.requeuedIfUnread === true || turnInput.reference !== true)
                       ? emitProviderEvent({
                           ...pendingSteer,
-                          status:
-                            turnInput.requeuedIfUnread === true
-                              ? "cancelled"
-                              : turnInput.reference === true
-                                ? "pending"
-                                : "completed",
+                          status: turnInput.requeuedIfUnread === true ? "cancelled" : "completed",
                         })
                       : Effect.void,
                   ),

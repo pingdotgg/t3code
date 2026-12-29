@@ -945,22 +945,33 @@ describe("Regressions: Steering & Stop Safety", () => {
         ),
         Story.call(Provider.steerTurn, { threadId: t, text: reference, reference: true }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(
-          Provider.steerUpdated(t, { status: "pending", atPromptStart: true, reference: true }),
-        ),
+        Story.emit(Provider.assistantMessage(t, "Working on first.")),
+        Story.emit(Provider.steerUpdated(t, { status: "pending", atPromptStart: true })),
+        Story.projection(t, (p) => {
+          const steer = p.turnItems.find(
+            (i) => i.type === "user_message" && i.inputIntent === "steer",
+          );
+          const reply = p.turnItems.find((i) => i.type === "assistant_message");
+          assert.equal(steer?.status, "pending");
+          assert.isTrue(steer?.type === "user_message" && steer.reference);
+          assert.isAbove(steer?.ordinal ?? -1, reply?.ordinal ?? -1);
+        }),
         ...(read
           ? [
               Story.when(Thread.readSteer(t)),
               // A late pending receipt must not undo the read acknowledgement.
               Story.emit(
                 Provider.noWait(
-                  Provider.steerUpdated(t, {
-                    status: "pending",
-                    atPromptStart: true,
-                    reference: true,
-                  }),
+                  Provider.steerUpdated(t, { status: "pending", atPromptStart: true }),
                 ),
               ),
+              Story.projection(t, (p) => {
+                assert.equal(
+                  p.turnItems.find((i) => i.type === "user_message" && i.inputIntent === "steer")
+                    ?.status,
+                  "completed",
+                );
+              }),
             ]
           : []),
         Story.emit(Provider.turnCompleted(t)),
@@ -972,6 +983,46 @@ describe("Regressions: Steering & Stop Safety", () => {
               Story.emit(Provider.turnCompleted(t)),
             ]),
         Story.runs(t, read ? ["completed"] : ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "a promoted inline follow-up stays inline when its turn ends before Codex records it",
+    () => {
+      const t = Thread.ref("codex-promoted-inline-requeue");
+      const reference = /t3_thread_read .*"itemId":"turn-item:message:/;
+      const inlineBody = /^(?![\s\S]*t3_thread_read)[\s\S]*FULL_ORDER_MARKER/;
+      const body = `FULL_ORDER_MARKER ${"long order ".repeat(200)}`;
+      const codexStory = Story.make({
+        name: "codex-promoted-inline-requeue",
+        providers: { codex: { prefersMessageReferences: true, reportsSteerAcceptance: true } },
+      });
+      return codexStory(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.queue(t, "before")),
+        Story.when(
+          Thread.send(t, body, {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: Thread.ref("lead"),
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t, text: reference, reference: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t, { status: "pending", atPromptStart: true })),
+        // Turn 1 ends while the reference steer is unread: "before" runs, steer queues inline behind it.
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "before"),
+        // Promoting the queued inline follow-up steers inline (reference: false); leaving it unread requeues inline again.
+        Story.when(Thread.promoteQueued(t, 0)),
+        Story.call(Provider.steerTurn, { threadId: t, text: inlineBody, reference: false }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, inlineBody),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.runs(t, ["completed", "completed", "cancelled", "completed"]),
       );
     },
   );

@@ -883,7 +883,7 @@ export const layer: Layer.Layer<
           updatedAt: now,
         };
         const item: OrchestrationV2TurnItem = {
-          ...Struct.omit(delivered, ["role", "streaming", "createdAt"]),
+          ...Struct.omit(delivered, ["role", "streaming", "createdAt", "deliverInline"]),
           id: idAllocator.derive.userTurnItem({ messageId: message.id }),
           providerThreadId: run.providerThreadId,
           providerTurnId: null,

@@ -4629,14 +4629,13 @@ const make = Effect.gen(function* () {
         scope.thread.threadId === target.thread.id &&
         !readPastEnd
       ) {
-        for (const row of page) {
+        for (const [index, row] of page.entries()) {
           if (
             row.sourceThreadId !== target.thread.id ||
             row.item.type !== "user_message" ||
             row.item.status !== "pending" ||
             row.item.reference !== true ||
-            (row.item.inputIntent !== "steer" &&
-              row.item.inputIntent !== "promoted_queued_to_steer")
+            items[index]?.textTruncated === true
           ) {
             continue;
           }

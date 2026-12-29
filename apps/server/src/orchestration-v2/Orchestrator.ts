@@ -10494,10 +10494,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startedAt: null,
         completedAt: null,
       };
+      const existingMessage =
+        command.steerFollowUpOfRunId === undefined
+          ? undefined
+          : projection.messages.find((candidate) => candidate.id === command.messageId);
       const deliverInline =
         command.steerFollowUpOfRunId !== undefined &&
-        existingItem?.type === "user_message" &&
-        existingItem.reference === true;
+        ((existingItem?.type === "user_message" && existingItem.reference === true) ||
+          existingMessage?.deliverInline === true);
       const message: OrchestrationV2ConversationMessage = {
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -19723,23 +19727,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
         // It commits with the tasks' reset, so neither can land without the other.
+        const allAcknowledged = (entry: (typeof accepted)[number]) =>
+          entry.ownership.taskIds.length > 0 &&
+          entry.ownership.taskIds.every(
+            (id) =>
+              projection.subagents.find((task) => task.id === id)?.completionDelivery?.state ===
+              "acknowledged",
+          );
+        const markers = accepted.flatMap((entry) =>
+          settled([entry], allAcknowledged(entry) ? "completed" : "interrupted"),
+        );
         if (nextTaskStates.size === 0) {
-          const allAcknowledged = (entry: (typeof accepted)[number]) =>
-            entry.ownership.taskIds.every(
-              (id) =>
-                projection.subagents.find((task) => task.id === id)?.completionDelivery?.state ===
-                "acknowledged",
-            );
-          yield* writeSystemEvents([
-            ...settled(accepted.filter(allAcknowledged), "completed"),
-            ...settled(
-              accepted.filter((entry) => !allAcknowledged(entry)),
-              "interrupted",
-            ),
-          ]);
+          yield* writeSystemEvents(markers);
           continue;
         }
-        const markers = settled(accepted, "interrupted");
         yield* settleDelegatedCompletionTasks({
           projection,
           parentRun,
@@ -19810,12 +19811,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           itemId: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
         }),
       );
-      if (
-        item?.type === "user_message" &&
-        item.status === "pending" &&
-        item.reference === true &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-      ) {
+      if (item?.type === "user_message" && item.status === "pending" && item.reference === true) {
         yield* emit(
           events,
           command,

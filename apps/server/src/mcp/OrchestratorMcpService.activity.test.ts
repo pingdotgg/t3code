@@ -1102,7 +1102,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       sourceItemId: itemId,
       runId: activeRunId,
       title: null,
-      content: { messageId, text: "Start the next review." },
+      content: { messageId, text: "Start the next review. ".repeat(30) },
     });
     let status: "pending" | "completed" = "pending";
     let reference = false;
@@ -1118,24 +1118,39 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       );
       expect(dispatched).toEqual([]);
       // A normal non-reference steer is not acknowledged by t3_thread_read.
-      yield* service.readThread(makeScope(), read);
+      yield* service.readThread(makeScope(), { ...read, maxCharsPerItem: 1_000 });
       expect(dispatched).toEqual([]);
-      // Reading past the end of the text shows nothing and must not acknowledge.
+      // A truncated summary read or first page of a multi-page read must not settle the steer.
       reference = true;
-      yield* service.readThread(makeScope(), { ...read, textOffset: 1000 });
+      const summary = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+      expect(summary.items[0]?.textTruncated).toBe(true);
+      const firstPage = yield* service.readThread(makeScope(), { ...read, maxCharsPerItem: 200 });
+      expect(firstPage.items[0]?.textTruncated).toBe(true);
+      expect(firstPage.items[0]?.nextTextOffset).toBeGreaterThan(0);
+      // Reading past the end of the text shows nothing and must not acknowledge.
+      yield* service.readThread(makeScope(), { ...read, textOffset: 10_000 });
       expect(dispatched).toEqual([]);
-      // The receiving thread reading the referenced item settles it once.
-      yield* service.readThread(makeScope(), read);
+      // Reading through the end of the referenced item settles it once.
+      const finalPage = yield* service.readThread(makeScope(), {
+        ...read,
+        textOffset: firstPage.items[0]?.nextTextOffset ?? 0,
+        maxCharsPerItem: 1_000,
+      });
+      expect(finalPage.items[0]?.textTruncated).toBeUndefined();
       expect(dispatched).toMatchObject([
         { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
       ]);
       status = "completed";
-      yield* service.readThread(makeScope(), read);
+      yield* service.readThread(makeScope(), { ...read, maxCharsPerItem: 1_000 });
       expect(dispatched).toHaveLength(1);
-      // Reading the thread page without itemId also acknowledges an unread reference steer.
+      // Reading the full thread page without itemId also acknowledges an unread reference steer.
       status = "pending";
       dispatched.length = 0;
-      yield* service.readThread(makeScope(), { threadId: parentThreadId });
+      const fullPage = yield* service.readThread(makeScope(), {
+        threadId: parentThreadId,
+        maxCharsPerItem: 1_000,
+      });
+      expect(fullPage.items[0]?.textTruncated).toBeUndefined();
       expect(dispatched).toMatchObject([
         { type: "notification.delivery.accept", threadId: parentThreadId, messageId },
       ]);
