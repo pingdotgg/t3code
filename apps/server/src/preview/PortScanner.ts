@@ -8,6 +8,7 @@ import {
   type DiscoveredLocalServer,
   type PreviewStopLocalServerInput,
 } from "@t3tools/contracts/preview";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -104,7 +105,6 @@ export class PortDiscovery extends Context.Service<
 export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
 
 // Session ownership narrows idle cleanup only. Preview and stop still use the app thread.
-export const LISTENER_OWNER_ENV = "T3CODE_LISTENER_OWNER";
 interface ListenerScope {
   readonly sessionId: string;
   readonly loadId?: string | undefined;
@@ -115,7 +115,7 @@ const ownsListener = (scope: ListenerScope, marker: string | null | undefined) =
   if (!marker) return true;
   const [session, load] = marker.split("/");
   return (
-    session === encodeURIComponent(scope.sessionId) &&
+    session === listenerOwner(scope.sessionId) &&
     (!load || scope.loadId === undefined || load === scope.loadId)
   );
 };

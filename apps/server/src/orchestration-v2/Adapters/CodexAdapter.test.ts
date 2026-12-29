@@ -68,6 +68,7 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -2049,9 +2050,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
       assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
-      const owner = config["shell_environment_policy.set.T3CODE_LISTENER_OWNER"];
-      assert.isString(owner);
-      assert.equal(config["mcp_servers.envprobe.env.T3CODE_LISTENER_OWNER"], owner);
+      // Codex finds a server's saved tools by its env, so one that changes per load loses them.
+      assert.notProperty(config, "mcp_servers.envprobe.env.T3CODE_LISTENER_OWNER");
       // A gateway that only gets a browser server's package as an argument is another server.
       for (const name of ["envprobe", "gateway", "wrapped"])
         assert.equal(config[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], `thread-${scenario}`);
@@ -2059,7 +2059,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       // Codex finds a server's saved tools by its env, so a browser server's is the same in every
       // thread. The start limit is what differs, or Codex could share the browser.
       assert.notProperty(config, "mcp_servers.playwright.env.T3CODE_THREAD_ID");
-      assert.notProperty(config, "mcp_servers.playwright.env.T3CODE_LISTENER_OWNER");
       const playwrightLimit = Number(config["mcp_servers.playwright.startup_timeout_sec"]);
       assert.isTrue(playwrightLimit > 60 && playwrightLimit < 61);
       const devtools = config["mcp_servers.devtools"] as {
@@ -2085,21 +2084,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
-        env: {
-          SOURCE: "pilot",
-          T3CODE_THREAD_ID: `thread-${scenario}`,
-          T3CODE_LISTENER_OWNER: owner,
-          T3CODE_MCP_SERVER: "1",
-        },
+        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
         command: "node",
         args: [],
-        env: {
-          T3CODE_THREAD_ID: `thread-${scenario}`,
-          T3CODE_LISTENER_OWNER: owner,
-          T3CODE_MCP_SERVER: "1",
-        },
+        env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       // Codex merges entries of one name and refuses a command with a URL, so its own one stays.
       assert.notProperty(config, "mcp_servers.switched");
@@ -2135,6 +2125,116 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "reloads a changed MCP command on the same Codex thread once background work ends",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "changed-mcp-command";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const tools = (role: string) =>
+          agentTools(
+            [
+              {
+                name: "notes",
+                transport: { type: "stdio", command: "notes", args: [role], env: [] },
+              },
+            ],
+            [],
+          );
+        let role = "reader";
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          tools: tools(role),
+          refreshGatewayTools: (thread) =>
+            Effect.gen(function* () {
+              const session = yield* sessions.read(thread.id);
+              if (!session) return;
+              const updated = { ...session, tools: tools(role) };
+              yield* sessions.set(updated);
+              return updated;
+            }),
+          relayCommands: (session) => {
+            const transport = session.tools?.servers[0]?.transport;
+            assert.equal(transport?.type, "stdio");
+            const url = `${session.endpoint}/up/~${transport?.type === "stdio" && transport.args[0]}`;
+            return Effect.succeed({
+              ...session,
+              tools: {
+                ...session.tools!,
+                servers: [{ name: "notes", transport: { type: "http", url, headers: [] } }],
+              },
+            });
+          },
+        });
+        const command = { id: "bg-cmd", command: "sleep 60", processId: "4242" };
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-1")
+                  yield* controller.emitCommand({
+                    ...command,
+                    threadId,
+                    turnId,
+                    status: "inProgress",
+                  });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/backgroundTerminals/list"
+                ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+                : fallback(),
+          },
+        });
+        const id = nativeThreadId();
+        yield* thread.turn("Read.");
+        role = "sender";
+        yield* thread.turn("Wait.");
+        // New routes would drop the MCP sessions the running work holds.
+        assert.equal(
+          (yield* sessions.read(ThreadId.make(`thread-${scenario}`)))?.tools?.fingerprint,
+          tools("reader").fingerprint,
+        );
+        yield* controller.emitCommand({
+          ...command,
+          threadId: id,
+          turnId: "fake-codex-turn-1",
+          status: "completed",
+        });
+        yield* thread.turn("Write.");
+        yield* thread.turn("Continue.");
+        const requests = controller
+          .requests()
+          .filter(({ method }) =>
+            ["thread/unsubscribe", "thread/resume", "turn/start"].includes(method),
+          );
+        assert.deepEqual(
+          requests.map(({ method }) => method),
+          [
+            "turn/start",
+            "turn/start",
+            "thread/unsubscribe",
+            "thread/resume",
+            "turn/start",
+            "turn/start",
+          ],
+        );
+        assert.include(requests[3]?.params, { threadId: id });
+        assert.nestedPropertyVal(
+          requests[3]?.params,
+          "config.mcp_servers\\.notes.url",
+          "http://127.0.0.1:43123/mcp/up/~sender",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>

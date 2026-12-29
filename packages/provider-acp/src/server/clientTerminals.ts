@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV } from "@t3tools/provider-core/server/listenerOwner";
 import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -186,7 +187,7 @@ function mergeEnvironments(
   }
   // Client-managed terminals can outlive a provider launch. Neither the host nor
   // the terminal request can assign its listener to that launch.
-  variables.delete("T3CODE_LISTENER_OWNER");
+  variables.delete(LISTENER_OWNER_ENV);
   return Object.fromEntries(variables.values());
 }
 

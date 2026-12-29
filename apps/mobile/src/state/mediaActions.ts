@@ -18,6 +18,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { VideoPlayer } from "expo-video";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
@@ -31,6 +32,7 @@ import {
   downloadAttachmentForPreview,
   shareLocalAttachment,
 } from "../lib/attachmentDownload";
+import { copyVideoFrame } from "../lib/copyVideoFrame";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
@@ -80,7 +82,10 @@ export function useMediaActions(
   const libraryKind = source ? mediaLibraryKind(source.mimeType) : null;
   const controller = useRef<AbortController | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
+  const [videoPlayer, setVideoPlayer] = useState<VideoPlayer | null>(null);
+  const [busy, setBusy] = useState<
+    "share" | "save-to-library" | "attach-file" | "copy-video-frame" | null
+  >(null);
   const [saved, setSaved] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
   useEffect(
@@ -107,15 +112,17 @@ export function useMediaActions(
       .catch((error: unknown) => {
         if (!signal.aborted) {
           Dialog.alert(
-            kind === "share"
-              ? m(msg("Could not share file"))
-              : kind === "attach-file"
-                ? /^(image|video)\//.test(source?.mimeType ?? "")
-                  ? m(msg("Could not attach photo or video"))
-                  : m(msg("Could not attach file"))
-                : libraryKind === "video"
-                  ? m(msg("Could not save video"))
-                  : m(msg("Could not save image")),
+            kind === "copy-video-frame"
+              ? m(msg("Could not copy video frame"))
+              : kind === "share"
+                ? m(msg("Could not share file"))
+                : kind === "attach-file"
+                  ? /^(image|video)\//.test(source?.mimeType ?? "")
+                    ? m(msg("Could not attach photo or video"))
+                    : m(msg("Could not attach file"))
+                  : libraryKind === "video"
+                    ? m(msg("Could not save video"))
+                    : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );
         }
@@ -276,6 +283,17 @@ export function useMediaActions(
                 },
               ]
             : []),
+          ...(videoPlayer
+            ? [
+                {
+                  id: "copy-video-frame" as const,
+                  title: gt`Copy video frame`,
+                  disabled: busy !== null || !canReadMedia,
+                  run: () =>
+                    run("copy-video-frame", (_, signal) => copyVideoFrame(videoPlayer, signal)),
+                },
+              ]
+            : []),
           ...(libraryKind !== null
             ? [
                 {
@@ -309,6 +327,7 @@ export function useMediaActions(
   return {
     title: reference?.kind === "file" ? reference.path : reference?.url,
     actions,
+    setVideoPlayer,
     sharing: busy === "share",
     saving: busy === "save-to-library",
     saved,
