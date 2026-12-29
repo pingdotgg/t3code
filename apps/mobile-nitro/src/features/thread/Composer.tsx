@@ -11,9 +11,9 @@ import {
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import {
   isProviderSkillUserInvocable,
-  isSkillReloadCommand,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
+  skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
 import {
   atomCommandFailureMessage,
@@ -1404,18 +1404,16 @@ export const Composer = memo(function Composer(props: {
       restoreDraft(text, records, sending, restoreReviewComments);
     };
     const refreshReloadedSkills = (sentText: string) => {
-      if (!cwd || !isSkillReloadCommand(sentText)) return;
-      const instanceId =
-        picks.selection?.instanceId ??
-        appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection.thread
-          .modelSelection.instanceId;
-      if (!instanceId) return;
-      void runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.refreshProviders,
-        { environmentId, input: { instanceId, cwd, fresh: true } },
-        { reportFailure: false },
-      );
+      const refresh = skillReloadRefresh({
+        prompt: sentText,
+        environmentId,
+        instanceId: picks.selection?.instanceId,
+        cwd,
+      });
+      if (!refresh) return;
+      void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, refresh, {
+        reportFailure: false,
+      });
     };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
