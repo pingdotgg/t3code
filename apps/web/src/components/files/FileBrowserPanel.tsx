@@ -59,7 +59,7 @@ import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
+import { subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface FileBrowserPanelProps {
@@ -451,28 +451,29 @@ export default function FileBrowserPanel({
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
-  const onPanelAction = useEffectEvent((action: PreviewAction) => {
+  const answerPanelFind = useEffectEvent(() => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
-    if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
+    if (!searchInputRef.current?.getClientRects().length) return false;
+    focusSearch();
+    return true;
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
-    const stopAction = subscribePreviewAction(onPanelAction, view);
+    const stopAction = subscribePreviewAction((action) => {
+      if (action === "find") answerPanelFind();
+    }, view);
     const stopCommand = registerCommands(
       {
         "preview.find": (event) => {
-          // Hidden panel tabs stay mounted.
-          const input = searchInputRef.current;
-          if (!input?.getClientRects().length) return false;
+          if (!answerPanelFind()) return false;
           event.preventDefault();
           event.stopPropagation();
-          input.focus();
-          input.select();
         },
       },
       {
         view,
+        // Ahead of the chat route, which hears only the main window and needs preview permission.
         capture: true,
         context: () => ({ previewFocus: true, rightPanelOpen: true }),
         when: () => {
