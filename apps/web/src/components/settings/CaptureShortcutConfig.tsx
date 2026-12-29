@@ -58,6 +58,11 @@ export function CaptureShortcutConfig({
       : DEFAULT_SHORTCUT,
     disabled: busy,
     allowModifierPairs: false,
+    validate: (shortcut) =>
+      /^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$/.test(shortcut.key) &&
+      (shortcut.ctrlKey || shortcut.modKey || shortcut.altKey || shortcut.metaKey)
+        ? null
+        : gt`Choose a letter, number, or function key with Ctrl, Alt, or Super.`,
     onStart: () => setError(null),
     onError: (message) => setError({ message }),
     onRecord: (shortcut) => {

@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
   isModifierPairShortcut,
+  type SnapShotKeyChord,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@t3tools/contracts/settings";
@@ -38,6 +39,7 @@ export function useSnapShotShortcutRecorder({
   shortcutLabel,
   disabled = false,
   allowModifierPairs = true,
+  validate,
   onRecord,
   onStart,
   onError,
@@ -46,6 +48,7 @@ export function useSnapShotShortcutRecorder({
   shortcutLabel?: string | undefined;
   disabled?: boolean;
   allowModifierPairs?: boolean;
+  validate?: (shortcut: SnapShotKeyChord) => string | null;
   onRecord: (shortcut: SnapShotShortcut) => void;
   onStart?: () => void;
   onError: (message: string) => void;
@@ -133,6 +136,11 @@ export function useSnapShotShortcutRecorder({
     if (!input) return;
     const next = parseKeybindingShortcut(input);
     if (!next) return;
+    const validationHint = validate?.(next);
+    if (validationHint) {
+      setHint(validationHint);
+      return;
+    }
     stopRecording();
     onRecord(next);
   };
