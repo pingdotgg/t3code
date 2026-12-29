@@ -89,6 +89,12 @@ function placeIn(view: Window, event: PointerEvent) {
   return { x, y };
 }
 
+/** Whether a window is at an event's place, in front or behind. */
+function isAt(view: Window, event: PointerEvent): boolean {
+  const place = placeIn(view, event);
+  return place !== null && view.document.elementFromPoint(place.x, place.y) !== null;
+}
+
 /**
  * The pop-out a drag seems to be over, and its place there. The newest comes first, because it's usually
  * in front. A drop can't rely on this: only the system knows which window is really there.
@@ -144,7 +150,8 @@ export function dropThreadContext(
   if (document.elementFromPoint(release.x, release.y)) {
     document.addEventListener("pointermove", () => resolve(null), { signal, capture: true });
   }
-  for (const { window: view } of useThreadPopoutStore.getState().popouts) {
+  const popouts = useThreadPopoutStore.getState().popouts.map((popout) => popout.window);
+  for (const view of popouts) {
     const place = placeIn(view, release);
     const target = place && findDropTarget(view, place);
     // On X11 the page can handle that move before the release. Then the composer is already hovered.
@@ -152,7 +159,14 @@ export function dropThreadContext(
     // mode, where a plain :hover only matches links.
     const hovered = target?.matches(`[${DROP_TARGET_ATTRIBUTE}]:hover`);
     if (hovered && navigator.platform.startsWith("Linux")) resolve(target);
-    const hear = (move: PointerEvent) => resolve(findDropTarget(view, place ?? move));
+    const hear = (move: PointerEvent) => {
+      // If the pointer has left another window that was there at the release, that one may have been
+      // in front. A window at both places was not, or it would have heard this move.
+      const maybeCovered = [window, ...popouts].some(
+        (other) => other !== view && isAt(other, release) && !isAt(other, move),
+      );
+      resolve(maybeCovered ? null : findDropTarget(view, place ?? move));
+    };
     view.document.addEventListener("pointermove", hear, { signal });
   }
   void promise.then((target) => dropOn(target, threads));
