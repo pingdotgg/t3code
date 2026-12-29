@@ -277,9 +277,8 @@ function ConversationCard({
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const editingComment = editing
-    ? (editable ?? (event.comment && event.comment.kind !== "review" ? event.comment : null))
-    : null;
+  // Not `editable`: losing write access for a moment must not close the editor and drop its draft.
+  const editingComment = editing ? (event.comment ?? null) : null;
   const editorOpen = editingComment !== null;
   const { setEditingIds } = reactions;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list which row to keep mounted, and lets go when the card unmounts by itself
@@ -396,6 +395,7 @@ function ConversationCard({
             threadRef={reactions.threadRef}
             label={gt`Edit comment`}
             saving={saving}
+            canSave={editable !== null}
             onSave={(body) => void save(body)}
             onCancel={() => setEditing(false)}
           />

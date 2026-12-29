@@ -474,6 +474,7 @@ export function ReviewThreadCard({
                     completionScope={completionScope}
                     label={gt`Edit comment`}
                     saving={savingEdit}
+                    canSave={canEditComment(comment)}
                     onSave={(body) => void saveEdit(comment.id, body)}
                     onCancel={() => setEdit(null)}
                   />

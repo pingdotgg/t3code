@@ -260,7 +260,7 @@ it("comes back with an opened conversation still open when remounted, as after a
   await vi.waitFor(() => expect(remounted!.scrollTop).toBe(122));
 });
 
-it("keeps an unsaved comment edit when its row scrolls out of view", async () => {
+it("keeps an unsaved comment edit when its row scrolls out of view or write access drops", async () => {
   const view: PullRequestDetailView = {
     ...detail,
     comments: [
@@ -279,19 +279,20 @@ it("keeps an unsaved comment edit when its row scrolls out of view", async () =>
     capabilities: { ...detail.capabilities, edit: { changeRequest: false, comment: true } },
   };
   let scroller: HTMLElement | null = null;
-  await using screen = await render(
+  const timeline = (shown: PullRequestDetailView) => (
     <div style={{ height: 600 }}>
       <PullRequestTimelineTab
         scrollerRef={(node) => (scroller = node ?? scroller)}
-        detail={view}
+        detail={shown}
         environmentId={EnvironmentId.make("edit-environment")}
         reference={detail}
         order="oldest"
         onOpenCommit={() => {}}
         onRefresh={() => {}}
       />
-    </div>,
+    </div>
   );
+  await using screen = await render(timeline(view));
   await screen.getByText("1 comment", { exact: true }).click();
   await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
   const input = screen.getByRole("textbox", { name: "Edit comment" });
@@ -305,5 +306,8 @@ it("keeps an unsaved comment edit when its row scrolls out of view", async () =>
     .not.toBeInTheDocument();
   scroller!.scrollTop = 0;
 
+  await expect.element(input).toHaveValue("Unsaved words");
+
+  await screen.rerender(timeline({ ...view, capabilities: detail.capabilities }));
   await expect.element(input).toHaveValue("Unsaved words");
 });

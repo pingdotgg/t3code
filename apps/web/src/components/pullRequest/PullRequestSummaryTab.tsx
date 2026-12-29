@@ -271,6 +271,7 @@ function CommentBody({
         threadRef={editing.threadRef}
         label={gt`Edit comment`}
         saving={editing.saving}
+        canSave={editing.canEdit(comment)}
         onSave={(body) => editing.onSave(comment, body)}
         onCancel={() => editing.onEdit(null)}
       />
