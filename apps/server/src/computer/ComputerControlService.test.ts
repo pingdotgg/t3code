@@ -509,6 +509,35 @@ describe("SurfacePolicy", () => {
   });
 });
 
+/** A sessionless client: asked by the call's answer, it calls again with the reply. */
+const asClient = (options: {
+  readonly elicitation: boolean;
+  readonly reply?: { readonly action: "accept" | "decline" | "cancel"; readonly state: string };
+}) => {
+  const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
+  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(McpClientInput.McpClientInput, { request }),
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: 1,
+          protocolVersion: "2026-07-28",
+          clientCapabilities: new McpSchema.ClientCapabilities(
+            options.elicitation ? { elicitation: {} } : {},
+          ),
+          ...(options.reply === undefined
+            ? {}
+            : {
+                inputResponses: { "computer-approval": { action: options.reply.action } },
+                requestState: options.reply.state,
+              }),
+        }),
+      ),
+    );
+  return { request, provide };
+};
+
 describe("outside MCP client approvals", () => {
   const external = { kind: "external-client", clientSessionId: "s1" } as const;
 
@@ -531,34 +560,6 @@ describe("outside MCP client approvals", () => {
     ).toMatchObject({ decision: "deny" });
   });
 
-  /** A sessionless client: asked by the call's answer, it calls again with the reply. */
-  const asClient = (options: {
-    readonly elicitation: boolean;
-    readonly reply?: { readonly action: "accept" | "decline"; readonly state: string };
-  }) => {
-    const request = Ref.makeUnsafe<McpSchema.InputRequired | undefined>(undefined);
-    const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.provideService(McpClientInput.McpClientInput, { request }),
-        Effect.provideService(
-          McpSchema.McpRequestContext,
-          McpSchema.McpRequestContext.of({
-            clientId: 1,
-            protocolVersion: "2026-07-28",
-            clientCapabilities: new McpSchema.ClientCapabilities(
-              options.elicitation ? { elicitation: {} } : {},
-            ),
-            ...(options.reply === undefined
-              ? {}
-              : {
-                  inputResponses: { "computer-approval": { action: options.reply.action } },
-                  requestState: options.reply.state,
-                }),
-          }),
-        ),
-      );
-    return { request, provide };
-  };
   const notes = {
     clientSessionId: "s1",
     clientLabel: "Claude Desktop",
@@ -603,6 +604,38 @@ describe("outside MCP client approvals", () => {
         Effect.flip,
       );
       expect(Ref.getUnsafe(later.request)?.requestState).toBe("act com.apple.notes");
+    }),
+  );
+
+  it.effect("a declined, cancelled or unanswered request denies, and is asked again", () =>
+    Effect.gen(function* () {
+      const settle = makeClientApprovals();
+      for (const action of ["decline", "cancel"] as const) {
+        const client = asClient({
+          elicitation: true,
+          reply: { action, state: "full com.apple.notes" },
+        });
+        const error = yield* settle(decide("full"), { ...notes, tier: "full" }).pipe(
+          client.provide,
+          Effect.flip,
+        );
+        expect(error.detail).toContain("was not approved");
+      }
+      // A client with a session is asked over it; this one never answers.
+      const session = asClient({ elicitation: true });
+      const waiting = yield* settle(decide("full"), { ...notes, tier: "full" }).pipe(
+        session.provide,
+        Effect.provideService(McpSchema.McpServerClient, {
+          getClient: Effect.succeed({ elicit: () => Effect.never }),
+        } as never),
+        Effect.flip,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* Fiber.join(waiting)).detail).toContain("was not approved");
+      const later = asClient({ elicitation: true });
+      yield* settle(decide("full"), { ...notes, tier: "full" }).pipe(later.provide, Effect.flip);
+      expect(Ref.getUnsafe(later.request)?.requestState).toBe("full com.apple.notes");
     }),
   );
 
@@ -1111,6 +1144,51 @@ describe("ComputerControlService with a fake driver", () => {
         concurrency: 2,
       });
       expect(t.names()).toEqual(["type_text", "type_text"]);
+    }).pipe(Effect.provide(layerDriver)),
+  );
+
+  it.effect("an outside client resumes only by an answer to the pause that is still on", () =>
+    Effect.gen(function* () {
+      const t = yield* start([window("1", "Notes", 10, { focused: true })]);
+      const client = {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        provenance: { kind: "external-client", clientSessionId: "s1", clientLabel: "Claude" },
+      } as ComputerCallerContext;
+      const resume = (reply?: Parameters<typeof asClient>[0]["reply"], elicitation = true) => {
+        const asked = asClient({ elicitation, ...(reply === undefined ? {} : { reply }) });
+        return t.service.handoff(client, { action: "request_resume" }).pipe(
+          asked.provide,
+          Effect.result,
+          Effect.map((result) => ({
+            result,
+            state: Ref.getUnsafe(asked.request)?.requestState ?? "",
+          })),
+        );
+      };
+      const paused = t.service.snapshotState.pipe(
+        Effect.map(({ control }) => control.pausedByHandoff),
+      );
+      yield* t.service.control({ action: "stop" });
+
+      // The user stopped it, so an ordinary call never asks to undo that.
+      const ordinary = asClient({ elicitation: true });
+      yield* t.service.takeSnapshot(client, { app: "Notes" }).pipe(ordinary.provide, Effect.flip);
+      expect(Ref.getUnsafe(ordinary.request)).toBeUndefined();
+
+      const { state } = yield* resume();
+      expect(state).toMatch(/^resume \d+$/);
+      for (const action of ["decline", "cancel"] as const) yield* resume({ action, state });
+      const cannotAsk = yield* resume(undefined, false);
+      expect(JSON.stringify(cannotAsk.result)).toContain("cannot ask to resume");
+      expect(yield* paused).toBe(true);
+
+      yield* t.service.control({ action: "pause" });
+      yield* resume({ action: "accept", state });
+      expect(yield* paused).toBe(true);
+      yield* resume({ action: "accept", state: (yield* resume()).state });
+      expect(yield* paused).toBe(false);
+      expect(t.asked).toEqual([]);
     }).pipe(Effect.provide(layerDriver)),
   );
 

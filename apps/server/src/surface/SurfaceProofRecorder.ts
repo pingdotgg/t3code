@@ -35,7 +35,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
+import {
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -98,7 +101,8 @@ interface CapturedFrame {
 
 interface ActiveSession {
   readonly key: string;
-  readonly threadId: ThreadId;
+  /** Undefined for an outside MCP client's recording, which is kept as a pending upload. */
+  readonly threadId: ThreadId | undefined;
   readonly surface: RecordingProofSurface;
   readonly startedAt: string;
   readonly elapsedMs: () => number;
@@ -216,7 +220,7 @@ export class SurfaceProofRecorder extends Context.Service<
     readonly findKeyByPrefix: (prefix: string) => Effect.Effect<string | null>;
     readonly startMediaHub: (input: {
       readonly key: string;
-      readonly threadId: ThreadId;
+      readonly threadId: ThreadId | undefined;
       readonly surface: RecordingProofSurface;
       readonly streamId: string;
       readonly title?: string;
@@ -258,13 +262,13 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const starting = new Set<{
     key: string;
-    threadId: ThreadId;
+    threadId: ThreadId | undefined;
     cancelled: Deferred.Deferred<void>;
   }>();
 
   const checkEncoder = Effect.fn("SurfaceProofRecorder.checkEncoder")(function* (
     key: string,
-    threadId: ThreadId,
+    threadId: ThreadId | undefined,
     command: string,
   ) {
     // A turn can end while ffmpeg starts. Its late answer must never start watching again.
@@ -396,7 +400,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   // Claims the map slot synchronously so concurrent starts for the same key cannot orphan a session.
   const createSession = Effect.fn("SurfaceProofRecorder.createSession")(function* (input: {
     readonly key: string;
-    readonly threadId: ThreadId;
+    readonly threadId: ThreadId | undefined;
     readonly surface: RecordingProofSurface;
     readonly title?: string;
     readonly captureNow?: () => Effect.Effect<void>;
@@ -627,7 +631,9 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     };
   });
 
-  const cancelStarts = (matches: (pending: { key: string; threadId: ThreadId }) => boolean) => {
+  const cancelStarts = (
+    matches: (pending: { key: string; threadId: ThreadId | undefined }) => boolean,
+  ) => {
     for (const pending of starting) {
       if (matches(pending)) Deferred.doneUnsafe(pending.cancelled, Effect.void);
     }
@@ -710,7 +716,10 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
             }),
         });
 
-        const threadSegment = toSafeThreadAttachmentSegment(session.threadId);
+        const threadSegment =
+          session.threadId === undefined
+            ? PENDING_ATTACHMENT_THREAD_SEGMENT
+            : toSafeThreadAttachmentSegment(session.threadId);
         if (!threadSegment) {
           return yield* new SurfaceProofRecordingError({
             code: "encode_failed",

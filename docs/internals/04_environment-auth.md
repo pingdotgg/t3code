@@ -165,6 +165,9 @@ model.
   is weaker than a person in T3 Code's own signed-in UI, so hard denies, plan mode and the remote
   switch are decided first and never asked about, and an approval covers that client session's
   app at that tier or below, in memory until the server restarts, never as a saved grant.
+  A client has no run to tell a new request from the one the user just stopped, so after a stop or
+  takeover only an explicit `request_resume` asks, and its answer counts for that pause alone. A
+  sessionless client answers by calling again, so nothing may ask after an action has run.
 - **The user's own browser serves only this environment's threads.** A paired browser carries the
   user's signed-in sessions and may run on another machine, so full access to this environment's
   OS user does not imply it. A preview call reaches one only from a turn in a thread of this

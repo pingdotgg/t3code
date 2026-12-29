@@ -1,4 +1,5 @@
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { AgentChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   ComputerActionItem,
   ComputerCaptureDiagnostic,
@@ -228,6 +229,8 @@ export const ComputerRecordToolResult = Schema.Struct({
   offsetMs: Schema.optional(Schema.Int),
   checkpointCount: Schema.optional(Schema.Int),
   recordingProof: Schema.optional(RecordingProofOutputSchema),
+  /** An outside client's recording, ready to send to a thread. */
+  attachment: Schema.optional(AgentChatFileAttachment),
   message: Schema.optional(Schema.String),
 });
 

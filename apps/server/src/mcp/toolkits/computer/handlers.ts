@@ -1,9 +1,12 @@
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PreviewAutomationRecordingCheckpointStatus } from "@t3tools/contracts/previewAutomation";
+import { recordingProofFileName } from "@t3tools/shared/recordingProof";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import type * as McpSchema from "effect/ai/McpSchema";
 
 import * as ComputerControlService from "../../../computer/ComputerControlService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -11,6 +14,7 @@ import * as ExternalBrowserGateway from "../../../preview/ExternalBrowserGateway
 import * as ServerSettings from "../../../serverSettings.ts";
 import type { SurfaceProvenance } from "../../../surface/SurfacePolicy.ts";
 import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ComputerImageToolkit, ComputerStandardToolkit, computerActRetryHint } from "./tools.ts";
@@ -287,6 +291,8 @@ const actHandler = McpToolAccess.operatesComputer(
         browserRoutingHint(caller.provenance, params.app),
       ]);
       // Image only: a tree costs tokens. The capture starts a new generation, so refs need computer_snapshot.
+      // Its own request: a sessionless client calls again to answer one, which would repeat the actions.
+      const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
       const after =
         params.snapshot === true
           ? yield* computer
@@ -296,7 +302,10 @@ const actHandler = McpToolAccess.operatesComputer(
                 includeImage: true,
                 includeTree: false,
               })
-              .pipe(Effect.result)
+              .pipe(
+                Effect.provideService(McpClientInput.McpClientInput, { request }),
+                Effect.result,
+              )
           : undefined;
       const retryHint = computerActRetryHint(result.unverified, params.dispatch);
       const actHint = [hint, retryHint].filter((part) => part !== undefined).join(" ") || undefined;
@@ -315,7 +324,12 @@ const actHandler = McpToolAccess.operatesComputer(
           ? {}
           : Result.isSuccess(after)
             ? { snapshot: snapshotFields(after.success), ...screenshotOf(after.success) }
-            : { snapshotError: after.failure.message }),
+            : {
+                snapshotError:
+                  (yield* Ref.get(request)) === undefined
+                    ? after.failure.message
+                    : "This window needs its own approval. Call computer_snapshot to ask for it.",
+              }),
       };
     }),
 );
@@ -351,7 +365,7 @@ const handoffHandler = McpToolAccess.operatesComputer(
     }),
 );
 
-const recordHandler = McpToolAccess.actsAsCaller(
+const recordHandler = McpToolAccess.operatesComputer(
   (params: {
     readonly action: "start" | "checkpoint" | "stop";
     readonly title?: string | undefined;
@@ -362,10 +376,10 @@ const recordHandler = McpToolAccess.actsAsCaller(
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadId = scope.thread?.threadId;
-      if (!threadId) {
+      if (scope.client?.linked === true) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "computer_record requires a thread-scoped session.",
+          message: "computer_record records only the computer its own caller runs on.",
         });
       }
       const recorderOption = yield* Effect.serviceOption(SurfaceProofRecorder.SurfaceProofRecorder);
@@ -383,7 +397,10 @@ const recordHandler = McpToolAccess.actsAsCaller(
           message: "Computer Use is turned off for this environment.",
         });
       }
-      const key = `computer:${threadId}`;
+      const key =
+        threadId === undefined
+          ? `computer:client:${scope.client?.sessionId ?? ""}`
+          : `computer:${threadId}`;
       const mapErr = (err: SurfaceProofRecorder.SurfaceProofRecordingError) =>
         new OrchestratorMcpFailure({
           code:
@@ -396,6 +413,8 @@ const recordHandler = McpToolAccess.actsAsCaller(
       if (params.action === "start") {
         const caller = yield* resolveCallerContext();
         const authorized = yield* computer.authorizeProofRecording(caller);
+        // A thread's forgotten recording ends with its turn. A client has none, so a new start ends it.
+        if (threadId === undefined) yield* recorderOption.value.abort(key);
         const started = yield* recorderOption.value
           .startMediaHub({
             key,
@@ -445,6 +464,24 @@ const recordHandler = McpToolAccess.actsAsCaller(
           ...(params.showInChat !== undefined ? { showInChat: params.showInChat } : {}),
         })
         .pipe(Effect.mapError(mapErr));
+      if (threadId === undefined) {
+        const attachment = {
+          type: "file" as const,
+          id: stopped.id,
+          name: recordingProofFileName(stopped.title, stopped.mimeType),
+          mimeType: stopped.mimeType,
+          sizeBytes: stopped.sizeBytes,
+        };
+        return {
+          ok: true,
+          action: "stop" as const,
+          id: stopped.id,
+          path: stopped.path,
+          attachment,
+          message:
+            "Saved on the T3 Code machine for 24 hours. To show it in a T3 Code thread, pass `attachment` to t3_thread_send_attachments.",
+        };
+      }
       return {
         ok: true,
         action: "stop" as const,

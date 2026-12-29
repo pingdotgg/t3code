@@ -1417,7 +1417,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const captureWakeup = yield* Queue.sliding<void>(1);
   let captureFiber: Fiber.Fiber<void, never> | null = null;
   let lastFrameBase64: string | null = null;
-  let lastAgentSafeFrameThreadId: ThreadId | null = null;
+  let lastAgentSafeFrameOwner: string | null = null;
   let lastPublishedMediaStatusKey: string | null = null;
   let unchangedFrameStreak = 0;
   let lastPointerMoveAtMs = 0;
@@ -1721,7 +1721,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
   const leaseOwnerOf = (caller: ComputerCallerContext): string =>
     caller.provenance.kind === "peer"
       ? `peer:${caller.provenance.linkOrigin}:${caller.peerThread !== undefined ? `${caller.peerThread.environmentId}:${caller.peerThread.threadId}` : (caller.threadId ?? "")}`
-      : (caller.threadId ?? caller.provenance.kind);
+      : (caller.threadId ??
+        (caller.provenance.kind === "external-client" &&
+        caller.provenance.clientSessionId !== undefined
+          ? `client:${caller.provenance.clientSessionId}`
+          : caller.provenance.kind));
 
   // A linked machine names its own threads, so the grant is also tied to the link's session:
   // another link cannot claim it by sending the same thread id.
@@ -1883,7 +1887,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       updatedAt,
     };
     if (controlState.controller !== "agent" || controlState.pausedByHandoff) {
-      lastAgentSafeFrameThreadId = null;
+      lastAgentSafeFrameOwner = null;
     }
     yield* PubSub.publish(eventsPubSub, { type: "controlChanged", control: controlState });
     return controlState;
@@ -1903,7 +1907,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       Effect.gen(function* () {
         if (!next.enableCua) {
           lastFrameBase64 = null;
-          lastAgentSafeFrameThreadId = null;
+          lastAgentSafeFrameOwner = null;
           cachedWindows = null;
           cachedApps = null;
           windowSnapshotDims.clear();
@@ -2002,30 +2006,11 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
     return err === null ? Effect.void : Effect.fail(err);
   };
 
-  /**
-   * When the user paused or stopped Computer Use, lets a fresh local user-started turn ask
-   * inline to resume instead of failing silently. Unattended runs and the run that was just
-   * stopped still fail closed immediately so Stop is never undone or nagged mid-turn.
-   */
-  const ensureControlOrRequestResume = Effect.fn(
-    "ComputerControlService.ensureControlOrRequestResume",
-  )(function* (caller: ComputerCallerContext, targetLabel?: string, customReason?: string) {
-    const err = checkAgentMayOperateSync(caller);
-    if (err === null) return;
-
-    const pausedByHuman = controlState.controller === "you" || controlState.pausedByHandoff;
-    const sameStoppedRun =
-      pausedAtRunId !== undefined && caller.runId !== undefined && caller.runId === pausedAtRunId;
-    const canPromptResume =
-      pausedByHuman &&
-      caller.provenance.kind === "local-person" &&
-      caller.interactionMode !== "plan" &&
-      !sameStoppedRun;
-
-    if (!canPromptResume) {
-      return yield* err;
-    }
-
+  const askUserToResume = Effect.fn("ComputerControlService.askUserToResume")(function* (
+    caller: ComputerCallerContext,
+    targetLabel?: string,
+    customReason?: string,
+  ) {
     const approvalId = yield* random.uuidV4();
     const deferred = yield* Deferred.make<ComputerApprovalDecision>();
     const request: ComputerApprovalRequest = {
@@ -2061,6 +2046,76 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           ? "Resume request timed out; Computer Use remains paused."
           : "User kept Computer Use paused.",
       });
+    }
+  });
+
+  /** An answer counts for the pause it was asked about: later control changes make it stale. */
+  const askClientToResume = Effect.fn("ComputerControlService.askClientToResume")(function* (
+    clientLabel?: string,
+    targetLabel?: string,
+    reason?: string,
+  ) {
+    const { generation } = controlState;
+    const summary =
+      reason ?? (targetLabel === undefined ? undefined : `continue with ${targetLabel}`);
+    const answer = yield* McpClientInput.askApproval({
+      key: CLIENT_APPROVAL_KEY,
+      state: `resume ${generation}`,
+      message: `Let ${clientLabel ?? "this MCP client"} resume Computer Use?${summary === undefined ? "" : ` (${summary})`}`,
+    }).pipe(
+      Effect.timeoutOption(APPROVAL_TIMEOUT),
+      Effect.map(Option.getOrElse(() => "declined" as const)),
+    );
+    if (answer === "accepted" && controlState.generation === generation) return;
+    return yield* new ComputerControlError({
+      code: "control-interrupted",
+      detail:
+        answer === "asked"
+          ? "Waiting for approval."
+          : answer === "unavailable"
+            ? "Computer Use is paused and this MCP client cannot ask to resume it. Ask the user to resume it in T3 Code."
+            : answer === "accepted"
+              ? "Control changed while the resume request was open. Try again."
+              : "The resume request was not approved; Computer Use remains paused.",
+    });
+  });
+
+  /**
+   * When the user paused or stopped Computer Use, lets a fresh local user-started turn ask
+   * inline to resume instead of failing silently. Unattended runs and the run that was just
+   * stopped still fail closed immediately so Stop is never undone or nagged mid-turn.
+   */
+  const ensureControlOrRequestResume = Effect.fn(
+    "ComputerControlService.ensureControlOrRequestResume",
+  )(function* (
+    caller: ComputerCallerContext,
+    targetLabel?: string,
+    customReason?: string,
+    resumeRequested = false,
+  ) {
+    const err = checkAgentMayOperateSync(caller);
+    if (err === null) return;
+
+    const pausedByHuman = controlState.controller === "you" || controlState.pausedByHandoff;
+    const sameStoppedRun =
+      pausedAtRunId !== undefined && caller.runId !== undefined && caller.runId === pausedAtRunId;
+    // An outside client has no run to tell a new request from the one just stopped, so after the
+    // user stopped it only an explicit request_resume asks.
+    const mayAsk =
+      caller.provenance.kind === "local-person" ||
+      (caller.provenance.kind === "external-client" &&
+        (resumeRequested || controlState.pausedBy === "agent"));
+    const canPromptResume =
+      pausedByHuman && mayAsk && caller.interactionMode !== "plan" && !sameStoppedRun;
+
+    if (!canPromptResume) {
+      return yield* err;
+    }
+
+    if (caller.provenance.kind === "external-client") {
+      yield* askClientToResume(caller.provenance.clientLabel, targetLabel, customReason);
+    } else {
+      yield* askUserToResume(caller, targetLabel, customReason);
     }
 
     if (!(yield* driver.enabled)) {
@@ -2535,14 +2590,14 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
 
     if (!(yield* driver.enabled)) {
       lastFrameBase64 = null;
-      lastAgentSafeFrameThreadId = null;
+      lastAgentSafeFrameOwner = null;
       return;
     }
 
     let frameSafeForAgent =
       controlState.controller === "agent" &&
       !controlState.pausedByHandoff &&
-      controlState.activeThreadId !== undefined;
+      activeLeaseOwner !== undefined;
     if (frameSafeForAgent) {
       if (activeWindow !== undefined) {
         frameSafeForAgent = !isHardDeniedWindow(activeWindow);
@@ -2553,7 +2608,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           !liveWindows.some((win) => isWindowVisibleOnScreen(win) && isHardDeniedWindow(win));
       }
     }
-    lastAgentSafeFrameThreadId = frameSafeForAgent ? (controlState.activeThreadId ?? null) : null;
+    lastAgentSafeFrameOwner = frameSafeForAgent ? (activeLeaseOwner ?? null) : null;
 
     yield* mediaHub.publishImageFrame(
       COMPUTER_MEDIA_STREAM_ID,
@@ -4071,7 +4126,7 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
           detail: "Computer resume requests are blocked in plan mode.",
         });
       }
-      yield* ensureControlOrRequestResume(caller, undefined, options.reason);
+      yield* ensureControlOrRequestResume(caller, undefined, options.reason, true);
       return controlState;
     }
     if (caller.interactionMode === "plan") {
@@ -4338,16 +4393,15 @@ export const make = Effect.fn("ComputerControlService.make")(function* (
       );
       wakeCaptureNow();
 
-      const ownerThreadId = caller.threadId;
+      const owner = leaseOwnerOf(caller);
       return {
         allowFrame: () =>
           Effect.sync(
             () =>
-              ownerThreadId !== undefined &&
               controlState.controller === "agent" &&
               !controlState.pausedByHandoff &&
-              controlState.activeThreadId === ownerThreadId &&
-              lastAgentSafeFrameThreadId === ownerThreadId,
+              activeLeaseOwner === owner &&
+              lastAgentSafeFrameOwner === owner,
           ),
       };
     });
