@@ -763,8 +763,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(snapshot.models).toHaveLength(installed ? 11 : 0);
         expect(snapshot.slashCommands).toHaveLength(installed ? 2 : 0);
         expect(snapshot.workspaceSnapshots).toHaveLength(installed ? 1 : 0);
-        expect(snapshot.supportsTextGeneration).toBe(installed);
+        expect(snapshot.supportsTextGeneration).toBe(false);
       }
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const recovered = yield* harness.provider.snapshot.refresh;
+      expect(recovered).toMatchObject({ status: "ready", supportsTextGeneration: true });
     }),
   );
 

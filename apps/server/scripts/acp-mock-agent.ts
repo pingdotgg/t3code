@@ -51,7 +51,7 @@ const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
   advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
 const requiresAuthentication = process.env.T3_ACP_REQUIRE_AUTH === "1";
-const sessionId = "mock-session-1";
+const sessionId = process.env.T3_ACP_SESSION_ID ?? "mock-session-1";
 
 let currentModeId = antigravityProfile ? (process.env.T3_ACP_INITIAL_MODE ?? "default") : "ask";
 let currentModelId = antigravityProfile ? "gemini-test-low" : "default";
