@@ -231,6 +231,8 @@ export function NavigationBar(props: {
    */
   readonly confirm?: {
     readonly label: string;
+    /** Goes on to another page, so it isn't drawn as a checkmark, which says it is done. */
+    readonly forward?: boolean;
     readonly onPress: () => void;
     readonly disabled?: boolean;
     readonly busyLabel?: string | undefined;
@@ -292,7 +294,13 @@ export function NavigationBar(props: {
     ...(props.menusFirst === true ? [] : inlineMenuActions),
     ...(confirm === undefined || confirm.disabled === true || confirm.busyLabel !== undefined
       ? []
-      : [{ id: CONFIRM_ACTION, title: confirm.label, systemImage: "checkmark" }]),
+      : [
+          {
+            id: CONFIRM_ACTION,
+            title: confirm.label,
+            systemImage: confirm.forward === true ? "arrow.right" : "checkmark",
+          },
+        ]),
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
       : []),
@@ -452,7 +460,10 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  /** Fills the open search field, which then reports the text like typing would. */
+  /**
+   * Fills the search field, which then reports the text like typing would. A closed Android field
+   * takes and reports it on opening.
+   */
   readonly setText: (text: string) => void;
 }
 

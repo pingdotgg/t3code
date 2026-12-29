@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -143,6 +143,16 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("reports a linked path that holds no catalog model", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
   const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);

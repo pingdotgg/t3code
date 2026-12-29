@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
   GuestMessageId,
@@ -14,11 +13,16 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import {
@@ -422,6 +426,81 @@ it.effect(
       expect(result._tag).not.toBe("AttachmentSendConflictError");
       expect(result.message).toContain("The original reason.");
     }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("a cancelled replay keeps the accepted attachment and drops only its own copy", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-replay");
+    const messageId = MessageId.make("replayed");
+    const commandId = CommandId.make("dispatch-replay");
+    const id = ChatAttachmentId.make(createPendingAttachmentId());
+    const upload = {
+      type: "image" as const,
+      id,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${id}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const stored = { ...upload, id: ChatAttachmentId.make(createAttachmentId(threadId)!) };
+    const storedPath = NodePath.join(config.attachmentsDir, `${stored.id}.png`);
+    NodeFS.writeFileSync(storedPath, new Uint8Array([1, 2, 3]));
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("replay:thread", makeThread(threadId, now), now)],
+      });
+      const command: OrchestrationV2Command = {
+        type: "message.dispatch",
+        commandId,
+        threadId,
+        messageId,
+        text: "photo",
+        attachments: [upload],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      };
+      // Pause after the retry claimed its own copy, then commit the original.
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const claimed = yield* Deferred.make<void>();
+      const retry = yield* dispatchCommand(command).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, {
+          ...threads,
+          dispatch: () => Deferred.succeed(claimed, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(claimed);
+      yield* sink.commitCommand({
+        commandId,
+        commandType: "message.dispatch",
+        threadId,
+        acceptedAt: now,
+        effects: [],
+        events: [
+          messageUpdatedEvent(
+            "replay:message",
+            makeMessage(threadId, messageId, now, {
+              role: "user",
+              text: "photo",
+              attachments: [stored],
+            }),
+            now,
+          ),
+        ],
+      });
+      yield* Fiber.interrupt(retry);
+    }).pipe(Effect.provide(makeIntakeRuntime([])));
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.startsWith("thread-replay-")),
+    ).toEqual([NodePath.basename(storedPath)]);
+  }).pipe(Effect.provide(layerIntakeTest)),
 );
 
 it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>

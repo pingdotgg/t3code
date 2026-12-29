@@ -1,16 +1,16 @@
-import {
-  trimAsciiWhitespace,
-  type BranchNamingOptions,
-  type VcsRef,
-  type VcsStatusLocalResult,
-  type VcsStatusRemoteResult,
-  type VcsStatusResult,
-  type VcsStatusStreamEvent,
-} from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type {
+  VcsRef,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+  VcsStatusResult,
+  VcsStatusStreamEvent,
+} from "@t3tools/contracts/git";
+import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { foldLatinDiacritics } from "./path.ts";
+import { foldLatinDiacritics, foldSearchText } from "./path.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
@@ -20,18 +20,16 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
   `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
 
+// Fork pull request checkouts are found again by this name, so changing the mapping orphans existing ones.
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = foldLatinDiacritics(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/['"`]/g, "")
-    .replace(/^[./\s_-]+|[./\s_-]+$/g, "");
+  const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
 
   const branchFragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
-    .replace(/^[./_-]+|[./_-]+$/g, "")
+    // Anchoring on the preceding character keeps long inner separator runs linear.
+    .replace(/^[/_-]+|([^/_-])[/_-]+$/g, "$1")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "");
 
@@ -40,12 +38,12 @@ export function sanitizeBranchFragment(raw: string): string {
 
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
   if (naming?.mode === "custom") return raw.trim();
-  const branch = sanitizeBranchFragment(raw);
+  const branch = sanitizeBranchFragment(raw.replace(/[‘’]/g, ""));
   if (naming?.mode !== "static") return branch;
   const prefix = naming.prefix
     .split("/")
     .map((part) =>
-      part
+      foldLatinDiacritics(part)
         .replace(/[^a-zA-Z0-9_-]+/g, "-")
         .replace(/-+/g, "-")
         .replace(/^-+|-+$/g, ""),
@@ -61,7 +59,7 @@ const BRANCH_FROM_TITLE_MAX_LENGTH = 40;
 export function branchNameFromTitle(title: string): string | null {
   const letters = foldLatinDiacritics(title).toLowerCase().match(/\p{L}/gu);
   if (!letters?.every((letter) => /[a-z]/.test(letter))) return null;
-  const name = sanitizeBranchFragment(title).replaceAll("/", "-");
+  const name = formatGeneratedBranchName(title).replaceAll("/", "-");
   if (name.length <= BRANCH_FROM_TITLE_MAX_LENGTH) return name;
   return name
     .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH + 1)
@@ -70,7 +68,7 @@ export function branchNameFromTitle(title: string): string | null {
 }
 
 export function sanitizeFeatureBranchName(raw: string): string {
-  const sanitized = sanitizeBranchFragment(raw);
+  const sanitized = formatGeneratedBranchName(raw);
   return sanitized.includes("/") ? sanitized : `feature/${sanitized}`;
 }
 
@@ -154,15 +152,17 @@ export function flattenTemporaryWorktreeBranchName(refName: string): string {
 }
 
 export function isTemporaryWorktreeBranch(refName: string): boolean {
-  return TEMP_WORKTREE_BRANCH_PATTERN.test(refName.trim().toLowerCase());
+  return TEMP_WORKTREE_BRANCH_PATTERN.test(trimAsciiWhitespace(refName).toLowerCase());
 }
 
 const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");
 
 function canonicalPathSegment(segment: string): string {
   try {
+    // Git keeps a `%` that starts no escape as typed, so it names the same path as `%25`.
+    const decoded = decodeURIComponent(segment.replace(/%(?![\da-f]{2})/gi, "%25"));
     // Lowercase before encoding: lowercasing the escape `%C3%84` never reaches the `Ä` it names.
-    return encodeURIComponent(decodeURIComponent(segment).toLowerCase()).toLowerCase();
+    return encodeURIComponent(decoded.toLowerCase()).toLowerCase();
   } catch {
     return segment.toLowerCase();
   }
@@ -176,11 +176,20 @@ export function canonicalRepositoryPath(path: string): string {
   return path.split("/").map(canonicalPathSegment).join("/");
 }
 
+export function canonicalScpRepositoryPath(host: string, path: string): string {
+  // Git sends SCP paths literally, but Azure's v3 clone addresses use URL escapes for names.
+  const azureV3 =
+    (host === "ssh.dev.azure.com" || host === "vs-ssh.visualstudio.com") && path.startsWith("v3/");
+  return canonicalRepositoryPath(azureV3 ? path : path.replaceAll("%", "%25"));
+}
+
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
-function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
-  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
+function normalizeRemoteForParsing(value: string): string {
+  const remote = value.trim().replace(/\/+$/g, "").toLowerCase();
+  // Git sends a literal # in an ssh:// path. URL would discard it and the rest of the name.
+  return remote.startsWith("ssh://") ? remote.replaceAll("#", "%23") : remote;
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
@@ -205,12 +214,12 @@ export function parseGitRemoteRepository(
 ): { readonly host: string; readonly path: string } | null {
   if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
-  const normalized = lowerCaseRemote(value, (remote) => remote);
+  const normalized = normalizeRemoteForParsing(value);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
       // Apply suffix policy to the path: `.git` may sit before a query or fragment.
-      const url = new URL(value.trim().toLowerCase());
+      const url = new URL(normalized);
       const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
@@ -233,10 +242,9 @@ export function parseGitRemoteRepository(
   const scpHost = scpStyleHostAndPath?.[1];
   const scpPath = scpStyleHostAndPath?.[2];
   if (!scpHost || !scpPath) return null;
-  const path = dropSuffix(canonicalRepositoryPath(scpPath.replace(/\/+/g, "/"))).replace(
-    /\/+$/,
-    "",
-  );
+  const path = dropSuffix(
+    canonicalScpRepositoryPath(scpHost, scpPath.replace(/\/+/g, "/")),
+  ).replace(/\/+$/, "");
   if (!scpHost.startsWith("[")) return { host: asciiHost(scpHost), path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
@@ -259,13 +267,15 @@ export function normalizeGitRemoteUrl(value: string): string {
   if (repository !== null) return `${repository.host}/${repository.path}`;
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
-  const remote = lowerCaseRemote(value);
+  const remote = normalizeRemoteForParsing(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
+  if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
-  return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
+  return stripGitSuffix(
+    normalizeRemoteForParsing(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
+  ).replace(/\/+$/, "");
 }
 
 function* gitConfigLines(configText: string) {
@@ -414,21 +424,19 @@ export function refSearchMatches(name: string, query: string): boolean {
 const ASCII_TEXT = /^[\x00-\x7f]*$/;
 
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
-// literal match (`café` in `café` + U+0327), so both comparisons count.
+// literal match (`café` in `café` + U+0327), so both comparisons count. `foldSearchText` finds
+// names typed without accents, but alone it would lose partial letters (`하` in `한`, `и` in `й`).
 export function refSearchMatcher(query: string): (name: string) => boolean {
   const literal = foldRefSearchText(query);
   const decomposed = foldRefSearchText(query.normalize("NFD"));
-  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
-  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  const unaccented = foldSearchText(query);
   return (name) => {
-    if (ASCII_TEXT.test(name)) {
-      if (asciiFolds.length === 0) return false;
-      const lower = name.toLowerCase();
-      return asciiFolds.some((fold) => lower.includes(fold));
-    }
+    // `literal` and `decomposed` can match an ASCII name only when they equal `unaccented`.
+    if (ASCII_TEXT.test(name)) return name.toLowerCase().includes(unaccented);
     return (
       foldRefSearchText(name).includes(literal) ||
-      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed) ||
+      foldSearchText(name).includes(unaccented)
     );
   };
 }

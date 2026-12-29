@@ -1,15 +1,18 @@
 import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
-  type EnvironmentId,
   type ScopedProjectRef,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import type { ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath } from "@t3tools/shared/path";
+} from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
+import {
+  isUncPath,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForDispatch,
+} from "@t3tools/shared/path";
 
-import type { EnvironmentProject } from "./models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
 import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
@@ -87,6 +90,65 @@ export function isRepositoryRootProject(
   project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
 ): boolean {
   return deriveRepositoryRelativeProjectPath(project) === "";
+}
+
+type RepositoryFolderProject = Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">;
+
+/** The folder as its machine spells it: Windows paths are compared lowercased. */
+function repositoryFolderSpelling(project: RepositoryFolderProject, folder: string): string {
+  return folder === ""
+    ? folder
+    : normalizeProjectPathForDispatch(project.workspaceRoot)
+        .slice(-folder.length)
+        .replaceAll("\\", "/");
+}
+
+/**
+ * Ranks a candidate against `project`'s folder inside its repository: 2 for the same folder, 1 for
+ * one that differs only in letter case next to a Windows machine, which has no case, 0 otherwise.
+ * Null when `project`'s folder is unknown.
+ */
+function repositoryFolderMatcher(project: RepositoryFolderProject) {
+  const folder = deriveRepositoryRelativeProjectPath(project);
+  if (folder === null) return null;
+  const windows = isWindowsAbsolutePath(project.workspaceRoot.trim());
+  const folded = folder.toLowerCase();
+  const spelling = windows ? repositoryFolderSpelling(project, folder) : folder;
+  return (candidate: RepositoryFolderProject): 0 | 1 | 2 => {
+    const other = deriveRepositoryRelativeProjectPath(candidate);
+    if (other === null) return 0;
+    const otherWindows = isWindowsAbsolutePath(candidate.workspaceRoot.trim());
+    if (!windows && !otherWindows) return other === folder ? 2 : 0;
+    if (other.toLowerCase() !== folded) return 0;
+    return (otherWindows ? repositoryFolderSpelling(candidate, other) : other) === spelling ? 2 : 1;
+  };
+}
+
+/**
+ * The open candidate in `project`'s repository at the same folder inside it, if there is one. A
+ * folder spelled the same comes before one a Windows machine matches in another letter case.
+ */
+export function findSameRepositoryFolderProject<
+  TProject extends RepositoryFolderProject & Pick<EnvironmentProject, "archivedAt">,
+>(project: RepositoryFolderProject, candidates: ReadonlyArray<TProject>): TProject | undefined {
+  const repositoryKey = project.repositoryIdentity
+    ? repositoryGroupingKeyOf(project.repositoryIdentity)
+    : null;
+  const rankFolder = repositoryKey === null ? null : repositoryFolderMatcher(project);
+  if (rankFolder === null) return undefined;
+  let caseless: TProject | undefined;
+  for (const candidate of candidates) {
+    if (
+      !isPickableProjectMember(candidate) ||
+      candidate.repositoryIdentity == null ||
+      repositoryGroupingKeyOf(candidate.repositoryIdentity) !== repositoryKey
+    )
+      continue;
+    const rank = rankFolder(candidate);
+    if (rank === 2) return candidate;
+    if (rank === 1) caseless ??= candidate;
+  }
+  return caseless;
 }
 
 /** A group's default checkout for new threads: its repository root, else its first member. */
@@ -252,6 +314,39 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
   );
 }
 
+/**
+ * `project`'s group on each machine that has a member of it: `project` on its own machine and the
+ * machine's first member elsewhere. With `sameFolder`, for an unsent chat that may move there, an
+ * open member at `project`'s folder of the repository comes before that first member.
+ */
+export function selectGroupProjectPerEnvironment<TProject extends EnvironmentProject>(
+  project: TProject,
+  projects: ReadonlyArray<TProject>,
+  settings: ProjectGroupingSettings,
+  options: { readonly sameFolder: boolean },
+): TProject[] {
+  const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
+  const rankFolder = options.sameFolder ? repositoryFolderMatcher(project) : null;
+  const picked = new Map<EnvironmentId, { readonly project: TProject; readonly rank: number }>([
+    [project.environmentId, { project, rank: 2 }],
+  ]);
+  // A settled machine costs one lookup per further project, so only a machine with no member at
+  // exactly this folder so far is searched to the end.
+  const settled = new Set<EnvironmentId>([project.environmentId]);
+  for (const candidate of projects) {
+    if (settled.has(candidate.environmentId)) continue;
+    if (deriveLogicalProjectKeyFromSettings(candidate, settings) !== groupKey) continue;
+    const rank =
+      rankFolder === null ? 2 : isPickableProjectMember(candidate) ? rankFolder(candidate) : 0;
+    const current = picked.get(candidate.environmentId);
+    if (current === undefined || rank > current.rank) {
+      picked.set(candidate.environmentId, { project: candidate, rank });
+    }
+    if (rank === 2) settled.add(candidate.environmentId);
+  }
+  return Array.from(picked.values(), (entry) => entry.project);
+}
+
 export function resolveScratchProjectScopeKey(
   key: string | null,
   projects: ReadonlyArray<
@@ -295,6 +390,28 @@ export function isSubfolderOfRepositoryGroup(
     member.repositoryIdentity != null &&
     groupKey === repositoryGroupingKeyOf(member.repositoryIdentity) &&
     Boolean(deriveRepositoryRelativeProjectPath(member))
+  );
+}
+
+/** Each checkout's name in a thread row: its group's, except a subfolder, which keeps its own title. */
+export function projectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  groups: ReadonlyArray<Pick<ProjectGroup, "key" | "label" | "memberProjectRefs">>,
+): ReadonlyMap<string, string> {
+  const projectByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+  );
+  return new Map(
+    groups.flatMap((group) =>
+      group.memberProjectRefs.map((ref) => {
+        const key = `${ref.environmentId}:${ref.projectId}` as const;
+        const project = projectByKey.get(key);
+        return [
+          key,
+          project && isSubfolderOfRepositoryGroup(group.key, project) ? project.title : group.label,
+        ] as const;
+      }),
+    ),
   );
 }
 
@@ -406,6 +523,19 @@ export function pickableProjectGroups<
 
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
   return member.archivedAt == null;
+}
+
+/** Whether a thread can move to this project. Its own project counts only from a worktree. */
+export function isMoveThreadTarget(
+  project: Pick<EnvironmentProject, "id" | "environmentId" | "archivedAt">,
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath"> | null | undefined,
+): boolean {
+  return (
+    project.environmentId === environmentId &&
+    isPickableProjectMember(project) &&
+    (project.id !== thread?.projectId || thread.worktreePath !== null)
+  );
 }
 
 function projectFreshnessTime(project: EnvironmentProject): number {

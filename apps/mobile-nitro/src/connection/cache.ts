@@ -12,7 +12,8 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -83,6 +84,7 @@ const THREAD_OPTIONAL_DATE_KEYS = [
   "pinnedAt",
   "autoSettleDisabledAt",
   "activeOrderAt",
+  "lastResultAt",
   "lastVisitedAt",
   "deletedAt",
 ] as const;
@@ -309,6 +311,11 @@ const write = (path: string, contents: string, operation: Operation) =>
     try: () => t3Platform().writeCacheFile(path, contents),
     catch: persistenceError(operation),
   });
+const writeThread = (path: string, contents: string) =>
+  Effect.tryPromise({
+    try: () => t3Platform().writeCompressedCacheFile(path, contents),
+    catch: persistenceError("save-thread"),
+  });
 const remove = (path: string, operation: Operation) =>
   Effect.tryPromise({
     try: () => t3Platform().removeCacheFiles(path),
@@ -412,7 +419,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           // A thread now too large to keep must not reopen from an older copy.
           yield* Option.match(encoded, {
             onNone: () => remove(path, "save-thread"),
-            onSome: (payload) => write(path, payload, "save-thread"),
+            onSome: (payload) => writeThread(path, payload),
           });
         }),
       );
@@ -429,8 +436,8 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         const path = paths.thread(environmentId, threadId);
         const stored = yield* read(path, "save-thread");
         // This app is the store's only writer, and `wanted` rules out its own readers.
-        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
-        yield* write(path, encoded.value, "save-thread");
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
+        yield* writeThread(path, encoded.value);
         return true;
       },
     ),

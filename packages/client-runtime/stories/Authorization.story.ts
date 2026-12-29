@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
+import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -277,6 +279,111 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Relay.signIn("account-2"),
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(discoveredBox, { minGeneration: 1 }),
+      );
+    },
+  );
+
+  it.effect(
+    "drops the T3 Connect routes of a machine the account no longer lists, and no data",
+    () => {
+      const connectOnly = Story.Host.define("env-connect-only", {
+        label: "Connect Only",
+        httpBaseUrl: "https://connect-only.example.test",
+        dpopEnabled: true,
+      });
+      const paired = Story.Host.define("env-also-paired", {
+        label: "Also Paired",
+        httpBaseUrl: "https://paired.example.test",
+        dpopEnabled: true,
+      });
+      const both = [connectOnly, paired];
+      const relist = [Story.Relay.refreshDiscovery(), Story.settle(12)];
+      const routes = (expected: ReadonlyArray<ReadonlyArray<string>>) =>
+        Story.do(`saved routes ${JSON.stringify(expected)}`, (state) => {
+          expect(
+            both.map(({ environmentId }) =>
+              (state.storage.targetsByEnv.get(environmentId) ?? []).map((target) => target._tag),
+            ),
+          ).toEqual(expected);
+        });
+      const kept = [["RelayConnectionTarget"], ["BearerConnectionTarget", "RelayConnectionTarget"]];
+      const cachedRow = `${connectOnly.environmentId}::usage`;
+
+      return Story.make({ name: "relay-discovery-drops-unlisted", hosts: both })(
+        Story.advance("10 seconds"),
+        Story.Relay.signIn("account-1"),
+        ...both.map((box) => Story.Relay.linkHost(box)),
+        Story.Relay.refreshDiscovery(),
+        ...both.map((box) => Story.Client.awaitConnected(box, { minGeneration: 1 })),
+        Story.Client.registerBearer(paired),
+        Story.Client.setEnabled(connectOnly, false),
+        routes(kept),
+
+        // Neither a failed listing nor another account's removes anything.
+        Story.do("the account removes both, and its list does not load", (state) => {
+          for (const box of both) state.relay.unlinkHost(box.environmentId);
+          state.relay.listFails = true;
+          state.storage.queryCache.set(cachedRow, "cached");
+        }),
+        ...relist,
+        routes(kept),
+        Story.do("the list loads again", (state) => {
+          state.relay.listFails = false;
+        }),
+        Story.Relay.signIn("account-1", fakeClerkToken("account-2")),
+        ...relist,
+        routes(kept),
+
+        Story.Relay.signIn("account-1"),
+        ...relist,
+        routes([[], ["BearerConnectionTarget"]]),
+        Auth.expectRegistryState({
+          absent: [connectOnly],
+          present: [paired],
+          removedTombstonesEmpty: true,
+        }),
+        Story.do("cached data stays", (state) => {
+          expect(state.storage.ownedDataCleared).toEqual([]);
+          expect(state.storage.queryCache.has(cachedRow)).toBe(true);
+        }),
+
+        // Linked again, it comes back as a new machine, switched on after a restart too.
+        Story.Relay.linkHost(connectOnly),
+        ...relist,
+        routes([["RelayConnectionTarget"], ["BearerConnectionTarget"]]),
+        Story.do("switched on", (state) => {
+          expect(state.storage.disabledEnvs.size).toBe(0);
+        }),
+
+        // Data kept for a dropped machine goes with the account, like that of a listed one.
+        Story.do("the account removes it again", (state) => {
+          state.relay.unlinkHost(connectOnly.environmentId);
+        }),
+        ...relist,
+        Story.Client.restart(),
+        Story.Relay.signOut(),
+        Story.do("cached data is gone", (state) => {
+          expect(state.storage.ownedDataCleared).toEqual([connectOnly.environmentId]);
+          expect(state.storage.queryCache.has(cachedRow)).toBe(false);
+        }),
+        Auth.expectRegistryState({ present: [paired], removedTombstonesEmpty: true }),
+
+        // Another tab saved it first, with a direct pairing. This one uses it as it is.
+        Story.advance("10 seconds"),
+        Story.Relay.signIn("account-1"),
+        Story.do("another tab saves it", (state) => {
+          const { environmentId } = connectOnly;
+          state.storage.targetsByEnv.set(environmentId, [
+            new BearerConnectionTarget({ environmentId, label: "Paired", connectionId: "tab-2" }),
+            new RelayConnectionTarget({ environmentId, label: "Paired" }),
+          ]);
+        }),
+        Story.Relay.linkHost(connectOnly),
+        ...relist,
+        routes([["BearerConnectionTarget", "RelayConnectionTarget"], ["BearerConnectionTarget"]]),
+        Auth.expectRegistryState({ present: [connectOnly, paired] }),
+        Story.Relay.signOut(),
+        routes([["BearerConnectionTarget"], ["BearerConnectionTarget"]]),
       );
     },
   );
@@ -568,6 +675,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.authorize(box, {
           mode: "dpop-http",
           expectFailure: { tag: "ConnectionTransientError", reason: "session-pending" },
+        }),
+        Story.advance("30 seconds"),
+        Auth.authorize(box, {
+          mode: "dpop-http",
+          expectFailure: {
+            tag: "ConnectionTransientError",
+            reason: "session-pending",
+            failureCause: "sign_in_missing",
+          },
         }),
         Story.Relay.signIn("account-1"),
         Auth.authorize(box, { mode: "dpop-http", saveTokenAs: "acct-1" }),
