@@ -97,21 +97,19 @@ const putBack = Effect.fnUntraced(function* (
 ): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const fromDev = (yield* fileSystem.lstat(from)).dev;
   let emptied = true;
   for (const { name, type } of yield* fileSystem.readDirectoryEntries(from)) {
     const source = path.join(from, name);
     const target = path.join(to, name);
-    const existing = yield* fileSystem.lstat(target).pipe(
-      Effect.map((info) => info.type),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-    );
+    const existing = yield* fileSystem
+      .lstat(target)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
     if (existing === null) yield* fileSystem.rename(source, target);
     else if (
       type !== "Directory" ||
-      existing !== "Directory" ||
-      // Files cannot be renamed out of a Btrfs subvolume, which has its own device number.
-      (yield* fileSystem.lstat(source)).dev !== fromDev ||
+      existing.type !== "Directory" ||
+      // Files cannot be renamed into or out of a Btrfs subvolume, which has its own device number.
+      (yield* fileSystem.lstat(source)).dev !== existing.dev ||
       !(yield* putBack(source, target))
     )
       emptied = false;

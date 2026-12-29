@@ -29,8 +29,7 @@ function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
 
 // Setting the mode a path already has fails for an immutable or append-only one and for another
 // user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
-function refuseProtected(fs: typeof NodeFS, path: string, dev: number) {
-  const stat = fs.lstatSync(path);
+function refuseProtected(fs: typeof NodeFS, path: string, dev: number, stat = fs.lstatSync(path)) {
   if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
   fs.chmodSync(path, stat.mode);
 }
@@ -122,26 +121,29 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   const moveWhole = (from: string, to: string) => {
     refuseMountPoints(fs, from);
     const links: string[] = [];
-    const inspect = (directory: string, dev: number) => {
-      refuseProtected(fs, directory, dev);
+    const inspect = (directory: string, parentDev?: number) => {
+      const folder = fs.lstatSync(directory);
+      const dev =
+        parentDev === undefined || isSubvolumeOrMount(fs, folder, parentDev)
+          ? folder.dev
+          : parentDev;
+      refuseProtected(fs, directory, dev, folder);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
         const source = NodePath.join(directory, entry.name);
-        if (entry.isDirectory()) {
-          const folder = fs.lstatSync(source);
-          inspect(source, isSubvolumeOrMount(fs, folder, dev) ? folder.dev : dev);
-        } else if (entry.isSymbolicLink())
+        if (entry.isDirectory()) inspect(source, dev);
+        else if (entry.isSymbolicLink())
           links.push(NodePath.join(to, NodePath.relative(from, source)));
         else refuseProtected(fs, source, dev);
       }
     };
-    inspect(from, fs.lstatSync(from).dev);
+    inspect(from);
     // Again, because inspecting a large folder takes long enough for something to be mounted.
     refuseMountPoints(fs, from);
     stopWithServer();
     fs.renameSync(from, to);
-    movedLinks.push(...links);
+    for (const link of links) movedLinks.push(link);
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
