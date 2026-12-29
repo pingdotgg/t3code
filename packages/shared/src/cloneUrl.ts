@@ -26,7 +26,8 @@ function parseCloneUrl(url: string): {
   const ssh = SSH_URL.exec(trimmed);
   if (ssh) {
     const host = ssh[1]!;
-    const customPort = !!ssh[2] && !(ssh[2] === ":443" && SSH_ONLY_HOSTS.has(host.toLowerCase()));
+    const customPort =
+      !!ssh[2] && !(Number(ssh[2].slice(1)) === 443 && SSH_ONLY_HOSTS.has(host.toLowerCase()));
     return { protocol: "ssh", host, path: ssh[3]!, customPort, scp: false };
   }
   const https = HTTPS_URL.exec(trimmed);
