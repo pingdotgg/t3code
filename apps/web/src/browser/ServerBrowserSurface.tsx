@@ -43,6 +43,8 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -77,14 +79,6 @@ const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
-
-const subscribeDocumentVisibility = (onStoreChange: () => void) => {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-};
-const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
-const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
 type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
@@ -270,11 +264,10 @@ export function ServerBrowserSurface(props: {
   const [accessDenied, setAccessDenied] = useState(false);
   const connectedRef = useRef(false);
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const documentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
-    getServerDocumentHidden,
-  );
+  const ownerWindow = useOwnerWindow();
+  const subscribeWindow = (onStoreChange: () => void) =>
+    subscribeWindowInView(onStoreChange, ownerWindow);
+  const windowHidden = useSyncExternalStore(subscribeWindow, () => !isWindowInView(ownerWindow));
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
@@ -555,7 +548,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden(),
+        paused: !isWindowInView(ownerWindow),
       },
       {
         onFrame: (jpeg) => {
@@ -624,7 +617,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(!isWindowInView(ownerWindow));
             return;
           }
           syncNoFrameTimer(true);
@@ -671,21 +664,22 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
+    ownerWindow,
     tabId,
     threadId,
     unavailable,
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the window is hidden without detaching viewer presence
   useEffect(() => {
-    if (documentHidden) {
+    if (windowHidden) {
       releaseHeldInput();
       clearInput();
     }
-    clientRef.current?.setPaused(documentHidden);
-    syncNoFrameTimer(documentHidden);
-  }, [clearInput, documentHidden, releaseHeldInput]);
+    clientRef.current?.setPaused(windowHidden);
+    syncNoFrameTimer(windowHidden);
+  }, [clearInput, windowHidden, releaseHeldInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {

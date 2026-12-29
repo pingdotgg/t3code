@@ -1,3 +1,18 @@
+import { isWindowInView, subscribeWindowInView } from "./documentActivity";
+
+/**
+ * Pauses looping animations (index.css) while the desktop window is hidden but its page still
+ * reads visible. The flag is on the body because thread pop-outs copy the root's attributes.
+ */
+export function syncDocumentAnimationsPausedAttribute(): () => void {
+  return subscribeWindowInView(() => {
+    document.body.toggleAttribute(
+      "data-animations-paused",
+      document.visibilityState === "visible" && !isWindowInView(window),
+    );
+  }, window);
+}
+
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   document: Document;
