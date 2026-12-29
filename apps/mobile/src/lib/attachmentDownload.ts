@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -282,13 +283,23 @@ export async function downloadAttachmentForPreview(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  /** For a video going to Photos: on iOS, the download goes on while the app is suspended. */
+  readonly background?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
+  let endBackground = () => {};
+  const preview: AttachmentPreviewFile = {
+    ...cached.preview,
+    dispose: () => {
+      cached.preview.dispose();
+      endBackground();
+    },
+  };
   try {
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
     const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
@@ -308,17 +319,28 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
+    } else if (input.background && Platform.OS === "ios") {
+      // Asked before the download: it can end in the background, where iOS shows no prompt.
+      const { requestMediaLibraryPermissionsAsync } = await import("expo-image-picker");
+      await requestMediaLibraryPermissionsAsync(true);
+      const task = File.createDownloadTask(input.url, cached.file, {
+        signal: input.signal,
+        deferBackgroundSessionCompletion: true,
+      });
+      // iOS may suspend the app again after this. It rejects if the download failed.
+      endBackground = () => void task.acknowledgeBackgroundCompletionAsync().catch(() => {});
+      await task.downloadAsync();
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
-    return cached.preview;
+    return preview;
   } catch (cause) {
     // Android may leave a partial file after a failed or interrupted request.
-    cached.preview.dispose();
+    preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
       (await getMessages())(

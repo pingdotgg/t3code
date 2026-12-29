@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  createDownloadTask: vi.fn(),
+  requestPhotos: vi.fn(async () => {}),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -47,6 +49,7 @@ vi.mock("expo-file-system", () => {
 
   class File {
     static downloadFileAsync = mocks.download;
+    static createDownloadTask = mocks.createDownloadTask;
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
@@ -62,6 +65,10 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("expo-image-picker", () => ({
+  requestMediaLibraryPermissionsAsync: mocks.requestPhotos,
+}));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -175,5 +182,27 @@ describe("attachment preview files", () => {
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  it("asks for Photos before a background video, then keeps iOS awake until disposal", async () => {
+    const acknowledge = vi.fn(async () => {});
+    mocks.createDownloadTask.mockReturnValue({
+      downloadAsync: async () => {},
+      acknowledgeBackgroundCompletionAsync: acknowledge,
+    });
+
+    const preview = await downloadAttachmentForPreview({
+      url: input.url,
+      attachment: { name: "clip.mp4", mimeType: "video/mp4" },
+      signal: new AbortController().signal,
+      background: true,
+    });
+
+    expect(mocks.requestPhotos).toHaveBeenCalledBefore(mocks.createDownloadTask);
+    expect(mocks.createDownloadTask).toHaveBeenCalledOnce();
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(acknowledge).not.toHaveBeenCalled();
+    preview?.dispose();
+    expect(acknowledge).toHaveBeenCalledOnce();
   });
 });
