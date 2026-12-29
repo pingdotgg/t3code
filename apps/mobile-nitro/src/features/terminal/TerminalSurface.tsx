@@ -148,7 +148,7 @@ export function TerminalSurface(
 
   useEffect(() => {
     if (view === null) return;
-    const next = createTerminalOutputWriter(async (data, reset) => view.writeOutput(data, reset));
+    const next = createTerminalOutputWriter((data, reset) => view.writeOutput(data, reset));
     writer.current = next;
     view.setReplayProvider(next.replay);
     return () => {
