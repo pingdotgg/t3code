@@ -279,7 +279,7 @@ describe("DesktopBackendConfiguration", () => {
     ),
   );
 
-  it.effect("resolvePrimary keeps the app's Windows health detector out of the backend", () =>
+  it.effect("resolvePrimary on Windows owns Serve and keeps the health detector out", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -309,6 +309,12 @@ describe("DesktopBackendConfiguration", () => {
         ...config.env,
       };
       assert.isUndefined(backendEnv.__COMPAT_LAYER);
+      assert.deepEqual(config.hostTailscaleServe, {
+        tailscaleServeEnabled: true,
+        tailscaleServePort: 8443,
+      });
+      assert.isTrue(config.bootstrap.tailscaleServeEnabled);
+      assert.isTrue(config.bootstrap.tailscaleServeManagedByDesktop);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

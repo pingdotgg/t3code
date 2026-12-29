@@ -746,7 +746,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
             Effect.catchTags({
               BackendReadinessTimeoutError: () =>
                 logBackendProcessWarning(
-                  "WSL localhost forwarding is not yet reachable; waiting before enabling Tailscale HTTPS",
+                  "The backend is not yet reachable on Windows loopback; waiting before enabling Tailscale HTTPS",
                   { localPort: options.bootstrap.port, servePort: hostServe.tailscaleServePort },
                 ).pipe(Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true })))),
             }),

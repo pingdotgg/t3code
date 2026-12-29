@@ -1245,7 +1245,9 @@ export const layerApplication = Layer.unwrap(
         );
       }),
     );
-    const layerTailscaleServe = config.tailscaleServeEnabled
+    const publishesTailscaleServe =
+      config.tailscaleServeEnabled && config.tailscaleServeManagedByDesktop !== true;
+    const layerTailscaleServe = publishesTailscaleServe
       ? Layer.effectDiscard(
           Effect.gen(function* () {
             yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
@@ -1500,7 +1502,7 @@ export const layerApplication = Layer.unwrap(
           Deferred.await(runtimeStateParked),
           Deferred.await(cloudLinkParked),
           Deferred.await(routesReady),
-          ...(config.tailscaleServeEnabled ? [Deferred.await(tailscaleParked)] : []),
+          ...(publishesTailscaleServe ? [Deferred.await(tailscaleParked)] : []),
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),

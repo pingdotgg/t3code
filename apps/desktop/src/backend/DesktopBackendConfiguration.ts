@@ -547,6 +547,14 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
     const hostEnv = yield* HostProcess.Environment;
+    // Stopping a process on Windows is a forced kill, so the backend cannot remove its own route.
+    const hostTailscaleServe =
+      environment.platform === "win32"
+        ? {
+            tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
+            tailscaleServePort: backendExposure.tailscaleServePort,
+          }
+        : undefined;
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -559,6 +567,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       shellEnvironmentPrepared: input.shellEnvironmentPrepared,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
       tailscaleServePort: backendExposure.tailscaleServePort,
+      ...(hostTailscaleServe === undefined ? {} : { tailscaleServeManagedByDesktop: true }),
       desktopTelemetryFd: 4,
       desktopTelemetryControlFd: 5,
       desktopAppUpdate: input.desktopAppUpdate,
@@ -594,6 +603,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       bootstrap,
       bootstrapDelivery: "fd3",
       httpBaseUrl: backendExposure.httpBaseUrl,
+      ...(hostTailscaleServe === undefined ? {} : { hostTailscaleServe }),
       captureOutput: true,
       preflightFailure: Option.none(),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
