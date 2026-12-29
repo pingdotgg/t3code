@@ -1,10 +1,13 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -29,6 +32,19 @@ export function formatInlineContextReference(reference: ComposerContextReference
   });
 }
 
+/** A later attachment's chip marks the insertion point even after the editor has remounted. */
+export function firstLaterAttachmentPosition(prompt: string, ids: ReadonlySet<string>) {
+  if (ids.size === 0) return undefined;
+  const contextIds = new Set(
+    [...ids].flatMap((id) => [
+      toKindScopedComposerContextId("file", id),
+      toKindScopedComposerContextId("image", id),
+    ]),
+  );
+  return collectComposerContextReferences(prompt).find(({ contextId }) => contextIds.has(contextId))
+    ?.start;
+}
+
 export function collectInlineContextIds(prompt: string): string[] {
   return Array.from(
     new Set(collectComposerContextReferences(prompt).map((occurrence) => occurrence.contextId)),
@@ -37,6 +53,20 @@ export function collectInlineContextIds(prompt: string): string[] {
 
 export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
+}
+
+/** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
+export function draftPromptPreview(
+  prompt: string,
+  labelFor: Parameters<typeof replaceComposerContextReferences>[1],
+): string {
+  return (
+    assistantCitationsToPlainText(
+      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
+    )
+      .trim()
+      .split("\n", 1)[0] ?? ""
+  );
 }
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
@@ -118,10 +148,12 @@ export function appendInlineContextReference(
 
 export function removeInlineContextReference(
   prompt: string,
-  contextId: string,
+  contextId: string | ReadonlySet<string>,
 ): { prompt: string; cursor: number } {
-  const occurrences = collectComposerContextReferences(prompt).filter(
-    (candidate) => candidate.contextId === contextId,
+  const occurrences = collectComposerContextReferences(prompt).filter((candidate) =>
+    typeof contextId === "string"
+      ? candidate.contextId === contextId
+      : contextId.has(candidate.contextId),
   );
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;
@@ -143,13 +175,19 @@ export function removeInlineContextReference(
 export function ensureInlineContextReferences(
   prompt: string,
   references: ReadonlyArray<ComposerContextReference>,
+  laterAttachmentIds?: ReadonlySet<string>,
 ): string {
   const referenced = new Set(collectInlineContextIds(prompt));
+  let cursor = laterAttachmentIds
+    ? (firstLaterAttachmentPosition(prompt, laterAttachmentIds) ?? prompt.length)
+    : prompt.length;
   let result = prompt;
   for (const reference of references) {
     if (referenced.has(reference.contextId)) continue;
     referenced.add(reference.contextId);
-    result = appendInlineContextReference(result, reference);
+    const inserted = insertInlineContextReference(result, cursor, reference);
+    result = inserted.prompt;
+    cursor = inserted.cursor;
   }
   return result;
 }

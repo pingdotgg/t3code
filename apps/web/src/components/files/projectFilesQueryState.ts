@@ -292,6 +292,11 @@ export function useProjectFilePickerQuery(
     resolve,
   );
 
+  // The debounce can still be returning the previous checkout under the new project's heading.
+  if (search.searchedTarget.environmentId !== environmentId || search.searchedTarget.cwd !== cwd) {
+    return { entries: [], error: null, isPending: true, matchedQuery: "" };
+  }
+
   return {
     // Kept entries answer the earlier query, so pickers must not open one while this is pending.
     entries: search.entries,
