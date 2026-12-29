@@ -644,6 +644,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
         });
       }
       sessions.delete(input.key);
+      let writtenPath: string | undefined;
 
       return yield* Effect.gen(function* () {
         yield* Effect.uninterruptible(
@@ -740,6 +741,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
               message: `Could not create attachment directory: ${String(cause)}`,
             }),
         });
+        writtenPath = finalPath;
         const result = yield* runner
           .run({
             command: session.ffmpeg,
@@ -781,10 +783,6 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
         });
         const sizeBytes = Number(stat.size);
         if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-          yield* Effect.tryPromise({
-            try: () => NodeFSP.rm(finalPath, { force: true }),
-            catch: () => null,
-          }).pipe(Effect.ignore);
           return yield* new SurfaceProofRecordingError({
             code: sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES ? "too_large" : "no_frames",
             message:
@@ -827,7 +825,20 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           checkpoints,
           ...(recordingProof ? { recordingProof } : {}),
         };
-      }).pipe(Effect.ensuring(cleanupSession(session)));
+      }).pipe(
+        // ffmpeg writes in place, so a failed or cancelled encode leaves part of a video.
+        Effect.onError(() =>
+          writtenPath === undefined
+            ? Effect.void
+            : Effect.ignore(
+                Effect.tryPromise({
+                  try: () => NodeFSP.rm(writtenPath!, { force: true, maxRetries: 3 }),
+                  catch: () => null,
+                }),
+              ),
+        ),
+        Effect.ensuring(cleanupSession(session)),
+      );
     },
   );
 
