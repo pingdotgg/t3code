@@ -199,6 +199,11 @@ describe("host editor access", () => {
     expect(primaryButton().disabled).toBe(true);
     expect(byLabel("Choose editor").disabled).toBe(true);
     expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+
+    const { screen, FavoriteEditorFallback } = fixture;
+    await act(async () => screen.rerender(<FavoriteEditorFallback />));
+    expect((await pressOpenFavorite()).defaultPrevented).toBe(false);
+    expect(state.run).not.toHaveBeenCalled();
   });
 });
 
