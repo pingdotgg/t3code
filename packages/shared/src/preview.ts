@@ -87,6 +87,7 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
+const BARE_PACKAGE_VERSION_PATTERN = /^[a-z\d-][a-z\d._-]*@\d+\.\d+\.\d+$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -194,7 +195,10 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    if (!protocolRelative && BARE_EMAIL_PATTERN.test(address)) {
+    if (
+      !protocolRelative &&
+      (BARE_EMAIL_PATTERN.test(address) || BARE_PACKAGE_VERSION_PATTERN.test(address))
+    ) {
       let loopback = false;
       try {
         loopback = isLoopbackHostname(new URL(`https://${address}`).hostname);
