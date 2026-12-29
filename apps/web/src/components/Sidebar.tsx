@@ -2673,7 +2673,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? projectFolders !== null
-        ? (planDrop(String(event.active.id), String(event.over.id))?.target ?? null)
+        ? (() => {
+            const activeId = String(event.active.id);
+            const overId = String(event.over.id);
+            const planned = planDrop(activeId, overId);
+            if (planned !== null) return planned.target;
+            const fallback = resolveSidebarDropTarget(sidebarListItems, activeId, overId);
+            return fallback?.section === "pinned" &&
+              dragState?.activeSection === "pinned" &&
+              fallback.pinnedOrder.every((key, index) => key === pinnedKeys[index])
+              ? fallback
+              : null;
+          })()
         : resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
       : null;
     const targetSection = target?.section ?? null;
@@ -4050,7 +4061,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onDragEnd={handleThreadDragEnd}
             >
               <SidebarSortableContext
-                items={sidebarListItems}
+                items={
+                  projectFolders !== null && dragState?.activeSection === "pinned"
+                    ? sidebarListItems.filter(
+                        (item) => item.kind === "marker" || item.section !== "active",
+                      )
+                    : sidebarListItems
+                }
                 dragging={dragState !== null}
                 enabled={!isContextDrag}
                 settledOrder={draggedSettledOrder}
