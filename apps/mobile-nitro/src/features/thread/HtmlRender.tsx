@@ -8,6 +8,7 @@ import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistant
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_SCROLLBAR_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
   htmlRenderFileName,
@@ -150,7 +151,11 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
+        injectedScript={
+          HTML_RENDER_NATIVE_SCROLLBAR_SCRIPT +
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {

@@ -25,6 +25,7 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
+  scrollbars,
   selection,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -674,6 +675,9 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
     params: { x: scroll.x, y: scroll.y },
   } as const;
 }
+
+export const HTML_RENDER_SCROLLBAR_SCRIPT = `<script>${scrollbars}</script>`;
+export const HTML_RENDER_NATIVE_SCROLLBAR_SCRIPT = `${scrollbars}true;`;
 
 export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
 export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
