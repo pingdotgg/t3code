@@ -100,7 +100,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -112,9 +112,14 @@ import {
 import type { DetailRoutes } from "../../routes.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
-import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
+import {
+  previewEnvironment,
+  useServerBrowserEnabled,
+  useThreadServerBrowserTabCount,
+} from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
@@ -477,6 +482,28 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return () => clearTimeout(timer);
   }, [checkingIn]);
   return checkingIn && shown;
+}
+
+/**
+ * apps/mobile's ThreadViewEffects: gives agents this device's colors while the thread is on screen,
+ * which also tells the server that a revealed browser tab can show here. A covered screen stays
+ * mounted, so it stops with focus.
+ */
+function ThreadPreviewTheme({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef.environmentId),
+    (config) => config?.environment.capabilities.htmlPreviewTheme === true,
+  );
+  const theme = useHtmlRenderTheme();
+  useAtomMount(
+    previewEnvironment.htmlPreviewTheme(
+      supported && focused && foreground ? threadRef : null,
+      theme,
+    ),
+  );
+  return null;
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -1456,6 +1483,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
+        {inspectorPreview === undefined ? <ThreadPreviewTheme threadRef={threadRef} /> : null}
         {inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
             environmentId={environmentId}

@@ -3089,13 +3089,8 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
     }),
   );
 
-const ConnectionIsMobileApp = Context.Reference<boolean>("t3/ws/ConnectionIsMobileApp", {
-  defaultValue: () => false,
-});
-
 export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   Effect.gen(function* () {
-    const mobileApp = yield* ConnectionIsMobileApp;
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -3246,7 +3241,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
         Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(threadViewers.view(input.threadId, mobileApp)),
+            Effect.andThen(threadViewers.view(input.threadId)),
             Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
           ),
         ),
@@ -3457,10 +3452,7 @@ const layerWsRpc = (
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
-    // Fresh, so a connection never gets the handlers built for another client.
-    Layer.fresh(layerOrchestrationReadWsRpc).pipe(
-      Layer.provide(Layer.succeed(ConnectionIsMobileApp, currentSession.mobileApp === true)),
-    ),
+    layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({
       currentSession,
       clientAnalyticsProps,

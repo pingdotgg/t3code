@@ -3244,8 +3244,9 @@ const make = Effect.gen(function* () {
                       desktopChannel.awaitShown(
                         tab,
                         Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
-                        // The desktop answers only for itself; a client with the thread open may still show the tab.
-                        !threadViewers.isOpen(tab.threadId),
+                        // The desktop answers only for itself. Every client sends a theme while it has
+                        // the thread on screen, so one that does may still show the tab.
+                        threadViewers.previewTheme(tab.threadId) === undefined,
                       ),
                     ),
                   );
