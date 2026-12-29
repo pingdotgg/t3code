@@ -300,7 +300,7 @@ export function ComposerDictationLevelPill(props: { ownerKey: string; live: bool
         VOICE_LEVEL_PILL_SURFACE,
         "flex h-8 items-center rounded-full px-0.75",
         // Rises into place from the composer below it.
-        "origin-bottom transition-[opacity,translate,scale] duration-260 ease-out starting:translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+        "origin-bottom transition-[opacity,translate,scale] duration-(--motion-duration-base) ease-out starting:translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
       )}
     >
       <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />

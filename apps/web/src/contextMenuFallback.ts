@@ -1,6 +1,7 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
+import { POPUP_ENTER_MOTION_CLASS } from "./components/ui/motion";
 import { watchBack } from "./components/ui/open-popups";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 import { windowControlsOverlayHeight } from "./lib/windowControlsOverlay";
@@ -471,8 +472,7 @@ export function showContextMenuFallback<T extends string>(
       closeMenusFromLevel(level);
 
       const menu = document.createElement("div");
-      menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
+      menu.className = `dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag] ${POPUP_ENTER_MOTION_CLASS}`;
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:min(24rem, calc(100vw - 0.5rem));overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       if (level === 0 && minWidth !== undefined) {

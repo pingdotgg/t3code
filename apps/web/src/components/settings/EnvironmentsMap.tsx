@@ -161,7 +161,7 @@ const FOUND_MIN_SCALE = 0.85;
 
 /** What an opened stack adds fades in over the same time the view takes to make room for it. */
 const APPEAR =
-  "transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none";
+  "transition-opacity duration-(--motion-duration-base) ease-out starting:opacity-0 motion-reduce:transition-none";
 
 /** Dashes repeat a link's health without colour, one pattern per kind of trouble. */
 function healthDash(health: PeerLinkHealth): string | undefined {
@@ -1419,21 +1419,21 @@ const FleetScene = memo(function FleetScene({
     selection?.kind === kind && selection.id === id;
   const fade = (dimmed: boolean) =>
     cn(
-      "transition-opacity duration-150 motion-reduce:transition-none",
+      "transition-opacity duration-(--motion-duration-fast) motion-reduce:transition-none",
       dimmed && "opacity-40 forced-colors:opacity-60",
     );
   // Lines run the length of the map and cross each other, so one out of focus fades further
   // than a machine does.
   const fadeLine = (dimmed: boolean) =>
     cn(
-      "transition-opacity duration-150 motion-reduce:transition-none",
+      "transition-opacity duration-(--motion-duration-fast) motion-reduce:transition-none",
       dimmed && "opacity-25 forced-colors:opacity-40",
     );
   // A name on a line stays solid when out of focus, so the lines under it never show through:
   // its text and outline step back instead.
   const fadeName = (dimmed: boolean) =>
     cn(
-      "transition-colors duration-150 motion-reduce:transition-none",
+      "transition-colors duration-(--motion-duration-fast) motion-reduce:transition-none",
       dimmed && "border-border/50 font-normal text-muted-foreground/45",
     );
   const routeLit = (edge: FleetRouteEdge) => lit === null || lit.edges.has(edge.id);
@@ -1883,7 +1883,7 @@ const FleetScene = memo(function FleetScene({
                   height: face.height,
                 }}
                 className={cn(
-                  "absolute rounded-lg border border-border bg-card transition-opacity duration-200 ease-out motion-reduce:transition-none",
+                  "absolute rounded-lg border border-border bg-card transition-opacity duration-(--motion-duration-base) ease-out motion-reduce:transition-none",
                   group !== null && "border-dashed",
                   stack.expanded && "opacity-0",
                 )}
@@ -2267,7 +2267,7 @@ const FleetScene = memo(function FleetScene({
                   }
                 }}
                 className={cn(
-                  "absolute flex size-4.5 cursor-crosshair touch-none items-center justify-center rounded-full bg-primary text-primary-foreground outline-none hover:scale-110 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset motion-safe:transition-transform motion-safe:duration-150 forced-colors:border",
+                  "absolute flex size-4.5 cursor-crosshair touch-none items-center justify-center rounded-full bg-primary text-primary-foreground outline-none hover:scale-110 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset motion-safe:transition-transform motion-safe:duration-(--motion-duration-fast) forced-colors:border",
                   fade(nodeDimmed(node.id)),
                 )}
                 {...handleProps(node.id)}

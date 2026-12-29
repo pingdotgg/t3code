@@ -29,6 +29,7 @@ import {
   usePopupActionsRef,
 } from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "./kbd";
+import { OVERLAY_ENTER_MOTION_CLASS } from "./motion";
 import { usePortalContainer } from "./portal-container";
 
 function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
@@ -183,6 +184,7 @@ function CommandOverlayPopup({ className, ...props }: React.ComponentProps<"div"
           DIALOG_SURFACE_CLASS,
           DIALOG_POPUP_LAYOUT_CLASS,
           COMMAND_POPUP_CLASS,
+          OVERLAY_ENTER_MOTION_CLASS,
           "overflow-hidden",
           className,
         )}

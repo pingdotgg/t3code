@@ -47,7 +47,7 @@ export function ReadAloudBar() {
   const paused = state.status === "paused";
   const toggle = paused ? gt`Resume reading` : gt`Pause reading`;
   return (
-    <ComposerBanner.Attachment className="transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none">
+    <ComposerBanner.Attachment className="transition-opacity duration-(--motion-duration-fast) ease-out starting:opacity-0 motion-reduce:transition-none">
       <ComposerBanner.Root role="toolbar" aria-label={gt`Read aloud`}>
         <ComposerBanner.Row>
           <ComposerBanner.Content className="gap-1.5">

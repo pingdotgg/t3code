@@ -67,7 +67,7 @@ export function SaveMark({
           // Most saves finish before this appears.
           <span
             aria-hidden
-            className="text-muted-foreground transition-opacity delay-400 starting:opacity-0"
+            className="text-muted-foreground transition-opacity delay-400 duration-(--motion-duration-fast) ease-out starting:opacity-0 motion-reduce:transition-none"
           >
             <T>Saving…</T>
           </span>
@@ -75,8 +75,9 @@ export function SaveMark({
           <span
             aria-hidden
             className={cn(
-              "inline-flex items-center gap-1 text-muted-foreground transition-opacity duration-200",
-              status !== "saved" && "invisible opacity-0 transition-[opacity,visibility]",
+              "inline-flex items-center gap-1 text-muted-foreground transition-opacity duration-(--motion-duration-base) ease-out",
+              status !== "saved" &&
+                "invisible opacity-0 transition-[opacity,visibility] motion-reduce:transition-none",
             )}
           >
             <CheckIcon className="size-3" />

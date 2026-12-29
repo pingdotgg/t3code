@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
+import { POPUP_MOTION_CLASS } from "./motion";
 import {
   OpenPopupRegistration,
   PopupActionsProvider,
@@ -193,35 +194,27 @@ function ComboboxPopup({
         side={side}
         sideOffset={sideOffset}
       >
-        <span
+        <ComboboxPrimitive.Popup
+          // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
           className={cn(
-            "dropdown-glass relative flex max-h-full min-w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] transition-[scale,opacity] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+            `dropdown-glass relative flex min-w-(--anchor-width) max-w-(--available-width) flex-col overflow-hidden rounded-lg text-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] [-webkit-app-region:no-drag] ${POPUP_MOTION_CLASS}`,
+            maxHeight === "available"
+              ? "max-h-(--available-height)"
+              : "max-h-[min(var(--available-height),23rem)]",
             className,
           )}
+          data-slot="combobox-popup"
+          // Base UI focuses the popup, not its search input, on every touch open to keep the
+          // on-screen keyboard down. Only touch-first devices need that, not touchscreen laptops.
+          onFocus={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (window.matchMedia("(pointer: coarse)").matches) return;
+            event.currentTarget.querySelector<HTMLInputElement>('input[role="combobox"]')?.focus();
+          }}
+          {...props}
         >
-          <ComboboxPrimitive.Popup
-            // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-            className={cn(
-              "flex min-w-0 flex-1 flex-col overflow-hidden text-foreground [-webkit-app-region:no-drag]",
-              maxHeight === "available"
-                ? "max-h-(--available-height)"
-                : "max-h-[min(var(--available-height),23rem)]",
-            )}
-            data-slot="combobox-popup"
-            // Base UI focuses the popup, not its search input, on every touch open to keep the
-            // on-screen keyboard down. Only touch-first devices need that, not touchscreen laptops.
-            onFocus={(event) => {
-              if (event.target !== event.currentTarget) return;
-              if (window.matchMedia("(pointer: coarse)").matches) return;
-              event.currentTarget
-                .querySelector<HTMLInputElement>('input[role="combobox"]')
-                ?.focus();
-            }}
-            {...props}
-          >
-            {children}
-          </ComboboxPrimitive.Popup>
-        </span>
+          {children}
+        </ComboboxPrimitive.Popup>
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>
   );

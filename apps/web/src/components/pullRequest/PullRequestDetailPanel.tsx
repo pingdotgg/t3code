@@ -1984,16 +1984,16 @@ export function PullRequestDetailPanel({
             "col-span-2 grid",
             condensed
               ? "grid-rows-[1fr]"
-              : "grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+              : "grid-rows-[0fr] transition-[grid-template-rows] duration-(--motion-duration-base) ease-out motion-reduce:transition-none",
           )}
         >
           <div
             ref={condensedRowRef}
             className={cn(
-              "min-h-0 overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transform-none motion-reduce:transition-none",
+              "min-h-0 overflow-hidden transition-[opacity,transform] duration-(--motion-duration-fast) ease-out motion-reduce:transform-none motion-reduce:transition-none",
               condensed
                 ? "translate-y-0 opacity-100 delay-50"
-                : "translate-y-1 opacity-0 duration-100",
+                : "translate-y-1 opacity-0 duration-(--motion-duration-fast)",
             )}
             inert={!condensed}
             data-workspace-scroll-swap
@@ -2075,15 +2075,15 @@ export function PullRequestDetailPanel({
             "col-span-2 grid",
             condensed
               ? "grid-rows-[0fr]"
-              : "grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+              : "grid-rows-[1fr] transition-[grid-template-rows] duration-(--motion-duration-base) ease-out motion-reduce:transition-none",
           )}
         >
           <div
             ref={foldRef}
             className={cn(
-              "min-h-0 overflow-hidden transition-[opacity,transform] duration-150 ease-out motion-reduce:transform-none motion-reduce:transition-none",
+              "min-h-0 overflow-hidden transition-[opacity,transform] duration-(--motion-duration-fast) ease-out motion-reduce:transform-none motion-reduce:transition-none",
               condensed
-                ? "-translate-y-1 opacity-0 duration-100"
+                ? "-translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                 : "translate-y-0 opacity-100 delay-50",
             )}
             inert={condensed}
