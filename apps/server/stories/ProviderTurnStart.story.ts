@@ -652,6 +652,12 @@ describe("Regressions: Provider turn startup", () => {
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
     {
+      name: "[#68019] combined audio input too large",
+      code: "badRequest",
+      message:
+        "The combined audio input is too large. Please shorten the recordings or send fewer recordings together.",
+    },
+    {
       name: "[#61812] audio data URL too long",
       code: "other",
       message:
