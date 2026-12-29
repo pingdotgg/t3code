@@ -8,8 +8,9 @@ import * as Socket from "effect/socket/Socket";
 const { ZSTD_c_compressionLevel, ZSTD_c_windowLog, ZSTD_e_flush } = NodeZlib.constants;
 
 // Level 3 costs under a third of permessage-deflate's CPU. Level 5 saves about 2 more points of
-// size for twice the CPU, and the level's own 2 MiB window under 1 point for 1 MiB more a socket.
-const ZSTD_PARAMS = { [ZSTD_c_compressionLevel]: 3, [ZSTD_c_windowLog]: 20 };
+// size for twice the CPU. Both ends keep the window for the socket's life, so it is 512 KiB rather
+// than the level's 2 MiB: that costs a few percent more data and saves over 1 MiB a socket at each.
+const ZSTD_PARAMS = { [ZSTD_c_compressionLevel]: 3, [ZSTD_c_windowLog]: 19 };
 
 // A frame part compresses to at most its own size plus a few bytes, so one chunk holds any part.
 const OUTPUT_CHUNK_BYTES = 64 * 1024;
