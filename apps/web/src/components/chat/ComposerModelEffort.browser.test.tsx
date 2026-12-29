@@ -1,9 +1,11 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { createStore } from "zustand";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -11,7 +13,10 @@ import "~/index.css";
 
 import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { DraftId } from "../../composerDraftStore";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
+import { ComposerControlsBar } from "./ComposerControlsBar";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
@@ -164,4 +169,106 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
 
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+});
+
+it("shows the effort of every model a new thread is sent to", async () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const driver = ProviderDriverKind.make("codex");
+  const model = (slug: string, name: string, levels: ReadonlyArray<string>) => ({
+    slug,
+    name,
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          label: "Reasoning",
+          type: "select",
+          role: "reasoning",
+          options: levels.map((label) => ({ id: label.toLowerCase(), label })),
+        },
+      ],
+    }),
+  });
+  const providerModels = [
+    model("first", "First model", ["Low", "High"]),
+    model("second", "Second model", ["Low", "High", "Ultra"]),
+  ];
+  const first = createModelSelection(instanceId, "first", [
+    { id: "reasoningEffort", value: "high" },
+  ]);
+  const second = createModelSelection(instanceId, "second", [
+    { id: "reasoningEffort", value: "ultra" },
+  ]);
+  const environmentId = EnvironmentId.make("environment");
+
+  await using screen = await render(
+    <ComposerControlsBar
+      environmentId={environmentId}
+      workspaceCwd={null}
+      routeKind="draft"
+      routeThreadRef={{ environmentId, threadId: ThreadId.make("thread") }}
+      draftId={DraftId.make("draft")}
+      selectedProvider={driver}
+      selectedInstanceId={instanceId}
+      selectedModel="first"
+      selectedProviderModels={providerModels}
+      composerModelOptions={{ [instanceId]: first.options }}
+      reportedModelSelection={null}
+      promptUltrathink="none"
+      onPromptEdit={() => {}}
+      effortDisplay="label"
+      permissionsShownInStrip
+      compatibleRuntimeMode="full-access"
+      defaultRuntimeMode="full-access"
+      compatibleRuntimeModeOptions={[]}
+      handleRuntimeModeChange={() => {}}
+      composerControlsCollapsed={false}
+      composerControlsHidden={false}
+      restingHiddenBlockCount={0}
+      iconOnlyBlockCount={0}
+      showProviderUnavailable={false}
+      providerSetupInstanceId={undefined}
+      onOpenProviderSetup={() => {}}
+      onAddProvider={undefined}
+      providerCatalogPending={false}
+      isSendBusy={false}
+      multipleModelsEnabled
+      multipleModelSelections={[first, second]}
+      onMultipleModelSelectionsChange={() => {}}
+      selectedModelSelection={first}
+      onProviderModelSelect={() => {}}
+      activeThreadModelSelection={undefined}
+      selectedModelForPickerWithCustomFallback="first"
+      lockedProvider={null}
+      lockedContinuationGroupKey={null}
+      providerInstanceEntries={deriveProviderInstanceEntries([
+        {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: providerModels,
+          slashCommands: [],
+          skills: [],
+        },
+      ])}
+      keybindings={[]}
+      modelOptionsByInstance={new Map([[instanceId, providerModels]])}
+      terminalOpen={false}
+      modelPickerOpen={createStore(() => false)}
+      modelPickerIconClassName={undefined}
+      getModelDisabledReason={() => null}
+    />,
+  );
+
+  await screen.getByRole("button", { name: /First model, Second model/ }).click();
+  await expect.element(page.getByRole("dialog", { name: "Choose model" })).toBeVisible();
+  await expect
+    .element(page.getByText("Ultra", { exact: true }).first(), { timeout: 2000 })
+    .toBeVisible();
 });
