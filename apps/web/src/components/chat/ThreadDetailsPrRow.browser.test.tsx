@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
+  placeholder: false,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
   perform: vi.fn(),
   newThread: vi.fn(),
@@ -72,6 +73,7 @@ const queryData = () => ({
     status,
     description: null,
     url: null,
+    ...(state.placeholder ? { placeholder: true } : {}),
   })),
   capabilities: { actions: ["merge", "ready"], mergeMethods: state.mergeMethods },
   viewerPermissions: { actions: ["merge", "ready"] },
@@ -261,6 +263,7 @@ async function setup() {
   state.unresolvedThreadsBlockMerge = false;
   state.status = "success";
   state.extraStatus = null;
+  state.placeholder = false;
   state.mergeMethods = ["merge"];
   state.projects = [];
   state.pullRequests = [];
@@ -367,4 +370,27 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
   const box = element.getBoundingClientRect();
   expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
   expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+});
+
+it("shows no passing verdict for checks the host would not list", async () => {
+  await using screen = await setup();
+  state.status = "neutral";
+  state.placeholder = true;
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="#1"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  await userEvent.hover(screen.getByText("Test PR"));
+  const summary = page.getByText("0 of 1 passing", { exact: true });
+  await expect.element(summary).toBeVisible();
+  expect(summary.element().previousElementSibling).toHaveClass("lucide-circle-dashed");
 });
