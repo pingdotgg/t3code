@@ -706,18 +706,17 @@ function ChatsContent() {
   const connectedEnvironments = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const sortedEnvironments = useMemo(
-    () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
-    [environments],
-  );
   const filterEnvironments = useMemo(
-    () => orderPinnedEnvironmentsFirst(sortedEnvironments, (environment) => environment.isPinned),
-    [sortedEnvironments],
+    () =>
+      orderPinnedEnvironmentsFirst(
+        environments
+          .filter((environment) => environment.isEnabled)
+          .toSorted((left, right) =>
+            labelCollator.compare(left.environmentLabel, right.environmentLabel),
+          ),
+        (environment) => environment.isPinned,
+      ),
+    [environments],
   );
   const savedFilters = preferences.threadListFilters;
   const environmentFilter: EnvironmentId | "all" =
