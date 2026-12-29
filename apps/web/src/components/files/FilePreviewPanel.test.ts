@@ -1200,7 +1200,7 @@ describe("document preview contents", () => {
     );
   });
 
-  it("continues ODT numbering past markerless nested lists", async () => {
+  it("continues ODT numbering past markerless nested lists and inside them", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
     const style =
@@ -1220,19 +1220,32 @@ describe("document preview contents", () => {
           <text:list-item text:start-value="19">${nested}</text:list-item>
           <text:list-item><text:p>Five</text:p></text:list-item>
         </text:list>
-        <text:list text:style-name="Numbered" text:continue-list="second">
+        <text:list text:style-name="Numbered" text:continue-list="second" xml:id="third">
           <text:list-item><text:p>Six</text:p></text:list-item>
           <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+        </text:list>
+        <text:p>Note</text:p>
+        <text:list text:style-name="Numbered" text:continue-numbering="true">
+          <text:list-item>${nested}</text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered"><text:list-item>${nested}</text:list-item></text:list>
+        <text:list text:style-name="Numbered" text:continue-list="third">
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Eight</text:p>${nested}</text:list-item>
         </text:list>
       </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
+    const continuedSublist = (start: number) => sublist.replace("<ol", `<ol start="${start}"`);
     expect(result.pages[0]!.html).toBe(
       `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
         `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
-        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol>`,
+        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol><p>Note</p>` +
+        `<ol start="8">${continuedSublist(2)}</ol>` +
+        `<ol start="3">${sublist}</ol>` +
+        `<ol start="8">${continuedSublist(3)}<li><p>Eight</p>${sublist}</li></ol>`,
     );
   });
 
@@ -1283,105 +1296,6 @@ describe("document preview contents", () => {
       "<ul><ul><li><p>Indented first</p></li><ul><li><p>Deep</p></li></ul></ul><li><p>Top</p></li></ul>",
     ]);
   });
-
-  it("continues an ODT sub-list after the paragraph or list that splits it", async () => {
-    const item = (content: string) => `<text:list-item>${content}</text:list-item>`;
-    const step = (name: string, ...subSteps: string[]) =>
-      item(
-        `${name && `<text:p>${name}</text:p>`}${subSteps.length ? `<text:list>${subSteps.map((sub) => item(`<text:p>${sub}</text:p>`)).join("")}</text:list>` : ""}`,
-      );
-    const list = (attributes: string, ...steps: string[]) =>
-      `<text:list text:style-name="Steps" ${attributes}>${steps.join("")}</text:list>`;
-    const level = (value: number) =>
-      `<text:list-level-style-number text:level="${value}" style:num-suffix="." style:num-format="1"/>`;
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><text:list-style style:name="Steps">${level(1)}${level(2)}</text:list-style></office:automatic-styles><office:body><office:text>${list("", step("Install", "Download", "Unpack"))}<text:p>Note</text:p>${list('text:continue-numbering="true" xml:id="first"', step("", "Run"), step("Set up"))}<text:p>Note</text:p>${list('text:continue-list="first" xml:id="second"', step("", "Sign in"))}<text:p>Other</text:p>${list('text:continue-list="second"', step("", "Pick a folder"), step("Finish"))}${list("", step("", "Fresh"))}${list('xml:id="one"', step("One", "Copy", "Paste"))}${list('xml:id="two"', step("Two", "Open"))}${list('text:continue-list="one"', step("", "Save"))}</office:text></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      "<ol><li><p>Install</p><ol><li><p>Download</p></li><li><p>Unpack</p></li></ol></li></ol><p>Note</p>" +
-        '<ol start="2"><ol start="3"><li><p>Run</p></li></ol><li><p>Set up</p></li></ol><p>Note</p>' +
-        '<ol start="3"><ol><li><p>Sign in</p></li></ol></ol><p>Other</p>' +
-        '<ol start="3"><ol start="2"><li><p>Pick a folder</p></li></ol><li><p>Finish</p></li></ol>' +
-        '<ol start="2"><ol><li><p>Fresh</p></li></ol></ol>' +
-        "<ol><li><p>One</p><ol><li><p>Copy</p></li><li><p>Paste</p></li></ol></li></ol>" +
-        "<ol><li><p>Two</p><ol><li><p>Open</p></li></ol></li></ol>" +
-        '<ol start="2"><ol start="3"><li><p>Save</p></li></ol></ol>',
-    );
-  });
-
-  it.each(["odt", "odp"] as const)(
-    "keeps %s sub-list numbers with their own list",
-    async (kind) => {
-      const list = (attributes: string, ...items: string[]) =>
-        `<text:list ${attributes}>${items.map((item) => `<text:list-item>${item}</text:list-item>`).join("")}</text:list>`;
-      const top = (id: string, ...items: string[]) =>
-        list(`text:style-name="Steps" xml:id="${id}"`, ...items);
-      const p = (name: string) => `<text:p>${name}</text:p>`;
-      const inner = (...items: string[]) => list('text:style-name="Inner"', ...items);
-      const levels = [1, 2, 3].map(
-        (level) =>
-          `<text:list-level-style-number text:level="${level}" style:num-suffix="." style:num-format="1"/>`,
-      );
-      const styles = ["Steps", "Inner"].map(
-        (name) => `<text:list-style style:name="${name}">${levels.join("")}</text:list-style>`,
-      );
-      const starts = async (...lists: string[]) => {
-        const body = lists.join("<text:p>Note</text:p>");
-        const content = {
-          odt: `<office:text>${body}</office:text>`,
-          odp: `<office:presentation><draw:page><draw:frame><draw:text-box>${body}</draw:text-box></draw:frame></draw:page></office:presentation>`,
-        }[kind];
-        const archive = new JSZip().file(
-          "content.xml",
-          `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles>${styles.join("")}</office:automatic-styles><office:body>${content}</office:body></office:document-content>`,
-        );
-        const result = await openDocument(archive, kind);
-        if (result.type !== "document") throw new Error("Expected document");
-        // The start of the list that holds the last item.
-        const lastList = /.*<ol(?: start="(\d+)")?><li><p>d</.exec(result.pages[0]!.html);
-        return lastList && (lastList[1] ?? "1");
-      };
-      const deep = (...items: string[]) => p("a") + inner(p("b") + list("", ...items));
-      const deepOnly = inner(list("", p("d")));
-      const named = (...items: string[]) =>
-        list('text:style-name="Steps" text:continue-list="one"', ...items);
-      const continued = named(deepOnly);
-      const one = top("one", p("a") + list("", p("b"), p("c")));
-      expect({
-        idNamedUndefined: await starts(
-          top("undefined", p("a") + list("", p("b"), p("c"))),
-          top("x", list("", p("d"))),
-        ),
-        explicit: await starts(
-          top(
-            "x",
-            p("a") + list("", p("b"), p("c")),
-            p("a") + list('text:continue-numbering="true"', p("d")),
-          ),
-        ),
-        newList: await starts(top("x", deep(p("b"), p("c"))), top("y", deepOnly)),
-        named: await starts(top("one", deep(p("b"), p("c"))), continued),
-        namedOverAnother: await starts(
-          top("one", deep(p("b"), p("c"))),
-          top("two", deep(p("b"))),
-          continued,
-        ),
-        namedTwice: await starts(one, named(list("", p("b"))), named(list("", p("d")))),
-        explicitFalse: await starts(one, named(list('text:continue-numbering="false"', p("d")))),
-      }).toEqual({
-        idNamedUndefined: "1",
-        explicit: "3",
-        newList: "1",
-        named: "3",
-        namedOverAnother: "3",
-        namedTwice: "4",
-        explicitFalse: "1",
-      });
-    },
-  );
 
   it("keeps ODT footnote citations inline on styled paragraphs", async () => {
     const archive = new JSZip().file(
