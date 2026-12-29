@@ -4141,7 +4141,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const now = yield* Clock.currentTimeMillis;
             const blankLength =
-              notification === undefined ? undefined : blankReplyChunkLength(notification.update);
+              notification === undefined || promptInactivityTimeoutMillis === undefined
+                ? undefined
+                : blankReplyChunkLength(notification.update);
             if (blankLength === undefined) return notePromptProgressAt(context, now);
             if (notification?.sessionId !== context.nativeThreadId) return;
             let blank = context.blankReply;
@@ -11941,9 +11943,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (context.lastProgressAt + timeoutMillis > now) return "rearm" as const;
               } else {
                 if (context.blankReply !== blankLoop) return "rearm" as const;
-                // Replacing the agent ends commands earlier turns left running, so those keep
-                // the full inactivity timeout.
-                if (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId)) {
+                // Replacing the agent ends native workers and commands earlier turns left running,
+                // so those keep the full inactivity timeout.
+                if (
+                  activity !== undefined ||
+                  (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId))
+                ) {
                   context.blankReply = undefined;
                   return "rearm" as const;
                 }

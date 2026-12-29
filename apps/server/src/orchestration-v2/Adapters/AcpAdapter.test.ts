@@ -3778,7 +3778,13 @@ describe("AcpAdapter", () => {
 
   it.effect("fails a runaway blank reply within a minute, but not one that shows text again", () =>
     Effect.gen(function* () {
-      const acp = yield* openInactivityHarness();
+      let activity: AcpPromptBackgroundActivity | undefined = {
+        holdsDeadline: false,
+        progressTokens: ["worker:10:0"],
+      };
+      const acp = yield* openInactivityHarness({
+        readPromptBackgroundActivity: () => Effect.sync(() => activity),
+      });
       const t1 = yield* acp.thread.startTurn("turn 1");
       const streamBlank = (seconds: number) =>
         Effect.gen(function* () {
@@ -3787,6 +3793,10 @@ describe("AcpAdapter", () => {
             yield* TestClock.adjust("1 second");
           }
         });
+      // A native worker can write nothing for longer than a loop takes to detect.
+      yield* streamBlank(40);
+      assert.isTrue(yield* acp.nextTurnRejected());
+      activity = undefined;
       yield* acp.controller().emitSessionUpdate(u.msg("Working."));
       yield* streamBlank(25);
       yield* acp.controller().emitSessionUpdate(u.msg("Done."));
