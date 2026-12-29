@@ -275,13 +275,20 @@ function ActionLine(props: {
 export function SourceControlSections(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  /** Several environments are selected, so headings name the one these sections edit. */
+  readonly named: boolean;
 }) {
+  const titleSuffix = props.named ? ` · ${props.target.label}` : "";
   // One page block, so it spaces its own sections like SettingsPage does.
   return (
     <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
+      <EnvironmentProviders
+        target={props.target}
+        canWrite={props.canWrite}
+        titleSuffix={titleSuffix}
+      />
       {props.target.serverConfig.environment.capabilities.issues === true ? (
-        <EnvironmentTrackers target={props.target} />
+        <EnvironmentTrackers target={props.target} titleSuffix={titleSuffix} />
       ) : null}
     </View>
   );
@@ -290,6 +297,7 @@ export function SourceControlSections(props: {
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly canWrite: boolean;
+  readonly titleSuffix: string;
 }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
@@ -302,7 +310,10 @@ function EnvironmentProviders(props: {
   const disabled = !props.canWrite || !canUpdate;
   if (items.length === 0) {
     return discovery.error ? (
-      <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
+      <GroupedSection
+        title={`${m(msg("Source control providers"))}${props.titleSuffix}`}
+        footer={discovery.error}
+      >
         <ActionLine
           icon="arrow.clockwise"
           title={m(msg("Scan again"))}
@@ -327,7 +338,7 @@ function EnvironmentProviders(props: {
   };
   return (
     <>
-      <GroupedSection title={m(msg("Source control providers"))}>
+      <GroupedSection title={`${m(msg("Source control providers"))}${props.titleSuffix}`}>
         {items.map((item) => {
           const definition = sourceControlClients.find(item.kind);
           return (
@@ -358,7 +369,10 @@ function EnvironmentProviders(props: {
   );
 }
 
-function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
+function EnvironmentTrackers(props: {
+  readonly target: SettingsTarget;
+  readonly titleSuffix: string;
+}) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
@@ -369,13 +383,16 @@ function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
   ]);
   if (trackers.length === 0) {
     return query.error ? (
-      <GroupedSection title={m(msg("Issue trackers"))} footer={query.error}>
+      <GroupedSection
+        title={`${m(msg("Issue trackers"))}${props.titleSuffix}`}
+        footer={query.error}
+      >
         <ActionLine icon="arrow.clockwise" title={m(msg("Try again"))} onPress={query.refresh} />
       </GroupedSection>
     ) : null;
   }
   return (
-    <GroupedSection title={m(msg("Issue trackers"))}>
+    <GroupedSection title={`${m(msg("Issue trackers"))}${props.titleSuffix}`}>
       {trackers.map((tracker) => (
         <IntegrationRow
           key={`${tracker.tracker}-${tracker.accountId ?? ""}`}
@@ -410,6 +427,13 @@ function useDetailEnvironment(environmentId: EnvironmentId) {
     AuthSettingsWriteScope,
   );
   return { environment, canWrite };
+}
+
+/** ` · <machine>` while several environments are connected, so a detail form names where it saves. */
+function useDestinationSuffix(environmentId: EnvironmentId) {
+  const targets = useAtomValue(settingsTargetsAtom);
+  const target = targets.find((entry) => entry.environmentId === environmentId);
+  return targets.length > 1 && target ? ` · ${target.label}` : "";
 }
 
 function Unavailable() {
@@ -632,6 +656,7 @@ function SourceControlTokenForm(props: {
   const m = useMessages();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
+  const destination = useDestinationSuffix(environmentId);
   // Translates the GitHub definition's English `tokenAccess`, as apps/mobile does.
   const tokenAccess =
     definition.kind === "github"
@@ -679,7 +704,7 @@ function SourceControlTokenForm(props: {
   const locked = props.disabled || saving;
   return (
     <>
-      <GroupedSection title={props.title}>
+      <GroupedSection title={`${props.title}${destination}`}>
         <TextBlock
           lines={[
             m(
@@ -695,6 +720,7 @@ function SourceControlTokenForm(props: {
         />
         <SecretRow
           title={m(msg`${{ provider: definition.label }} token`)}
+          promptTitle={`${m(msg`${{ provider: definition.label }} token`)}${destination}`}
           {...(saved ? { subtitle: m(msg("Saved. Enter a new token to replace it")) } : {})}
           placeholder={m(msg({ context: "access token field" })`Token`)}
           confirmText={m(msg("Save"))}
@@ -743,6 +769,7 @@ function SourceControlHostFieldsForm(props: {
   const m = useMessages();
   const { definition } = props;
   const { environmentId } = props.environment;
+  const destination = useDestinationSuffix(environmentId);
   const saved: Readonly<Record<string, unknown>> =
     props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
@@ -775,12 +802,13 @@ function SourceControlHostFieldsForm(props: {
   const locked = props.disabled || saving;
   return (
     <>
-      <GroupedSection title={m(msg("Credentials"))}>
+      <GroupedSection title={`${m(msg("Credentials"))}${destination}`}>
         {fields.map((field) =>
           field.secret ? (
             <SecretRow
               key={field.key}
               title={field.label}
+              promptTitle={`${field.label}${destination}`}
               {...(drafts[field.key]
                 ? { subtitle: m(msg("Entered. Save to keep it")) }
                 : isSet(field.key)
@@ -899,6 +927,7 @@ function IssueTrackerCredentialForm(props: {
 }) {
   const m = useMessages();
   const { environmentId, tracker } = props;
+  const destination = useDestinationSuffix(environmentId);
   const fields = tracker.credential.fields ?? [];
   const initialDrafts = props.addAccount ? {} : (tracker.fields ?? {});
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(initialDrafts);
@@ -946,7 +975,10 @@ function IssueTrackerCredentialForm(props: {
   const replacing = tracker.connected && !props.addAccount;
   return (
     <>
-      <GroupedSection title={props.title} {...(props.footer ? { footer: props.footer } : {})}>
+      <GroupedSection
+        title={`${props.title}${destination}`}
+        {...(props.footer ? { footer: props.footer } : {})}
+      >
         {fields.map((field) => (
           <LabeledField
             key={`${field.key}-${generation}`}
@@ -967,7 +999,7 @@ function IssueTrackerCredentialForm(props: {
                 : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
           }
           {...(replacing ? { subtitle: m(msg("Saved. Enter a new value to replace it")) } : {})}
-          promptTitle={tracker.credential.label}
+          promptTitle={`${tracker.credential.label}${destination}`}
           placeholder={tracker.credential.label}
           confirmText={
             replacing
