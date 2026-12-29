@@ -12,6 +12,10 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
@@ -21,6 +25,7 @@ import {
 import {
   agentDeviceConfigPath,
   agentDeviceSession,
+  releaseAgentDeviceSession,
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
 
@@ -393,5 +398,52 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         Effect.provideService(HostProcess.ExecutablePath, process.execPath),
         Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
+  );
+});
+
+describe("a failed agent-device close", () => {
+  const endpoint = { baseUrl: "http://agent.test", token: "test" };
+
+  it.effect("does not report a refused close as a lost connection", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              {
+                jsonrpc: "2.0",
+                id: "t3-session",
+                error: {
+                  code: -32000,
+                  message:
+                    "Session cleanup left 1 resource(s) unreleased: recording: Android recording artifact holds no video",
+                  data: { code: "COMMAND_FAILED" },
+                },
+              },
+              { status: 500 },
+            ),
+          ),
+        ),
+      );
+      const error = yield* releaseAgentDeviceSession(
+        http,
+        endpoint,
+      )("t3-session").pipe(Effect.flip);
+      expect(error.message).not.toContain("Could not communicate with device support");
+    }),
+  );
+
+  it.effect("does not report a slow close as a lost connection", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make(() => Effect.never);
+      const closing = yield* releaseAgentDeviceSession(
+        http,
+        endpoint,
+      )("t3-session").pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("5 minutes");
+      const error = yield* Fiber.join(closing);
+      expect(error.message).not.toContain("Could not communicate with device support");
+    }),
   );
 });
