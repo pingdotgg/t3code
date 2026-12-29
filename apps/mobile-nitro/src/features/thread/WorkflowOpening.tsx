@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadOutline } from "@t3tools/client-runtime/state/models";
 import {
   resolveWorkflowOpening,
   workflowOpeningHeadline,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
@@ -19,76 +18,28 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { CopyButton } from "./Timeline.tsx";
+import { CopyButton, useOpenAgentThread } from "./Timeline.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
 const FOLDED_SCRIPT_LINES = 10;
-const NO_THREAD_ATOM = Atom.make<EnvironmentThreadOutline | null>(null);
 
-/** Whether `messageId` is the workflow script that opens a coordinator thread. */
-export function useIsWorkflowOpeningMessage(ref: ScopedThreadRef, messageId: string): boolean {
-  return useAtomValue(environmentThreadDetails.threadOutlineAtom(ref), (thread) => {
-    if (thread === null) return false;
-    const { messages } = thread.projection;
-    return (
-      workflowOpeningParentThreadId({ thread: thread.projection.thread, messages }) !== null &&
-      messages.find((message) => message.role === "user")?.id === messageId
-    );
+/** The parent of the workflow whose script is `messageId`, or null for any other message. */
+export function useWorkflowOpeningParentId(ref: ScopedThreadRef, messageId: string) {
+  return useAtomValue(environmentThreadDetails.threadOutlineAtom(ref), (outline) => {
+    if (outline === null) return null;
+    const { thread, messages } = outline.projection;
+    return messages.find((message) => message.role === "user")?.id === messageId
+      ? workflowOpeningParentThreadId({ thread, messages })
+      : null;
   });
-}
-
-/** apps/mobile's useWorkflowOpening: a workflow coordinator thread's opening script and members. */
-function useWorkflowOpening(ref: ScopedThreadRef) {
-  const m = useMessages();
-  const threadAtom = environmentThreadDetails.threadOutlineAtom(ref);
-  // Selected as a primitive so an ordinary thread's updates never change the result.
-  const parentId = useAtomValue(threadAtom, (thread) =>
-    thread === null
-      ? null
-      : workflowOpeningParentThreadId({
-          thread: thread.projection.thread,
-          messages: thread.projection.messages,
-        }),
-  );
-  const projection = useAtomValue(threadAtom, (thread) =>
-    parentId === null ? null : (thread?.projection ?? null),
-  );
-  const parentSubagents = useAtomValue(
-    parentId === null
-      ? NO_THREAD_ATOM
-      : environmentThreadDetails.threadOutlineAtom(scopeThreadRef(ref.environmentId, parentId)),
-    (parent) => (parentId === null ? null : (parent?.projection.subagents ?? null)),
-  );
-  const coordinator =
-    parentSubagents?.find((subagent) => subagent.childThreadId === ref.threadId) ?? null;
-  const opening =
-    projection === null
-      ? null
-      : resolveWorkflowOpening(
-          {
-            thread: projection.thread,
-            messages: projection.messages,
-            parentSubagents,
-          },
-          m,
-        );
-  return opening === null ? null : { opening, coordinator };
 }
 
 /** apps/mobile's ThreadWorkflowOpening: the workflow's plan in place of its script message. */
 export function WorkflowOpening(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly onOpen: (threadId: ScopedThreadRef["threadId"], title: string) => void;
+  readonly parentThreadId: ThreadId;
 }) {
-  const value = useWorkflowOpening(props.threadRef);
-  return value === null ? null : <WorkflowOpeningBlock {...props} value={value} />;
-}
-
-function WorkflowOpeningBlock(props: {
-  readonly threadRef: ScopedThreadRef;
-  readonly value: NonNullable<ReturnType<typeof useWorkflowOpening>>;
-  readonly onOpen: (threadId: ScopedThreadRef["threadId"], title: string) => void;
-}) {
+  const { environmentId, threadId } = props.threadRef;
   const theme = useTheme();
   const m = useMessages();
   const typography = useAppearanceTypography();
@@ -97,9 +48,21 @@ function WorkflowOpeningBlock(props: {
     appearance.baseFontSize,
     appearance.isCodeFontSizeCustom ? appearance.codeFontSize : null,
   );
-  const { opening, coordinator } = props.value;
-  const headline = workflowOpeningHeadline(opening, m);
+  const openAgentThread = useOpenAgentThread();
   const [expanded, setExpanded] = useState(false);
+  const projection = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(props.threadRef),
+    (outline) => outline?.projection ?? null,
+  );
+  const parentSubagents = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(scopeThreadRef(environmentId, props.parentThreadId)),
+    (outline) => outline?.projection.subagents ?? null,
+  );
+  const opening =
+    projection === null ? null : resolveWorkflowOpening({ ...projection, parentSubagents }, m);
+  if (opening === null) return null;
+  const coordinator = parentSubagents?.find((subagent) => subagent.childThreadId === threadId);
+  const headline = workflowOpeningHeadline(opening, m);
   const script = opening.script.trimEnd();
   const lines = script.split("\n");
   const canFold = lines.length > FOLDED_SCRIPT_LINES;
@@ -133,12 +96,14 @@ function WorkflowOpeningBlock(props: {
           </Text>
         ) : null}
       </View>
-      {coordinator !== null && opening.group !== null ? (
+      {coordinator !== undefined && opening.group !== null ? (
         <ThreadWorkflowGroup
-          environmentId={props.threadRef.environmentId}
+          environmentId={environmentId}
           subagent={coordinator}
           group={opening.group}
-          onOpen={props.onOpen}
+          onOpen={(childThreadId, title) =>
+            openAgentThread({ environmentId, threadId: childThreadId }, title)
+          }
         />
       ) : null}
       {/* Plain text, not a markdown code block: the block's own copy button would copy only the folded lines. */}

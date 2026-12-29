@@ -777,11 +777,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
-  // Kept out of activityMenuItems: the inspector preview's menu omits Agents, as apps/mobile does.
-  const agentsMenuItems = hasSubagents
-    ? [{ id: "thread-agents", title: m(msg("Agents")), icon: "person.2", onPress: openAgents }]
-    : [];
   const activityMenuItems = [
+    ...(hasSubagents && inspectorPreview === undefined
+      ? [{ id: "thread-agents", title: m(msg("Agents")), icon: "person.2", onPress: openAgents }]
+      : []),
     ...(canShowSideChats
       ? [
           {
@@ -1362,6 +1361,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       toggleAgentsInspector,
     ],
   );
+  // For threads that show a bar instead of the composer, which has its own pill.
+  const agentsPill = (
+    <ThreadStatusPills
+      threadRef={threadRef}
+      queuedCount={0}
+      hasSubagents={hasSubagents}
+      onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+    />
+  );
 
   return (
     <ThreadInspectorPreviewContext.Provider
@@ -1385,12 +1393,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     id: "git",
                     title: gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
-                    items: [
-                      ...agentsMenuItems,
-                      ...activityMenuItems,
-                      ...gitMenu.items,
-                      ...threadMenuItems,
-                    ],
+                    items: [...activityMenuItems, ...gitMenu.items, ...threadMenuItems],
                   },
                   ...(terminalMenuItems.length === 0
                     ? []
@@ -1472,12 +1475,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           >
             <ThreadHandoffCard thread={shell} />
             <ChildThreadApprovals threadRef={threadRef} />
-            <ThreadStatusPills
-              threadRef={threadRef}
-              queuedCount={0}
-              hasSubagents={hasSubagents}
-              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-            />
+            {agentsPill}
             <ProviderSubagentBar
               provider={providerSubagentProvider}
               modelLabel={
@@ -1522,12 +1520,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               gap: 6,
             }}
           >
-            <ThreadStatusPills
-              threadRef={threadRef}
-              queuedCount={0}
-              hasSubagents={hasSubagents}
-              onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
-            />
+            {agentsPill}
             <ThreadHandoffCard thread={shell} />
           </View>
         ) : (

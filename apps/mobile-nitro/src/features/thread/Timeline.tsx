@@ -135,7 +135,7 @@ import {
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
-import { useIsWorkflowOpeningMessage, WorkflowOpening } from "./WorkflowOpening.tsx";
+import { useWorkflowOpeningParentId, WorkflowOpening } from "./WorkflowOpening.tsx";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -797,17 +797,9 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
-  const isWorkflowOpening = useIsWorkflowOpeningMessage(threadRef, message.id);
-  const openAgentThread = useOpenAgentThread();
-  if (isWorkflowOpening) {
-    return (
-      <WorkflowOpening
-        threadRef={threadRef}
-        onOpen={(threadId, title) =>
-          openAgentThread({ environmentId: threadRef.environmentId, threadId }, title)
-        }
-      />
-    );
+  const workflowParentId = useWorkflowOpeningParentId(threadRef, message.id);
+  if (workflowParentId !== null) {
+    return <WorkflowOpening threadRef={threadRef} parentThreadId={workflowParentId} />;
   }
   if (isThreadMoveMessage(message)) {
     return (
@@ -1600,7 +1592,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
 }
 
 /** Opens an agent's thread as its rows do: in the inspector where the layout has one, else pushed. */
-function useOpenAgentThread() {
+export function useOpenAgentThread() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
   return (target: SubagentThreadTarget, title: string) => {
