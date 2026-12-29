@@ -3737,11 +3737,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               // OpenCode names no session when it could not load a skill, agent, command or plugin.
               // It goes on without it, and so does every turn.
               if (sessionId === undefined) {
-                yield* Effect.logWarning("OpenCode reported an error outside of any session.", {
-                  provider: OPENCODE_PROVIDER,
-                  errorTag: event.properties.error?.name,
-                  cause: event.properties.error,
-                });
+                yield* Effect.logWarning(
+                  "OpenCode reported an error outside of any session.",
+                  Cause.fail(openCodeErrorMessage(event)),
+                ).pipe(
+                  Effect.annotateLogs({
+                    provider: OPENCODE_PROVIDER,
+                    errorTag: event.properties.error?.name,
+                  }),
+                );
                 return;
               }
               const state = threads.get(sessionId);
