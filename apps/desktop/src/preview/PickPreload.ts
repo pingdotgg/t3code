@@ -1873,16 +1873,24 @@ function startAnnotation(
     composingIn = null;
   });
   const onKeyDown = (event: KeyboardEvent): void => {
+    const isPlainEscape =
+      event.key === "Escape" &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey;
     // Some browsers drop isComposing on an Escape the input method still owns.
-    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
+    if (isPlainEscape && composingIn && composingIn === shadowRoot.activeElement) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
-      if (event.key === "Escape" && voiceBusy) {
+      if (isPlainEscape && voiceBusy) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        voiceKeyCode = null;
-        pendingVoiceSubmission = null;
-        sendVoice("key", event);
+        if (!event.repeat) {
+          voiceKeyCode = null;
+          pendingVoiceSubmission = null;
+          sendVoice("key", event);
+        }
         return;
       }
       if (voiceAvailable && editor.style.display !== "none" && isDictationChord(event)) {
@@ -1893,13 +1901,24 @@ function startAnnotation(
         return;
       }
     }
-    if (event.key === "Escape" && !event.isComposing) {
+    if (isPlainEscape && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       event.stopPropagation();
-      teardown(true);
+      if (!event.repeat) teardown(true);
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
+    if (
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.getModifierState?.("AltGraph")
+    ) {
+      return;
+    }
     // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
     const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
     if (keys.has("v")) tool = "select";

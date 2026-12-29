@@ -131,6 +131,54 @@ it("switches tools by physical key on a non-Latin layout, but not for punctuatio
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("ignores modifier keys on tool shortcuts", () => {
+  startAnnotation();
+
+  for (const init of [
+    { key: "r", code: "KeyR", metaKey: true },
+    { key: "d", code: "KeyD", ctrlKey: true },
+    { key: "e", code: "KeyE", altKey: true },
+    { key: "R", code: "KeyR", shiftKey: true },
+  ]) {
+    window.dispatchEvent(new KeyboardEvent("keydown", init));
+    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  }
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("ignores modified or held Escape without tearing down the overlay", () => {
+  ipcSend.calls.length = 0;
+  startAnnotation();
+
+  for (const init of [
+    { key: "Escape", metaKey: true },
+    { key: "Escape", ctrlKey: true },
+    { key: "Escape", altKey: true },
+    { key: "Escape", shiftKey: true },
+  ]) {
+    const event = new KeyboardEvent("keydown", { ...init, cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+    expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+  }
+
+  const repeatedEscape = new KeyboardEvent("keydown", {
+    key: "Escape",
+    repeat: true,
+    cancelable: true,
+  });
+  window.dispatchEvent(repeatedEscape);
+  expect(repeatedEscape.defaultPrevented).toBe(true);
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBeNull();
+  expect(ipcSend.calls).toContainEqual([ELEMENT_PICKED_CHANNEL, null]);
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {

@@ -10,6 +10,8 @@ const keyboardEvent = (
   metaKey: false,
   ctrlKey: false,
   shiftKey: false,
+  altKey: false,
+  repeat: false,
   isComposing: false,
   ...overrides,
 });
@@ -22,5 +24,17 @@ describe("resolveAnnotationSubmission", () => {
     expect(
       resolveAnnotationSubmission(keyboardEvent({ isTrusted: false, metaKey: true }), true),
     ).toBeNull();
+  });
+
+  it("ignores Alt+Enter and repeated Enter submissions", () => {
+    expect(resolveAnnotationSubmission(keyboardEvent({ altKey: true }), true)).toBeNull();
+    expect(
+      resolveAnnotationSubmission(keyboardEvent({ metaKey: true, altKey: true }), true),
+    ).toBeNull();
+    expect(resolveAnnotationSubmission(keyboardEvent({ repeat: true }), true)).toBeNull();
+    expect(
+      resolveAnnotationSubmission(keyboardEvent({ ctrlKey: true, repeat: true }), true),
+    ).toBeNull();
+    expect(resolveAnnotationSubmission(keyboardEvent({ keyCode: 229 }), true)).toBeNull();
   });
 });
