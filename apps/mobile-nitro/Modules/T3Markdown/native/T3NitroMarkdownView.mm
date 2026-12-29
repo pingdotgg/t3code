@@ -535,6 +535,7 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSArray<CALayer *> *_observedLayers;
   __weak UICollectionViewCell *_enclosingCell;
   __weak UIScrollView *_enclosingScrollView;
+  BOOL _hasNestedScrollViews;
   CGFloat _lastLaidOutHeight;
   CGFloat _lastViewportScrollY;
   BOOL _viewportSettled;
@@ -1640,6 +1641,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     _recreateSegments = YES;
   }
   _style = style;
+  _dynamicBlockProps.copyLabel = [_style label:@"copy" fallback:@"Copy"];
+  _dynamicBlockProps.copyAsMarkdownLabel = [_style label:@"copyAsMarkdown" fallback:@"Copy as Markdown"];
   [self updateLinkMenus];
   [self updateConfig];
 }
@@ -2054,24 +2057,33 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
 
 /// Text follows its scroll view's bounds, but a list also moves or resizes cells (e.g. expanding a
 /// collapsed description) without scrolling. Observing position, bounds and hidden up to the scroll
-/// view keeps the drawn tiles synced across layout and cell-recycle visibility changes.
+/// view keeps the drawn tiles synced across layout and cell-recycle visibility changes. Inside
+/// nested scroll views the inner one moves too, so observe up to the outermost.
 - (void)observeGeometry
 {
   NSMutableArray<CALayer *> *layers = [NSMutableArray array];
   UICollectionViewCell *foundCell = nil;
   UIScrollView *foundScrollView = nil;
+  BOOL nested = NO;
   if (self.window != nil) {
+    NSMutableArray<CALayer *> *pending = [NSMutableArray array];
     for (UIView *view = self; view != nil; view = view.superview) {
       if ([view isKindOfClass:[UIScrollView class]]) {
-        foundScrollView = (UIScrollView *)view;
-        break;
+        [layers addObjectsFromArray:pending];
+        [pending removeAllObjects];
+        nested = foundScrollView != nil;
+        foundScrollView = foundScrollView ?: (UIScrollView *)view;
       }
-      if (foundCell == nil && [view isKindOfClass:[UICollectionViewCell class]]) {
+      if (foundScrollView == nil && foundCell == nil && [view isKindOfClass:[UICollectionViewCell class]]) {
         foundCell = (UICollectionViewCell *)view;
       }
-      [layers addObject:view.layer];
+      [pending addObject:view.layer];
+    }
+    if (foundScrollView == nil) {
+      [layers addObjectsFromArray:pending];
     }
   }
+  _hasNestedScrollViews = nested;
   _enclosingCell = foundCell;
   _enclosingScrollView = foundScrollView;
   if ([_observedLayers isEqualToArray:layers]) {
@@ -2115,7 +2127,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     return;
   }
   UIScrollView *scrollView = _enclosingScrollView;
-  if (_viewportSettled && !_needsSegmentViewportSync && scrollView != nil) {
+  if (_viewportSettled && !_needsSegmentViewportSync && scrollView != nil && !_hasNestedScrollViews) {
     CGFloat scrollY = scrollView.contentOffset.y;
     if (fabs(scrollY - _lastViewportScrollY) < 96.0) {
       return;
