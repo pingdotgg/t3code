@@ -38,6 +38,7 @@ interface RateLimitLease extends RateLimitKey {
 }
 
 interface RateLimitEntry {
+  readonly blockInteractive?: boolean;
   readonly attempt: number;
   readonly generation: number;
   readonly retryAt: number;
@@ -74,8 +75,11 @@ export class SourceControlRateLimit extends Context.Service<
       options?: { readonly allowPaused: boolean },
     ) => Effect.Effect<number, SourceControlRateLimitPausedError>;
     readonly recordRateLimit: (
-      input: RateLimitLease & { readonly retryAt?: number | undefined },
-    ) => Effect.Effect<void>;
+      input: RateLimitLease & {
+        readonly retryAt?: number | undefined;
+        readonly secondaryBackoff?: Duration.Duration;
+      },
+    ) => Effect.Effect<number>;
     readonly recordSuccess: (input: RateLimitLease) => Effect.Effect<void>;
   }
 >()("@t3tools/source-control-core/server/SourceControlRateLimit") {}
@@ -84,9 +88,9 @@ function normalizedKey(key: RateLimitKey, scope: string): string {
   return `${key.provider}\0${key.host.trim().toLowerCase()}\0${scope}`;
 }
 
-function fallbackCooldownMs(attempt: number): number {
+function fallbackCooldownMs(attempt: number, initial = FALLBACK_COOLDOWN): number {
   return Math.min(
-    Duration.toMillis(FALLBACK_COOLDOWN) * 2 ** Math.max(0, attempt - 1),
+    Duration.toMillis(initial) * 2 ** Math.max(0, attempt - 1),
     Duration.toMillis(MAX_FALLBACK_COOLDOWN),
   );
 }
@@ -113,7 +117,11 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
     const entry = (yield* Ref.get(entries)).get(key);
-    if (entry !== undefined && entry.retryAt > now && options?.allowPaused !== true) {
+    if (
+      entry !== undefined &&
+      entry.retryAt > now &&
+      (entry.blockInteractive || options?.allowPaused !== true)
+    ) {
       return yield* new SourceControlRateLimitPausedError({
         provider: input.provider,
         host: input.host.trim().toLowerCase(),
@@ -128,9 +136,15 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const now = yield* Clock.currentTimeMillis;
     const key = normalizedKey(input, yield* CredentialScope);
-    yield* Ref.update(entries, (current) => {
+    const secondary = input.secondaryBackoff !== undefined;
+    const updated = yield* Ref.updateAndGet(entries, (current) => {
       const previous = current.get(key);
-      if (previous !== undefined && previous.generation > input.lease) {
+      // A concurrent secondary refusal must still upgrade a background-only pause.
+      if (
+        previous !== undefined &&
+        previous.generation > input.lease &&
+        (!secondary || previous.blockInteractive)
+      ) {
         if (previous.retryAt <= now && (input.retryAt === undefined || input.retryAt <= now)) {
           return current;
         }
@@ -148,7 +162,7 @@ export const make = Effect.gen(function* () {
       const proposedRetryAt =
         input.retryAt !== undefined && input.retryAt > now
           ? input.retryAt
-          : now + fallbackCooldownMs(attempt);
+          : now + fallbackCooldownMs(attempt, input.secondaryBackoff);
       const retryAt =
         previous !== undefined && previous.retryAt > now
           ? Math.max(previous.retryAt, proposedRetryAt)
@@ -156,11 +170,13 @@ export const make = Effect.gen(function* () {
       const next = new Map(current);
       next.set(key, {
         attempt,
+        blockInteractive: secondary,
         generation: Math.max(previous?.generation ?? 0, input.lease) + 1,
         retryAt,
       });
       return next;
     });
+    return updated.get(key)!.retryAt;
   });
 
   const recordSuccess: SourceControlRateLimit["Service"]["recordSuccess"] = Effect.fn(
