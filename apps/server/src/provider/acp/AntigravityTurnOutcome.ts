@@ -118,6 +118,7 @@ const TRANSPORT_ERROR_LINE =
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -180,21 +181,20 @@ const lastStepAfter =
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.type !== "number" || typeof row.idx !== "number") return undefined;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
     // A steer's reply only counts once agy has read the steer.
     if (plannerFinal && steered) {
       plannerFinal =
-        typeof row.idx === "number" &&
         database
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
     let blankReply = false;
     if (plannerFinal && hasFormat) {
-      if (row.format !== 0 || typeof row.idx !== "number") {
+      if (row.format !== 0) {
         plannerFinal = false;
       } else {
         const full = database
@@ -215,6 +215,7 @@ const lastStepAfter =
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      index: row.idx,
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -242,6 +243,13 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
 function statusError(text: string) {
   const match = STATUS_ERROR.exec(text);
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
+}
+
+// The message of a text that is only Antigravity's own "⚠ STATUS (code NNN): message" line.
+function failureWarningMessage(text: string): string | undefined {
+  const warning = /^\s*⚠\uFE0F?\s+(\S.*)$/su.exec(text)?.[1]?.trimEnd();
+  const error = warning === undefined ? null : statusError(warning);
+  return error !== null && error[0] === warning ? error[2]?.trim() : undefined;
 }
 
 function balancedJsonObject(text: string, start: number): string | undefined {
@@ -440,7 +448,17 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
+) => Effect.Effect<
+  | (NonNullable<ReturnType<typeof turnFailure>> & {
+      readonly isRepeatedBy?: (message: {
+        readonly messageId: string;
+        readonly text: string;
+      }) => boolean;
+    })
+  | typeof BLANK_REPLY
+  | "completed"
+  | undefined
+>;
 
 interface PromptBaseline {
   readonly root: string;
@@ -542,7 +560,18 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    if (failure !== undefined) return failure;
+    if (failure !== undefined) {
+      if (step?.type !== ERROR_STEP_TYPE) return failure;
+      return {
+        ...failure,
+        // The failure can cut, redact or reword the native message, and clients show no message
+        // for a usage limit; the warning then says more.
+        isRepeatedBy: ({ messageId, text }) =>
+          failure.failure.class !== "usage_limit" &&
+          messageId === `step-${step.index}` &&
+          failureWarningMessage(text) === failure.failure.message,
+      };
+    }
     // The reply finished but session/prompt never answered.
     if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;

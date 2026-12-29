@@ -139,8 +139,9 @@ const agyStartResult = (
 });
 
 const u = {
-  msg: (text: string): EffectAcpSchema.SessionUpdate => ({
+  msg: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_message_chunk",
+    ...(messageId === undefined ? {} : { messageId }),
     content: { type: "text", text },
   }),
   thought: (text: string): EffectAcpSchema.SessionUpdate => ({
@@ -1358,7 +1359,82 @@ describe("AntigravityAdapter workspace changes", () => {
   );
 });
 
-describe("AntigravityAdapter silent prompts", () => {
+describe("AntigravityAdapter prompt outcomes", () => {
+  it.effect("reports a native error once, and keeps a warning no failure replaces", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile();
+      const message = "Request contains an invalid argument.";
+      const detail = `INVALID_ARGUMENT (code 400): ${message}`;
+      const warning = `\n⚠ ${detail}\n`;
+      // Longer than a failure message can be, so the card loses the end.
+      const longDetail = `INVALID_ARGUMENT (code 400): Invalid tool schema: ${"properties.items.".repeat(260)}missing required field customer_id`;
+      const longWarning = `\n⚠ ${longDetail}\n`;
+      // Clients show no message for a usage limit.
+      const quotaDetail =
+        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.";
+      const quotaWarning = `\n⚠ ${quotaDetail}\n`;
+      let scenario: "fails" | "recovers" | "failsLong" | "failsQuota" = "fails";
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("errorCopy.onPrompt")(function* (_p, _o, ctrl) {
+            if (scenario === "failsLong") {
+              yield* profile.appendStep(17, 3, longDetail);
+              yield* ctrl.emitSessionUpdate(u.msg(longWarning, "step-5"));
+              return END_TURN;
+            }
+            if (scenario === "failsQuota") {
+              yield* profile.appendStep(17, 3, quotaDetail);
+              yield* ctrl.emitSessionUpdate(u.msg(quotaWarning, "step-6"));
+              return END_TURN;
+            }
+            if (scenario === "recovers") {
+              yield* profile.appendStep(17, 3, detail);
+              yield* ctrl.emitSessionUpdate(u.msg(warning, "step-3"));
+              yield* profile.appendStep(15, 3, "Done.");
+              return END_TURN;
+            }
+            // The model's reply quotes the same line the harness writes for the error step.
+            yield* profile.appendStep(15, 3, warning);
+            yield* ctrl.emitSessionUpdate(u.msg(warning, "step-1"));
+            yield* profile.appendStep(17, 3, `\u0012B${detail}\u001aGo stack`);
+            yield* ctrl.emitSessionUpdate(u.msg(warning, "step-2"));
+            return END_TURN;
+          }),
+        },
+      });
+      const replies = (turn: Parameters<typeof agy.harness.turnItems>[0]) =>
+        agy.harness
+          .turnItems(turn)
+          .filter((item) => item.type === "assistant_message")
+          .map((item) => [item.nativeItemRef?.nativeId?.split(":").at(-1), item.status, item.text]);
+
+      const failed = yield* agy.thread.startTurn("What went wrong?");
+      const terminal = yield* failed.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.message, message);
+      assert.deepEqual(replies(failed), [
+        ["step-1", "completed", warning],
+        ["step-2", "cancelled", ""],
+      ]);
+
+      scenario = "recovers";
+      const recovered = yield* agy.thread.startTurn("Try again.");
+      assert.equal((yield* recovered.awaitTerminal()).status, "completed");
+      assert.deepEqual(replies(recovered), [["step-3", "completed", warning]]);
+
+      scenario = "failsLong";
+      const failedLong = yield* agy.thread.startTurn("Once more.");
+      assert.equal((yield* failedLong.awaitTerminal()).status, "failed");
+      assert.deepEqual(replies(failedLong), [["step-5", "completed", longWarning]]);
+
+      scenario = "failsQuota";
+      const failedQuota = yield* agy.thread.startTurn("And again.");
+      assert.equal((yield* failedQuota.awaitTerminal()).failure?.class, "usage_limit");
+      assert.deepEqual(replies(failedQuota), [["step-6", "completed", quotaWarning]]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>
     Effect.gen(function* () {

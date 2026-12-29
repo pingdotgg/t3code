@@ -173,8 +173,13 @@ const QUOTED_NOTICE = Buffer.from(
 );
 const reusable = (failure: OrchestrationV2ProviderFailure) =>
   ({ failure, threadDisposition: "reusable" }) as const;
-const failureOf = <A>(outcome: A | "completed") =>
-  outcome === "completed" ? assert.fail("expected no completed outcome") : outcome;
+const failureOf = <A extends object>(outcome: A | "completed" | undefined) => {
+  if (outcome === "completed") return assert.fail("expected no completed outcome");
+  if (outcome === undefined) return undefined;
+  // The adapter test covers which message repeats the failure.
+  const { isRepeatedBy: _, ...failure } = outcome as A & { isRepeatedBy?: unknown };
+  return failure;
+};
 
 describe("watchAntigravityPromptOutcome", () => {
   it.effect("fails only turns whose own steps end in an upstream error", () =>
