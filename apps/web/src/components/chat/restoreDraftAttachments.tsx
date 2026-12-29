@@ -1,22 +1,47 @@
-import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  type ComposerContextReference,
+  formatInlineContextReference,
+  removeInlineContextReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { msg, type Msg, useMessages } from "gt-react";
 
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  composerFileDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
 import { toastManager } from "../ui/toast";
+import { composerImageDedupKey } from "./composerAttachmentFiles";
 
 function ToastMessage({ message }: { readonly message: string | Msg }) {
   const m = useMessages();
   return m(message);
 }
 
-/** Returns attachments to a draft. Any past the per-message limit lose their chips and are named in a toast. */
+/** Maps the chip of each attachment the draft skipped to the chip of the copy it holds. */
+function keptCopyReferences<T extends { readonly id: string }>(
+  returned: ReadonlyArray<T>,
+  held: ReadonlyArray<T>,
+  dedupKey: (attachment: T) => string,
+  reference: (attachment: T) => ComposerContextReference,
+): Array<[string, ComposerContextReference]> {
+  const heldIds = new Set(held.map(({ id }) => id));
+  const heldByKey = new Map(held.map((attachment) => [dedupKey(attachment), attachment]));
+  return returned.flatMap((attachment) => {
+    const kept = heldIds.has(attachment.id) ? undefined : heldByKey.get(dedupKey(attachment));
+    return kept ? [[reference(attachment).contextId, reference(kept)]] : [];
+  });
+}
+
+/**
+ * Returns attachments to a draft. Chips of one it already holds a copy of move to that copy.
+ * Any past the per-message limit lose their chips and are named in a toast.
+ */
 export function restoreDraftAttachments(
   target: ComposerThreadTarget,
   images: ComposerImageAttachment[],
@@ -32,6 +57,25 @@ export function restoreDraftAttachments(
     onCapacityExceeded: (file) =>
       dropped.push({ name: file.name, contextId: fileContextReference(file).contextId }),
   });
+  const draft = store.getComposerDraft(target);
+  const keptCopies = new Map([
+    ...keptCopyReferences(
+      images,
+      draft?.images ?? [],
+      composerImageDedupKey,
+      imageContextReference,
+    ),
+    ...keptCopyReferences(files, draft?.files ?? [], composerFileDedupKey, fileContextReference),
+  ]);
+  if (keptCopies.size > 0 && draft) {
+    store.setPrompt(
+      target,
+      replaceComposerContextReferences(draft.prompt, ({ contextId, source }) => {
+        const kept = keptCopies.get(contextId);
+        return kept ? formatInlineContextReference(kept) : source;
+      }),
+    );
+  }
   if (dropped.length === 0) return;
   const prompt = store.getComposerDraft(target)?.prompt ?? "";
   const chipFreePrompt = removeInlineContextReference(

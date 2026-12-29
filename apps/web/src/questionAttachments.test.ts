@@ -13,6 +13,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { readComposerImageBytes } from "./components/chat/composerAttachmentFiles";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -23,7 +24,11 @@ import { toastManager } from "./components/ui/toast";
 import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference } from "./lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  threadContextReference,
+} from "./lib/composerContextRecords";
 import {
   createPendingUserInputVoicePersistentDraft,
   questionAttachmentDraftId,
@@ -262,6 +267,56 @@ it.each(["cancelled"] as const)(
     expect(usePendingUserInputAnswers.getState()).toEqual({});
   },
 );
+
+it("points every chip at the kept copy when a stopped question's answers share an attachment", async () => {
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const request = RuntimeRequestId.make("stopped-shared");
+  const notes = (id: string) => ({
+    type: "file" as const,
+    id,
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+    file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+  });
+  const photo = (id: string) => ({
+    type: "image" as const,
+    id,
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 5,
+    previewUrl: `blob:${id}`,
+    file: new File(["photo"], "photo.png", { type: "image/png" }),
+  });
+  const chips = (id: string) =>
+    [fileContextReference(notes(`notes-${id}`)), imageContextReference(photo(`photo-${id}`))]
+      .map(formatInlineContextReference)
+      .join(" and ");
+  for (const id of ["first", "second"]) {
+    const questionDraft = questionAttachmentDraftId(environmentId, threadId, request, id);
+    store.addFiles(questionDraft, [notes(`notes-${id}`)]);
+    const image = photo(`photo-${id}`);
+    await readComposerImageBytes(image.file);
+    store.addImages(questionDraft, [image]);
+  }
+  usePendingUserInputAnswers.setState({
+    [userInputDraftKey(environmentId, threadId, request)]: {
+      first: { customAnswer: `Like ${chips("first")}` },
+      second: { customAnswer: `Also ${chips("second")} here` },
+    },
+  });
+
+  makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+  )([{ id: request, status: "cancelled" }]);
+
+  const draft = store.getComposerDraft(thread);
+  expect(draft?.files.map(({ id }) => id)).toEqual(["notes-first"]);
+  expect(draft?.images.map(({ id }) => id)).toEqual(["photo-first"]);
+  expect(draft?.prompt).toBe(`Like ${chips("first")}\n\nAlso ${chips("first")} here`);
+});
 
 it.each(["failed send", "stopped question"] as const)(
   "a %s never drops images past the attachment limit without saying so",
