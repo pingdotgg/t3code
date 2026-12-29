@@ -34,6 +34,7 @@ const recentRow = <Msg>(
   options: {
     readonly onOpen: (url: string) => Msg;
     readonly onRemove: (url: string) => Msg;
+    readonly disabled: boolean;
     readonly now: number;
     readonly m: M;
     readonly faviconFor: (url: string) => string | null;
@@ -50,9 +51,9 @@ const recentRow = <Msg>(
     .attr("role", "listitem")
     .class("group relative flex w-full items-center")
     .children(
-      PlainButton(h, { onPress: options.onOpen(entry.url) })
+      PlainButton(h, { onPress: options.onOpen(entry.url), props: { disabled: options.disabled } })
         .class(
-          "flex w-full cursor-pointer items-center gap-3 px-3 py-3 pr-10 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full cursor-pointer items-center gap-3 px-3 py-3 pr-10 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
         )
         .children(
           pageIcon(h, options.faviconFor(entry.url)),
@@ -82,16 +83,17 @@ const serverRow = <Msg>(
   server: DiscoveredLocalServer,
   options: {
     readonly onOpen: (url: string) => Msg;
+    readonly disabled: boolean;
     readonly m: M;
     readonly faviconFor: (url: string) => string | null;
   },
 ) =>
-  PlainButton(h, { onPress: options.onOpen(server.url) })
+  PlainButton(h, { onPress: options.onOpen(server.url), props: { disabled: options.disabled } })
     .key(serverLabel(server))
     .attr("role", "listitem")
     .attr("aria-label", serverLabel(server))
     .class(
-      "group flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      "group flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64",
     )
     .children(
       pageIcon(h, options.faviconFor(server.url)),
@@ -121,6 +123,8 @@ export const PreviewEmptyState = <Msg>(
     readonly recents: ReadonlyArray<BrowserHistoryEntry>;
     readonly onOpen: (url: string) => Msg;
     readonly onRemoveRecent: (url: string) => Msg;
+    /** apps/web's openDisabled: a server tab's page takes no URL until this viewer has control. */
+    readonly openDisabled?: boolean | undefined;
     readonly now: number;
     readonly m: M;
     /** apps/web's PreviewFaviconIcon: the favicon a desktop preview captured for the page. */
@@ -129,6 +133,7 @@ export const PreviewEmptyState = <Msg>(
 ) => {
   const faviconFor = options.faviconFor ?? (() => null);
   const { m, servers, recents } = options;
+  const disabled = options.openDisabled === true;
   if (servers.length === 0 && recents.length === 0) {
     return Empty(h, {
       icon: LucideIcon(h, Globe, { size: 18 }).attr(
@@ -155,6 +160,7 @@ export const PreviewEmptyState = <Msg>(
                   recentRow(h, entry, {
                     onOpen: options.onOpen,
                     onRemove: options.onRemoveRecent,
+                    disabled,
                     now: options.now,
                     m,
                     faviconFor,
@@ -170,7 +176,7 @@ export const PreviewEmptyState = <Msg>(
                 sectionHeading(h, RadioTower, m(msg("Local servers"))),
                 discoveryList(h).children(
                   servers.map((server) =>
-                    serverRow(h, server, { onOpen: options.onOpen, m, faviconFor }),
+                    serverRow(h, server, { onOpen: options.onOpen, disabled, m, faviconFor }),
                   ),
                 ),
                 h.p
