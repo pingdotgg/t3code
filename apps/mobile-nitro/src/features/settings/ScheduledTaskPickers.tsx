@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
+import { mergeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
@@ -133,12 +134,10 @@ export function useScheduledTaskBranches(
     const page = AsyncResult.getOrElse(result, () => null);
     return page === null ? [] : [page];
   });
-  const refs = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) refs.set(ref.name, ref);
   const failed = results.find((result) => result._tag === "Failure");
   const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
   return {
-    branches: [...refs.values()],
+    branches: mergeBranchRefPages(pages),
     loaded: pages.length > 0,
     loading: results.length > 0 && pages.length < results.length && failed === undefined,
     error: failed?._tag === "Failure" ? formatQueryError(failed.cause) : null,

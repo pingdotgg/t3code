@@ -378,6 +378,7 @@ interface OpenAgyOptions {
   readonly interactionMode?: "default" | "plan";
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly modelSelection?: ModelSelection;
+  readonly models?: AntigravityAdapterOptions["models"];
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
@@ -408,24 +409,26 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     selfInvocation,
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
-    models: Effect.succeed([
-      {
-        slug: "gemini-4-neon",
-        name: "Gemini 4 Neon",
-        isCustom: false,
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "thought_level",
-              label: "Thinking",
-              type: "select",
-              role: "reasoning",
-              options: [{ id: "high", label: "High" }],
-            },
-          ],
+    models:
+      options.models ??
+      Effect.succeed([
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select",
+                role: "reasoning",
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
         },
-      },
-    ]),
+      ]),
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
     ...(options.onSessionEvent ? { onSessionEvent: options.onSessionEvent } : {}),
@@ -3300,6 +3303,68 @@ describe("AntigravityAdapter executed model", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+it.effect("runs at the catalog's default thinking level when the thread picked none", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity-thinking-test");
+    const modelSelection = { instanceId, model: "gemini-test-low" };
+    const agy = yield* openAgyHarness({
+      instanceId,
+      modelSelection,
+      models: Effect.succeed([
+        {
+          slug: "gemini-test-low",
+          name: "Gemini Test Low",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select",
+                role: "reasoning",
+                currentValue: "medium",
+                options: [
+                  { id: "medium", label: "Medium" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ]),
+      runtime: {
+        configOptions: [
+          ...agyConfigOptions(),
+          {
+            id: "thought_level",
+            name: "Thinking",
+            category: "thought_level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { value: "medium", name: "Medium" },
+              { value: "high", name: "High" },
+            ],
+          },
+        ],
+      },
+    });
+    yield* agy.thread.turn("use the default");
+    yield* agy.thread.turn("use high", {
+      modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "high" }] },
+    });
+    yield* agy.thread.turn("return to the default", { modelSelection });
+    assert.deepEqual(
+      agy
+        .controller()
+        .configWrites()
+        .filter(({ configId }) => configId === "thought_level")
+        .map(({ value }) => value),
+      ["medium", "high", "medium"],
+    );
+  }).pipe(Effect.provide(layerSession)),
+);
 
 describe("AntigravityAdapter runtime mode ceiling", () => {
   const modesSetFor = Effect.fn("modesSetFor")(function* (
