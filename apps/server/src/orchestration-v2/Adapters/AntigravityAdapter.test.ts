@@ -3913,6 +3913,59 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #68420 the Waiting strip kept a finished command until the later turn ended
+  it.effect(
+    "drops a detached command from pendingBackgroundTasks when it ends in a later turn",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-later-turn-end-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) => send(u.msg("On it.")).pipe(Effect.as(undefined)),
+          },
+        );
+        const awaitReply = (text: string) =>
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.includes(text),
+          );
+        const pendingTaskIds = () =>
+          (
+            agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+              .pendingBackgroundTasks ?? []
+          ).map((task) => task.taskId);
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* awaitReply("render once the fetch finishes");
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        yield* agy.thread.startTurn("turn 2");
+        yield* awaitReply("On it.");
+        assert.deepEqual(pendingTaskIds(), [agy.command.toolCallId]);
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        yield* agy.send(u.tc("call_later", "Run view_file", "read", "completed", {}));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_later",
+        );
+        assert.deepEqual(pendingTaskIds(), []);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
   it.effect("stops awaiting a detached command that never reports again", () =>
     Effect.gen(function* () {
