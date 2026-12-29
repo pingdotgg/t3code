@@ -41,6 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
+  makeSlotCorrections,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
 } from "../scheduledTasks/Schedule.ts";
@@ -453,9 +454,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
   );
   const unrepresentableSchedules = new Set<string>();
+  const slotCorrections = makeSlotCorrections();
+  let schedulesSweptAt: DateTime.DateTime | undefined;
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
+    slotCorrections.observe(DateTime.toEpochMillis(now));
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
@@ -465,6 +469,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         let nextAfter: DateTime.DateTime = now;
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
+          const corrected = slotCorrections.correct(
+            id,
+            trigger.schedule,
+            dueAt,
+            now,
+            schedulesSweptAt,
+          );
+          if (corrected !== null) {
+            yield* store.triggerSet(id, DateTime.formatIso(corrected));
+            continue;
+          }
           const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
           if (rezoned !== null) {
             // A crash can leave a time saved whose run has started: its new time is that same run.
@@ -517,6 +532,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* store.triggerSet(id, nextAt.toISOString());
       }
     }
+    schedulesSweptAt = now;
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
@@ -1367,7 +1383,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
   const answer: Workflows["Service"]["answer"] = Effect.fn("Workflows.answer")(
-    function* (runId, name, value, answeredBy) {
+    function* (runId, name, value, lookupAnsweredBy) {
+      const answeredBy = lookupAnsweredBy === undefined ? undefined : yield* lookupAnsweredBy;
       const wait = yield* store.waitAt({ runId, wait: name });
       // Answered already, or never asked: kept, it would answer whatever asks there next.
       if (wait === undefined || wait.request_json === null) return;

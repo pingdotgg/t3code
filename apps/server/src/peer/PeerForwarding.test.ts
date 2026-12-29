@@ -187,13 +187,15 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           real
             .listProjectThreads(input)
             .pipe(Effect.flatMap((threads) => Effect.forEach(threads, attachLinkOrigin))),
-        getShellSnapshot: () =>
+        readShellSnapshot: () =>
           real
-            .getShellSnapshot()
+            .readShellSnapshot()
             .pipe(
-              Effect.flatMap((snapshot) =>
-                Effect.forEach(snapshot.threads, attachLinkOrigin).pipe(
-                  Effect.map((threads) => ({ ...snapshot, threads })),
+              Effect.map(
+                Effect.flatMap((snapshot) =>
+                  Effect.forEach(snapshot.threads, attachLinkOrigin).pipe(
+                    Effect.map((threads) => ({ ...snapshot, threads })),
+                  ),
                 ),
               ),
             ),
@@ -631,6 +633,21 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
+it.effect("the links list says the machine it runs on is left out, not unlinked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access");
+
+      const listed = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      expect(listed.structuredContent).toMatchObject({
+        environmentId: laptop.environmentId,
+        links: [{ environmentId: box.environmentId }],
+        notListed: expect.stringMatching(/\b(this|current|own) (machine|environment)\b/i),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -703,6 +720,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         environmentId: laptop.environmentId,
         threadId: "thread:laptop-full",
         title: "thread:laptop-full",
+        receiverLabel: "Box",
       });
 
       // A plan-mode agent here may not steer that thread there: the box
@@ -987,6 +1005,19 @@ it.effect("runs any tool that takes a linked environment there", () =>
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
         { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
       ]);
+      // The link carries the full result, which an older version needs; the agent here gets it short.
+      const item = {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        itemId: "turn-item:box",
+      };
+      const itemRead = yield* a.call("thread:laptop-full", "t3_thread_read", item);
+      expect(itemRead.structuredContent).toMatchObject({
+        thread: { threadId: boxThread, title: expect.any(String), link: expect.any(String) },
+      });
+      expect(JSON.stringify(itemRead.structuredContent)).not.toContain('"runtimeMode"');
+      const clientItemRead = yield* a.callAsClient("t3_thread_read", item);
+      expect(clientItemRead.structuredContent).toMatchObject({ thread: { runtimeMode: "auto" } });
 
       // This environment's own id keeps the call here.
       const own = yield* a.call("thread:laptop-full", "t3_thread_configure", {

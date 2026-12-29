@@ -127,7 +127,9 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
-  readonly readChecks?: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">>;
+  readonly readChecks?: ReadonlyArray<
+    Pick<PullRequestCheck, "status" | "required"> & { readonly name?: string }
+  >;
   readonly snoozedUntil?: string;
 }
 
@@ -287,7 +289,7 @@ describe("PullRequestWatchService", () => {
 
   // regression: #56993 a CI run restarted on the same head (draft -> ready) is pending while the
   // summary rollup still reports the earlier run passing, so the watch never woke for it.
-  it.effect.each(["pending", "action-required"] as const)(
+  it.effect.each(["pending", "action-required", "skipped"] as const)(
     "seeds only the required check when a restarted run is %s",
     (status) =>
       Effect.scoped(
@@ -309,6 +311,27 @@ describe("PullRequestWatchService", () => {
             checksPending: true,
             pendingGateChecksAtStart: ["check-0"],
           });
+        }),
+      ),
+  );
+
+  it.effect(
+    "remembers a pipeline that finishes between the pending summary and the checks read",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          for (const names of [["Pipeline"], ["build", "test"]]) {
+            const harness = yield* makeHarness({
+              readChecksState: "pending",
+              readChecks: names.map((name) => ({ name, status: "success" })),
+            });
+            yield* harness.setWatching(true, { url: "https://github.com/t3tools/t3code/pull/9" });
+            const saved = yield* harness.getThread();
+            expect(saved?.pullRequests?.[0]?.watch).toMatchObject({
+              checksPending: true,
+              pendingGateChecksAtStart: names,
+            });
+          }
         }),
       ),
   );

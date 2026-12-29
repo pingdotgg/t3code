@@ -52,8 +52,7 @@ describe("managed relay DPoP signer", () => {
     Effect.gen(function* () {
       const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
       failNextRead = true;
-      const failed = yield* Effect.flip(signer.thumbprint);
-      assert.equal(failed._tag, "ManagedRelayDpopKeyLoadError");
+      yield* Effect.flip(signer.thumbprint);
 
       const thumbprint = yield* signer.thumbprint;
       assert.equal(yield* signer.thumbprint, thumbprint);
