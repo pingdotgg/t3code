@@ -121,8 +121,7 @@ export function guestLinkEnd(
   if (expiresAt === undefined) return null;
   const minute = 60_000;
   const endMs = Date.parse(expiresAt);
-  const minutesLeft =
-    Math.ceil(endMs / minute) - Math.floor(toServerClock(environmentId, nowMs) / minute);
+  const minutesLeft = Math.ceil((endMs - toServerClock(environmentId, nowMs)) / minute);
   return formatExpiresInLabel(expiresAt, endMs - minutesLeft * minute, resolve);
 }
 
@@ -134,9 +133,10 @@ export function sharedThreadLine(
   nowMs: number,
   resolve: M = mSource,
 ): string {
-  const end = guestLinkEnd(thread.environmentId, thread.expiresAt, nowMs, resolve);
-  const parts = [named ? thread.environmentLabel : null, end].filter((part) => part !== null);
-  return parts.length === 0 ? guestLinkStatus(thread.guestName, resolve) : parts.join(" · ");
+  const status =
+    guestLinkEnd(thread.environmentId, thread.expiresAt, nowMs, resolve) ??
+    guestLinkStatus(thread.guestName, resolve);
+  return named ? `${thread.environmentLabel} · ${status}` : status;
 }
 
 /** What a tap on a shared thread shows under its title. */
