@@ -89,7 +89,7 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
     // A tick can advance checkedAt during a failed refresh without a new probe.
-    const published = usageProbeTime(yield* input.getSnapshot);
+    let lastProbe = usageProbeTime(yield* input.getSnapshot);
     const usedBefore =
       input.before.usageLimits?.windows.filter((window) => window.usedPercent > 0) ?? [];
     const confirmed = (snapshot: UsageSnapshot) => {
@@ -100,9 +100,11 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
         !usageLimits ||
         usageLimits.unavailable?.reason === "probeFailed" ||
         probed === undefined ||
-        probed === published
+        probed === lastProbe
       )
         return false;
+      // A failed retry can republish a live tick derived from this probe.
+      lastProbe = probed;
       // Some resets refill a single window, so one drop is enough.
       return (
         usedBefore.length === 0 ||

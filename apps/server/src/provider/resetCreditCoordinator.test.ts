@@ -89,9 +89,10 @@ describe("ResetCreditCoordinator", () => {
         },
       });
       const live = limits("live", 40);
+      const staleProbe = limits("stale", 80);
       const duringRetry = {
         usageLimits: applyUsageLimitsUpdate({
-          previous: live.usageLimits,
+          previous: staleProbe.usageLimits,
           update: limits("tick", 0).usageLimits,
           checkedAt: "tick",
         }),
@@ -100,10 +101,11 @@ describe("ResetCreditCoordinator", () => {
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
-            // Failed reads republish a live update, including one received during the retry loop.
+            // A failed retry republishes a tick based on the preceding successful probe.
             Effect.map((n) => {
               if (n === 1) return live;
-              if (n === 2) return duringRetry;
+              if (n === 2) return staleProbe;
+              if (n === 3) return duringRetry;
               return limits(`t${n}`, n >= freshFrom ? 0 : 80);
             }),
           );
