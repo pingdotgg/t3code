@@ -701,7 +701,7 @@ export const layer = Layer.effect(
     });
 
     /** Sends a tab to `url`, and with `waitForLoad` returns once the page has loaded. */
-    const load = Effect.fnUntraced(function* (
+    const loadPage = Effect.fnUntraced(function* (
       browserTabId: number,
       url: string,
       waitForLoad: boolean,
@@ -749,6 +749,10 @@ export const layer = Layer.effect(
       );
       yield* Effect.raceFirst(Deferred.await(loaded), alreadyThere);
     }, Effect.scoped);
+
+    /** As `loadPage`, but a dialog of the page left or the one loaded ends the wait. */
+    const load = (browserTabId: number, url: string, waitForLoad: boolean) =>
+      engine.untilDialog(browserTabId, loadPage(browserTabId, url, waitForLoad));
 
     const statusOf = Effect.fnUntraced(function* (tab: AgentTab) {
       const live = yield* browserTab(tab);

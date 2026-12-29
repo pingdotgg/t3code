@@ -5,6 +5,7 @@ import type {
   PreviewAutomationNetworkEntry,
   PreviewAutomationOperation,
 } from "@t3tools/contracts/previewAutomation";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -41,6 +42,15 @@ const OPERATIONS: ReadonlyArray<PreviewAutomationOperation> = [
 // The browser shows a "being debugged" bar on every tab while a debugger is attached, so an
 // agent tab lets go of it once it has been quiet this long.
 const IDLE_DETACH = "45 seconds";
+
+// A page that shows a dialog from before the debugger attached never answers it, and the
+// protocol neither reports that dialog nor can answer it.
+const ATTACH_TIMEOUT = "5 seconds";
+const NO_ANSWER = new AutomationFailure({
+  tag: "PreviewAutomationExecutionError",
+  message:
+    "The page does not answer. It most likely shows a dialog that opened while no agent was working in it, which only the user can answer: ask them to, then try again. Navigating the tab elsewhere dismisses it.",
+});
 
 const MODIFIER_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 
@@ -189,6 +199,15 @@ export const layer = (
         return created;
       };
 
+      /** Completed when a tab's next dialog opens. */
+      const openings = new Map<number, Deferred.Deferred<void>>();
+      const nextDialog = (tabId: number) =>
+        Effect.suspend(() => {
+          const known = openings.get(tabId) ?? Deferred.makeUnsafe<void>();
+          openings.set(tabId, known);
+          return Deferred.await(known);
+        });
+
       const command = (tabId: number, method: string, params?: object) =>
         call(`debugger ${method}`, () => debuggerApi.sendCommand({ tabId }, method, params));
 
@@ -218,6 +237,10 @@ export const layer = (
                 message: `The browser's debugger could not attach to the tab: ${error.message}`,
               }),
           ),
+          Effect.timeoutOrElse({ duration: ATTACH_TIMEOUT, orElse: () => Effect.fail(NO_ANSWER) }),
+          Effect.tapError(() =>
+            call("debugger.detach", () => debuggerApi.detach({ tabId })).pipe(Effect.ignore),
+          ),
         );
 
       const attached = yield* RcMap.make({
@@ -237,10 +260,48 @@ export const layer = (
         idleTimeToLive: IDLE_DETACH,
       });
 
+      const hold = (tabId: number) =>
+        RcMap.get(attached, tabId).pipe(
+          // A failure would be kept for as long as an attachment is; the next request tries again.
+          Effect.tapError(() => RcMap.invalidate(attached, tabId)),
+        );
+
       // Untraced, here and below: each is one step of a request that has its own span.
+      /** Fails once the page shows a dialog: until that is answered, the page answers nothing. */
       const send = Effect.fnUntraced(function* (tabId: number, method: string, params?: object) {
-        yield* RcMap.get(attached, tabId);
-        return yield* command(tabId, method, params).pipe(Effect.mapError(fromApiError));
+        yield* hold(tabId);
+        yield* unlessDialog(tabId);
+        return yield* Effect.raceFirst(
+          command(tabId, method, params).pipe(Effect.mapError(fromApiError)),
+          Effect.andThen(nextDialog(tabId), dialogPending),
+        );
+      }, Effect.scoped);
+
+      const untilDialog = (tabId: number, effect: Effect.Effect<void, AutomationFailure>) =>
+        // Attached for as long as it runs, or no dialog would be heard of.
+        RcMap.getOption(attached, tabId).pipe(
+          Effect.ignore,
+          Effect.andThen(Effect.raceFirst(effect, nextDialog(tabId))),
+          Effect.scoped,
+        );
+
+      /**
+       * Sends a person's input. All of it goes out at once, in order: ended in between, a press
+       * would be left without its release. A dialog it opens is what it did, not a failure.
+       */
+      const dispatch = Effect.fnUntraced(function* (
+        tabId: number,
+        method: string,
+        events: ReadonlyArray<object>,
+      ) {
+        yield* hold(tabId);
+        yield* unlessDialog(tabId);
+        yield* untilDialog(
+          tabId,
+          call(`debugger ${method}`, () =>
+            Promise.all(events.map((event) => debuggerApi.sendCommand({ tabId }, method, event))),
+          ).pipe(Effect.mapError(fromApiError)),
+        );
       }, Effect.scoped);
 
       const closeDialog = Effect.fnUntraced(function* (tabId: number) {
@@ -417,6 +478,7 @@ export const layer = (
 
       const forget = Effect.fnUntraced(function* (tabId: number) {
         yield* closeDialog(tabId);
+        openings.delete(tabId);
         logs.delete(tabId);
         yield* unpin(colorSchemes, tabId);
         yield* unpin(viewports, tabId);
@@ -446,6 +508,9 @@ export const layer = (
               hold,
             });
             yield* RcMap.get(attached, tabId).pipe(Scope.provide(hold), Effect.ignore);
+            const opening = openings.get(tabId);
+            openings.delete(tabId);
+            if (opening !== undefined) yield* Deferred.succeed(opening, undefined);
           }),
         ),
         Effect.forkScoped,
@@ -459,24 +524,19 @@ export const layer = (
         Effect.forkScoped,
       );
 
-      // A page blocked on a dialog answers nothing until the dialog is answered.
+      const dialogPending = new AutomationFailure({
+        tag: "PreviewAutomationControlInterruptedError",
+        message: "The page is showing a dialog.",
+        detail: "dialogPending",
+      });
       const unlessDialog = (tabId: number) =>
-        dialogs.has(tabId)
-          ? Effect.fail(
-              new AutomationFailure({
-                tag: "PreviewAutomationControlInterruptedError",
-                message: "The page is showing a dialog.",
-                detail: "dialogPending",
-              }),
-            )
-          : Effect.void;
+        Effect.suspend(() => (dialogs.has(tabId) ? dialogPending : Effect.void));
 
       const evaluateRaw = Effect.fnUntraced(function* (
         tabId: number,
         expression: string,
         awaitPromise: boolean,
       ) {
-        yield* unlessDialog(tabId);
         const response = (yield* send(tabId, "Runtime.evaluate", {
           expression,
           awaitPromise,
@@ -515,30 +575,27 @@ export const layer = (
           yield* input(page);
           const { tabId } = page;
           const at = { x: pointer.x, y: pointer.y };
-          yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
-          if (pointer.action === "hover") return;
+          const events: Array<object> = [{ type: "mouseMoved", ...at }];
           for (let clickCount = 1; clickCount <= pointer.clickCount; clickCount++) {
             const press = { ...at, button: pointer.button, clickCount };
-            yield* send(tabId, "Input.dispatchMouseEvent", {
-              type: "mousePressed",
-              buttons: MOUSE_BUTTONS[pointer.button],
-              ...press,
-            });
-            yield* send(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+            events.push(
+              { type: "mousePressed", buttons: MOUSE_BUTTONS[pointer.button], ...press },
+              { type: "mouseReleased", ...press },
+            );
           }
+          yield* dispatch(tabId, "Input.dispatchMouseEvent", events);
         }),
         insertText: Effect.fnUntraced(function* (page, text) {
           yield* input(page);
-          yield* send(page.tabId, "Input.insertText", { text });
+          yield* dispatch(page.tabId, "Input.insertText", [{ text }]);
         }),
         press: Effect.fnUntraced(function* (page, key, modifiers) {
           yield* input(page);
           const event = keyEvent(key, modifiers);
-          yield* send(page.tabId, "Input.dispatchKeyEvent", {
-            type: "text" in event ? "keyDown" : "rawKeyDown",
-            ...event,
-          });
-          yield* send(page.tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...event });
+          yield* dispatch(page.tabId, "Input.dispatchKeyEvent", [
+            { type: "text" in event ? "keyDown" : "rawKeyDown", ...event },
+            { type: "keyUp", ...event },
+          ]);
         }),
         screenshot: Effect.fnUntraced(function* (page, size) {
           yield* input(page);
@@ -580,7 +637,7 @@ export const layer = (
         }),
         // Attached now, a page loaded next has its requests seen from the first.
         adopt: Effect.fnUntraced(function* (tabId) {
-          yield* RcMap.get(attached, tabId).pipe(Effect.scoped, Effect.ignore);
+          yield* hold(tabId).pipe(Effect.scoped, Effect.ignore);
         }),
         // The browser shows its own dialogs to whoever has the tab.
         prepare: Effect.fnUntraced(function* () {}),
@@ -598,11 +655,12 @@ export const layer = (
           if (!dialogs.has(tabId)) return yield* executionFailure("The page shows no dialog.");
           // Answered or not, the dialog is no longer waited on: when the browser says there
           // is none to answer, a remembered one would block the tab for good.
-          yield* send(tabId, "Page.handleJavaScriptDialog", {
+          yield* command(tabId, "Page.handleJavaScriptDialog", {
             accept,
             ...(promptText === undefined ? {} : { promptText }),
-          }).pipe(Effect.ensuring(closeDialog(tabId)));
+          }).pipe(Effect.mapError(fromApiError), Effect.ensuring(closeDialog(tabId)));
         }),
+        untilDialog,
         release: forget,
       });
     }),

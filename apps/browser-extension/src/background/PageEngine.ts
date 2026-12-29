@@ -233,6 +233,14 @@ export class PageEngine extends Context.Service<
       accept: boolean,
       promptText: string | undefined,
     ) => Effect.Effect<void, AutomationFailure>;
+    /**
+     * Runs `effect`, and ends the wait for it once the page shows a dialog: what it waits for
+     * would not come before the dialog is answered.
+     */
+    readonly untilDialog: (
+      tabId: number,
+      effect: Effect.Effect<void, AutomationFailure>,
+    ) => Effect.Effect<void, AutomationFailure>;
     /** Emulates a viewport size in the page, never the window's; `fill` clears it. */
     readonly resize: (
       tabId: number,
