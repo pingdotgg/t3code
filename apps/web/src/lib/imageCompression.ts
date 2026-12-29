@@ -35,6 +35,8 @@ export const MAX_STASH_IMAGE_DATA_URL_CHARS = 1_300_000;
 export const MAX_COMPRESSIBLE_SOURCE_BYTES = 50 * 1024 * 1024;
 const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
+/** A file its cloud provider has not downloaded can leave a read pending for good. */
+const IMAGE_READ_DEADLINE_MS = 60_000;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
 
@@ -574,6 +576,18 @@ export async function compressImageToByteLimit(
   };
 }
 
+function unreadableAfterReadDeadline(
+  work: Promise<CompressImageFileResult>,
+): Promise<CompressImageFileResult> {
+  return new Promise((resolve, reject) => {
+    const deadline = setTimeout(
+      () => resolve({ ok: false, reason: "unreadable" }),
+      IMAGE_READ_DEADLINE_MS,
+    );
+    void work.then(resolve, reject).finally(() => clearTimeout(deadline));
+  });
+}
+
 const heicPreparations = new WeakMap<
   File,
   {
@@ -593,7 +607,8 @@ function prepareHeicImage(file: File, resize = true) {
     resolveThumbnail = resolve;
   });
   const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail, resize))
+    // Timed from its turn in the queue, and ended there so a stalled file does not hold the rest.
+    .then(() => unreadableAfterReadDeadline(convertHeicImage(file, resolveThumbnail, resize)))
     .finally(() => resolveThumbnail(null));
   heicPreparationQueue = image.then(
     () => undefined,
@@ -679,7 +694,9 @@ export async function prepareImageForAttachment(
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
+  if (!isHeicImageFile(file)) {
+    return unreadableAfterReadDeadline(compressImageToByteLimit(file, maxBytes, { resize }));
+  }
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {

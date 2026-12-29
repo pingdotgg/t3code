@@ -575,4 +575,21 @@ describe("prepareImageForAttachment with a file whose bytes never arrive", () =>
 
     expect(settled).toHaveBeenCalledExactlyOnceWith({ ok: false, reason: "unreadable" });
   });
+
+  it("stops waiting for a stalled HEIC photo and prepares the next one", async () => {
+    vi.useFakeTimers();
+    const stalled = makeHeicFile({ name: "cloud.heic" });
+    vi.spyOn(stalled, "slice").mockReturnValue({
+      arrayBuffer: () => new Promise<ArrayBuffer>(() => {}),
+    } as Blob);
+    const { close } = stubCanvasPipeline(() => 4);
+    vi.mocked(createImageBitmap).mockResolvedValue({ width: 40, height: 30, close } as never);
+
+    const first = prepareImageForAttachment(stalled, 1024);
+    const second = prepareImageForAttachment(makeHeicFile({ name: "local.heic" }), 1024);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    await expect(first).resolves.toEqual({ ok: false, reason: "unreadable" });
+    expect((await second).ok).toBe(true);
+  });
 });
