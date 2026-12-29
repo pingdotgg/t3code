@@ -2518,29 +2518,28 @@ const make = Effect.gen(function* () {
       if (task.origin !== "provider_native" || task.driver !== "claudeAgent") {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });
       }
-      const providerThreadId =
-        task.providerThreadId ??
-        (task.runId === null
-          ? undefined
-          : (yield* readUnavailable(
-              orchestrator.getThreadRecords(input.threadId, ["runs"], {
-                runIds: [task.runId],
-              }),
-            )).runs.find((run) => run.id === task.runId)?.providerThreadId);
-      const providerThread =
+      const runs =
+        task.providerThreadId === null && task.runId !== null
+          ? (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["runs"], { runIds: [task.runId] }),
+            )).runs
+          : [];
+      const providerThreadId = task.providerThreadId ?? runs[0]?.providerThreadId;
+      const providerThreads =
         providerThreadId == null
-          ? undefined
+          ? []
           : (yield* readUnavailable(
               orchestrator.getThreadRecords(input.threadId, ["providerThreads"], {
                 providerThreadIds: [providerThreadId],
               }),
-            )).providerThreads.find(
-              (candidate) =>
-                candidate.id === providerThreadId &&
-                candidate.appThreadId === input.threadId &&
-                candidate.providerInstanceId === task.providerInstanceId &&
-                candidate.driver === task.driver,
-            );
+            )).providerThreads;
+      const providerThread = providerThreads.find(
+        (candidate) =>
+          candidate.id === providerThreadId &&
+          candidate.appThreadId === input.threadId &&
+          candidate.providerInstanceId === task.providerInstanceId &&
+          candidate.driver === task.driver,
+      );
       const taskId = task.nativeTaskRef?.nativeId;
       if (providerThread?.providerSessionId == null || taskId == null || taskId.length === 0) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });

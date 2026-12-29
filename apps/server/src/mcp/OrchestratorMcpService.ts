@@ -3926,19 +3926,18 @@ const make = Effect.gen(function* () {
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs"], { runStatuses: ["queued"] })
           .pipe(Effect.mapError(threadManagementFailure));
-        const parentMessageIds =
-          stopped.runs.length === 0
-            ? new Set<string>()
-            : new Set(
-                (yield* threadManagement
-                  .getThreadRecords(childThreadId, ["messages"], {
-                    messageIds: [...new Set(stopped.runs.map((run) => run.userMessageId))],
-                    messageRoles: ["user"],
-                  })
-                  .pipe(Effect.mapError(threadManagementFailure))).messages
-                  .filter((message) => message.senderThreadId === scope.thread.threadId)
-                  .map((message) => message.id),
-              );
+        if (stopped.runs.length === 0) return;
+        const { messages } = yield* threadManagement
+          .getThreadRecords(childThreadId, ["messages"], {
+            messageIds: stopped.runs.map((run) => run.userMessageId),
+            messageRoles: ["user"],
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const parentMessageIds = new Set(
+          messages
+            .filter((message) => message.senderThreadId === scope.thread.threadId)
+            .map((message) => message.id),
+        );
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
