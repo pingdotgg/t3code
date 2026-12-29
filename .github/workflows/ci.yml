@@ -139,47 +139,10 @@ jobs:
           git init -q .
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           # A hung HTTPS fetch otherwise consumes the whole job without reaching the retries.
-          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 "$@" origin "$GITHUB_SHA"; }
-          # The cache has no refs. Advertise the one commit in its depth-1 pack
-          # so GitHub can send a delta, still fetching the exact event SHA.
-          fetch_delta() {
-            local tip
-            [[ -s .git/shallow ]] && read -r tip < .git/shallow &&
-              [[ $tip =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$tip^{commit}" &&
-              fetch --negotiation-tip="$tip"
-          }
-          if ! fetch_delta; then
-            # A missing or incomplete restore must not prevent a clean fetch.
-            rm -f .git/shallow .git/objects/pack/pack-*.{pack,idx,rev}
-            fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
-          fi
+          fetch() { timeout -k 5 45 git fetch --no-tags --depth=1 origin "$GITHUB_SHA"; }
+          fetch || { sleep 5 && fetch; } || { sleep 10 && fetch; }
           git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
-
-      # Lint always starts cold. Publish one fresh pack a day from main before
-      # running project code. No working tree, credentials, config or hooks.
-      - name: Pick today's Git cache key
-        if: &on_main github.event_name == 'push' && github.ref == 'refs/heads/main'
-        id: git_key
-        run: echo "key=ci-git-v1-$(date -u +%F)" >> "$GITHUB_OUTPUT"
-
-      - name: Check for today's Git pack
-        if: *on_main
-        id: git_pack
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: &git_pack_paths |
-            .git/objects/pack
-            .git/shallow
-          key: ${{ steps.git_key.outputs.key }}
-          lookup-only: true
-
-      - name: Save today's Git pack
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.git_pack.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *git_pack_paths
-          key: ${{ steps.git_key.outputs.key }}
 
       - name: Reject repository-owned PR assets
         run: |
@@ -276,13 +239,6 @@ jobs:
         with:
           path: ${{ env.CI_PNPM_STORE }}
           key: pnpm-full-v1-${{ runner.os }}-${{ runner.arch }}-${{ needs.changes.outputs.pnpm_hash || 'unavailable' }}
-      - &restore_git_pack
-        name: Restore recent Git pack
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: *git_pack_paths
-          key: ci-git-v1-latest
-          restore-keys: ci-git-v1-
 
       # The desktop build and its checks read no source from the apps excluded here. Their
       # manifests and vendored deps stay: the lockfile check needs every workspace package.
@@ -514,7 +470,6 @@ jobs:
             && '["packages","mobile"]' || '["packages"]') }}
     steps:
       - *prefetch_pnpm
-      - *restore_git_pack
       - name: Checkout
         env:
           SPARSE_PATTERNS: |
@@ -693,7 +648,6 @@ jobs:
         shard: [1, 2]
     steps:
       - *prefetch_pnpm
-      - *restore_git_pack
       - name: Checkout
         env:
           SPARSE_PATTERNS: |
@@ -776,12 +730,12 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - *prefetch_pnpm
-      - *restore_git_pack
       # Server tests read no source from the apps excluded here. Their manifests and vendored
       # deps stay: ci-changes and the lockfile check need every workspace package.
       - name: Checkout
-        env:
-          SPARSE_PATTERNS: |
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
             /*
             !/.repos/
             !/apps/web/*
@@ -810,7 +764,7 @@ jobs:
             /evals/package.json
             !/infra/relay/*
             /infra/relay/package.json
-        run: *shallow_checkout
+          sparse-checkout-cone-mode: false
 
       - *wait_pnpm
 
@@ -1092,7 +1046,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - *prefetch_pnpm
-      - *restore_git_pack
       - name: Checkout
         env:
           SPARSE_PATTERNS: |
