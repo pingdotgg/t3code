@@ -2,6 +2,7 @@ import "~/index.css";
 
 import { createRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -136,6 +137,51 @@ it("keeps the second click of a double-click on Send from reaching Stop", async 
   await act(() => target()?.click());
   expect(props.onInterrupt).not.toHaveBeenCalled();
 });
+
+it.each([
+  { name: "a slow repeat click", gapMs: 718, act: "click", stops: false },
+  { name: "a click once the guard has run out", gapMs: 1000, act: "click", stops: true },
+  { name: "a click after the mouse left and came back", gapMs: 718, act: "return", stops: true },
+  { name: "a key press on Stop", gapMs: 150, act: "key", stops: true },
+  { name: "the stop shortcut", gapMs: 150, act: "shortcut", stops: true },
+] as const)(
+  "after a clicked Send, $name stops the run: $stops",
+  async ({ gapMs, act: how, stops }) => {
+    const props = setup();
+    const stopRef = createRef<ComposerStopHandle>();
+    const view = (hasSendableContent: boolean) => (
+      <form
+        style={{ display: "flex", justifyContent: "flex-end", width: "400px" }}
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <button type="button">Elsewhere</button>
+        <ComposerPrimaryActions
+          {...props}
+          followUpBehavior="queue"
+          hasSendableContent={hasSendableContent}
+          stopRef={stopRef}
+        />
+      </form>
+    );
+    await using screen = await render(view(true));
+    await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+    expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
+    using _timers = fakeTimers();
+    await screen.rerender(view(false));
+    const stop = screen.getByRole("button", { name: "Stop generation" });
+    await act(() => vi.advanceTimersByTime(gapMs));
+    if (how === "shortcut") await act(() => stopRef.current?.requestStop());
+    else if (how === "key") {
+      await act(() => (stop.element() as HTMLButtonElement).focus());
+      await userEvent.keyboard("{Enter}");
+    } else {
+      if (how === "return")
+        await userEvent.hover(screen.getByRole("button", { name: "Elsewhere" }));
+      await userEvent.click(stop);
+    }
+    expect(props.onInterrupt).toHaveBeenCalledTimes(stops ? 1 : 0);
+  },
+);
 
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
   const props = setup();

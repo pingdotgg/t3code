@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
@@ -32,6 +33,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
+  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
@@ -151,14 +153,25 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
+  const sendClickedAt = useRef<number | null>(null);
+  const sendClickGuard = {
+    arm: () => {
+      sendClickedAt.current = Date.now();
+    },
+    // A mouse that left Stop, or a key pressed on it, is not the click that sent the message.
+    release: (event: { type: string; pointerType?: string }) => {
+      if (event.type === "keydown" || event.pointerType === "mouse") sendClickedAt.current = null;
+    },
+  };
   const requestStop = (clicked: boolean) => {
     if (!canOperateThread || stopPhase === "pending") return;
+    if (clicked && stopPressRepeatsSend(sendClickedAt.current, Date.now())) return;
     setStopPhase("pending");
     setStopClicked(clicked);
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  return [stopPhase, requestStop] as const;
+  return [stopPhase, requestStop, sendClickGuard] as const;
 }
 
 function StopGenerationButton({
@@ -168,6 +181,7 @@ function StopGenerationButton({
   stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStop,
+  onReleaseSendClickGuard,
 }: {
   stopPhase: StopPhase;
   canOperateThread: boolean;
@@ -175,6 +189,7 @@ function StopGenerationButton({
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStop: () => void;
+  onReleaseSendClickGuard: (event: { type: string; pointerType?: string }) => void;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
@@ -189,6 +204,8 @@ function StopGenerationButton({
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
           disabled={!canOperateThread || isStopDisabled}
+          onPointerLeave={onReleaseSendClickGuard}
+          onKeyDown={onReleaseSendClickGuard}
           onClick={onStop}
           aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
         />
@@ -230,7 +247,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, sendClickGuard] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -239,6 +256,7 @@ export function CollapsedComposerStopAction({
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
+    else sendClickGuard.arm();
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -264,6 +282,7 @@ export function CollapsedComposerStopAction({
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
         onStop={() => requestStop(true)}
+        onReleaseSendClickGuard={sendClickGuard.release}
       />
     </span>
   );
@@ -304,7 +323,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, requestStop, sendClickGuard] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -366,6 +385,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStop={() => requestStop(true)}
+      onReleaseSendClickGuard={sendClickGuard.release}
     />
   );
 
@@ -525,6 +545,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
+        sendClickGuard.arm();
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}

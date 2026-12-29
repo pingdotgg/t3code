@@ -1,6 +1,19 @@
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import {
+  compactionBlocksSteering,
+  composerRunsDraftLocally,
+  stopPressRepeatsSend,
+} from "./composerDispatch.ts";
+
+it("treats a Stop press as a repeat of Send only shortly after a pressed Send", () => {
+  expect(stopPressRepeatsSend(null, 5_000)).toBe(false);
+  expect(stopPressRepeatsSend(5_000, 5_000)).toBe(true);
+  expect(stopPressRepeatsSend(5_000, 5_718)).toBe(true);
+  expect(stopPressRepeatsSend(5_000, 6_000)).toBe(false);
+  // A clock set back must not leave Stop dead.
+  expect(stopPressRepeatsSend(5_000, 4_000)).toBe(false);
+});
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (

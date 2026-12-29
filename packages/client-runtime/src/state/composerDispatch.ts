@@ -55,6 +55,16 @@ export function compactionBlocksSteering(input: {
   );
 }
 
+// Covers an unhurried second click (one was measured at 718 ms) without holding a wanted Stop for long.
+const STOP_AFTER_SEND_GUARD_MS = 1000;
+
+/** Stop takes Send's place once a message is sent, so a repeat press on Send would land on it. */
+export function stopPressRepeatsSend(sendPressedAt: number | null, now: number): boolean {
+  if (sendPressedAt === null) return false;
+  const elapsed = now - sendPressedAt;
+  return elapsed >= 0 && elapsed < STOP_AFTER_SEND_GUARD_MS;
+}
+
 export function alternateComposerDispatchAction(
   activeTurnDefault?: ActiveTurnComposerAction,
 ): ActiveTurnComposerAction {

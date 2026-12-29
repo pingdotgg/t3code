@@ -19,6 +19,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -1247,6 +1248,7 @@ export const Composer = memo(function Composer(props: {
   const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
+  const sendPressedAt = useRef<number | null>(null);
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
@@ -1869,7 +1871,9 @@ export const Composer = memo(function Composer(props: {
         <RoundButton
           icon="stop.fill"
           title={m(msg("Stop agent"))}
-          onPress={onStop}
+          onPress={() => {
+            if (!stopPressRepeatsSend(sendPressedAt.current, Date.now())) onStop();
+          }}
           enabled={canOperate}
           filled
           large={usesLargeControls}
@@ -1891,7 +1895,10 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSend}
           busy={dictation.sendQueued || sendInFlight}
-          onSend={(followUp) => void send(followUp)}
+          onSend={(followUp) => {
+            sendPressedAt.current = Date.now();
+            void send(followUp);
+          }}
         />
       )}
     </>
