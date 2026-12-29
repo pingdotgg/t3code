@@ -39,6 +39,11 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   serverConfigValueAtom: presentationConfigAtom,
 });
 
+/** Stands in for `presentationsWithProvidersAtom`, which updates on every provider push. */
+export const noPresentationsWithProvidersAtom = Atom.make<
+  Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
+>(new Map());
+
 export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
   providersByEnvironmentAtom: providersByEnvironmentIgnoringCheckedAtAtom,

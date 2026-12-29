@@ -12,6 +12,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
+  withNewestLimits,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -21,6 +22,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -52,7 +54,8 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
-  const report =
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const ownReport =
     picks.selection && picks.config
       ? collectProviderUsageLimits(
           picks.selection.instanceId,
@@ -62,6 +65,8 @@ export function ComposerUsageLimits(props: {
           picks.selection.model,
         )
       : null;
+  const report =
+    ownReport && withNewestLimits(ownReport, presentations, props.threadRef.environmentId);
   const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
     <Pressable

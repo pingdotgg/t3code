@@ -160,7 +160,7 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { collectProviderUsageLimits, withNewestLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -202,6 +202,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
@@ -273,6 +274,10 @@ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+
+const NO_PRESENTATIONS_ATOM = Atom.make<
+  Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
+>(new Map());
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -1268,7 +1273,12 @@ function ThreadDetailBody(
   if (usageLimitsPanel !== null && usageLimitsPanel.key !== usageLimitsKey) {
     setUsageLimitsPanel(null);
   }
-  const usageLimitsReport =
+  const usageLimitsPresentations = useAtomValue(
+    usageLimitsPanel !== null
+      ? environmentPresentations.presentationsWithProvidersAtom
+      : NO_PRESENTATIONS_ATOM,
+  );
+  const ownUsageLimitsReport =
     usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey
       ? collectProviderUsageLimits(
           props.selectedThread.modelSelection.instanceId,
@@ -1278,6 +1288,9 @@ function ThreadDetailBody(
           props.selectedThread.modelSelection.model,
         )
       : null;
+  const usageLimitsReport =
+    ownUsageLimitsReport &&
+    withNewestLimits(ownUsageLimitsReport, usageLimitsPresentations, props.environmentId);
   const showUsageLimits = (report: UsageLimitsReport | null) =>
     setUsageLimitsPanel(
       report === null

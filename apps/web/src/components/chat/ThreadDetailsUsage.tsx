@@ -11,7 +11,6 @@ import {
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
-  type LimitPresentations,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -20,7 +19,6 @@ import {
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
-import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
@@ -29,7 +27,10 @@ import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { environmentPresentations } from "../../state/presentation";
+import {
+  environmentPresentations,
+  noPresentationsWithProvidersAtom,
+} from "../../state/presentation";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
@@ -63,8 +64,6 @@ const CollapsedLimitGroups = Schema.Union([
   LegacyCollapsedLimitGroups,
   Schema.Record(Schema.String, Schema.Boolean),
 ]);
-
-const EMPTY_PRESENTATIONS_ATOM = Atom.make<LimitPresentations>(new Map());
 
 const PACE_LABEL: Record<LimitPace, string> = {
   ahead: msg("Ahead of pace"),
@@ -109,9 +108,9 @@ export function ThreadDetailsUsage({
   );
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const presentations = useAtomValue(
-    provider?.usageLimits && limitsNotice(provider.usageLimits) === null
+    provider?.usageLimits
       ? environmentPresentations.presentationsWithProvidersAtom
-      : EMPTY_PRESENTATIONS_ATOM,
+      : noPresentationsWithProvidersAtom,
   );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const limitsRef = useRef<HTMLDivElement>(null);

@@ -6,7 +6,6 @@ import type {
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import type { LimitPresentations } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
@@ -17,9 +16,9 @@ const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 
-function limitsAt(usedPercent: number, at = checkedAt): ServerProviderUsageLimits {
+function limitsAt(usedPercent: number): ServerProviderUsageLimits {
   return {
-    checkedAt: at,
+    checkedAt,
     windows: [
       {
         id: "five_hour",
@@ -68,21 +67,6 @@ interface HubAccountInput {
   readonly limits: ServerProviderUsageLimits;
 }
 
-function codexInstance(
-  id: string,
-  email: string,
-  workspaceId: string,
-  usageLimits: ServerProviderUsageLimits,
-): ServerProvider {
-  return {
-    ...claudeInstance(usageLimits),
-    instanceId: ProviderInstanceId.make(id),
-    driver: codex,
-    auth: { status: "authenticated", type: "chatgpt", email, workspaceId },
-    checkedAt: usageLimits.checkedAt,
-  };
-}
-
 function hub(
   label: string,
   accounts: readonly HubAccountInput[],
@@ -114,6 +98,8 @@ function shown(
     [claudeInstance(own)],
     sources,
     now,
+    EnvironmentId.make("local"),
+    new Map(),
   );
   if (resolved?.kind !== "pool") return resolved;
   return {
@@ -138,51 +124,6 @@ describe("resolveThreadDetailsLimits", () => {
     expect(shown(unsupported, sources, "gpt-5.6-sol[1m]")).toEqual({
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
-    });
-  });
-
-  it("merges fresher same-account limits from passed presentations without mixing accounts", () => {
-    const ownEnv = EnvironmentId.make("env-local");
-    const remoteEnv = EnvironmentId.make("env-remote");
-    const otherEnv = EnvironmentId.make("env-other");
-    const own = codexInstance(
-      "codex",
-      "alice@example.com",
-      "ws-1",
-      limitsAt(20, "2026-10-30T11:50:00.000Z"),
-    );
-    const fresherSame = codexInstance(
-      "codex-remote",
-      "alice@example.com",
-      "ws-1",
-      limitsAt(55, "2026-10-30T11:58:00.000Z"),
-    );
-    const fresherOther = codexInstance(
-      "codex-bob",
-      "bob@example.com",
-      "ws-2",
-      limitsAt(90, "2026-10-30T11:59:00.000Z"),
-    );
-    const presentations: LimitPresentations = new Map([
-      [ownEnv, { entry: { target: { label: "Local" } }, serverConfig: { providers: [own] } }],
-      [
-        remoteEnv,
-        { entry: { target: { label: "Remote" } }, serverConfig: { providers: [fresherSame] } },
-      ],
-      [
-        otherEnv,
-        { entry: { target: { label: "Other" } }, serverConfig: { providers: [fresherOther] } },
-      ],
-    ]);
-
-    expect(
-      resolveThreadDetailsLimits(own.instanceId, null, [own], [], now, ownEnv, presentations),
-    ).toEqual({
-      kind: "instance",
-      limits: expect.objectContaining({
-        checkedAt: "2026-10-30T11:58:00.000Z",
-        windows: [expect.objectContaining({ usedPercent: 55 })],
-      }),
     });
   });
 });

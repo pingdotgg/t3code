@@ -6,10 +6,18 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  withNewestLimits,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  environmentPresentations,
+  noPresentationsWithProvidersAtom,
+} from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
@@ -61,7 +69,12 @@ export function useUsageLimitsPanel(input: {
     useAtomValue(
       activePanel !== null && liveProvidersAtom !== null ? liveProvidersAtom : noLiveProvidersAtom,
     ) ?? providers;
-  const report =
+  const presentations = useAtomValue(
+    activePanel !== null
+      ? environmentPresentations.presentationsWithProvidersAtom
+      : noPresentationsWithProvidersAtom,
+  );
+  const ownReport =
     activePanel !== null && providerInstanceId !== null
       ? collectProviderUsageLimits(
           providerInstanceId,
@@ -71,6 +84,10 @@ export function useUsageLimitsPanel(input: {
           model,
         )
       : null;
+  const report =
+    ownReport !== null && providerEnvironmentId !== undefined
+      ? withNewestLimits(ownReport, presentations, providerEnvironmentId)
+      : ownReport;
   const banner =
     report !== null && activePanel !== null
       ? // A fresh id per opening: the stack keeps the last dismissed id as "exiting".

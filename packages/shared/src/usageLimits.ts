@@ -562,6 +562,72 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   return [...accounts.values()];
 }
 
+/**
+ * Looks up the newest usable reading any environment has of an account this environment reports,
+ * by its `UsageLimitsReport` account id. Reset credits stay as given: they are redeemed here.
+ */
+export function newestAccountLimits(
+  presentations: LimitPresentations,
+  environmentId: EnvironmentId,
+) {
+  const resolveKey = limitAccountKeyResolver(presentations);
+  const newest = new Map<string, ServerProviderUsageLimits>();
+  const ownRows = new Map<string, string>();
+  const read = (
+    id: string,
+    row: string,
+    readBy: EnvironmentId,
+    driver: ServerProvider["driver"],
+    limits: ServerProviderUsageLimits | undefined,
+  ) => {
+    if (readBy === environmentId) {
+      // A hub can list one id in two workspaces; which one a report means is then unknown.
+      ownRows.set(id, (ownRows.get(id) ?? row) === row ? row : "");
+    }
+    if (!limits || limitsNotice(limits) !== null) return;
+    const previous = newest.get(row);
+    if (!previous || Date.parse(limits.checkedAt) > Date.parse(previous.checkedAt)) {
+      newest.set(row, withOrderedWindows(driver, limits));
+    }
+  };
+  for (const [readBy, { serverConfig }] of presentations) {
+    for (const provider of providersWithLimits(serverConfig?.providers ?? [])) {
+      const row = nativeRowKey(resolveKey, readBy, provider);
+      read(provider.instanceId, row, readBy, provider.driver, provider.usageLimits);
+    }
+    for (const source of serverConfig?.usageLimitSources ?? []) {
+      for (const account of source.accounts) {
+        const row = hubRowKey(resolveKey, readBy, source, account);
+        read(`${source.id}:${account.id}`, row, readBy, account.driver, account.usageLimits);
+      }
+    }
+  }
+  return (accountId: string, limits: ServerProviderUsageLimits): ServerProviderUsageLimits => {
+    const found = newest.get(ownRows.get(accountId) ?? "");
+    return found &&
+      limitsNotice(limits) === null &&
+      Date.parse(found.checkedAt) > Date.parse(limits.checkedAt)
+      ? { ...found, resetCredits: limits.resetCredits }
+      : limits;
+  };
+}
+
+/** Brings a thread's report in line with the Usage screen, which reads every environment. */
+export function withNewestLimits(
+  report: UsageLimitsReport,
+  presentations: LimitPresentations,
+  environmentId: EnvironmentId,
+): UsageLimitsReport {
+  const newest = newestAccountLimits(presentations, environmentId);
+  return {
+    ...report,
+    accounts: report.accounts.map((account) => ({
+      ...account,
+      limits: newest(account.id, account.limits),
+    })),
+  };
+}
+
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
 export function unshownFailedHubAccounts(
   presentations: LimitPresentations,

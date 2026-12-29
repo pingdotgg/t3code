@@ -10,6 +10,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
+  withNewestLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
@@ -22,6 +23,7 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  type LimitPresentations,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1190,6 +1192,46 @@ describe("/usage-limits", () => {
       accountId: "oss",
       creditId: "oss-credit",
     });
+  });
+
+  it("shows the newest reading of the same account from any environment", () => {
+    const local = EnvironmentId.make("local");
+    const reading = (usedPercent: number, minute: number) => ({
+      checkedAt: `2026-09-03T11:${minute}:00.000Z`,
+      windows: [{ ...window, usedPercent }],
+    });
+    const other = (id: string, email: string, usageLimits: ReturnType<typeof reading>) =>
+      [
+        EnvironmentId.make(id),
+        {
+          entry: { target: { label: id } },
+          serverConfig: {
+            providers: [provider({ usageLimits, auth: { status: "authenticated", email } })],
+          },
+        },
+      ] as const;
+    const own = {
+      ...selected,
+      usageLimits: { ...reading(20, 10), resetCredits: { availableCount: 2 } },
+    };
+    const presentations: LimitPresentations = new Map([
+      [local, { entry: { target: { label: "local" } }, serverConfig: { providers: [own] } }],
+      other("remote", "SAME@example.com", reading(55, 40)),
+      other("someone-else", "bob@example.com", reading(90, 50)),
+    ]);
+    const shown = (from: EnvironmentId, instance: ServerProvider) => {
+      const report = collectProviderUsageLimits(instance.instanceId, [instance], [], now)!;
+      return withNewestLimits(report, presentations, from).accounts[0]?.limits;
+    };
+    expect(shown(local, own)).toEqual({
+      ...reading(55, 40),
+      resetCredits: { availableCount: 2 },
+    });
+    const failed = {
+      ...own,
+      usageLimits: { ...limits, windows: [], unavailable: { reason: "probeFailed" as const } },
+    };
+    expect(shown(local, failed)?.unavailable).toEqual({ reason: "probeFailed" });
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {
