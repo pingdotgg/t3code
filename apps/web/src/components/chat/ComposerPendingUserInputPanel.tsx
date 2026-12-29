@@ -383,7 +383,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                           </span>
                         ) : null}
                       </div>
-                      {index < shortcutOptionCount ? (
+                      {/* Not `shortcutOptionCount`: it drops to 0 while responding or collapsing, which would rewrap the rows. */}
+                      {index < 9 && !backgroundThread ? (
                         <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
                           <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                         </span>

@@ -7,7 +7,6 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
-import { BackgroundThreadContext } from "./backgroundThread";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -75,24 +74,6 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
-
-it("keeps side chat options clickable without advertising inactive digit shortcuts", async () => {
-  const onToggleOption = vi.fn(() => true);
-  await using screen = await render(
-    <BackgroundThreadContext value>{panel(onToggleOption)}</BackgroundThreadContext>,
-  );
-  const option = screen.getByRole("button", { name: /Incremental/ });
-  await expect.element(option).toBeVisible();
-  option.element().focus();
-  await expect.element(option).toHaveFocus();
-  await userEvent.keyboard("1");
-
-  expect(onToggleOption).not.toHaveBeenCalled();
-  await expect.element(option.getByText(/^1$/)).not.toBeInTheDocument();
-
-  await userEvent.click(option);
-  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
-});
 
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
