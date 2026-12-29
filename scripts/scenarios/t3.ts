@@ -323,8 +323,29 @@ export const rpcClient = Effect.fn("scenario.rpcClient")(function* (home: string
   return yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
 });
 
+/**
+ * Runs in the page. The app may put several RPC messages in one frame; a scenario that replaces
+ * `WebSocket.prototype.send` gets them one per call.
+ */
+const sendOneMessagePerFrame = () => {
+  let send = WebSocket.prototype.send;
+  Object.defineProperty(WebSocket.prototype, "send", {
+    configurable: true,
+    get: () => send,
+    set: (installed: WebSocket["send"]) => {
+      send = function (this: WebSocket, data) {
+        const messages: unknown =
+          typeof data === "string" && data.startsWith("[") ? JSON.parse(data) : null;
+        if (!Array.isArray(messages)) return installed.call(this, data);
+        for (const message of messages) installed.call(this, JSON.stringify(message));
+      };
+    },
+  });
+};
+
 export const test = base.extend<{ t3: T3 }>({
   t3: async ({ app, browser }, use) => {
+    await browser.addInitScript(sendOneMessagePerFrame);
     const { state, cleanup } = makeState(T3_HOME);
     await use({
       ...state,

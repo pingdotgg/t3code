@@ -26,7 +26,10 @@ test(
       window.WebSocket = class extends NativeWebSocket {
         override send(data: Parameters<WebSocket["send"]>[0]) {
           if (typeof data === "string" && data.includes('"tag":"subscribeServerConfig"')) {
-            const requestId = (JSON.parse(data) as { id: number | string }).id;
+            const requests: Array<{ tag?: string; id: number | string }> = [
+              JSON.parse(data),
+            ].flat();
+            const requestId = requests.find(({ tag }) => tag === "subscribeServerConfig")?.id;
             deliver = () =>
               this.dispatchEvent(
                 new MessageEvent("message", {
