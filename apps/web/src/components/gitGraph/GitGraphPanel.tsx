@@ -817,6 +817,7 @@ export default function GitGraphPanel({
 
   const handleRefresh = () => {
     paginationGenRef.current += 1;
+    setLoadingMore(false);
     useGitGraphStore.getState().setPagination(threadKey, null);
     graph.refresh();
   };
@@ -837,8 +838,8 @@ export default function GitGraphPanel({
         ...(expectedSnapshotToken === undefined ? {} : { expectedSnapshotToken }),
       },
     });
-    setLoadingMore(false);
     if (paginationGenRef.current !== requestGen) return;
+    setLoadingMore(false);
     if (result._tag === "Success") {
       useGitGraphStore.getState().setPagination(
         threadKey,
@@ -947,6 +948,7 @@ export default function GitGraphPanel({
                       }
                     }
                     paginationGenRef.current += 1;
+                    setLoadingMore(false);
                     useGitGraphStore.getState().setPagination(threadKey, null);
                   }}
                 >
@@ -992,6 +994,7 @@ export default function GitGraphPanel({
               const next = nextValues[0];
               if (next === "head" || next === "all") {
                 paginationGenRef.current += 1;
+                setLoadingMore(false);
                 useGitGraphStore.getState().setScope(threadKey, next);
               }
             }}

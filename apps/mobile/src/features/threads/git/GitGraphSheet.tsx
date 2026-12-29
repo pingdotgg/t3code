@@ -423,7 +423,12 @@ export function GitGraphSheet(props: GitGraphSheetProps) {
     if (isBlankLink) navigation.goBack();
   }, [isBlankLink, navigation]);
   if (isBlankLink) return null;
-  return <GitGraphSheetContent {...props} />;
+  return (
+    <GitGraphSheetContent
+      key={`${environmentId}:${threadId}:${props.route.params.repositoryCwd ?? ""}`}
+      {...props}
+    />
+  );
 }
 
 function GitGraphSheetContent(props: GitGraphSheetProps) {
@@ -472,9 +477,26 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
     folders: projectFoldersQuery.data?.folders ?? null,
     threadCwd,
   });
-  const [selectedRepoCwd, setSelectedRepoCwd] = useState<string | null>(
-    () => routeRepository?.cwd ?? null,
-  );
+  const discoveryError =
+    !threadFolderIsRepo && gitRepositories.length === 0 && routeRepository === undefined
+      ? (taskFolderQuery.error ?? projectFoldersQuery.error ?? null)
+      : null;
+  const discoveryPending =
+    !threadFolderIsRepo &&
+    gitRepositories.length === 0 &&
+    routeRepository === undefined &&
+    (taskFolderQuery.isPending || projectFoldersQuery.isPending);
+  const repoSelectionScopeKey = `${environmentId}:${threadId}:${worktreePath ?? ""}`;
+  const [selectedRepoState, setSelectedRepoState] = useState<{
+    readonly scopeKey: string;
+    readonly cwd: string | null;
+  }>(() => ({ scopeKey: repoSelectionScopeKey, cwd: routeRepository?.cwd ?? null }));
+  const selectedRepoCwd =
+    selectedRepoState.scopeKey === repoSelectionScopeKey
+      ? selectedRepoState.cwd
+      : (routeRepository?.cwd ?? null);
+  const setSelectedRepoCwd = (nextCwd: string | null) =>
+    setSelectedRepoState({ scopeKey: repoSelectionScopeKey, cwd: nextCwd });
   const matchedRepo =
     selectedRepoCwd === null
       ? undefined
@@ -550,7 +572,10 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
 
   const handleRefresh = () => {
     paginationGenRef.current += 1;
+    setLoadingMore(false);
     setPagination(null);
+    if (taskFolderQuery.error) taskFolderQuery.refresh();
+    if (projectFoldersQuery.error) projectFoldersQuery.refresh();
     graph.refresh();
   };
 
@@ -570,8 +595,8 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
         ...(expectedSnapshotToken === undefined ? {} : { expectedSnapshotToken }),
       },
     });
-    setLoadingMore(false);
     if (paginationGenRef.current !== requestGen) return;
+    setLoadingMore(false);
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -652,7 +677,12 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
       );
     }
     if (layout.rows.length === 0) {
-      if (fileAccess.isPending || graph.isPending || (!graph.data && !graph.error)) {
+      if (
+        fileAccess.isPending ||
+        discoveryPending ||
+        graph.isPending ||
+        (!graph.data && !graph.error && !discoveryError)
+      ) {
         return (
           <View className="flex-1 items-center justify-center gap-3 px-6">
             <AppActivityIndicator />
@@ -663,7 +693,9 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
       return (
         <View className="flex-1 items-center justify-center gap-3 px-6">
           <Text className="text-center text-sm text-muted-foreground">
-            {graph.error ?? (graph.data?.isRepo ? gt`No commits yet` : gt`Not a Git repository`)}
+            {discoveryError ??
+              graph.error ??
+              (graph.data?.isRepo ? gt`No commits yet` : gt`Not a Git repository`)}
           </Text>
           <Button label={gt`Try again`} tone="secondary" onPress={handleRefresh} />
         </View>
@@ -851,6 +883,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                             selected: selectedRepoId === THREAD_FOLDER,
                             onPress: () => {
                               paginationGenRef.current += 1;
+                              setLoadingMore(false);
                               setSelectedRepoCwd(null);
                               setPagination(null);
                               setExpandedCommitSha(null);
@@ -864,6 +897,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
                       selected: selectedRepoId === repo.cwd,
                       onPress: () => {
                         paginationGenRef.current += 1;
+                        setLoadingMore(false);
                         setSelectedRepoCwd(repo.cwd);
                         setPagination(null);
                         setExpandedCommitSha(null);
@@ -900,6 +934,7 @@ function GitGraphSheetContent(props: GitGraphSheetProps) {
               selected={scope}
               onSelect={(next) => {
                 paginationGenRef.current += 1;
+                setLoadingMore(false);
                 setScope(next);
                 setPagination(null);
                 setExpandedCommitSha(null);

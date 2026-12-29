@@ -562,22 +562,22 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
   );
   const supported = serverConfig?.environment.capabilities.commitGraph === true;
 
-  const taskFolderResult = useOptionalAtomValue(
+  const taskFolderAtom =
     tracksFolders && worktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId,
           input: { worktreePath },
         })
-      : null,
-  );
-  const projectFoldersResult = useOptionalAtomValue(
+      : null;
+  const projectFoldersAtom =
     tracksFolders && worktreePath === null && projectId !== null
       ? filesystemEnvironment.listFolders({
           environmentId,
           input: { projectId },
         })
-      : null,
-  );
+      : null;
+  const taskFolderResult = useOptionalAtomValue(taskFolderAtom);
+  const projectFoldersResult = useOptionalAtomValue(projectFoldersAtom);
   const taskFolder =
     taskFolderResult != null
       ? (AsyncResult.getOrElse(taskFolderResult, () => null)?.taskFolder ?? null)
@@ -596,9 +596,30 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
     folders: projectFolders,
     threadCwd,
   });
-  const [selectedRepoCwd, setSelectedRepoCwd] = useState<string | null>(
-    () => (inspector === undefined ? routeParams.repositoryCwd : undefined) ?? null,
-  );
+  const routeRepoCwd = (inspector === undefined ? routeParams.repositoryCwd : undefined) ?? null;
+  const discoveryError =
+    !threadFolderIsRepo && gitRepositories.length === 0 && routeRepoCwd === null
+      ? taskFolderResult != null && AsyncResult.isFailure(taskFolderResult)
+        ? formatQueryError(taskFolderResult.cause, m)
+        : projectFoldersResult != null && AsyncResult.isFailure(projectFoldersResult)
+          ? formatQueryError(projectFoldersResult.cause, m)
+          : null
+      : null;
+  const discoveryPending =
+    !threadFolderIsRepo &&
+    gitRepositories.length === 0 &&
+    routeRepoCwd === null &&
+    ((taskFolderResult != null && AsyncResult.isWaiting(taskFolderResult)) ||
+      (projectFoldersResult != null && AsyncResult.isWaiting(projectFoldersResult)));
+  const repoSelectionScopeKey = `${environmentId}:${threadId}:${worktreePath ?? ""}`;
+  const [selectedRepoState, setSelectedRepoState] = useState<{
+    readonly scopeKey: string;
+    readonly cwd: string | null;
+  }>(() => ({ scopeKey: repoSelectionScopeKey, cwd: routeRepoCwd }));
+  const selectedRepoCwd =
+    selectedRepoState.scopeKey === repoSelectionScopeKey ? selectedRepoState.cwd : routeRepoCwd;
+  const setSelectedRepoCwd = (nextCwd: string | null) =>
+    setSelectedRepoState({ scopeKey: repoSelectionScopeKey, cwd: nextCwd });
   const matchedRepo =
     selectedRepoCwd === null
       ? undefined
@@ -654,10 +675,24 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       : null;
 
   const refresh = () => {
-    if (graphAtom === null) return;
     paginationGenRef.current += 1;
+    setLoadingMore(false);
     setPagination(null);
-    appAtomRegistry.refresh(graphAtom);
+    if (
+      taskFolderAtom !== null &&
+      taskFolderResult != null &&
+      AsyncResult.isFailure(taskFolderResult)
+    ) {
+      appAtomRegistry.refresh(taskFolderAtom);
+    }
+    if (
+      projectFoldersAtom !== null &&
+      projectFoldersResult != null &&
+      AsyncResult.isFailure(projectFoldersResult)
+    ) {
+      appAtomRegistry.refresh(projectFoldersAtom);
+    }
+    if (graphAtom !== null) appAtomRegistry.refresh(graphAtom);
   };
 
   const scopeKey = `${environmentId}:${cwd ?? ""}:${scope}`;
@@ -694,8 +729,8 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       },
       { label: reviewEnvironment.commitGraphPage.label, reportFailure: false },
     );
-    setLoadingMore(false);
     if (paginationGenRef.current !== requestGen) return;
+    setLoadingMore(false);
     if (result._tag === "Success") {
       setPagination(
         applyGitGraphPageResult({
@@ -761,7 +796,12 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
       );
     }
     if (layout.rows.length === 0) {
-      if (fileAccess.isPending || isPending || (data === null && error === null)) {
+      if (
+        fileAccess.isPending ||
+        discoveryPending ||
+        isPending ||
+        (data === null && error === null && discoveryError === null)
+      ) {
         return (
           <ListMessage
             icon="point.topleft.down.curvedto.point.bottomright.up"
@@ -773,7 +813,9 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
         <ListMessage
           icon="point.topleft.down.curvedto.point.bottomright.up"
           title={
-            error ?? (data?.isRepo ? m(msg("No commits yet")) : m(msg("Not a Git repository")))
+            discoveryError ??
+            error ??
+            (data?.isRepo ? m(msg("No commits yet")) : m(msg("Not a Git repository")))
           }
           actionLabel={m(msg("Try again"))}
           onAction={refresh}
@@ -1044,6 +1086,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
                 ],
                 onSelect: (id: string) => {
                   paginationGenRef.current += 1;
+                  setLoadingMore(false);
                   setSelectedRepoCwd(id === THREAD_FOLDER ? null : id);
                   setPagination(null);
                   setExpandedCommitSha(null);
@@ -1075,6 +1118,7 @@ export function GitGraphScreen(props?: { readonly inspector?: GitGraphInspectorP
           selected={scope}
           onSelect={(next) => {
             paginationGenRef.current += 1;
+            setLoadingMore(false);
             setScope(next);
             setPagination(null);
             setExpandedCommitSha(null);

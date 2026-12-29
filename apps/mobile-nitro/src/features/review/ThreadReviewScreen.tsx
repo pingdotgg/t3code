@@ -189,10 +189,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       ),
     [thread],
   );
-  const [storedSectionId, setStoredSectionId] = useState<string | null>(null);
+  type ReviewSectionPick =
+    | { readonly kind: "commit"; readonly sha: string }
+    | { readonly kind: "git"; readonly gitKind: ReviewGitSectionKind }
+    | { readonly kind: "turn"; readonly id: string };
+  const [pickedSection, setPickedSection] = useState<ReviewSectionPick | null>(null);
   const requestedSectionId =
-    storedSectionId !== null
-      ? storedSectionId
+    pickedSection !== null
+      ? pickedSection.kind === "commit"
+        ? getReviewSectionIdForCommit(pickedSection.sha, repositoryScope)
+        : pickedSection.kind === "git"
+          ? getReviewSectionIdForGit(pickedSection.gitKind, repositoryScope)
+          : pickedSection.id
       : target?.commitSha !== undefined
         ? getReviewSectionIdForCommit(target.commitSha, repositoryScope)
         : target?.turnCount !== undefined
@@ -552,9 +560,17 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
           onSelect: (id) => {
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
-            if (baseSections.some((option) => option.id === id)) {
+            const picked = baseSections.find((option) => option.id === id);
+            if (picked !== undefined) {
               clearSelection();
-              setStoredSectionId(id);
+              if (picked.kind === "commit") {
+                const sha = target?.commitSha ?? picked.source?.headRef ?? null;
+                if (sha !== null) setPickedSection({ kind: "commit", sha });
+              } else if (picked.kind === "working-tree" || picked.kind === "branch-range") {
+                setPickedSection({ kind: "git", gitKind: picked.kind });
+              } else {
+                setPickedSection({ kind: "turn", id: picked.id });
+              }
               const reviewDefaultSection = reviewDefaultSectionFor(baseSections, id);
               if (
                 reviewDefaultSection !== null &&
