@@ -39,6 +39,7 @@ import * as ExternalBrowserGateway from "./ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./ExternalBrowserInstaller.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
+const lateThreadId = ThreadId.make("thread-late");
 const threadId = ThreadId.make("thread-1");
 const tabId = PreviewTabId.make("ext:tab-1");
 
@@ -315,9 +316,28 @@ it.effect(
         ],
       });
       // Another session ending changes nothing; the browser's own takes its bindings with it.
-      yield* restarted.gateway.keepSessions(["session-1"]);
+      yield* restarted.gateway.forgetEndedSessions(Effect.succeed(["session-1"]));
       expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
-      yield* restarted.gateway.keepSessions(["session-other"]);
+      // One that pairs while the sessions are being listed is not among them, and is not gone.
+      yield* restarted.gateway.forgetEndedSessions(
+        Effect.gen(function* () {
+          const late = yield* Scope.make();
+          const { clientId: lateId } = yield* connectExtension(
+            restarted.gateway,
+            "chrome-laptop",
+            "session-late",
+          ).pipe(Scope.provide(late));
+          yield* restarted.gateway.bindThread({ threadId: lateThreadId, clientId: lateId });
+          yield* Scope.close(late, Exit.void);
+          return ["session-other"];
+        }),
+      );
+      expect((yield* restarted.gateway.snapshot).offlineHosts).toMatchObject([
+        { sessionId: "session-late" },
+      ]);
+      expect(yield* restarted.broker.getThreadBinding(lateThreadId)).not.toBeNull();
+      expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
+      yield* restarted.gateway.forgetEndedSessions(Effect.succeed(["session-other"]));
       expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
       expect((yield* restarted.gateway.snapshot).offlineHosts).toEqual([]);
 

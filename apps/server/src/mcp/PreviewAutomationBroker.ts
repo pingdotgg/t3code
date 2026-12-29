@@ -172,8 +172,8 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly listPairedHosts: Effect.Effect<ReadonlyArray<PairedExternalBrowser>>;
     /** The paired browsers, then every change to them. */
     readonly pairedHostChanges: Stream.Stream<ReadonlyArray<PairedExternalBrowser>>;
-    /** Forgets the paired browsers of sessions other than these, which can never connect again. */
-    readonly keepPairedSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    /** Forgets the paired browsers that can never connect again. */
+    readonly forgetPairedHosts: (isGone: (clientId: string) => boolean) => Effect.Effect<void>;
     /**
      * Waits for a paired browser to connect, up to `timeout`. False when it did not, or when it
      * was forgotten meanwhile.
@@ -834,12 +834,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   const getThreadBinding: PreviewAutomationBroker["Service"]["getThreadBinding"] = (threadId) =>
     SubscriptionRef.get(bindings).pipe(Effect.map((current) => current.get(threadId) ?? null));
 
-  const keepPairedSessions: PreviewAutomationBroker["Service"]["keepPairedSessions"] = Effect.fn(
-    "PreviewAutomationBroker.keepPairedSessions",
-  )(function* (sessionIds) {
-    const live = new Set(sessionIds);
+  const forgetPairedHosts: PreviewAutomationBroker["Service"]["forgetPairedHosts"] = Effect.fn(
+    "PreviewAutomationBroker.forgetPairedHosts",
+  )(function* (isGone) {
     yield* SubscriptionRef.updateEffect(paired, (current) => {
-      const next = new Map(Array.from(current).filter(([, host]) => live.has(host.sessionId)));
+      const next = new Map(Array.from(current).filter(([clientId]) => !isGone(clientId)));
       return next.size === current.size ? Effect.succeed(current) : savePaired(next);
     });
   });
@@ -1130,7 +1129,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     pairedHostChanges: SubscriptionRef.changes(paired).pipe(
       Stream.map((current) => Array.from(current.values())),
     ),
-    keepPairedSessions,
+    forgetPairedHosts,
     awaitConnected,
     listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBrowserBindingList)),
     // A thread choosing the built-in preview changes the store but not this list.
