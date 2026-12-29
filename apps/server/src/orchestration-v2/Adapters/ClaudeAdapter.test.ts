@@ -3468,6 +3468,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         ),
       );
       let stopWorker = true;
+      const cleaning = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
       // Retry on a volume that cannot link transcripts.
       const noLink = Effect.fail(
         PlatformError.systemError({ _tag: "Unknown", module: "FileSystem", method: "link" }),
@@ -3489,6 +3491,13 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           ...fileSystem,
           symlink: (from, to) => (stopWorker ? fileSystem.symlink(from, to) : noLink),
           link: (from, to) => (stopWorker ? fileSystem.link(from, to) : noLink),
+          remove: (path, options) =>
+            !stopWorker && NodePath.basename(path).startsWith("t3-copy-")
+              ? Deferred.succeed(cleaning, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(fileSystem.remove(path, options)),
+                )
+              : fileSystem.remove(path, options),
         }),
       );
       const now = yield* DateTime.now;
@@ -3521,6 +3530,19 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       assert.deepEqual(yield* fileSystem.readDirectory(projectDir), [`${NATIVE_SESSION}.jsonl`]);
 
       stopWorker = false;
+      // The worker succeeded, but the caller cancels while the staging directory is closing.
+      const pending = yield* fork.pipe(Effect.forkScoped);
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+      yield* Effect.raceFirst(Deferred.await(cleaning), Fiber.join(pending));
+      assert.lengthOf(
+        (yield* fileSystem.readDirectory(projectDir)).filter((name) => name.endsWith(".jsonl")),
+        2,
+      );
+      pending.interruptUnsafe();
+      yield* Deferred.succeed(release, undefined);
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(pending)));
+      assert.deepEqual(yield* fileSystem.readDirectory(projectDir), [`${NATIVE_SESSION}.jsonl`]);
+
       const forked = yield* fork;
       assert.equal(h.claude.forkCalls()[0]?.sessionId, NATIVE_SESSION);
       assert.deepEqual(h.claude.forkCalls()[0]?.options, { upToMessageId: sourceCursor });

@@ -20352,24 +20352,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   detail: `Claude session ${sourceNativeThreadId} has no transcript to fork.`,
                 });
               }
-              const { forked, destination, publish } = yield* stageFork(
-                source,
-                sourceNativeThreadId,
-                forkInput.targetThreadId,
-                upToMessageId === undefined ? {} : { upToMessageId },
-              );
-              yield* Effect.acquireRelease(publish, (_, exit) =>
-                Exit.isFailure(exit)
-                  ? fileSystem
-                      .remove(destination, { force: true })
-                      .pipe(Effect.ignore({ log: "Warn" }))
-                  : Effect.void,
-              );
-              yield* Ref.update(openedNativeThreads, (current) => {
-                const updated = new Set(current);
-                updated.add(forked.sessionId);
-                return updated;
-              });
+              // Cancellation can arrive while the staging directory is being removed.
+              // Keep ownership of the published transcript until that cleanup finishes.
+              const scope = yield* Effect.scope;
+              const forked = yield* Effect.gen(function* () {
+                const staged = yield* stageFork(
+                  source,
+                  sourceNativeThreadId,
+                  forkInput.targetThreadId,
+                  upToMessageId === undefined ? {} : { upToMessageId },
+                );
+                return yield* Effect.acquireRelease(
+                  staged.publish.pipe(Effect.as(staged.forked)),
+                  (_, exit) =>
+                    Exit.isFailure(exit)
+                      ? fileSystem
+                          .remove(staged.destination, { force: true })
+                          .pipe(Effect.ignore({ log: "Warn" }))
+                      : Effect.void,
+                ).pipe(Scope.provide(scope));
+              }).pipe(Effect.scoped);
+              yield* markOpenedNativeThread(forked.sessionId);
               const now = yield* DateTime.now;
               // Native forks retain document/image history. Inherit full current
               // usage even at an earlier fork point; this is conservative.
