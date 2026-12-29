@@ -55,6 +55,8 @@ import file_rolldown from "./files/rolldown.svg";
 import file_ruby from "./files/ruby.svg";
 import file_rust from "./files/rust.svg";
 import file_sass from "./files/sass.svg";
+import file_slides from "./files/slides.svg";
+import file_spreadsheet from "./files/spreadsheet.svg";
 import file_stylelint from "./files/stylelint.svg";
 import file_svelte from "./files/svelte.svg";
 import file_svg from "./files/svg.svg";
@@ -73,6 +75,7 @@ import file_vscode from "./files/vscode.svg";
 import file_vue from "./files/vue.svg";
 import file_wasm from "./files/wasm.svg";
 import file_webpack from "./files/webpack.svg";
+import file_word from "./files/word.svg";
 import file_yml from "./files/yml.svg";
 import file_zig from "./files/zig.svg";
 import file_zip from "./files/zip.svg";
@@ -138,6 +141,8 @@ export const fileIcons: Record<string, ImageLoader> = {
   ruby: file_ruby,
   rust: file_rust,
   sass: file_sass,
+  slides: file_slides,
+  spreadsheet: file_spreadsheet,
   stylelint: file_stylelint,
   svelte: file_svelte,
   svg: file_svg,
@@ -156,6 +161,7 @@ export const fileIcons: Record<string, ImageLoader> = {
   vue: file_vue,
   wasm: file_wasm,
   webpack: file_webpack,
+  word: file_word,
   yml: file_yml,
   zig: file_zig,
   zip: file_zip,

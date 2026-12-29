@@ -4,21 +4,12 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { getBuiltInSpriteSheet } from "@pierre/trees";
+import { T3_FILE_ICON_SPRITE } from "@t3tools/shared/fileTreeIcons";
 
 const scriptDirectory = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const appDirectory = NodePath.resolve(scriptDirectory, "..");
-const repositoryRoot = NodePath.resolve(appDirectory, "../..");
 const outputDirectory = NodePath.join(appDirectory, "assets/file-icons");
 const generatedModulePath = NodePath.join(appDirectory, "src/lib/markdownFileIcons.generated.ts");
-const webIconSource = NodeFS.readFileSync(
-  NodePath.join(repositoryRoot, "apps/web/src/pierre-icons.ts"),
-  "utf8",
-);
-const customSprite = webIconSource.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
-
-if (!customSprite) {
-  throw new Error("Could not read the T3 Pierre icon sprite from apps/web/src/pierre-icons.ts");
-}
 
 const colors = {
   astro: "#a631be",
@@ -63,6 +54,8 @@ const colors = {
   ruby: "#d52c36",
   rust: "#d47628",
   sass: "#d32a61",
+  slides: "#d47628",
+  spreadsheet: "#199f43",
   stylelint: "#84848a",
   svelte: "#d52c36",
   svg: "#d47628",
@@ -81,6 +74,7 @@ const colors = {
   vue: "#199f43",
   wasm: "#693acf",
   webpack: "#1a85d4",
+  word: "#1a85d4",
   yml: "#d52c36",
   zig: "#d47628",
   zip: "#d47628",
@@ -95,9 +89,12 @@ const customIcons = {
   objc: "t3-file-icon-objc",
   pnpm: "t3-file-icon-pnpm",
   rolldown: "t3-file-icon-rolldown",
+  slides: "t3-file-icon-slides",
+  spreadsheet: "t3-file-icon-spreadsheet",
   typescript_test: "t3-file-icon-typescript-test",
   video: "t3-file-icon-video",
   vitest: "t3-file-icon-vitest",
+  word: "t3-file-icon-word",
 };
 
 function symbolFromSprite(sprite, id) {
@@ -107,7 +104,8 @@ function symbolFromSprite(sprite, id) {
   );
   if (!match) throw new Error(`Missing Pierre icon symbol: ${id}`);
   return {
-    body: match[2],
+    // The document icons are stroked with CSS (`var()`, `light-dark()`) that only browsers read.
+    body: match[2].replace(/style="stroke: [^"]*"/g, 'stroke="currentColor"'),
     viewBox: match[1].match(/viewBox="([^"]+)"/)?.[1] ?? "0 0 16 16",
   };
 }
@@ -141,7 +139,11 @@ for (const token of builtInTokens) {
   );
 }
 for (const [token, symbolId] of Object.entries(customIcons)) {
-  renderIcon(token, symbolFromSprite(customSprite, symbolId), colors[token] ?? colors.default);
+  renderIcon(
+    token,
+    symbolFromSprite(T3_FILE_ICON_SPRITE, symbolId),
+    colors[token] ?? colors.default,
+  );
 }
 
 const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].sort();

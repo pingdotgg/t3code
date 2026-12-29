@@ -10,6 +10,8 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { T3_FILE_ICON_SPRITE } from "@t3tools/shared/fileTreeIcons";
+
 const mobile = NodePath.join(import.meta.dirname, "../../mobile");
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobile, "package.json"));
 
@@ -90,7 +92,11 @@ function spriteSymbol(sprite: string, id: string) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = sprite.match(new RegExp(`<symbol id="${escaped}"([^>]*)>([\\s\\S]*?)<\\/symbol>`));
   if (match === null) throw new Error(`Missing Pierre icon symbol: ${id}`);
-  return { body: match[2]!, viewBox: match[1]!.match(/viewBox="([^"]+)"/)?.[1] ?? "0 0 16 16" };
+  return {
+    // The document icons are stroked with CSS (`var()`, `light-dark()`) that only browsers read.
+    body: match[2]!.replace(/style="stroke: [^"]*"/g, 'stroke="currentColor"'),
+    viewBox: match[1]!.match(/viewBox="([^"]+)"/)?.[1] ?? "0 0 16 16",
+  };
 }
 
 // The colors are fixed, as apps/mobile's rendered PNGs are, so `currentColor` takes the token's.
@@ -112,9 +118,6 @@ const pierreScript = NodeFS.readFileSync(
 );
 const colors = scriptObject(pierreScript, "colors");
 const customIcons = scriptObject(pierreScript, "customIcons");
-const webIcons = NodeFS.readFileSync(NodePath.join(mobile, "../web/src/pierre-icons.ts"), "utf8");
-const customSprite = webIcons.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
-if (customSprite === undefined) throw new Error("Could not read T3_FILE_ICON_SPRITE");
 const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
   NodeURL.pathToFileURL(NodePath.join(mobile, "node_modules/@pierre/trees/dist/index.js")).href
 );
@@ -156,7 +159,7 @@ const tokens = [...new Set([...builtInTokens, ...Object.keys(customIcons)])].toS
 for (const token of tokens) {
   const symbol =
     customIcons[token] !== undefined
-      ? spriteSymbol(customSprite, customIcons[token])
+      ? spriteSymbol(T3_FILE_ICON_SPRITE, customIcons[token])
       : spriteSymbol(builtInSprite, `file-tree-builtin-${token}`);
   NodeFS.writeFileSync(
     NodePath.join(directory, "files", `${token}.svg`),
