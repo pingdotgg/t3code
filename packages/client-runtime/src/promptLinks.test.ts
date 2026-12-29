@@ -8,7 +8,7 @@ import {
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
-  promptLinkSourceControl,
+  promptLinkRepositoryOf,
   resolvePromptLinkModelSelection,
 } from "./promptLinks.ts";
 
@@ -33,39 +33,6 @@ const tanstack = {
 describe("parseNewThreadLink", () => {
   const parse = (params: Record<string, string>) =>
     parseNewThreadLink(new URLSearchParams(params).toString());
-
-  it("reopens a copied prompt in the SSH checkout behind the forge's web path", () => {
-    for (const webUrl of ["https://forgejo.example.com/git/owner/repo", forgejoMounted.url]) {
-      const checkout: RepositoryIdentity = {
-        canonicalKey: "forgejo.example.com/owner/repo",
-        locator: {
-          source: "git-remote",
-          remoteName: "origin",
-          remoteUrl: "git@forgejo.example.com:owner/repo.git",
-        },
-        webUrl,
-      };
-      const repository = promptLinkSourceControl.mountedRepository(checkout);
-      const link = buildNewThreadLink({ prompt: "Review", repository });
-      const parsed = parseNewThreadLink(new URL(link).search);
-      if (!parsed.ok || parsed.value.kind !== "new" || !parsed.value.repository) {
-        throw new Error("Missing repository in copied prompt link");
-      }
-      expect(parsed.value.repository.url).toBe(webUrl);
-
-      const origin = { canonicalKey: "forgejo.example.com/me/repo" };
-      const otherMount = "https://forgejo.example.com/other/owner/repo";
-      const otherHost = webUrl.replace("forgejo.example.com", "forgejo.example.org");
-      const project = { repositoryIdentity: checkout };
-      const projects = [
-        { repositoryIdentity: { ...checkout, origin } },
-        { repositoryIdentity: { ...checkout, webUrl: otherMount } },
-        { repositoryIdentity: { ...checkout, webUrl: otherHost } },
-        project,
-      ];
-      expect(findPromptLinkProjects(projects, parsed.value.repository)).toEqual([project]);
-    }
-  });
 
   it("reads a repository by GitHub short form or by any known host's URL", () => {
     expect(
@@ -284,6 +251,33 @@ describe("findPromptLinkProjects", () => {
         github("pingdotgg/t3code"),
       ),
     ).toEqual([]);
+  });
+
+  it("reopens a copied link in the SSH checkout of a forge served below a path", () => {
+    const key = "forgejo.example.com/owner/repo";
+    const checkout = (webUrl: string, origin?: string) => ({
+      repositoryIdentity: { ...identity(key, origin), webUrl },
+    });
+    const git = "https://forgejo.example.com/git/owner/repo";
+    const own = checkout(git);
+    const fork = checkout(git, "forgejo.example.com/me/repo");
+    const httpsFork = checkout(git, "forgejo.example.com/git/you/repo");
+    const nested = checkout(forgejoMounted.url);
+    const projects = [fork, httpsFork, nested, own];
+    for (const [project, url] of [
+      [own, git],
+      [fork, "https://forgejo.example.com/git/me/repo"],
+      [httpsFork, "https://forgejo.example.com/git/you/repo"],
+      [nested, forgejoMounted.url],
+    ] as const) {
+      const repository = promptLinkRepositoryOf(project.repositoryIdentity);
+      const link = parseNewThreadLink(
+        new URL(buildNewThreadLink({ prompt: "Review", repository })).search,
+      );
+      const linked = link.ok && link.value.kind === "new" ? link.value.repository : null;
+      expect(linked?.url).toBe(url);
+      expect(linked && findPromptLinkProjects(projects, linked)).toEqual([project]);
+    }
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {

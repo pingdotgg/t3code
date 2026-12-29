@@ -108,37 +108,8 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
     : { ...repository, url: cloneUrl };
 }
 
-/** An SSH remote can omit the path where the forge serves its web UI. */
-function repositoryMount(identity: RepositoryIdentity) {
-  const { canonicalKey, webUrl }: Pick<RepositoryIdentity, "canonicalKey" | "webUrl"> =
-    identity.origin ?? identity;
-  const web = webUrl && parseUrl(webUrl);
-  if (!web || (web.protocol !== "https:" && web.protocol !== "http:")) return null;
-  const path = web.pathname.replace(/^\/+|\/+$/gu, "");
-  // Only use a longer path ending in the same repository, on a segment boundary.
-  const slash = canonicalKey.indexOf("/");
-  const canonicalPath = canonicalRepositoryPath(path);
-  if (slash < 0 || !canonicalPath.endsWith(canonicalKey.slice(slash))) return null;
-  return { web, path, canonicalPath };
-}
-
-function mountedRepository(identity: RepositoryIdentity): PromptLinkRepository | null {
-  const mount = repositoryMount(identity);
-  if (!mount) return null;
-  const { web, path } = mount;
-  const url = `${web.origin}/${path}`;
-  const repository = promptLinkSourceControl.repository(url);
-  if (repository?.path === path) return repository;
-  // A mount containing `src/branch/` looks like a shorter repository's page without .git.
-  const clone = promptLinkSourceControl.repository(`${url}.git`);
-  return clone?.path === path ? { ...clone, url: `${clone.url}.git` } : null;
-}
-
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl & {
-  readonly mountedRepository: typeof mountedRepository;
-} = {
-  mountedRepository,
+export const promptLinkSourceControl: PromptLinkSourceControl = {
   repository: (value) => {
     const repository = readRepository(value);
     return repository && withCloneUrl(repository);
@@ -158,6 +129,53 @@ export const promptLinkSourceControl: PromptLinkSourceControl & {
     return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
 };
+
+/**
+ * The checkout's own repository on a forge that serves its web pages and HTTPS clones below a path
+ * (`/git/owner/repo`). An SSH remote, and so the repository key, omits that path.
+ */
+function mountedRepositoryOf(identity: RepositoryIdentity) {
+  const web = identity.webUrl === undefined ? null : parseUrl(identity.webUrl);
+  if (web === null || (web.protocol !== "https:" && web.protocol !== "http:")) return null;
+  const [host, ...repository] = identity.canonicalKey.split("/");
+  const [ownHost, ...own] = repositoryGroupingKeyOf(identity).split("/");
+  const path = web.pathname.split("/").filter(Boolean);
+  const mount = path.slice(0, -repository.length);
+  const webRepository = path.slice(mount.length);
+  if (
+    mount.length === 0 ||
+    canonicalRepositoryPath(webRepository.join("/")) !== repository.join("/") ||
+    // `webUrl` is the upstream's. A fork shares its mount only on the same host, and a fork cloned
+    // over HTTPS already names the mount in its longer key.
+    host !== ownHost ||
+    own.length !== repository.length
+  ) {
+    return null;
+  }
+  return {
+    origin: web.origin,
+    host: web.host,
+    path: [...mount, ...(identity.origin ? own : webRepository)].join("/"),
+  };
+}
+
+/** The repository a link to work in this checkout names, or null when no link can name it. */
+export function promptLinkRepositoryOf(
+  identity: RepositoryIdentity | null | undefined,
+): PromptLinkRepository | null {
+  if (identity == null) return null;
+  const mounted = mountedRepositoryOf(identity);
+  if (mounted !== null) {
+    const url = `${mounted.origin}/${mounted.path}`;
+    const repository = promptLinkSourceControl.repository(url);
+    if (repository?.path === mounted.path) return repository;
+    // A mount containing `src/branch/` reads as a page of a shorter repository without `.git`.
+    const clone = promptLinkSourceControl.repository(`${url}.git`);
+    if (clone?.path === mounted.path) return { ...clone, url: `${clone.url}.git` };
+  }
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  return promptLinkSourceControl.repository(`https://${key}`);
+}
 
 export function parseNewThreadLink(
   search: string,
@@ -193,10 +211,12 @@ export function findPromptLinkProjects<
   return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
     if (archivedAt != null || identity == null) return false;
     if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) return true;
-
-    // The copied link includes the forge's mount, which the SSH grouping key omits.
-    const mount = repositoryMount(identity);
-    return mount !== null && mount.web.host === webHost && mount.canonicalPath === webPath;
+    const mounted = mountedRepositoryOf(identity);
+    return (
+      mounted !== null &&
+      mounted.host === webHost &&
+      canonicalRepositoryPath(mounted.path) === webPath
+    );
   });
 }
 
