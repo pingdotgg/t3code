@@ -728,8 +728,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect("[#68572] a result an earlier answer gave is not asked for again", () => {
-    const thread = Thread.ref("result-given");
+  it.effect.each([
+    { restarted: false, from: "the answer's turn" },
+    { restarted: true, from: "the answer's turn continued after a second restart" },
+  ])("[#68572] a result given by $from is not asked for again", ({ restarted }) => {
+    const thread = Thread.ref(`result-given-${restarted}`);
     const outputSchema = { type: "object" };
     const submitResult = {
       _tag: "CommandBuilder" as const,
@@ -759,6 +762,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
       Story.turnStarts(thread, /Teal/),
+      ...(restarted
+        ? [Story.advance("1 second"), Story.reconcile("startup"), Story.turnStarts(thread, /./)]
+        : []),
       Story.when(submitResult),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.send(thread, "unrelated")),

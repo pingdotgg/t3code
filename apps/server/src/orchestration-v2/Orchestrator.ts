@@ -9247,7 +9247,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continuation.status === "queued" ||
         isActiveRun(continuation) ||
         // Stop ends the work, so nothing started later owes its result.
-        (yield* projectionStore.hasRunInterruptRequest(cut.threadId, continuation.id)))
+        continuation.status === "interrupted")
     ) {
       return true;
     }
@@ -15581,9 +15581,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Run ${command.runId} was stopped and takes no result.`,
       });
     }
-    // An answer's turn gives the result of the cut run that asked. A wait on that run stopped at
-    // the restart continuation that ended without it, so the continuation takes the result too.
-    const askingRunId = yield* runAskingAnswered(command.threadId, run.userMessageId).pipe(
+    // An answer's turn gives the result of the cut run that asked. A wait on that run stops at
+    // the restart continuation that completed without it, so the continuation takes the result too.
+    // A run that carries on the answer's turn after a restart, Stop or usage limit answers for it.
+    let answerRun = run;
+    const walked = new Set([run.id]);
+    while (!answerRun.userMessageId.startsWith(ASYNC_ANSWER_PREFIX)) {
+      const sourceId =
+        answerRun.restartContinuationOfRunId ??
+        answerRun.manualContinuationOfRunId ??
+        answerRun.usageLimitContinuationOfRunId;
+      if (sourceId === undefined || walked.has(sourceId)) break;
+      walked.add(sourceId);
+      const source = yield* projectionStore
+        .getRun(command.threadId, sourceId)
+        .pipe(mapDispatchError(command));
+      if (source === undefined) break;
+      answerRun = source;
+    }
+    const askingRunId = yield* runAskingAnswered(command.threadId, answerRun.userMessageId).pipe(
       mapDispatchError(command),
     );
     const asking =
@@ -15605,8 +15621,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       wasCutOwingOutput(cut) &&
       continuation.status === "completed" &&
       continuation.outputSchema !== undefined &&
-      continuation.output === undefined &&
-      !(yield* stopReachedRun(command, command.threadId, continuation.id))
+      continuation.output === undefined
         ? [run, continuation]
         : [run];
     const now = yield* DateTime.now;
