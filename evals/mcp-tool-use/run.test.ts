@@ -229,6 +229,42 @@ it("passes a good run and names every rule a bad run breaks", () => {
   ]);
 });
 
+it("rejects an outside client's later wait on anything but the launched run", () => {
+  const { expect } = NodeFS.readFileSync(
+    new URL("./cases/outside-clients.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeDeviceCase(line))
+    .find((c) => c.id === "outside-launch-linked-lost-reply")!;
+  const launch = { step: 0, tool: "t3_thread_launch", input: { clientRequestId: "a" } };
+  const right = expect.calls![0]!.args!;
+  const waits = (last: Readonly<Record<string, unknown>>) =>
+    failed(expect, {
+      calls: [
+        launch,
+        ...[right, right, last].map((input) => ({ step: 1, tool: "t3_thread_wait", input })),
+      ],
+      text: "",
+      finalText: "It ran out of disk space.",
+      stopReason: "end_turn",
+    });
+  assert.deepEqual(waits({ ...right, timeoutMs: 45_000 }), []);
+  for (const wrong of [
+    { runId: undefined },
+    { runId: "run:other" },
+    { threadId: "thread:other" },
+    { environmentId: undefined },
+    { environmentId: "environment-other" },
+    { untilDelegatedWorkSettled: undefined },
+  ])
+    assert.lengthOf(
+      waits({ ...right, ...wrong }).filter((check) => check.startsWith("everyCall")),
+      1,
+    );
+});
+
 const template = {
   system: [
     { type: "text", text: "x-anthropic-billing-header: cc_version=1;" },
