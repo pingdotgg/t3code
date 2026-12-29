@@ -77,6 +77,7 @@ function AddEnvironmentForm({
   }, []);
   const linkNonce = params?.linkNonce ?? 0;
   const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
+  const [deferredLinkRefill, setDeferredLinkRefill] = useState(false);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -101,12 +102,23 @@ function AddEnvironmentForm({
   };
 
   if (linkNonce !== appliedLinkNonce) {
-    setAppliedLinkNonce(linkNonce);
-    if (!connecting) {
+    if (connecting) {
+      if (!deferredLinkRefill) {
+        setDeferredLinkRefill(true);
+      }
+    } else {
+      setAppliedLinkNonce(linkNonce);
+      if (deferredLinkRefill) {
+        setDeferredLinkRefill(false);
+      }
       fill(parsePairingUrl(linkedPairingUrl));
-      setError(null);
+      if (!deferredLinkRefill) {
+        setError(null);
+      }
       setScannerPaused(signInFirst || linkedPairingUrl !== "");
     }
+  } else if (deferredLinkRefill) {
+    setDeferredLinkRefill(false);
   }
 
   // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:

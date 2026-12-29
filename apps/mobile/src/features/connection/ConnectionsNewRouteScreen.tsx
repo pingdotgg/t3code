@@ -104,6 +104,7 @@ function PairingForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
+  const [deferredLinkRefill, setDeferredLinkRefill] = useState(false);
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
@@ -136,15 +137,26 @@ function PairingForm({
   // after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst || routePairingUrl !== "");
   if (linkNonce !== appliedLinkNonce) {
-    setAppliedLinkNonce(linkNonce);
-    if (!isSubmitting) {
+    if (isSubmitting) {
+      if (!deferredLinkRefill) {
+        setDeferredLinkRefill(true);
+      }
+    } else {
+      setAppliedLinkNonce(linkNonce);
+      if (deferredLinkRefill) {
+        setDeferredLinkRefill(false);
+      }
       const nextPairing = parsePairingUrl(routePairingUrl || connectionPairingUrl);
       setHostInput(linked?.host ?? nextPairing.host);
       setCodeInput(nextPairing.code);
-      setSubmitError(null);
-      setOwnAttempt(false);
+      if (!deferredLinkRefill) {
+        setSubmitError(null);
+        setOwnAttempt(false);
+      }
       setScannerPaused(signInFirst || routePairingUrl !== "");
     }
+  } else if (deferredLinkRefill) {
+    setDeferredLinkRefill(false);
   }
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
 

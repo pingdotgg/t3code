@@ -241,19 +241,85 @@ it("prefills Address and Code from a pairing link in release builds without conn
       "secret-code",
     );
 
-    // A repeated delivery of the same link during an in-flight submit must not hide its outcome.
+    // A repeated delivery of the same link during an in-flight submit must wait until the
+    // submit settles, then restore the link values while preserving the settled error.
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        address,
+        "https://other.example.ts.net",
+      );
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        code,
+        "edited-code",
+      );
+      code.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     act(() => {
       submit.click();
     });
     expect(submit.disabled).toBe(true);
-    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
-      "https://host.example.ts.net/#token=secret-code",
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "https://other.example.ts.net/#token=edited-code",
       undefined,
     );
     act(() =>
       root.render(
         <ConnectionsNewRouteScreen
           route={{ params: { pairingUrl, mode: "direct", linkNonce: 2 } }}
+        />,
+      ),
+    );
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
+    ).toBe(true);
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "https://other.example.ts.net",
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "edited-code",
+    );
+
+    await act(async () => {
+      resolveConnect?.({ ok: false, error: "Connection refused" });
+    });
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
+    ).toBe(false);
+    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "https://host.example.ts.net",
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "secret-code",
+    );
+    expect(container.textContent).toContain("Connection refused");
+
+    // A later idle delivery clears the stale failure error.
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl, mode: "direct", linkNonce: 3 } }}
+        />,
+      ),
+    );
+    expect(container.textContent).not.toContain("Connection refused");
+
+    // A repeated delivery during a succeeding submit must not hide its navigation outcome.
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click();
+    });
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
+    ).toBe(true);
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "https://host.example.ts.net/#token=secret-code",
+      undefined,
+    );
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl, mode: "direct", linkNonce: 4 } }}
         />,
       ),
     );
