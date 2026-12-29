@@ -2853,17 +2853,22 @@ export const layer: Layer.Layer<
                     ...(terminal ?? failedTerminal),
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
+                  let stepsReadFailureLogged = false;
                   const loadOpenStreamedSteps =
                     routing.rootProviderTurnId === null || input.loadOpenStreamedSteps === undefined
                       ? Effect.undefined
                       : input.loadOpenStreamedSteps(routing.rootProviderTurnId).pipe(
                           Effect.catchCauseIf(
                             (loadCause) => !Cause.hasInterruptsOnly(loadCause),
-                            (loadCause) =>
-                              Effect.logWarning(
+                            (loadCause) => {
+                              // Each write retry reads again; only the first failure is logged.
+                              if (stepsReadFailureLogged) return Effect.undefined;
+                              stepsReadFailureLogged = true;
+                              return Effect.logWarning(
                                 "orchestration V2 failed to read steps cut off by a failed event stream",
                                 { runId: input.run.id, cause: loadCause },
-                              ).pipe(Effect.as(undefined)),
+                              ).pipe(Effect.as(undefined));
+                            },
                           ),
                         );
                   const writeFailedRun = Effect.fnUntraced(function* (
