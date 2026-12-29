@@ -265,6 +265,29 @@ describe("findPromptLinkProjects", () => {
       "ssh",
     ]);
   });
+
+  it("matches a repository on a non-default port only to a checkout from that port", () => {
+    const checkout = (port: number) => ({
+      id: `port-${port}`,
+      repositoryIdentity: {
+        // The server's key for a remote leaves the port out.
+        canonicalKey: "forgejo.example.com/team/app",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: `https://forgejo.example.com:${port}/team/app.git`,
+        },
+      } satisfies RepositoryIdentity,
+    });
+    const parsed = parseNewThreadLink(
+      "?prompt=Review&repo=https://forgejo.example.com:3000/team/app",
+    );
+    if (!parsed.ok || parsed.value.kind !== "new" || parsed.value.repository === null) {
+      throw new Error("unparsed link");
+    }
+    const found = findPromptLinkProjects([checkout(3001), checkout(3000)], parsed.value.repository);
+    expect(found.map((project) => project.id)).toEqual(["port-3000"]);
+  });
 });
 
 describe("findPromptLinkPullRequestThread", () => {
