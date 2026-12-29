@@ -7,7 +7,7 @@ export const BACKDROP_MOTION_CLASS =
   "transition-opacity duration-(--motion-duration-base) ease-out motion-reduce:transition-none";
 
 export const DIALOG_POPUP_MOTION_CLASS =
-  "origin-center transition-[opacity,scale,translate] duration-(--motion-duration-base) ease-out will-change-transform motion-reduce:transition-none data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0";
+  "origin-center transition-[opacity,scale,translate] duration-(--motion-duration-base) ease-out motion-reduce:transition-none data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0";
 
 export const POPUP_MOTION_CLASS =
   "origin-(--transform-origin) transition-[opacity,scale] duration-(--motion-duration-fast) ease-out motion-reduce:transition-none data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0";
