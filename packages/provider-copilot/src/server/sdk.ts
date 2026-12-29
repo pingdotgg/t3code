@@ -10,6 +10,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withLinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
@@ -810,7 +811,8 @@ const installedVersion = (executable: string, input: CopilotClientInput) =>
   );
 
 const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientInput) {
-  const executable = yield* resolveCopilotExecutable(input.binaryPath, input.environment);
+  const spawnEnvironment = yield* withLinuxGraphicalSessionEnv(input.environment);
+  const executable = yield* resolveCopilotExecutable(input.binaryPath, spawnEnvironment);
   const sdk = yield* Effect.promise(() => import("@microsoft/copilot-sdk"));
   const agentScope = yield* AgentScope;
   const scope = yield* Scope.Scope;
@@ -819,7 +821,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     args: [],
     name: "copilot",
     threadId: input.threadId,
-    env: input.environment,
+    env: spawnEnvironment,
   });
   const stopper = createScopeStopper(agentScope, unit);
   // Finalizers run in reverse order: this reaps what the CLI left running once it has stopped.
@@ -837,7 +839,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             path: command,
             args: [...args],
             workingDirectory: input.cwd,
-            env: runtimeEnvironment(input.environment),
+            env: runtimeEnvironment(spawnEnvironment),
             onProcessSpawn: (child) => {
               child.once("exit", (_code, signal) =>
                 Deferred.doneUnsafe(exited, stopper.stop(signal === "SIGKILL")),

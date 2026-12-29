@@ -2,6 +2,10 @@ import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -134,6 +138,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const agentScope = yield* AgentScope;
+    const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
     const hostEnvironment = yield* HostProcess.Environment;
     const runnerContext = yield* Effect.context<never>();
     const activeCleanups = new Set<Effect.Effect<void>>();
@@ -170,11 +175,14 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.onError(() => teardownScope()),
           Effect.mapError((cause) => toRunnerError("worker.launch", cause)),
         );
-        const env: NodeJS.ProcessEnv = {
-          ...hostEnvironment,
-          ...launch.env,
-          ELECTRON_RUN_AS_NODE: "1",
-        };
+        const env: NodeJS.ProcessEnv = yield* withLinuxGraphicalSessionEnv(
+          {
+            ...hostEnvironment,
+            ...launch.env,
+            ELECTRON_RUN_AS_NODE: "1",
+          },
+          readGraphicalSessionEnv,
+        );
         const wrapped = yield* agentScope.wrap({
           command: launch.command,
           args: launch.args,

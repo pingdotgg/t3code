@@ -20,6 +20,7 @@ import {
   type TerminalOpenInput,
 } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
@@ -2439,6 +2440,64 @@ it.layer(
         }),
       ),
     ),
+  );
+
+  it.effect(
+    "backfills Linux systemd graphical session env on service terminals while honoring runtime overrides and unset",
+    () =>
+      Effect.gen(function* () {
+        let graphicalReads = 0;
+        const readGraphical = Effect.sync(() => {
+          graphicalReads += 1;
+          return {
+            DISPLAY: ":0",
+            WAYLAND_DISPLAY: "wayland-1",
+            XAUTHORITY: "/run/user/1000/xauth",
+          };
+        });
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin", HOME: "/home/user" },
+          resolveProviderInstanceEnvironment: (_id, env) =>
+            Effect.succeed({ env: { ...env }, unset: ["WAYLAND_DISPLAY"] }),
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin:/bin" }),
+          Effect.provideService(LinuxGraphicalSessionEnv, readGraphical),
+        );
+
+        // Plain terminal inherits DISPLAY, WAYLAND_DISPLAY, and XAUTHORITY from systemd.
+        yield* manager.open(openInput({ terminalId: "term-backfill" }));
+        expect(ptyAdapter.spawnInputs[0]?.env.DISPLAY).toBe(":0");
+        expect(ptyAdapter.spawnInputs[0]?.env.WAYLAND_DISPLAY).toBe("wayland-1");
+        expect(ptyAdapter.spawnInputs[0]?.env.XAUTHORITY).toBe("/run/user/1000/xauth");
+        expect(ptyAdapter.spawnInputs[0]?.env.HOME).toBe("/home/user");
+        expect(graphicalReads).toBe(1);
+
+        // Explicit unset drops WAYLAND_DISPLAY while keeping DISPLAY.
+        yield* manager.open(
+          openInput({
+            terminalId: "term-unset",
+            providerInstanceId: ProviderInstanceId.make("codex_work"),
+          }),
+        );
+        expect(ptyAdapter.spawnInputs[1]?.env.DISPLAY).toBe(":0");
+        expect(ptyAdapter.spawnInputs[1]?.env.WAYLAND_DISPLAY).toBeUndefined();
+        expect(graphicalReads).toBe(2);
+
+        // Explicit runtime DISPLAY skips reading systemd so WAYLAND_DISPLAY is not injected alongside Xvfb.
+        yield* manager.open(
+          openInput({
+            terminalId: "term-override",
+            env: { DISPLAY: ":99" },
+          }),
+        );
+        expect(ptyAdapter.spawnInputs[2]?.env.DISPLAY).toBe(":99");
+        expect(ptyAdapter.spawnInputs[2]?.env.WAYLAND_DISPLAY).toBeUndefined();
+        expect(graphicalReads).toBe(2);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin:/bin" }),
+      ),
   );
 
   it.effect.each([

@@ -18,6 +18,11 @@ import type * as AcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import {
+  hasGraphicalLinuxSession,
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -98,6 +103,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -233,6 +239,10 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       );
     const exited = yield* Deferred.make<number>();
     const output = yield* Queue.sliding<string>(64);
+    const explicitLoginEnv = { ...resolved.spawn.env, ...method.env };
+    const baseLoginEnv = hasGraphicalLinuxSession(explicitLoginEnv)
+      ? options.environment
+      : yield* withLinuxGraphicalSessionEnv(options.environment, readGraphicalSessionEnv);
     const process = yield* pty.value
       .spawn({
         shell: resolved.spawn.command,
@@ -240,7 +250,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         cwd: options.cwd,
         cols: 80,
         rows: 24,
-        env: { ...options.environment, ...resolved.spawn.env, ...method.env },
+        env: { ...baseLoginEnv, ...explicitLoginEnv },
       })
       .pipe(
         Effect.mapError((cause) =>

@@ -19,6 +19,10 @@ import {
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  hasGraphicalLinuxSession,
+  readLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -29,7 +33,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -268,12 +271,6 @@ function resolveWindowsBrowserLaunch(
       stderr: "ignore",
     },
   };
-}
-
-function hasGraphicalLinuxSession(env: NodeJS.ProcessEnv): boolean {
-  return [env.DISPLAY, env.WAYLAND_DISPLAY].some(
-    (value) => value !== undefined && value.trim().length > 0,
-  );
 }
 
 function fileManagerCommandForPlatform(
@@ -516,7 +513,9 @@ const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(
 // server discovers and launches them with that session's display.
 const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
   const env = { ...(yield* readBrowserLaunchEnv), ...(yield* readCommandLookupEnv) };
-  return hasGraphicalLinuxSession(env) ? env : { ...env, ...(yield* readGraphicalSessionEnv()) };
+  return hasGraphicalLinuxSession(env)
+    ? env
+    : { ...env, ...(yield* readLinuxGraphicalSessionEnv()) };
 });
 
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
@@ -1188,56 +1187,6 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   yield* launchEditorProcess(launch);
 });
 
-const GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
-  "DISPLAY",
-  "WAYLAND_DISPLAY",
-  "XAUTHORITY",
-]);
-
-// The user manager's environment over D-Bus. `systemctl show-environment` would
-// shell-quote values with spaces as $'...', while this JSON carries them raw.
-const decodeManagerEnvironment = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ data: Schema.Array(Schema.String) })),
-);
-
-// Boot services miss the desktop environment imported later into the systemd user manager.
-const readGraphicalSessionEnv = Effect.fn("externalLauncher.readGraphicalSessionEnv")(
-  function* () {
-    const hostEnv = yield* HostProcess.Environment;
-    if ((yield* HostProcess.Platform) !== "linux" || hasGraphicalLinuxSession(hostEnv)) {
-      return {};
-    }
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const output = yield* spawner.string(
-      ChildProcess.make(
-        "busctl",
-        [
-          "--user",
-          "--json=short",
-          "get-property",
-          "org.freedesktop.systemd1",
-          "/org/freedesktop/systemd1",
-          "org.freedesktop.systemd1.Manager",
-          "Environment",
-        ],
-        { stdin: "ignore", stderr: "ignore" },
-      ),
-    );
-    const { data } = yield* decodeManagerEnvironment(output);
-    return Object.fromEntries(
-      data.flatMap((line) => {
-        const separator = line.indexOf("=");
-        const key = line.slice(0, separator);
-        return separator > 0 && GRAPHICAL_SESSION_ENV_KEYS.has(key)
-          ? [[key, line.slice(separator + 1)]]
-          : [];
-      }),
-    );
-  },
-  Effect.timeout("2 seconds"),
-  Effect.orElseSucceed((): NodeJS.ProcessEnv => ({})),
-);
-
 // Stopping the systemd service SIGKILLs its whole cgroup, detached apps included; a scope leaves it.
 const resolveServiceScopeLaunch = Effect.fn("externalLauncher.resolveServiceScopeLaunch")(
   function* (
@@ -1364,7 +1313,7 @@ const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(fu
       options: {
         detached: launch.detached ?? true,
         shell: spawnCommand.shell,
-        env: yield* readGraphicalSessionEnv(),
+        env: yield* readLinuxGraphicalSessionEnv(),
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",

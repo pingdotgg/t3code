@@ -23,6 +23,10 @@ import type { MuseSettings } from "../settings.ts";
 import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
+import {
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -208,6 +212,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -1749,14 +1754,17 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const launchHost = Effect.fnUntraced(function* () {
         const epoch = ++hostEpoch;
         const mcpSession = yield* mcpSessions.read(input.threadId);
-        const environment = McpProviderSession.withAgentDeviceEnvironment(
-          {
-            ...options.environment,
-            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
-            // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
-            T3CODE_THREAD_ID: input.threadId,
-          },
-          mcpSession,
+        const environment = yield* withLinuxGraphicalSessionEnv(
+          McpProviderSession.withAgentDeviceEnvironment(
+            {
+              ...options.environment,
+              ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+              // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+              T3CODE_THREAD_ID: input.threadId,
+            },
+            mcpSession,
+          ),
+          readGraphicalSessionEnv,
         );
         const launch = yield* agentScope.wrap({
           command: options.settings.binaryPath || "muse",

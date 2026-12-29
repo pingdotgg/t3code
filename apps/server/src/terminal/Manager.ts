@@ -48,6 +48,11 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  hasGraphicalLinuxSession,
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -2407,6 +2412,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const agentScope = yield* AgentScope;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
   const resolveExecutable = yield* SpawnExecutableResolution;
   // Inherit the full environment minus createTerminalSpawnEnv's blocklist; allowlists silently drop user tooling variables.
   const baseEnv = options.env ?? process.env;
@@ -3753,8 +3759,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,
             );
+            const effectiveBaseEnv = hasGraphicalLinuxSession(session.runtimeEnv ?? {})
+              ? baseEnv
+              : yield* withLinuxGraphicalSessionEnv(baseEnv, readGraphicalSessionEnv);
             const terminalEnv = createTerminalSpawnEnv(
-              baseEnv,
+              effectiveBaseEnv,
               session.runtimeEnv,
               session.runtimeUnsetEnv,
               platform,
