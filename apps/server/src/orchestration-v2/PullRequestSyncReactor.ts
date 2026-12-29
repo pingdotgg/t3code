@@ -59,8 +59,10 @@ const FAILED_READ_BACKOFF_MS = 60 * 1_000;
 
 // Where a shell starts a command, past `NAME=value` and wrappers like `timeout 60` or `env -u NAME`.
 // A create command anywhere else, as in `echo "gh pr create"`, is text, not a command that runs.
+// A value may start with one `$(...)`. The lookahead leaves a single way to match it; without it,
+// repeated assignments backtrack exponentially.
 const COMMAND_START =
-  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
+  "(?:^|[;&|({`\\n]|\\b(?:do|then|else)\\s)\\s*(?:(?:\\w+=(?:\\$\\([^()\\n]*\\)|(?!\\$\\([^()\\n]*\\)))\\S*|env(?:[ \\t]+(?:-u[ \\t]*|--unset(?:=|[ \\t]+))[^\\s\\\\=;&|(){}`'\"<>]+)*|time|nohup|timeout\\s+\\S+)\\s+)*";
 const CREATE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
   ({ kind, changeRequestCreateCommand: command }) =>
     command === undefined
