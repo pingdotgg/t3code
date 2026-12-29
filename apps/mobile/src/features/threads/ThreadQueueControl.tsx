@@ -480,6 +480,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   index < dragState.startIndex
                 ? draggedHeight
                 : 0;
+        const previousEntry = queuedRuns[index - 1];
+        const canMoveUp =
+          previousEntry !== undefined &&
+          previousEntry.message?.delegatedCompletion === undefined &&
+          previousEntry.message?.notification === undefined;
+        const canMoveDown =
+          nextEntry !== undefined &&
+          nextEntry.message?.delegatedCompletion === undefined &&
+          nextEntry.message?.notification === undefined;
         return (
           <QueueRowContainer
             key={run.id}
@@ -491,6 +500,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           >
             {canDragRow ? (
               <QueueDragHandle
+                canMoveUp={canMoveUp}
+                canMoveDown={canMoveDown}
+                onMoveUp={() => void commitDragReorder(run.id, index - 1)}
+                onMoveDown={() => void commitDragReorder(run.id, index + 1)}
                 onStart={() => startDrag(run.id, index)}
                 onMove={(translationX, translationY) =>
                   updateDrag(run.id, index, translationX, translationY)
@@ -690,6 +703,10 @@ function QueueRowContainer(props: {
 }
 
 function QueueDragHandle(props: {
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
   readonly onStart: () => void;
   readonly onMove: (translationX: number, translationY: number) => void;
   readonly onEnd: (translationY: number, cancelled: boolean) => void;
@@ -711,6 +728,10 @@ function QueueDragHandle(props: {
       .onUpdate((event) => onMove(event.translationX, event.translationY))
       .onFinalize((event, success) => onEnd(event.translationY, !success)),
   );
+  const accessibilityActions = [
+    ...(props.canMoveUp ? [{ name: "increment", label: gt`Move up` }] : []),
+    ...(props.canMoveDown ? [{ name: "decrement", label: gt`Move down` }] : []),
+  ];
   return (
     <GestureDetector gesture={gesture}>
       <View
@@ -718,6 +739,14 @@ function QueueDragHandle(props: {
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={gt`Reorder queued message`}
+        accessibilityActions={accessibilityActions}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "increment" && props.canMoveUp) {
+            props.onMoveUp();
+          } else if (event.nativeEvent.actionName === "decrement" && props.canMoveDown) {
+            props.onMoveDown();
+          }
+        }}
         style={{
           width: 44,
           paddingLeft: 12,

@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -402,4 +403,54 @@ it("moves image attachments with their queued run and accepts later remote reord
   state.workflow = buildWorkflow();
   await screen.rerender(ui());
   expect(images()).toEqual(["third.png", "a.png", "b.png", "second.png"]);
+});
+
+it("keeps bubble keyboard editing separate from drag and gives folded messages an Edit button", async () => {
+  setup();
+  const edited: Array<string> = [];
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First editable prompt",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: RunId.make("run:folded"), userMessageId: "message:folded" },
+        text: "Run scheduled triage",
+        attachments: [],
+        stopBlocksPromotion: false,
+        message: {
+          id: "message:folded",
+          role: "user",
+          text: "Run scheduled triage",
+          scheduledTaskId: "task:webhook",
+          createdAt: DateTime.makeUnsafe("2026-12-29T12:00:00Z"),
+        },
+      },
+    ],
+  };
+  await using screen = await renderQueue({
+    onEditQueuedRun: ({ runId }) => edited.push(runId),
+  });
+
+  const editableBubble = page.getByRole("button", { name: "Edit queued message" }).element();
+  editableBubble.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(edited).toEqual(["run:first"]);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(edited).toEqual(["run:first", "run:first"]);
+  expect(state.dispatched).toEqual([]);
+
+  const foldedRow = screen.container.querySelectorAll('[data-thread-queue="true"] li')[1]!;
+  const foldedEditButton = foldedRow.querySelector<HTMLButtonElement>(
+    'button[aria-label="Edit in the composer"]',
+  );
+  expect(foldedEditButton).not.toBeNull();
+  foldedEditButton!.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(edited).toEqual(["run:first", "run:first", "run:folded"]);
 });

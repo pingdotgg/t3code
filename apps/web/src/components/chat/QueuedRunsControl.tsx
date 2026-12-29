@@ -687,12 +687,21 @@ function SortableQueuedMessageItem(props: {
     readonly reorder: {
       readonly attributes: ReturnType<typeof useSortable>["attributes"];
       readonly listeners: ReturnType<typeof useSortable>["listeners"];
+      readonly setActivatorNodeRef: ReturnType<typeof useSortable>["setActivatorNodeRef"];
     } | null;
   }) => ReactNode;
 }) {
   const gt = useGT();
   const sortableDisabled = !props.canReorder || props.disabled;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const {
+    attributes,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
     id: props.id,
     disabled: sortableDisabled,
     animateLayoutChanges: () => false,
@@ -716,7 +725,7 @@ function SortableQueuedMessageItem(props: {
       )}
     >
       {props.children({
-        reorder: sortableDisabled ? null : { attributes, listeners },
+        reorder: sortableDisabled ? null : { attributes, listeners, setActivatorNodeRef },
       })}
     </li>
   );
@@ -781,6 +790,7 @@ function QueuedMessage(props: {
   readonly reorder: {
     readonly attributes: ReturnType<typeof useSortable>["attributes"];
     readonly listeners: ReturnType<typeof useSortable>["listeners"];
+    readonly setActivatorNodeRef: ReturnType<typeof useSortable>["setActivatorNodeRef"];
   } | null;
   readonly footerLeading?: ReactNode;
   readonly removeControl?: ReactNode;
@@ -822,7 +832,9 @@ function QueuedMessage(props: {
   const bodyVisible = fold === null || expanded;
   const promptLink = promptLinkFor(props.previewText);
   const bubbleIsButton = props.onEdit !== null && fold === null;
-  const { onKeyDown: reorderKeyDown, ...bubbleReorderListeners } = props.reorder?.listeners ?? {};
+  const bubbleReorderListeners = props.reorder?.listeners
+    ? { ...props.reorder.listeners, onKeyDown: undefined }
+    : undefined;
   const hasPersistentFooter = Children.toArray(props.children).length > 0;
 
   return (
@@ -856,7 +868,6 @@ function QueuedMessage(props: {
               props.onEdit();
             }}
             onKeyDown={(event) => {
-              reorderKeyDown?.(event);
               if (!bubbleIsButton || event.target !== event.currentTarget) return;
               if (event.key !== "Enter" && event.key !== " ") return;
               event.preventDefault();
@@ -898,7 +909,7 @@ function QueuedMessage(props: {
               >
                 {props.previewText ? (
                   <QueuedMessageText text={props.previewText} environmentId={props.environmentId}>
-                    {props.onEdit ? (
+                    {props.onEdit && fold === null ? (
                       <SharedTooltipTrigger
                         render={
                           <span className="ms-3 inline-block translate-y-px align-baseline leading-none text-muted-foreground" />
@@ -961,6 +972,7 @@ function QueuedMessage(props: {
                 }
               >
                 <button
+                  ref={props.reorder.setActivatorNodeRef}
                   type="button"
                   aria-label={gt`Reorder queued message`}
                   className="flex size-6 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
@@ -977,6 +989,7 @@ function QueuedMessage(props: {
         props.message ||
         props.previewText ||
         props.removeControl ||
+        (fold !== null && props.onEdit !== null) ||
         hasPersistentFooter ? (
           // Reserve the footer slot so hovering a row never shifts adjacent items or triggers timeline footer-grow jumps.
           <div
@@ -989,7 +1002,11 @@ function QueuedMessage(props: {
             )}
           >
             <div className="flex min-w-0 items-center justify-end">
-              {props.footerLeading || props.message || props.previewText || props.removeControl ? (
+              {props.footerLeading ||
+              props.message ||
+              props.previewText ||
+              props.removeControl ||
+              (fold !== null && props.onEdit !== null) ? (
                 <span
                   className={cn(
                     "flex items-center",
@@ -1020,6 +1037,21 @@ function QueuedMessage(props: {
                         timestampFormat={props.timestampFormat}
                         alwaysVisible
                       />
+                    ) : null}
+                    {fold !== null && props.onEdit !== null ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={props.editLabel}
+                            onClick={props.onEdit}
+                          />
+                        }
+                        label={props.editLabel}
+                      >
+                        <PencilIcon />
+                      </SharedTooltipTrigger>
                     ) : null}
                     {props.previewText ? (
                       <MessageCopyButton text={props.previewText} variant="ghost" />

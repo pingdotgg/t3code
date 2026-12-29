@@ -7,6 +7,7 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import {
   canMergeQueuedRuns,
+  pendingQueueOrder,
   planQueuedRunDragReorder,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -149,7 +150,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
-  const queuedRuns = workflow?.queuedRuns ?? [];
+  const [optimisticOrder, setOptimisticOrder] = useState<readonly RunId[] | null>(null);
+  const serverQueuedRuns = workflow?.queuedRuns ?? [];
+  const pending = pendingQueueOrder(serverQueuedRuns, optimisticOrder);
+  if (optimisticOrder !== null && pending === null) setOptimisticOrder(null);
+  const queuedRuns = pending ?? serverQueuedRuns;
   const mentionedModels = useMentionedModels(
     target.environmentId,
     queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
@@ -244,11 +249,18 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (overRunId === undefined) return;
     const plan = planQueuedRunDragReorder(orderedRunIds, item.data.runId, overRunId);
     if (plan === null) return;
+    const optimisticNext = plan.orderedRunIds;
+    const reorderedRuns = pendingQueueOrder(serverQueuedRuns, optimisticNext);
+    setOptimisticOrder(optimisticNext);
+    if (reorderedRuns !== null) {
+      listRows.replaceData(buildItems(reorderedRuns));
+    }
     setBusyRunId(plan.runId);
     setFailure(null);
     void reorderQueuedRun(target, plan.runId, plan.beforeRunId).then((result) => {
       setBusyRunId(null);
       if (result._tag === "Failure") {
+        setOptimisticOrder((current) => (current === optimisticNext ? null : current));
         setFailure({ reason: atomCommandFailureMessage(result, mNow), move: true });
       }
     });
@@ -256,8 +268,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
 
   const canReorderAny = canOperate && queuedRuns.length > 1 && busyRunId === null && !resuming;
 
-  const items: ListItem<QueueListRows>[] = [
-    ...(workflow?.isHeld && queuedRuns.length > 0
+  const buildItems = (runs: typeof queuedRuns): ListItem<QueueListRows>[] => [
+    ...(workflow?.isHeld && runs.length > 0
       ? [
           {
             type: "banner" as const,
@@ -314,7 +326,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             ),
           },
         ]),
-    ...(editBlockedReason !== null && queuedRuns.length > 0
+    ...(editBlockedReason !== null && runs.length > 0
       ? [
           {
             type: "banner" as const,
@@ -331,7 +343,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           },
         ]
       : []),
-    ...(queuedRuns.length === 0
+    ...(runs.length === 0
       ? [
           {
             type: "banner" as const,
@@ -349,7 +361,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           },
         ]
       : []),
-    ...queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+    ...runs.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
       const isEditing = editing?.runId === run.id;
       const busy = resuming || busyRunId !== null;
       const canSteer =
@@ -372,9 +384,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       );
       const title =
         displayText || (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
-      const nextEntry = queuedRuns[index + 1];
+      const nextEntry = runs[index + 1];
       const canMerge =
-        canOperate && nextEntry !== undefined && canMergeQueuedRuns(queuedRuns[index]!, nextEntry);
+        canOperate && nextEntry !== undefined && canMergeQueuedRuns(runs[index]!, nextEntry);
       const mergeDisabled =
         busy || editing?.runId === run.id || editing?.runId === nextEntry?.run.id;
       const canCopy = withoutVoiceReferences(text, context, attachments).trim().length > 0;
@@ -551,6 +563,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       };
     }),
   ];
+
+  const items = buildItems(queuedRuns);
 
   // The native List owns its rows outside React, so each render hands it the current ones.
   useEffect(() => {
