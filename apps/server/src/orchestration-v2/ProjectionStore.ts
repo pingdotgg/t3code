@@ -14854,6 +14854,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
               latestRunQuiet: state.latestRunQuiet,
+              latestRunClosesThread: state.latestRunClosesThread,
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
               runningSubagentCount: state.runningSubagentCount,

@@ -28,6 +28,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -1029,11 +1030,15 @@ export const layer: Layer.Layer<
           input.run;
         const permissionDenied =
           input.terminal.status === "completed" && input.terminal.permissionDenied === true;
-        // Blocked tool calls still need the user, whatever happens to the thread next.
+        const childrenRunning = hasOpenSubagentProjection && cascadedSubagentEvents.length === 0;
+        // Blocked tool calls still need the user, and a close waits for background work, which can
+        // end without another run to announce it.
         const closesThread =
           input.terminal.status === "completed" &&
           !permissionDenied &&
-          (yield* pendingThreadCloses.closesAfter(input.run.threadId, input.run.id));
+          !childrenRunning &&
+          !backgroundWorkHoldsCompletion(input.providerThread.pendingBackgroundTasks ?? []) &&
+          pendingThreadCloses.has(input.run.threadId);
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
           status: persistedStatus,
@@ -1302,7 +1307,7 @@ export const layer: Layer.Layer<
           runId: input.run.id,
           status: input.terminal.status,
           completedAt,
-          childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          childrenRunning,
           ...(input.terminal.failure == null
             ? {}
             : {

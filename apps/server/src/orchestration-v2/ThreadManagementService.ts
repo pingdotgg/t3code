@@ -58,7 +58,6 @@ import {
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
-  backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -2025,12 +2024,11 @@ const make = Effect.gen(function* () {
     },
   );
 
-  /** What the thread did since the request: `endingRunId` counts as completed before it is stored. */
+  /** Whether the thread did something since the request that cancels it or that it waits for. */
   const readCloseRequest = Effect.fn("ThreadManagementService.readCloseRequest")(function* (
     request: CloseRequest,
     requestRunId: RunId,
     sequence: number,
-    endingRunId?: RunId,
   ) {
     const records = yield* getProjectThreadRecords(request, ["runs"]);
     // An explicit unsettle after the request cancels it, even on an active thread. A new run's
@@ -2087,9 +2085,7 @@ const make = Effect.gen(function* () {
       ) {
         return "superseded" as const;
       }
-      const started = following.filter(
-        (candidate) => candidate.status !== "queued" && candidate.id !== endingRunId,
-      );
+      const started = following.filter((candidate) => candidate.status !== "queued");
       if (started.some((candidate) => !isTerminalRunStatus(candidate.status)))
         return "waiting" as const;
       // A wake cancelled before it started (its result was already read in-turn) did nothing.
@@ -2104,39 +2100,43 @@ const make = Effect.gen(function* () {
     return latest === undefined ? ("superseded" as const) : { latestRunId: latest.id };
   });
 
-  const closesAfterRunEnds = Effect.fn("ThreadManagementService.closesAfterRunEnds")(
-    function* (request: CloseRequest, endingRunId: RunId) {
+  /** Keeps PendingThreadCloses current, so a run that ends reads the answer without waiting. */
+  const trackCloseRequest = Effect.fn("ThreadManagementService.trackCloseRequest")(function* (
+    request: CloseRequest,
+  ) {
+    const setStands = yield* pendingThreadCloses.track(request.threadId);
+    const refresh = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(request.threadId);
-      const state = yield* readCloseRequest(request, request.runId, sequence, endingRunId);
-      if (typeof state === "string") return false;
-      if (yield* steeredAfterCloseRequest(request, request.runId)) return false;
-      // The close waits for this work, which can end without another run to announce it.
-      const records = yield* getProjectThreadRecords(request, ["providerThreads", "turnItems"], {
-        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-        turnItemStatuses: ["pending", "running", "waiting"],
-      });
-      return !backgroundWorkHoldsCompletion(
-        derivePendingBackgroundWork({
-          latestRun: { id: endingRunId, ordinal: 0, status: "completed" },
-          providerThreads: records.providerThreads,
-          turnItems: records.turnItems.filter(
-            // Settling leaves delegated tasks running in their own threads.
-            (item) =>
-              request.action === "archive" ||
-              item.type !== "subagent" ||
-              item.origin !== "app_owned",
-          ),
-          activeProviderThreadId: records.thread.activeProviderThreadId,
-        }),
+      const state = yield* readCloseRequest(request, request.runId, sequence);
+      setStands(
+        state !== "superseded" && !(yield* steeredAfterCloseRequest(request, request.runId)),
       );
-    },
-    // Without an answer the run alerts like any other.
-    Effect.catch((error) =>
-      Effect.logWarning("reading a thread's pending close failed", { error }).pipe(
-        Effect.as(false),
+    });
+    yield* Stream.fromEffect(refresh).pipe(
+      Stream.concat(
+        orchestrator
+          .streamStoredEventsFrom({
+            threadId: request.threadId,
+            afterSequence: request.requestedSequence,
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.created" ||
+                event.type === "run.updated" ||
+                event.type.startsWith("thread.") ||
+                (event.type === "turn-item.updated" && event.payload.type === "user_message"),
+            ),
+            Stream.mapEffect(() => refresh),
+          ),
       ),
-    ),
-  );
+      Stream.runDrain,
+      // Without an answer the run alerts like any other.
+      Effect.onError(() => Effect.sync(() => setStands(false))),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkScoped,
+    );
+  });
 
   const closeAfterRun: ThreadManagementServiceShape["closeAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.closeAfterRun",
@@ -2144,7 +2144,7 @@ const make = Effect.gen(function* () {
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const request = { ...input, requestedAt, requestedSequence };
-    yield* pendingThreadCloses.track(input.threadId, (runId) => closesAfterRunEnds(request, runId));
+    yield* trackCloseRequest(request);
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.

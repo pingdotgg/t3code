@@ -129,6 +129,12 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       next: "unsettle" as const,
       closes: false,
     },
+    {
+      name: "settle, while an awaited command runs",
+      action: "settle" as const,
+      next: "awaited-command" as const,
+      closes: false,
+    },
   ])(
     "[#68384] the completed run says whether its own agent closes the thread: $name",
     ({ action, next, closes }) => {
@@ -139,6 +145,13 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Story.ownAgentCloses(t1, action),
         ...(next === "message" ? [Story.when(Thread.queue(t1, "one more thing"))] : []),
         ...(next === "unsettle" ? [Story.when(Thread.unsettle(t1))] : []),
+        ...(next === "awaited-command"
+          ? [
+              Story.emit(
+                Provider.backgroundTasks(t1, [{ taskId: "ci", kind: "command", awaited: true }]),
+              ),
+            ]
+          : []),
         Story.emit(Provider.turnCompleted(t1)),
         ...(next === "message"
           ? [Story.turnStarts(t1, "one more thing"), Story.emit(Provider.turnCompleted(t1))]

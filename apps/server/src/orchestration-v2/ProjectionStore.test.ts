@@ -10009,6 +10009,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("tells the push relay that a completed run closes its own thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:closes-itself");
+      yield* store.apply(threadCreatedEvent("event:closes-itself", makeThread(threadId, now)));
+      yield* store.apply(
+        runEvent(
+          "event:closes-itself:run",
+          "run.created",
+          makeRun(threadId, RunId.make("run:closes-itself"), now, {
+            status: "completed",
+            completedAt: now,
+            closesThread: true,
+          }),
+        ),
+      );
+      assert.isTrue((yield* store.getThreadShell(threadId))?.latestRunClosesThread);
+      yield* assertShellIndexCoversShells();
+    }),
+  );
+
   it.effect("selects the latest waiting secret only from active runs", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
