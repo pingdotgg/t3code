@@ -1776,6 +1776,8 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({
       kind: Schema.Literal("monitor"),
       pullRequest: Schema.optional(MonitorPullRequestStamp),
+      /** A snapshot of failing checks can replace an earlier queued one for this head. */
+      failureBatch: Schema.optional(Schema.Literal(true)),
       /** Only for an approval-only notice. Keep the bounded list so later scans can extend it while queued. */
       approvalBatch: Schema.optional(
         Schema.Struct({
@@ -3729,8 +3731,8 @@ export const OrchestrationV2Command = Schema.Union([
         url: TrimmedNonEmptyString,
       }),
     ),
-    /** The group the new thread starts in. Ignored while Thread groups is off. */
-    group: Schema.optional(ThreadGroup),
+    /** The group the new thread starts in; null starts ungrouped. Ignored while Thread groups is off. */
+    group: Schema.optional(Schema.NullOr(ThreadGroup)),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
