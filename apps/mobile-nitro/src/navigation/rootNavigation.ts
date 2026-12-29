@@ -31,7 +31,7 @@ import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
-import { type AppLink, parseAppLink } from "./appLinks.ts";
+import { type AppLink, matchesChangeRequestParams, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
@@ -583,10 +583,7 @@ export function openAppLink(link: AppLink): void {
         { name: "PullRequest", params },
         [],
         (route) =>
-          route.name === "PullRequest" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).repository === link.repository &&
-          routeParams(route).number === link.number,
+          route.name === "PullRequest" && matchesChangeRequestParams(link, routeParams(route)),
       );
       return;
     }
@@ -609,11 +606,7 @@ export function openAppLink(link: AppLink): void {
         targetTab,
         { name: "Issue", params },
         [],
-        (route) =>
-          route.name === "Issue" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).scope === link.scope &&
-          routeParams(route).issueKey === link.issueKey,
+        (route) => route.name === "Issue" && matchesChangeRequestParams(link, routeParams(route)),
       );
       return;
     }
