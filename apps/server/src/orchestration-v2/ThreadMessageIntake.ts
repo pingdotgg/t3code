@@ -22,7 +22,9 @@ import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
-export function dispatchWasNotAccepted(error: { readonly _tag: string }): boolean {
+function dispatchWasNotAccepted(
+  error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
+) {
   switch (error._tag) {
     case "OrchestratorCommandRejectedError":
     case "OrchestratorThreadAlreadyExistsError":

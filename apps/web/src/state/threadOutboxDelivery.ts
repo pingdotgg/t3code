@@ -27,7 +27,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-outbox";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, SnapShotSource } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import * as Effect from "effect/Effect";
@@ -499,13 +504,13 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
         });
       }
     },
-    async syncBranch(environmentId, threadId, branch, commandId, signal) {
+    async syncBranch(environmentId, threadId, branch, _commandId, signal) {
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.updateMetadata,
         {
           environmentId,
-          input: { commandId: outboxStageCommandId(commandId, "branch"), threadId, branch },
+          input: { commandId: CommandId.make(randomUUID()), threadId, branch },
         },
         { reportFailure: false, signal },
       );
@@ -608,7 +613,7 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
           {
             environmentId: message.environmentId,
             input: {
-              commandId: outboxStageCommandId(message.commandId, "runtime-mode"),
+              commandId: CommandId.make(randomUUID()),
               threadId: message.threadId,
               runtimeMode: message.runtimeMode,
               createdAt: message.createdAt,
@@ -630,7 +635,7 @@ function createDefaultRuntime(): WebOutboxDeliveryRuntime {
           {
             environmentId: message.environmentId,
             input: {
-              commandId: outboxStageCommandId(message.commandId, "interaction-mode"),
+              commandId: CommandId.make(randomUUID()),
               threadId: message.threadId,
               interactionMode: message.interactionMode,
               createdAt: message.createdAt,

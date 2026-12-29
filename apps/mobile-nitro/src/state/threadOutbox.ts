@@ -674,7 +674,7 @@ const existingOutbox = createExistingThreadOutboxController({
         {
           environmentId: message.environmentId,
           input: {
-            commandId: outboxStageCommandId(message.commandId, "runtime-mode"),
+            commandId: CommandId.make(randomUUID()),
             threadId: message.threadId,
             runtimeMode: message.runtimeMode,
             createdAt: message.createdAt,
@@ -701,7 +701,7 @@ const existingOutbox = createExistingThreadOutboxController({
         {
           environmentId: message.environmentId,
           input: {
-            commandId: outboxStageCommandId(message.commandId, "interaction-mode"),
+            commandId: CommandId.make(randomUUID()),
             threadId: message.threadId,
             interactionMode,
             createdAt: message.createdAt,

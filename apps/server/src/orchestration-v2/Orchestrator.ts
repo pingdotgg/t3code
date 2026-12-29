@@ -355,6 +355,8 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   {
     commandId: CommandId,
     commandType: Schema.String,
+    /** True only when the orchestrator recorded a pre-commit rejected receipt for this command. */
+    rejected: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -20846,23 +20848,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-          // Intake and clients can distinguish confirmed pre-commit rejections from post-commit
-          // dispatch/replay errors that must stay ambiguous.
-          const reportConfirmedRejection =
+          // Intake can release claimed files on a confirmed rejection. A dispatch error
+          // alone can also mean we lost the result after committing the message.
+          const mayHaveClaimedFiles =
             command.type === "queued-run.edit" ||
-            command.type === "message.dispatch" ||
+            (command.type === "message.dispatch" && command.attachments.length > 0) ||
             (command.type === "runtime-request.respond" &&
               Object.values(command.attachmentsByQuestionId ?? {}).some(
                 (files) => files.length > 0,
               ));
           if (
-            reportConfirmedRejection &&
+            mayHaveClaimedFiles &&
             receipt.status === "rejected" &&
             cause._tag === "OrchestratorDispatchError"
           ) {
             return yield* new OrchestratorCommandRejectedError({
               commandId: cause.commandId,
               commandType: cause.commandType,
+              cause: cause.cause,
+            });
+          }
+          if (receipt.status === "rejected" && cause._tag === "OrchestratorDispatchError") {
+            return yield* new OrchestratorDispatchError({
+              commandId: cause.commandId,
+              commandType: cause.commandType,
+              rejected: true,
               cause: cause.cause,
             });
           }
