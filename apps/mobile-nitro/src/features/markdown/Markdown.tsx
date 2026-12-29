@@ -16,6 +16,7 @@ import {
   markdownCitationRange,
   markdownParts,
   markdownWithoutFileLinks,
+  markdownWithWholeMath,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -79,11 +80,14 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
 function preparedForRenderer(
-  text: string,
+  source: string,
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
+  // A user bubble shows its math as written.
+  const text =
+    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
   const preparedText =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
@@ -187,10 +191,12 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const parts = props.renderImage ? markdownParts(props.text) : null;
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
+  /* oxlint-disable react/immutability -- `group` is one mutable record per mounted Markdown; only event callbacks read it, never render. */
   useLayoutEffect(() => {
     group.parts = parts ?? [];
     group.cite = cite;
   }, [group, parts, cite]);
+  /* oxlint-enable react/immutability */
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
@@ -221,6 +227,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
+            {/* oxlint-disable-next-line react/immutability -- map runs during render, so the count never changes after it */}
             {props.renderImage!(part.image, imageIndex++)}
           </View>
         ) : (

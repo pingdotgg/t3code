@@ -2,10 +2,10 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { type M, msg, type Msg } from "gt-i18n";
 
-import type { MatrixEnvironment } from "./environmentMatrix.ts";
+type SwitchEnvironment = { readonly label: string };
 
 /** A switch's value on one environment, and why this client can't change it there. */
-export interface SwitchTarget<Environment extends MatrixEnvironment> {
+export interface SwitchTarget<Environment extends SwitchEnvironment> {
   readonly environment: Environment;
   readonly on: boolean;
   /** Why it can't be turned on, or off; null when it can. */
@@ -16,7 +16,7 @@ export interface SwitchTarget<Environment extends MatrixEnvironment> {
 }
 
 /** One switch for several environments. */
-export interface ScopedSwitch<Environment extends MatrixEnvironment> {
+export interface ScopedSwitch<Environment extends SwitchEnvironment = SwitchEnvironment> {
   readonly value: boolean;
   readonly mixed: boolean;
   /** Which environments differ, or can't be changed, in one line. */
@@ -32,7 +32,7 @@ export interface ScopedSwitch<Environment extends MatrixEnvironment> {
  * Off while environments differ, so the first tap turns it on everywhere. One that can't be changed
  * from its current value isn't written to, and doesn't count as differing.
  */
-export function scopedSwitch<Environment extends MatrixEnvironment>(
+export function scopedSwitch<Environment extends SwitchEnvironment>(
   targets: ReadonlyArray<SwitchTarget<Environment>>,
   resolve: M,
 ): ScopedSwitch<Environment> {
@@ -78,6 +78,25 @@ export function scopedSwitch<Environment extends MatrixEnvironment>(
             .join("\n"),
   };
 }
+
+/** One switch for a setting that is saved to every target, or with `blocked` to none. */
+export const settingSwitch = <Settings>(
+  targets: ReadonlyArray<{
+    readonly environment: SwitchEnvironment;
+    readonly settings: Settings;
+  }>,
+  on: (settings: Settings) => boolean,
+  blocked: string | undefined,
+  resolve: M,
+): ScopedSwitch =>
+  scopedSwitch(
+    targets.map(({ environment, settings }) => ({
+      environment,
+      on: on(settings),
+      blocked: { on: blocked ?? null, off: blocked ?? null },
+    })),
+    resolve,
+  );
 
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */
 function mixedSwitchNote(
