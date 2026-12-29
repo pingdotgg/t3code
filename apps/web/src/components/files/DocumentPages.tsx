@@ -69,12 +69,14 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-odf-whitespace",
       "data-odf-normal-weight",
       "data-odf-normal-style",
+      "data-odf-caps",
       "data-odf-unmarked",
       "data-odf-bullet",
       "data-odf-prefix",
       "data-odf-suffix",
       "data-odf-format",
       "data-rtf-whitespace",
+      "data-rtf-caps",
     ],
   });
   for (const image of fragment.querySelectorAll("img")) {

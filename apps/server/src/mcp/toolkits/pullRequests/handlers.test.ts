@@ -2083,11 +2083,16 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const small =
-          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\r+50%\r-10%\n--- a comment\n+++ b\n";
         const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
         // GitHub keeps a file's header when it withholds the hunks.
         const firstPatch =
           large +
+          "diff --git a/empty b/empty\nnew file mode 100644\n" +
+          "diff --git a/gone b/gone\ndeleted file mode 100644\n" +
+          "diff --git a/run b/run\nold mode 100644\nnew mode 100755\n" +
+          "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n" +
+          "diff --git a/logo b/logo\nBinary files a/logo and b/logo differ\n" +
           "diff --git a/old.csv b/new.csv\nrename from old.csv\nrename to new.csv\n--- a/old.csv\n+++ b/new.csv\n";
         const pages: Record<string, PullRequestDiffResult> = {
           first: {
@@ -2100,7 +2105,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ],
           },
           "2": { patch: large, truncated: false, nextCursor: "3" },
-          "3": { patch: small, truncated: false, nextCursor: null },
+          "3": {
+            patch: "diff --git a/unknown b/unknown\n",
+            truncated: true,
+            omittedFileStats: [{ path: "unknown", additions: 0, deletions: 0 }],
+            nextCursor: "4",
+          },
+          "4": { patch: small, truncated: false, nextCursor: null },
         };
         const harness = yield* makeHarness({
           thread: branchThread,
@@ -2115,6 +2126,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           files: [
             "1\t1\told.sql => new.sql",
             "900\t0\tgen.ts",
+            "0\t0\tempty (created)",
+            "0\t0\tgone (deleted)",
+            "0\t0\trun (mode 100644 => 100755)",
+            "0\t0\told => new",
+            "-\t-\tlogo (binary)",
             "12\t3\told.csv => new.csv (not in the patch)",
             "7\t5\thuge.json (not in the patch)",
           ].join("\n"),
@@ -2127,7 +2143,10 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
         expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
-        const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
+        const third = (yield* harness.call("pull_request_read", { cursor: second.nextCursor! }))
+          .diff!;
+        expect(third.files).toBe("?\t?\tunknown (not in the patch)");
+        const last = yield* harness.call("pull_request_read", { cursor: third.nextCursor! });
         expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
       }),
     );
