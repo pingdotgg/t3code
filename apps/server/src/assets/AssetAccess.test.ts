@@ -291,7 +291,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("issues exact URLs for media and browser documents outside the workspace", () =>
+  it.effect("allows local raster images only for external HTML previews", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -337,6 +337,21 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         });
         yield* fs.writeFileString(path.join(outside, "sibling.png"), "private sibling");
         expect(yield* resolveAsset(token, "sibling.png")).toBeNull();
+        yield* fs.writeFile(path.join(outside, "sibling.png"), screenshotPng);
+        if (name === "report.html") {
+          yield* fs.makeDirectory(path.join(outside, "gallery"));
+          yield* fs.writeFile(path.join(outside, "gallery", "look 03.png"), screenshotPng);
+          expect(yield* resolveAsset(token, "sibling.png")).toMatchObject({
+            mimeType: "image/png",
+          });
+          expect(yield* resolveAsset(token, "gallery/look%2003.png")).toMatchObject({
+            mimeType: "image/png",
+          });
+          expect(yield* resolveAsset(token, "gallery/../sibling.png")).toBeNull();
+          expect(yield* resolveAsset(token, "recording.mp4")).toBeNull();
+        } else {
+          expect(yield* resolveAsset(token, "sibling.png")).toBeNull();
+        }
         expect(yield* resolveAsset(token, `../${name}`)).toBeNull();
         expect(yield* resolveAsset(`${token}tampered`, name)).toBeNull();
       }
@@ -533,6 +548,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         yield* fs.makeDirectory(root);
         yield* fs.makeDirectory(path.join(outside, "specs"), { recursive: true });
         yield* fs.writeFileString(path.join(outside, "specs", "diagram.png"), "png bytes");
+        yield* fs.writeFile(path.join(outside, "specs", "diagram-other.png"), screenshotPng);
         yield* fs.writeFileString(path.join(outside, "specs", "page.html"), "<p>page</p>");
         yield* fs.writeFileString(path.join(outside, "specs", "style.css"), "p {}");
         yield* fs.symlink(outside, path.join(root, "_files"));
@@ -560,6 +576,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             path: yield* fs.realPath(path.join(outside, "specs", fileName)),
           });
           // The grant covers the one file, never its neighbours.
+          expect(yield* resolveAsset(token, "diagram-other.png")).toBeNull();
           expect(yield* resolveAsset(token, "style.css")).toBeNull();
         }
       }).pipe(Effect.provide(layerTest)),
