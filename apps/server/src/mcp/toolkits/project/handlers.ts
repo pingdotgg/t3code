@@ -210,7 +210,7 @@ const access = Effect.gen(function* () {
   return yield* Project.ProjectService;
 });
 
-/** Settings, not the project record, hold the default model and actions that new threads use. */
+/** Settings, not the project record, hold the default model, workspace and actions that new threads use. */
 const withSavedProjectSettings = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
