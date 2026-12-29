@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { yieldToHostTimer } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
+  FIRST_LOOK_CACHE_SCHEMA_VERSION,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "./orchestrationCache.ts";
@@ -22,6 +23,7 @@ import {
 // Keep the full format for web/desktop; older clients discard compact records. 8 can hold
 // deferred-turn folds, which a client that reads only 6 would open as work-only folds.
 export const COMPACT_THREAD_CACHE_SCHEMA_VERSION = 8 as const;
+const COMPACT_FIRST_LOOK_CACHE_SCHEMA_VERSION = 10 as const;
 
 /**
  * A thread followed live keeps every item it streams, so its projection can grow
@@ -35,7 +37,11 @@ const WORK_SLICE_MS = 2;
 const StoredCompactThreadSnapshot = StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
   ...fields,
   // 6 predates deferred-turn folds, so it still reads.
-  schemaVersion: Schema.Literals([6, COMPACT_THREAD_CACHE_SCHEMA_VERSION]),
+  schemaVersion: Schema.Literals([
+    6,
+    COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+    COMPACT_FIRST_LOOK_CACHE_SCHEMA_VERSION,
+  ]),
   snapshot: fields.snapshot.mapFields((snapshotFields) => ({
     ...snapshotFields,
     // Required metadata prevents partial compact records from masquerading as full ones.
@@ -212,26 +218,32 @@ interface EncodedRow {
 }
 
 /**
- * Reads the cursor from the record's head without decoding it; quotes inside ids are escaped, so
- * the first match is that field. A record with no readable sequence is left for a reader to
- * discard. A restored backup reuses sequences, so those of two `eventLogId`s do not compare.
+ * Whether a stored record is absent, older than `snapshot`, or its first look. It reads the head
+ * without decoding: ids (quotes escaped), then sequence, first look mark and event log id, in this
+ * order. A record with no readable sequence is left for a reader to discard. A restored backup
+ * reuses sequences, so those of two `eventLogId`s do not compare.
  */
 export function storedThreadIsOlderThan(
   raw: unknown,
-  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "eventLogId">,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "firstLook" | "eventLogId">,
 ): boolean {
   if (raw === undefined) return true;
   if (typeof raw !== "string") return false;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)(?:,"eventLogId":"([^"\\]*)")?[,}]/.exec(
-    raw,
-  );
+  const stored =
+    /"snapshot":\{"snapshotSequence":(\d+)(,"firstLook":true)?(?:,"eventLogId":"([^"\\]*)")?[,}]/.exec(
+      raw,
+    );
   if (stored === null) return false;
-  const [, sequence, eventLogId] = stored;
+  const [, position, firstLook, eventLogId] = stored;
   const sameLog =
     eventLogId === undefined ||
     snapshot.eventLogId === undefined ||
     eventLogId === snapshot.eventLogId;
-  return !sameLog || Number(sequence) < snapshot.snapshotSequence;
+  if (!sameLog) return true;
+  const sequence = Number(position);
+  // On a quiet server the full page has the sequence of the first look it completes.
+  const completes = firstLook !== undefined && snapshot.firstLook !== true;
+  return completes ? sequence <= snapshot.snapshotSequence : sequence < snapshot.snapshotSequence;
 }
 
 /**
@@ -407,7 +419,9 @@ export function makeStoredThreadSnapshotEncoder(options: {
       if (projection === undefined) return Option.none<string>();
       payload = yield* encodeFullEnvelope({
         ...stored,
-        schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+        schemaVersion: snapshot.firstLook
+          ? FIRST_LOOK_CACHE_SCHEMA_VERSION
+          : ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         snapshot: { ...snapshot, projection },
       });
     } else {
@@ -416,7 +430,9 @@ export function makeStoredThreadSnapshotEncoder(options: {
       if (projection === undefined) return Option.none<string>();
       payload = yield* encodeCompactEnvelope({
         ...stored,
-        schemaVersion: COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+        schemaVersion: snapshot.firstLook
+          ? COMPACT_FIRST_LOOK_CACHE_SCHEMA_VERSION
+          : COMPACT_THREAD_CACHE_SCHEMA_VERSION,
         snapshot: {
           ...snapshot,
           projection,

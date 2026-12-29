@@ -62,6 +62,33 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   );
 });
 
+const fetchEnvironmentThreadFirstLooks = Effect.fn(
+  "clientRuntime.state.fetchEnvironmentThreadFirstLooks",
+)(function* (input: {
+  readonly prepared: PreparedConnection;
+  readonly threadIds: ReadonlyArray<ThreadId>;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+}) {
+  const endpoint = { query: { threadIds: input.threadIds } };
+  const { looks } = yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...input,
+    group: "orchestration",
+    method: "GET",
+    url: (urls) => urls.threadFirstLooks(endpoint),
+    timeoutMs: DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS,
+    request: ({ client, headers }) =>
+      client.threadFirstLooks({ ...endpoint, headers: withOrchestrationProtocolHeader(headers) }),
+  });
+  return looks.map(({ turnItemsOmitLocalVisible, idTable: _idTable, ...look }) => ({
+    ...look,
+    firstLook: true as const,
+    projection: boundedSnapshotProjection({ ...look, turnItemsOmitLocalVisible }),
+  }));
+});
+
 /**
  * A structured EnvironmentResourceNotFoundError means the thread is missing. Any other failure
  * leaves the snapshot to the socket.
@@ -79,6 +106,22 @@ export const layer: Layer.Layer<
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+      loadFirstLooks: Effect.fn("ThreadSnapshotLoader.loadFirstLooks")((prepared, threadIds) =>
+        fetchEnvironmentThreadFirstLooks({
+          prepared,
+          threadIds,
+          signer,
+          remoteAuthorization,
+        }).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.catchCause((cause) =>
+            Effect.logDebug("Could not load first looks; full pages load as usual.").pipe(
+              Effect.annotateLogs({ cause: Cause.pretty(cause) }),
+              Effect.as([]),
+            ),
+          ),
+        ),
+      ),
       load: Effect.fn("ThreadSnapshotLoader.load")(function (
         prepared: PreparedConnection,
         threadId: ThreadId,
