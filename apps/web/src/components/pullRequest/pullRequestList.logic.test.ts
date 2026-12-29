@@ -163,6 +163,29 @@ describe("ranking what a search found", () => {
     expect(scorePullRequestMatch(hidden, "layout julius")).toBe(10);
   });
 
+  it("keeps the pull request a search names by number above ones that mention that number", () => {
+    const julius = { login: "julius", name: null, avatarUrl: null };
+    const named = row({
+      number: 1574,
+      title: "Update docs",
+      author: julius,
+      updatedAt: "2026-07-01T00:00:00Z",
+    });
+    const mentions = row({
+      number: 1575,
+      title: "Fix #1574 columns",
+      author: julius,
+      updatedAt: "2026-08-01T00:00:00Z",
+    });
+
+    for (const query of ["#1574", "#1574 julius", "julius 1574"]) {
+      expect(rankPullRequestMatches([mentions, named], query).map((entry) => entry.number)).toEqual(
+        [1574, 1575],
+      );
+    }
+    expect(scorePullRequestMatch(named, "#1574 hidden")).toBe(10);
+  });
+
   it("keeps loaded partial-word matches the host's whole-word search missed, after its answer", () => {
     const bilal = { login: "bilal", name: null, avatarUrl: null };
     const hosted = row({ number: 1, title: "Notifications match the body text", author: bilal });

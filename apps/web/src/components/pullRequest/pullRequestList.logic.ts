@@ -703,11 +703,31 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
   const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
-  const number = needle.replace(/^#/u, "");
-  if (String(entry.number) === number) return 100;
+  const number = String(entry.number);
+  if (number === needle.replace(/^#/u, "")) return 100;
 
   const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
+  const everyTermShown = (branch: string, author: string, repository: string) =>
+    terms.every(
+      (term) =>
+        title.includes(term) ||
+        branch.includes(term) ||
+        author.includes(term) ||
+        repository.includes(term) ||
+        `#${number}`.includes(term),
+    );
+  // The row a search names by number stays first when more words narrow that search.
+  if (
+    terms.length > 1 &&
+    terms.some((term) => term.replace(/^#/u, "") === number) &&
+    everyTermShown(
+      foldPullRequestCompletionSearch(entry.headBranch),
+      foldPullRequestCompletionSearch(entry.author?.login ?? ""),
+      foldPullRequestCompletionSearch(entry.repository),
+    )
+  )
+    return 95;
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
@@ -717,16 +737,7 @@ export function scorePullRequestMatch(entry: PullRequestListEntry, query: string
   if (author.includes(needle)) return 50;
   const repository = foldPullRequestCompletionSearch(entry.repository);
   if (repository.includes(needle)) return 40;
-  if (terms.length > 1) {
-    const reference = `#${entry.number}`;
-    const shown = (term: string) =>
-      title.includes(term) ||
-      branch.includes(term) ||
-      author.includes(term) ||
-      repository.includes(term) ||
-      reference.includes(term);
-    if (terms.every(shown)) return 35;
-  }
+  if (terms.length > 1 && everyTermShown(branch, author, repository)) return 35;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
