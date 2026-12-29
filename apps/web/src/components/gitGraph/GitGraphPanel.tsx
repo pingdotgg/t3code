@@ -322,7 +322,7 @@ function GitGraphDiffStats({
   environmentId: EnvironmentId;
   cwd: string;
   commitSha?: string;
-  revision?: string | undefined;
+  revision?: string | null | undefined;
   revisionDetail?: string | undefined;
 }) {
   const gt = useGT();
@@ -341,7 +341,7 @@ function GitGraphDiffStats({
       : commitSha === undefined
         ? revisionedQuery(
             baseAtom,
-            revision,
+            revision ?? null,
             revisionDetail === undefined ? {} : { detail: revisionDetail },
           )
         : baseAtom;
@@ -405,7 +405,7 @@ function GitGraphUncommittedRow({
   maxLanes: number;
   environmentId: EnvironmentId;
   cwd: string;
-  workspaceMutationId: string | undefined;
+  workspaceMutationId: string | null;
   workingTreeRevision: string | undefined;
   isFocused: boolean;
   isActiveInDiff: boolean;
@@ -1103,7 +1103,7 @@ export default function GitGraphPanel({
                   maxLanes={layout.maxLanes}
                   environmentId={activeEnvironmentId}
                   cwd={cwd ?? ""}
-                  workspaceMutationId={workspaceMutationId ?? undefined}
+                  workspaceMutationId={workspaceMutationId ?? null}
                   workingTreeRevision={workingTreeRevision}
                   isFocused={index === clampedFocusedIndex}
                   isActiveInDiff={activeUnstaged}
