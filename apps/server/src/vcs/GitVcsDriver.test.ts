@@ -135,7 +135,7 @@ it.effect.each([
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) =>
-            process.run(input).pipe(
+            process.run({ ...input, env: { ...input.env, GIT_CONFIG_GLOBAL: "/dev/null" } }).pipe(
               Effect.map((result) => ({
                 ...result,
                 stdout: result.stdout.replace(/\r?\n/g, lineEnding),
