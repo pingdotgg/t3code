@@ -8,7 +8,6 @@ import { chromium } from "playwright";
 
 const distDir = NodeURL.fileURLToPath(new URL("../dist/", import.meta.url));
 const origin = "http://t3-boot.test";
-// With no server, the client retries its session for about 15s before it renders.
 const timeoutMs = 60_000;
 
 if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {
@@ -34,7 +33,8 @@ try {
       file.startsWith(distDir) && NodeFS.statSync(file, { throwIfNoEntry: false })?.isFile();
     if (isAsset) return route.fulfill({ path: file });
     if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) {
-      return route.fulfill({ status: 503 });
+      // A 503 makes the client retry for 15 seconds. This fixture never has a server.
+      return route.fulfill({ status: 500 });
     }
     return route.fulfill({ path: NodePath.join(distDir, "index.html") });
   });
