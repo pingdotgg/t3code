@@ -594,4 +594,38 @@ describe("change request media urls", () => {
     ]);
     expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });
+
+  it("resolves forge-relative video and source tags, including inside media tables", () => {
+    const upload = (name: string) => `/uploads/${"0".repeat(32)}/${name}`;
+    const project = "https://gitlab.example.com/group/app";
+    const changeRequest = { provider: "gitlab", url: `${project}/-/merge_requests/7` };
+    const resolveUrl = (url: string) => resolveChangeRequestMediaUrl(url, changeRequest);
+    const body = [
+      `<video src="${upload("clip.mp4")}"></video>`,
+      `<video controls>\n  <source src="${upload("clip.webm")}">\n</video>`,
+      `<table>\n<tr><td>\n\n<video src="${upload("after.mp4")}"></video>\n\n</td></tr>\n</table>`,
+    ].join("\n\n");
+    expect(splitPullRequestBody(body, () => [], resolveUrl)).toMatchObject([
+      { kind: "attachment", media: "video", url: project + upload("clip.mp4") },
+      { kind: "attachment", media: "video", url: project + upload("clip.webm") },
+      {
+        kind: "table",
+        rows: [
+          [
+            {
+              header: false,
+              segments: [
+                { kind: "attachment", media: "video", url: project + upload("after.mp4") },
+              ],
+            },
+          ],
+        ],
+      },
+    ]);
+    expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
+    const unsafe = '<video src="javascript:alert(1)"></video>';
+    expect(splitPullRequestBody(unsafe, () => [], resolveUrl)).toMatchObject([
+      { kind: "markdown", text: unsafe },
+    ]);
+  });
 });
