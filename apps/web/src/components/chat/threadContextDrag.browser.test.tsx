@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { type ThreadPopout, useThreadPopoutStore } from "~/threadPopoutStore";
 
 import {
@@ -100,25 +100,33 @@ describe("dropOnThreadPopout", () => {
         },
       ],
     });
-    const hearPointer = () =>
+    const hearPointer = (clientX = 5) =>
       view.document.dispatchEvent(
-        new view.PointerEvent("pointermove", { clientX: 5, clientY: 5, bubbles: true }),
+        new view.PointerEvent("pointermove", { clientX, clientY: 5, bubbles: true }),
       );
     return { drops, hearPointer, [Symbol.dispose]: () => stack.dispose() };
   }
 
-  const releasedAgo = (ms: number) => ({
+  const releasedAgo = (ms: number, clientX = 0) => ({
     timeStamp: new PointerEvent("pointerup").timeStamp - ms,
-    clientX: 0,
+    clientX,
     clientY: 0,
     view: window,
   });
 
   it("gives the threads to the pop-out that hears the pointer at the release", async () => {
     using popout = openPopout();
+    // Both windows in the screen's corner: the places say the release at 1500 is on no pop-out.
+    const corner = { x: 0, y: 0, scale: 1 };
+    const placements = Promise.resolve({
+      main: corner,
+      popouts: { "t3-thread-popout:1": corner },
+    });
+    using _bridge = stubGlobal("desktopBridge", { getThreadPopoutPlacements: () => placements });
     beginThreadContextDrag();
+    await placements;
 
-    const claimed = dropOnThreadPopout([dragged], releasedAgo(0));
+    const claimed = dropOnThreadPopout([dragged], releasedAgo(0, 1500));
     popout.hearPointer();
 
     expect(await claimed).toBe(true);
@@ -130,6 +138,28 @@ describe("dropOnThreadPopout", () => {
     beginThreadContextDrag();
 
     const claimed = dropOnThreadPopout([dragged], releasedAgo(100));
+    popout.hearPointer();
+
+    expect(await claimed).toBe(false);
+    expect(popout.drops).toEqual([]);
+  });
+
+  it("keeps a release inside the main window when the pop-out hears no composer", async () => {
+    using popout = openPopout();
+    beginThreadContextDrag();
+
+    const claimed = dropOnThreadPopout([dragged], releasedAgo(0));
+    popout.hearPointer(-1);
+
+    expect(await claimed).toBe(false);
+  });
+
+  it("keeps a release that the main window goes on hearing", async () => {
+    using popout = openPopout();
+    beginThreadContextDrag();
+
+    const claimed = dropOnThreadPopout([dragged], releasedAgo(0));
+    document.dispatchEvent(new PointerEvent("pointermove", { clientX: 1, clientY: 1 }));
     popout.hearPointer();
 
     expect(await claimed).toBe(false);

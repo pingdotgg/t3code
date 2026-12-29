@@ -138,7 +138,11 @@ export function beginThreadContextDrag() {
   popoutWatch = watch;
   void window.desktopBridge?.getThreadPopoutPlacements?.(popouts.map((popout) => popout.name)).then(
     (placements) => {
-      watch.placements = placements;
+      // Two windows in one place is what a system reports that tells no window where it is.
+      const unplaced = Object.values(placements?.popouts ?? {}).some(
+        (placement) => placement.x === placements?.main.x && placement.y === placements.main.y,
+      );
+      watch.placements = unplaced ? null : placements;
     },
     () => {},
   );
@@ -220,28 +224,49 @@ export function dropOnThreadPopout(
 ): false | Promise<boolean> {
   const watch = popoutWatch;
   if (!watch || watch.onHeard !== null || threads.length === 0) return false;
-  if (watch.placements && popoutAt({ x: release.clientX, y: release.clientY }) === null) {
-    return false;
+  const view = release.view ?? window;
+  const released = { x: release.clientX, y: release.clientY };
+  const releasedAt = view.performance.timeOrigin + release.timeStamp;
+  /** Null while no pop-out has heard the pointer at the release. */
+  const judge = (): boolean | null => {
+    const heard = watch.heard;
+    // X11 can tell the pop-out before this window hears the release, so an earlier stamp counts.
+    if (heard === null || heard.at < releasedAt - POPOUT_ENTRY_MS) return null;
+    // Later, the pointer moved there from somewhere else: the release was on another window.
+    if (heard.at > releasedAt + POPOUT_ENTRY_MS) return false;
+    const target = findDropTarget(heard.popout.window.document, heard);
+    if (target) dispatchDrop(target, threads);
+    // Inside this window the release may have been on it, so only a composer takes it away.
+    return target !== null || !isInside(view, released);
+  };
+  const heardAlready = judge();
+  if (heardAlready !== null) {
+    watch.stop();
+    return heardAlready && Promise.resolve(true);
   }
-  const releasedAt = (release.view ?? window).performance.timeOrigin + release.timeStamp;
+  if (watch.placements && popoutAt(released) === null) return false;
   return new Promise((resolve) => {
+    const waiting = new AbortController();
     const settle = (claimed: boolean) => {
       clearTimeout(timeout);
+      waiting.abort();
       watch.stop();
       resolve(claimed);
     };
     const timeout = setTimeout(settle, POPOUT_CLAIM_WAIT_MS, false);
     watch.onHeard = () => {
-      const heard = watch.heard;
-      // X11 can tell the pop-out before this window hears the release, so an earlier stamp counts.
-      if (heard === null || heard.at < releasedAt - POPOUT_ENTRY_MS) return;
-      // Later, the pointer moved there from somewhere else: the release was on another window.
-      if (heard.at > releasedAt + POPOUT_ENTRY_MS) return settle(false);
-      const target = findDropTarget(heard.popout.window.document, heard);
-      if (target) dispatchDrop(target, threads);
-      settle(true);
+      const claimed = judge();
+      if (claimed !== null) settle(claimed);
     };
-    watch.onHeard();
+    // The release was on this window if it goes on hearing the pointer. What a pop-out hears
+    // after that is the pointer moving on.
+    view.document.addEventListener(
+      "pointermove",
+      (event) => {
+        if (isInside(view, { x: event.clientX, y: event.clientY })) settle(false);
+      },
+      { capture: true, signal: waiting.signal },
+    );
   });
 }
 
