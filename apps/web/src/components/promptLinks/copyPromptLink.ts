@@ -45,7 +45,7 @@ export function promptLinkRepositoryOf(
 ): PromptLinkRepository | null {
   const identity = project?.repositoryIdentity;
   if (identity == null) return null;
-  const mounted = promptLinkSourceControl.mountedRepository(identity.origin ?? identity);
+  const mounted = promptLinkSourceControl.mountedRepository(identity);
   if (mounted) return mounted;
   const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
   return promptLinkSourceControl.repository(`https://${key}`);

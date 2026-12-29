@@ -1,6 +1,7 @@
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -33,14 +34,36 @@ describe("parseNewThreadLink", () => {
   const parse = (params: Record<string, string>) =>
     parseNewThreadLink(new URLSearchParams(params).toString());
 
-  it("keeps the forge's web path when copying a link from an SSH checkout", () => {
-    const canonicalKey = "forgejo.example.com/owner/repo";
+  it("reopens a copied prompt in the SSH checkout behind the forge's web path", () => {
     for (const webUrl of ["https://forgejo.example.com/git/owner/repo", forgejoMounted.url]) {
-      const copied = promptLinkSourceControl.mountedRepository({ canonicalKey, webUrl });
-      expect(parse({ prompt: "Review", repo: copied?.url ?? "" })).toMatchObject({
-        ok: true,
-        value: { repository: { url: webUrl } },
-      });
+      const checkout: RepositoryIdentity = {
+        canonicalKey: "forgejo.example.com/owner/repo",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@forgejo.example.com:owner/repo.git",
+        },
+        webUrl,
+      };
+      const repository = promptLinkSourceControl.mountedRepository(checkout);
+      const link = buildNewThreadLink({ prompt: "Review", repository });
+      const parsed = parseNewThreadLink(new URL(link).search);
+      if (!parsed.ok || parsed.value.kind !== "new" || !parsed.value.repository) {
+        throw new Error("Missing repository in copied prompt link");
+      }
+      expect(parsed.value.repository.url).toBe(webUrl);
+
+      const origin = { canonicalKey: "forgejo.example.com/me/repo" };
+      const otherMount = "https://forgejo.example.com/other/owner/repo";
+      const otherHost = webUrl.replace("forgejo.example.com", "forgejo.example.org");
+      const project = { repositoryIdentity: checkout };
+      const projects = [
+        { repositoryIdentity: { ...checkout, origin } },
+        { repositoryIdentity: { ...checkout, webUrl: otherMount } },
+        { repositoryIdentity: { ...checkout, webUrl: otherHost } },
+        project,
+      ];
+      expect(findPromptLinkProjects(projects, parsed.value.repository)).toEqual([project]);
     }
   });
 
