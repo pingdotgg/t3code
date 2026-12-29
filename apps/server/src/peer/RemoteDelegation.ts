@@ -11,7 +11,6 @@ import {
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
@@ -172,6 +171,10 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "thread_not_found" ||
   error.code === "run_not_found";
 
+/** A launch there refused this option: its model does not offer it, or its agent mode is not allowed. */
+const refusesOption = (refusal: OrchestratorMcpFailure, { id }: ProviderOptionSelection) =>
+  refusal.message.includes(`Unknown option ${id};`) || refusal.message.includes(`Option ${id} `);
+
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
@@ -285,24 +288,6 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
-  /** The options that the model there offers with the same value. */
-  const supportedThere = Effect.fn("RemoteDelegation.supportedThere")(function* (
-    scope: ThreadScope,
-    environmentId: EnvironmentId,
-    selection: Pick<ModelSelection, "instanceId" | "model">,
-    options: ReadonlyArray<ProviderOptionSelection>,
-  ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
-      search: selection.model,
-    });
-    const offered = providers
-      .find((provider) => provider.providerInstanceId === selection.instanceId)
-      ?.models.find((model) => model.id === selection.model)?.options;
-    return options.filter(({ id, value }) =>
-      offered?.some((option) => option.id === id && option.values.includes(value)),
-    );
-  });
-
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads
@@ -405,43 +390,54 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
-      const launchCarrying = (kept: typeof carried) => {
+      // The project there can offer other options than its machine or this one, and its refusal
+      // names those it rejects. So the parent's stay behind only once refused, and any other
+      // refusal is retried with just the named ones.
+      const launchCarrying = (
+        kept: typeof carried,
+      ): Effect.Effect<
+        Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+        OrchestratorMcpFailure
+      > => {
         const options = named === undefined ? kept : [...(kept ?? []), ...named];
-        return forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
-          projectId,
-          title,
-          modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
-          ...(runtimeMode === undefined ? {} : { runtimeMode }),
-          ...(interactionMode === undefined ? {} : { interactionMode }),
-          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
-          workspaceStrategy:
-            input.isolation === "worktree"
-              ? { type: "worktree" as const, startFromOrigin: true }
-              : { type: "root" as const },
-          message: task,
-          clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
-          // The thread there shows it is this thread's subagent, with a way back.
-          delegatedFrom: {
-            environmentId: hereId,
-            threadId: parent.thread.id,
-            title: parent.thread.title,
-          },
-        });
+        return forwarding
+          .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
+            projectId,
+            title,
+            modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            ...(interactionMode === undefined ? {} : { interactionMode }),
+            // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
+            // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
+            workspaceStrategy:
+              input.isolation === "worktree"
+                ? { type: "worktree" as const, startFromOrigin: true }
+                : { type: "root" as const },
+            message: task,
+            clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
+            // The thread there shows it is this thread's subagent, with a way back.
+            delegatedFrom: {
+              environmentId: hereId,
+              threadId: parent.thread.id,
+              title: parent.thread.title,
+            },
+          })
+          .pipe(
+            Effect.catchIf(
+              (error) =>
+                kept !== undefined &&
+                kept.length > 0 &&
+                (error.code === "invalid_request" ||
+                  error.code === "runtime_mode_escalation_denied"),
+              (refusal) => {
+                const accepted = kept?.filter((option) => !refusesOption(refusal, option));
+                if (accepted?.length !== kept?.length) return launchCarrying(accepted);
+                return named === undefined ? Effect.fail(refusal) : launchCarrying([]);
+              },
+            ),
+          );
       };
       const launched = yield* launchCarrying(carried).pipe(
-        // The other side validates every option as if named, but may not offer all of the
-        // parent's. Its options are read only once it refuses, so other launches never wait.
-        Effect.catchIf(
-          (error) => error.code === "invalid_request" && (carried ?? []).length > 0,
-          (refusal) =>
-            supportedThere(scope, target.environmentId, { instanceId, model }, carried ?? []).pipe(
-              Effect.mapError(() => refusal),
-              Effect.flatMap((kept) =>
-                kept.length === carried?.length ? Effect.fail(refusal) : launchCarrying(kept),
-              ),
-            ),
-        ),
         Effect.catchIf(
           (error) =>
             input.isolation === "worktree" &&

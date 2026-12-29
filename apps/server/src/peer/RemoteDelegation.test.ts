@@ -19,6 +19,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderTurn,
@@ -1538,7 +1539,7 @@ it.effect("options named for a task there replace only those of the parent's", (
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("the parent's options that the model there does not offer stay behind", () =>
+it.effect("the parent's options that the project there refuses stay behind", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const select = (id: string, values: ReadonlyArray<string>) => ({
@@ -1547,21 +1548,34 @@ it.effect("the parent's options that the model there does not offer stay behind"
         type: "select" as const,
         options: values.map((value) => ({ id: value, label: value })),
       });
+      const modelsWith = (...optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => [
+        {
+          slug: modelSelection.model,
+          name: "GPT-5.4",
+          isCustom: false,
+          capabilities: { optionDescriptors },
+        },
+      ];
+      const agent = { ...select("agent", ["plan", "build"]), role: "mode" as const };
+      const verbosities = select("verbosity", ["low"]);
+      // The machine offers all the parent's options, but the project's own config does not.
       const boxCodex: ServerProvider = {
         ...boxClaude,
         instanceId,
         driver,
-        models: [
+        models: modelsWith(
+          select("reasoningEffort", ["low", "high"]),
+          verbosities,
+          select("serviceTier", ["priority"]),
+          agent,
+        ),
+        workspaceSnapshots: [
           {
-            slug: modelSelection.model,
-            name: "GPT-5.4",
-            isCustom: false,
-            capabilities: {
-              optionDescriptors: [
-                select("reasoningEffort", ["low", "high"]),
-                select("verbosity", ["low"]),
-              ],
-            },
+            cwd: "/srv/app",
+            checkedAt: boxClaude.checkedAt,
+            slashCommands: [],
+            skills: [],
+            models: modelsWith(select("reasoningEffort", ["low"]), verbosities, agent),
           },
         ],
       };
@@ -1569,8 +1583,11 @@ it.effect("the parent's options that the model there does not offer stay behind"
       const lowEffort = { id: "reasoningEffort", value: "low" };
       const verbosity = { id: "verbosity", value: "low" };
       const tier = { id: "serviceTier", value: "priority" };
+      // Only the box knows that this one is an agent mode, which the link may not pick.
+      const build = { id: "agent", value: "build" };
       const { thread, a } = yield* setupDelegation({
-        parentModelSelection: { ...modelSelection, options: [effort, verbosity, tier] },
+        access: "auto-accept-edits",
+        parentModelSelection: { ...modelSelection, options: [effort, verbosity, tier, build] },
         box: { providers: [boxCodex] },
       });
       const delegate = (target: object) =>
@@ -1585,6 +1602,9 @@ it.effect("the parent's options that the model there does not offer stay behind"
         verbosity,
         lowEffort,
       ]);
+
+      expect((yield* delegate({})).isError).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.options).toEqual([verbosity]);
 
       // An option the caller named is still refused.
       const unknown = yield* delegate({ options: [tier] });
