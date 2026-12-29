@@ -38,34 +38,17 @@ export function resolveThreadDetailsLimits(
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
   const environmentId = options?.environmentId ?? CARD_ENVIRONMENT;
-  const existing = options?.presentations?.get(environmentId);
-  const existingSources = existing?.serverConfig?.usageLimitSources;
-  const presentations: LimitPresentations =
-    options?.presentations &&
-    existing?.serverConfig?.providers === providers &&
-    (existingSources === sources || (existingSources === undefined && sources.length === 0))
-      ? options.presentations
-      : new Map([
-          ...(options?.presentations ?? []),
-          [
-            environmentId,
-            {
-              entry: existing?.entry ?? { target: { label: "" } },
-              serverConfig: { providers, usageLimitSources: sources },
-            },
-          ],
-        ]);
+  const presentations = new Map(options?.presentations).set(environmentId, {
+    entry: { target: { label: "" } },
+    serverConfig: { providers, usageLimitSources: sources },
+  });
   const own = resolveLatestAccountUsageLimits(environmentId, provider, presentations);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
   // An instance sent to a hub reads no limits of its own; its hub pools the accounts it spends.
-  return (
-    hubPool(provider.driver, model, environmentId, presentations, hubs, now) ?? {
-      kind: "instance",
-      limits: own,
-    }
-  );
+  const pool = hubPool(provider.driver, model, environmentId, presentations, hubs, now);
+  return pool ?? { kind: "instance", limits: own };
 }
 
 export function resolveThreadHttpQuotas(
@@ -99,7 +82,7 @@ function hubPool(
   driver: ServerProvider["driver"],
   model: string | null,
   environmentId: EnvironmentId,
-  presentations: LimitPresentations,
+  allPresentations: LimitPresentations,
   sources: UsageLimitSourceSnapshots,
   now: number,
 ): ThreadDetailsLimits | null {
@@ -121,24 +104,16 @@ function hubPool(
         account.email !== undefined &&
         account.email.trim().toLowerCase() === provider.auth.email?.trim().toLowerCase(),
     );
-  // Keep each environment's id so identical instance ids across machines stay distinct pool members.
-  const poolPresentations = new Map(
-    [...presentations].flatMap(([envId, presentation]) => {
-      const signedIn = (presentation.serverConfig?.providers ?? []).filter(matchesReadable);
-      const usageLimitSources = envId === environmentId ? routed : [];
-      if (signedIn.length === 0 && usageLimitSources.length === 0) return [];
-      return [
-        [
-          envId,
-          {
-            entry: { target: { label: "" } },
-            serverConfig: { providers: signedIn, usageLimitSources },
-          },
-        ] as const,
-      ];
-    }),
-  );
-  const pools = collectLimitPools(collectLimitAccounts(poolPresentations), now);
+  const presentations = new Map(allPresentations);
+  for (const [envId, { serverConfig }] of presentations)
+    presentations.set(envId, {
+      entry: { target: { label: "" } },
+      serverConfig: {
+        providers: (serverConfig?.providers ?? []).filter(matchesReadable),
+        usageLimitSources: envId === environmentId ? routed : [],
+      },
+    });
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 

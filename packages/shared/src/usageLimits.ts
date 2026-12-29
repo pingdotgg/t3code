@@ -523,13 +523,12 @@ function collectLimitAccountMap(presentations: LimitPresentations) {
       });
     }
   }
-  const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
+    const labelEnvironment = presentations.size > 1 && Boolean(presentation.entry.target.label);
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const sourceLabel =
-        labelEnvironment && presentation.entry.target.label
-          ? `${presentation.entry.target.label} · ${source.label}`
-          : source.label;
+      const sourceLabel = labelEnvironment
+        ? `${presentation.entry.target.label} · ${source.label}`
+        : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
@@ -575,25 +574,22 @@ export function resolveLatestAccountUsageLimits(
   const own = provider.usageLimits;
   if (!own) return undefined;
   if (
-    !provider.enabled ||
-    !provider.installed ||
-    !isProviderAvailable(provider) ||
-    provider.auth.status === "unauthenticated" ||
-    provider.auth.type === "customEndpoint" ||
-    provider.auth.endpoint !== undefined ||
-    own.needsUsageAccess ||
-    own.unavailable?.reason === "unsupported"
+    provider.enabled &&
+    provider.installed &&
+    isProviderAvailable(provider) &&
+    provider.auth.status !== "unauthenticated" &&
+    provider.auth.type !== "customEndpoint" &&
+    provider.auth.endpoint === undefined &&
+    !own.needsUsageAccess &&
+    own.unavailable?.reason !== "unsupported"
   ) {
-    return withOrderedWindows(provider.driver, own);
+    const { resolveKey, accounts } = collectLimitAccountMap(presentations);
+    const merged = accounts.get(nativeRowKey(resolveKey, environmentId, provider))?.limits;
+    const fresh = merged && Date.parse(merged.checkedAt) >= Date.parse(own.checkedAt);
+    if (merged && (limitsNotice(own) !== null || fresh))
+      return withOrderedWindows(provider.driver, merged);
   }
-  const { resolveKey, accounts } = collectLimitAccountMap(presentations);
-  const merged = accounts.get(nativeRowKey(resolveKey, environmentId, provider));
-  const limits =
-    merged &&
-    (limitsNotice(own) !== null || Date.parse(merged.limits.checkedAt) >= Date.parse(own.checkedAt))
-      ? merged.limits
-      : own;
-  return withOrderedWindows(provider.driver, limits);
+  return withOrderedWindows(provider.driver, own);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
