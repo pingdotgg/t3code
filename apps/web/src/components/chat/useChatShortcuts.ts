@@ -23,10 +23,11 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   ESCAPE_LAYER_SELECTOR,
+  OPEN_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
-  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
@@ -54,12 +55,25 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.previousTurn",
   "thread.nextTurn",
 ]);
-// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
-const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
-const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER_SELECTOR}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document): boolean {
+  if (command === "threadPanel.toggle")
+    return doc.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS) !== null;
+  if (command === "thread.copyReference")
+    return doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null;
+  return (
+    (command === "rightPanel.close" ||
+      command === "rightPanel.toggle" ||
+      command === "rightPanel.toggleMaximized" ||
+      command === "terminal.toggle" ||
+      command === "diff.toggle") &&
+    doc.querySelector(OPEN_LAYER_SELECTOR) !== null
+  );
+}
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
-const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
+const PORTALLED_POPUP = `${OPEN_LAYER_SELECTOR}:not([data-slot="sidebar"])`;
 
 // Popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
@@ -186,7 +200,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context.terminalFocus ||
       context.previewFocus ||
       context.modelPickerOpen ||
-      doc.querySelector(OPEN_LAYER) ||
+      doc.querySelector(OPEN_LAYER_SELECTOR) ||
       (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
     ) {
@@ -274,18 +288,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
-    const isBlockedByOpenLayer =
-      command === "rightPanel.close" ||
-      command === "rightPanel.toggle" ||
-      command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle" ||
-      command === "diff.toggle" ||
-      command === "threadPanel.toggle";
-    if (isBlockedByOpenLayer) {
-      const selector =
-        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
-      if (doc.querySelector(selector)) return;
-    }
+    if (isBlockedByOpenLayer(command, doc)) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -340,6 +343,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
+    if (command && isBlockedByOpenLayer(command, pane.ownerDocument)) return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (
