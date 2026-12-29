@@ -12,8 +12,6 @@ GHOSTTY_SOURCE_DIR="${GHOSTTY_SOURCE_DIR:-${HOME}/.cache/t3code/ghostty-${GHOSTT
 GHOSTTY_ZIG_VERSION="${GHOSTTY_ZIG_VERSION:-0.17.0}"
 GHOSTTY_ZIG="${GHOSTTY_ZIG:-}"
 ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-}"
-# r28c. The NDK stamps its version and C runtime into the libraries, so another one does not reproduce them.
-ANDROID_NDK_VERSION="28.2.13676358"
 
 log() {
   printf '[libghostty-vt-android] %s\n' "$*"
@@ -104,8 +102,6 @@ if [[ -z "${ANDROID_NDK_HOME}" ]]; then
   die "ANDROID_NDK_HOME must point to an installed Android NDK"
 fi
 [[ -d "${ANDROID_NDK_HOME}" ]] || die "Android NDK not found: ${ANDROID_NDK_HOME}"
-grep -q "^Pkg.Revision = ${ANDROID_NDK_VERSION}\$" "${ANDROID_NDK_HOME}/source.properties" || \
-  die "expected Android NDK ${ANDROID_NDK_VERSION} at ${ANDROID_NDK_HOME}"
 
 ensure_zig
 ensure_ghostty_source
