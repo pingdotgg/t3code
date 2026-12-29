@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { AppState, Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -276,19 +277,32 @@ export async function openAttachmentInViewer(input: {
   }
 }
 
+// URLSession's default wait between data arrivals, which the foreground download had.
+const BACKGROUND_DOWNLOAD_STALL_MS = 60_000;
+
 /** The caller owns this cached file until disposal, unless it has been shared with another app. */
 export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  /** For a video going to Photos: on iOS the download goes on while the app is suspended. */
+  readonly background?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
+  let endBackground = () => {};
+  const preview: AttachmentPreviewFile = {
+    ...cached.preview,
+    dispose: () => {
+      cached.preview.dispose();
+      endBackground();
+    },
+  };
   try {
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
     const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
@@ -308,17 +322,49 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
+    } else if (input.background && Platform.OS === "ios") {
+      // Asked before the download: it can end in the background, where iOS shows no prompt.
+      const { requestMediaLibraryPermissionsAsync } = await import("expo-image-picker");
+      await requestMediaLibraryPermissionsAsync(true);
+      if (input.signal.aborted) {
+        preview.dispose();
+        return null;
+      }
+      // A background session waits days for a connection and has no limit between data arrivals.
+      // No progress for this long while the app is in front cancels the transfer instead.
+      let stall: ReturnType<typeof setTimeout> | undefined;
+      const watch = () => {
+        clearTimeout(stall);
+        if (AppState.currentState === "active") {
+          stall = setTimeout(() => task.cancel(), BACKGROUND_DOWNLOAD_STALL_MS);
+        }
+      };
+      const task = File.createDownloadTask(input.url, cached.file, {
+        signal: input.signal,
+        deferBackgroundSessionCompletion: true,
+        onProgress: watch,
+      });
+      // Until this runs iOS holds the app awake after a download that ended in the background.
+      endBackground = () => void task.acknowledgeBackgroundCompletionAsync().catch(() => {});
+      const appState = AppState.addEventListener("change", watch);
+      watch();
+      try {
+        await task.downloadAsync();
+      } finally {
+        clearTimeout(stall);
+        appState.remove();
+      }
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
-    return cached.preview;
+    return preview;
   } catch (cause) {
     // Android may leave a partial file after a failed or interrupted request.
-    cached.preview.dispose();
+    preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
       (await getMessages())(

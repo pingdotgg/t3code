@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  createDownloadTask: vi.fn(),
+  requestPhotos: vi.fn(async () => {}),
+  appState: { currentState: "active", listeners: new Set<() => void>() },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -47,6 +50,7 @@ vi.mock("expo-file-system", () => {
 
   class File {
     static downloadFileAsync = mocks.download;
+    static createDownloadTask = mocks.createDownloadTask;
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
@@ -62,6 +66,21 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("expo-image-picker", () => ({
+  requestMediaLibraryPermissionsAsync: mocks.requestPhotos,
+}));
+vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  AppState: {
+    get currentState() {
+      return mocks.appState.currentState;
+    },
+    addEventListener: (_: string, listener: () => void) => {
+      mocks.appState.listeners.add(listener);
+      return { remove: () => mocks.appState.listeners.delete(listener) };
+    },
+  },
+}));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -175,5 +194,91 @@ describe("attachment preview files", () => {
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  describe("a video downloaded in a background session", () => {
+    const video = {
+      url: input.url,
+      attachment: { name: "clip.mp4", mimeType: "video/mp4" },
+      background: true,
+    };
+    const setAppState = (state: string) => {
+      mocks.appState.currentState = state;
+      for (const listener of mocks.appState.listeners) listener();
+    };
+    const pendingTask = () => {
+      const cancel = vi.fn();
+      mocks.createDownloadTask.mockImplementation(() => ({
+        cancel,
+        downloadAsync: () => new Promise((_, reject) => cancel.mockImplementation(reject)),
+        acknowledgeBackgroundCompletionAsync: async () => {},
+      }));
+      return cancel;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mocks.appState.currentState = "active";
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      expect(mocks.appState.listeners.size).toBe(0);
+    });
+
+    it("cancels the transfer and reports a failure when nothing arrives while the app is open", async () => {
+      const cancel = pendingTask();
+      const result = downloadAttachmentForPreview({
+        ...video,
+        signal: new AbortController().signal,
+      });
+      const failure = expect(result).rejects.toThrow("Could not download the attachment.");
+
+      await vi.advanceTimersByTimeAsync(59_000);
+      mocks.createDownloadTask.mock.calls[0]![2].onProgress();
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(cancel).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(cancel).toHaveBeenCalledOnce();
+      await failure;
+    });
+
+    it("keeps the transfer while the app is away and gives it a fresh wait on return", async () => {
+      const cancel = pendingTask();
+      const result = downloadAttachmentForPreview({
+        ...video,
+        signal: new AbortController().signal,
+      });
+      const failure = expect(result).rejects.toThrow();
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      setAppState("background");
+      await vi.advanceTimersByTimeAsync(600_000);
+      setAppState("active");
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(cancel).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await failure;
+    });
+
+    it("asks for Photos before the download and holds iOS awake until disposal", async () => {
+      const acknowledge = vi.fn(async () => {});
+      mocks.createDownloadTask.mockReturnValue({
+        downloadAsync: async () => {},
+        acknowledgeBackgroundCompletionAsync: acknowledge,
+      });
+
+      const preview = await downloadAttachmentForPreview({
+        ...video,
+        signal: new AbortController().signal,
+      });
+
+      expect(mocks.requestPhotos).toHaveBeenCalledBefore(mocks.createDownloadTask);
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(acknowledge).not.toHaveBeenCalled();
+      preview?.dispose();
+      expect(acknowledge).toHaveBeenCalledOnce();
+    });
   });
 });
