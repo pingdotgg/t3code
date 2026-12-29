@@ -170,22 +170,49 @@ describe("visibleClock", () => {
     expect(onDocumentReturn).toHaveBeenCalledTimes(2);
     expect(onWindowFocus).toHaveBeenCalledTimes(2);
 
-    // Returning a hidden pop-out to view fires page return and document return once each.
+    // Cycling a second pop-out while another pop-out stays visible is not an app page return.
     second.setVisibility("hidden");
+    second.setVisibility("visible");
     expect(onPageReturn).toHaveBeenCalledTimes(0);
     expect(onDocumentReturn).toHaveBeenCalledTimes(2);
+    expect(onWindowFocus).toHaveBeenCalledTimes(2);
+
+    // Focusing the restored pop-out still fires window focus and document return.
+    second.view.dispatchEvent(new Event("focus"));
+    expect(onPageReturn).toHaveBeenCalledTimes(0);
+    expect(onDocumentReturn).toHaveBeenCalledTimes(3);
+    expect(onWindowFocus).toHaveBeenCalledTimes(3);
+    expect(onWindowFocus).toHaveBeenLastCalledWith(second.view);
+
+    // Only when every window is out of view does restoring a pop-out fire page return.
+    first.setVisibility("hidden");
+    second.setVisibility("hidden");
+    expect(onPageReturn).toHaveBeenCalledTimes(0);
 
     second.setVisibility("visible");
     expect(onPageReturn).toHaveBeenCalledTimes(1);
-    expect(onDocumentReturn).toHaveBeenCalledTimes(3);
-    expect(onWindowFocus).toHaveBeenCalledTimes(2);
+    expect(onDocumentReturn).toHaveBeenCalledTimes(4);
+    expect(onWindowFocus).toHaveBeenCalledTimes(3);
 
-    // Main window recovering from a desktop capture hidden state while pop-outs are open fires once.
-    setHidden(true);
+    // Restoring another pop-out or the main window while one pop-out is already visible does not re-fire page return.
+    first.setVisibility("visible");
     setMainVisibility("visible");
+    expect(onPageReturn).toHaveBeenCalledTimes(1);
+
+    // While the main window stays visible, cycling a pop-out hidden -> visible does not fire page return.
+    second.setVisibility("hidden");
+    second.setVisibility("visible");
+    expect(onPageReturn).toHaveBeenCalledTimes(1);
+
+    // With desktop keeping the main page unthrottled while hidden, hiding all pop-outs and restoring main fires page return once.
+    setHidden(true);
+    first.setVisibility("hidden");
+    second.setVisibility("hidden");
+    expect(onPageReturn).toHaveBeenCalledTimes(1);
+
     mainView.dispatchEvent(new Event("focus"));
     expect(onPageReturn).toHaveBeenCalledTimes(2);
-    expect(onWindowFocus).toHaveBeenCalledTimes(3);
+    expect(onWindowFocus).toHaveBeenCalledTimes(4);
     expect(onWindowFocus).toHaveBeenLastCalledWith(mainView);
 
     // Removing a pop-out tears down its listeners immediately.
@@ -196,7 +223,14 @@ describe("visibleClock", () => {
     first.setVisibility("hidden");
     first.setVisibility("visible");
     expect(onPageReturn).toHaveBeenCalledTimes(2);
-    expect(onWindowFocus).toHaveBeenCalledTimes(3);
+    expect(onWindowFocus).toHaveBeenCalledTimes(4);
+
+    // Closing the last visible pop-out while main is desktop-hidden leaves no window in view, so restoring main returns once.
+    second.setVisibility("visible");
+    setHidden(true);
+    useThreadPopoutStore.setState({ popouts: [] as never });
+    setHidden(false);
+    expect(onPageReturn).toHaveBeenCalledTimes(3);
 
     // Unsubscribing cleans up all remaining listeners and is idempotent.
     stopPage();

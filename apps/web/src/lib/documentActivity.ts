@@ -146,6 +146,16 @@ const pageReturnListeners = new Set<() => void>();
 const windowFocusListeners = new Set<(view: Window) => void>();
 const watchedPopouts = new Map<Window, () => void>();
 let stopWatchingReturns: (() => void) | null = null;
+let appInView = false;
+
+function isAppInView(mainWindow: Window): boolean {
+  if (watchedPopouts.size === 0) return isPageInView(mainWindow);
+  if (isWindowInView(mainWindow)) return true;
+  for (const view of watchedPopouts.keys()) {
+    if (!view.closed && isWindowInView(view)) return true;
+  }
+  return false;
+}
 
 function notifyPageReturn(): void {
   for (const listener of Array.from(pageReturnListeners)) {
@@ -159,10 +169,15 @@ function notifyWindowFocus(view: Window): void {
   }
 }
 
-function watchPopoutWindow(view: Window): () => void {
-  const onVisibilityChange = () => {
-    if (!view.closed && isPageInView(view)) notifyPageReturn();
-  };
+function syncAppInView(mainWindow: Window): void {
+  const next = isAppInView(mainWindow);
+  const returned = !appInView && next;
+  appInView = next;
+  if (returned) notifyPageReturn();
+}
+
+function watchPopoutWindow(view: Window, mainWindow: Window): () => void {
+  const onVisibilityChange = () => syncAppInView(mainWindow);
   const onFocus = () => {
     if (!view.closed) notifyWindowFocus(view);
   };
@@ -174,40 +189,46 @@ function watchPopoutWindow(view: Window): () => void {
   };
 }
 
-function syncPopoutWindows(popouts: ReadonlyArray<ThreadPopout>): void {
+function syncPopoutWindows(popouts: ReadonlyArray<ThreadPopout>, mainWindow: Window): boolean {
   const activeViews = new Set<Window>();
   for (const popout of popouts) {
     if (isWatchablePopoutWindow(popout.window)) activeViews.add(popout.window);
   }
+  let changed = false;
   for (const [view, stop] of watchedPopouts) {
     if (activeViews.has(view)) continue;
     watchedPopouts.delete(view);
     stop();
+    changed = true;
   }
   for (const view of activeViews) {
     if (watchedPopouts.has(view)) continue;
-    watchedPopouts.set(view, watchPopoutWindow(view));
+    watchedPopouts.set(view, watchPopoutWindow(view, mainWindow));
+    changed = true;
   }
+  return changed;
 }
 
 function ensureWatchingReturns(): void {
   if (stopWatchingReturns !== null) return;
   const mainWindow = window;
   const onMainFocus = () => notifyWindowFocus(mainWindow);
-  const stopMainPage = subscribePageInView(() => {
-    if (isPageInView(mainWindow)) notifyPageReturn();
-  }, mainWindow);
+  const stopMainView = subscribeWindowInView(() => syncAppInView(mainWindow), mainWindow);
   mainWindow.addEventListener("focus", onMainFocus);
-  syncPopoutWindows(useThreadPopoutStore.getState().popouts);
+  syncPopoutWindows(useThreadPopoutStore.getState().popouts, mainWindow);
+  appInView = isAppInView(mainWindow);
   const stopStore = useThreadPopoutStore.subscribe((next, previous) => {
-    if (next.popouts !== previous.popouts) syncPopoutWindows(next.popouts);
+    if (next.popouts === previous.popouts) return;
+    if (!syncPopoutWindows(next.popouts, mainWindow)) return;
+    appInView = watchedPopouts.size === 0 ? isWindowInView(mainWindow) : isAppInView(mainWindow);
   });
   stopWatchingReturns = () => {
     stopStore();
     for (const stop of watchedPopouts.values()) stop();
     watchedPopouts.clear();
     mainWindow.removeEventListener("focus", onMainFocus);
-    stopMainPage();
+    stopMainView();
+    appInView = false;
   };
 }
 
@@ -217,7 +238,7 @@ function stopWatchingReturnsIfIdle(): void {
   stopWatchingReturns = null;
 }
 
-/** Fires each time the main window or an open thread pop-out comes back into view. */
+/** Fires when the app returns to view after neither the main window nor any open pop-out was in view. */
 export function subscribePageReturn(listener: () => void): () => void {
   if (!hasWindowDocument()) return () => {};
   const entry = () => listener();
@@ -242,8 +263,8 @@ export function subscribeWindowFocus(listener: (view: Window) => void): () => vo
 }
 
 /**
- * Fires on every window focus and every return to view across the main window and
- * open thread pop-outs. Unlike `subscribeDocumentActivity` it does not wait for
+ * Fires on every window focus and every app return to view across the main window
+ * and open thread pop-outs. Unlike `subscribeDocumentActivity` it does not wait for
  * the cached activity to flip: focus coming back from an iframe, or an alt-tab
  * whose blur was missed, still counts as a return.
  */
