@@ -104,7 +104,7 @@ export function PullRequestDiscussionScreen() {
   };
   const toggleResolved = () =>
     operation(async () => {
-      if (!thread || !permissions.canResolve) return null;
+      if (!thread || !permissions.canResolveThread(thread)) return null;
       const result = await runAtomCommand(
         appAtomRegistry,
         pullRequests.setThreadResolution,
@@ -301,7 +301,7 @@ export function PullRequestDiscussionScreen() {
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           title={{ text: m(msg("Discussion")), subtitle: `#${params.number}` }}
-          {...(permissions.canResolve && thread
+          {...(thread && permissions.canResolveThread(thread)
             ? {
                 actions: {
                   items: [
