@@ -20,8 +20,9 @@ export function bindImagePreviewItem(input: {
   readonly now?: () => number;
 }): () => void {
   const { resource, isActive, watch, storedUse, copyStored, update, now = Date.now } = input;
-  let fallbackState: "idle" | "loading" | "delivered" | "missing" | "settled" = "idle";
+  let fallbackState: "idle" | "loading" | "delivered" | "missing" = "idle";
   let latestState: AssetUrlState = { _tag: "Loading" };
+  let requestId = 0;
   let disposeCopy: (() => void) | undefined;
   let stopped = false;
 
@@ -31,7 +32,8 @@ export function bindImagePreviewItem(input: {
     if (state._tag === "Success") {
       if (state.expiresAt <= now()) return;
       latestState = state;
-      fallbackState = "settled";
+      requestId += 1;
+      fallbackState = "idle";
       storedUse(state);
       update(state.url);
       return;
@@ -40,11 +42,15 @@ export function bindImagePreviewItem(input: {
     if (resource._tag === "attachment") {
       const use = storedUse(state);
       if (use === "none") {
-        if (fallbackState === "loading") fallbackState = "settled";
+        requestId += 1;
+        disposeCopy?.();
+        disposeCopy = undefined;
+        fallbackState = "missing";
       } else if (use === "look-up" && fallbackState === "idle") {
+        const token = ++requestId;
         fallbackState = "loading";
         void copyStored().then((copy) => {
-          if (stopped || !isActive() || fallbackState !== "loading") {
+          if (stopped || !isActive() || token !== requestId) {
             copy?.dispose();
             return;
           }
@@ -53,8 +59,9 @@ export function bindImagePreviewItem(input: {
             if (latestState._tag === "Failure") update("");
             return;
           }
-          fallbackState = "delivered";
+          disposeCopy?.();
           disposeCopy = copy.dispose;
+          fallbackState = "delivered";
           update(copy.url);
         });
         return;

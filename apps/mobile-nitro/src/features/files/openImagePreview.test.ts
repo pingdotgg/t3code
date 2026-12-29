@@ -218,4 +218,89 @@ describe("bindImagePreviewItem", () => {
     expect(updates).toEqual([]);
     stop();
   });
+
+  it("delivers a stored copy after a live Success drops offline and disposes earlier copies on re-delivery", async () => {
+    const h = makeWatchHarness({
+      result: AsyncResult.success({
+        relativeUrl: "/api/assets/live-1.jpg",
+        expiresAt: FIXED_NOW + 60_000,
+      }),
+      phase: "connected",
+      httpBaseUrl: "https://host.test",
+    });
+    const updates: Array<string> = [];
+    const disposed: Array<number> = [];
+    let copyCount = 0;
+    const stop = bindImagePreviewItem({
+      resource,
+      isActive: () => true,
+      watch: h.watch,
+      storedUse: (state) => storedImageUse(state, h.registry.get(h.phaseAtom), false),
+      copyStored: async () => {
+        const id = ++copyCount;
+        return {
+          url: `file:///caches/t3code/env-1/image-preview-${id}`,
+          dispose: () => {
+            disposed.push(id);
+          },
+        };
+      },
+      update: (url) => updates.push(url),
+      now: () => FIXED_NOW,
+    });
+
+    expect(updates).toEqual(["https://host.test/api/assets/live-1.jpg"]);
+
+    // Connection drops offline after the initial live URL arrived.
+    h.registry.set(h.phaseAtom, "offline");
+    h.registry.set(h.connectionAtom, Option.none());
+    h.registry.set(
+      h.atom,
+      AsyncResult.failure<AssetCreateUrlResult, string>(Cause.fail("offline")),
+    );
+    await Promise.resolve();
+    expect(updates).toEqual([
+      "https://host.test/api/assets/live-1.jpg",
+      "file:///caches/t3code/env-1/image-preview-1",
+    ]);
+    expect(disposed).toEqual([]);
+
+    // Reconnects with a fresh live URL, then drops offline again.
+    h.registry.set(
+      h.atom,
+      AsyncResult.waiting(AsyncResult.failure<AssetCreateUrlResult, string>(Cause.fail("offline"))),
+    );
+    h.registry.set(h.connectionAtom, Option.some({ httpBaseUrl: "https://host.test" }));
+    h.registry.set(h.phaseAtom, "connected");
+    h.registry.set(
+      h.atom,
+      AsyncResult.success({
+        relativeUrl: "/api/assets/live-2.jpg",
+        expiresAt: FIXED_NOW + 120_000,
+      }),
+    );
+    expect(updates).toEqual([
+      "https://host.test/api/assets/live-1.jpg",
+      "file:///caches/t3code/env-1/image-preview-1",
+      "https://host.test/api/assets/live-2.jpg",
+    ]);
+
+    h.registry.set(h.phaseAtom, "offline");
+    h.registry.set(h.connectionAtom, Option.none());
+    h.registry.set(
+      h.atom,
+      AsyncResult.failure<AssetCreateUrlResult, string>(Cause.fail("offline")),
+    );
+    await Promise.resolve();
+    expect(updates).toEqual([
+      "https://host.test/api/assets/live-1.jpg",
+      "file:///caches/t3code/env-1/image-preview-1",
+      "https://host.test/api/assets/live-2.jpg",
+      "file:///caches/t3code/env-1/image-preview-2",
+    ]);
+    expect(disposed).toEqual([1]);
+
+    stop();
+    expect(disposed).toEqual([1, 2]);
+  });
 });

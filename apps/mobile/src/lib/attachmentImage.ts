@@ -1,5 +1,5 @@
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
-import { createStoredImageRefusals, storedImageUse } from "@t3tools/client-runtime/state/assets";
+import { storedImageUse } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image } from "expo-image";
@@ -8,8 +8,7 @@ import { useEffect, useState } from "react";
 import { type AssetUrlState, useImageAssetUrlState } from "../state/assets";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations, useEnvironmentConnection } from "../state/presentation";
-
-const refusedImages = createStoredImageRefusals();
+import { storedAttachmentImageRefusals } from "./storedAttachmentImageRefusals";
 
 // Both platforms answer with a bare path.
 const toFileUri = (path: string) => (path.startsWith("file:") ? path : `file://${path}`);
@@ -20,13 +19,7 @@ export function clearStoredAttachmentImageRefusal(
 ): void {
   if (resource._tag !== "attachment") return;
   const cacheKey = assetImageCacheKey(environmentId, resource);
-  if (cacheKey !== undefined) refusedImages.clear(cacheKey);
-}
-
-export function clearStoredAttachmentImageRefusalsForEnvironment(
-  environmentId: EnvironmentId,
-): void {
-  refusedImages.clearEnvironment(environmentId);
+  if (cacheKey !== undefined) storedAttachmentImageRefusals.clear(cacheKey);
 }
 
 /**
@@ -41,11 +34,17 @@ export async function readStoredAttachmentImageUri(
   const cacheKey = assetImageCacheKey(environmentId, resource);
   if (cacheKey === undefined) return null;
   const phase = appAtomRegistry.get(environmentPresentations.connectionAtom(environmentId))?.phase;
-  if (storedImageUse({ _tag: "Failure" }, phase, refusedImages.isRefused(cacheKey)) === "none") {
+  if (
+    storedImageUse(
+      { _tag: "Failure" },
+      phase,
+      storedAttachmentImageRefusals.isRefused(cacheKey),
+    ) === "none"
+  ) {
     return null;
   }
   const path = await Image.getCachePathAsync(cacheKey).catch(() => null);
-  if (!path || refusedImages.isRefused(cacheKey)) return null;
+  if (!path || storedAttachmentImageRefusals.isRefused(cacheKey)) return null;
   return toFileUri(path);
 }
 
@@ -62,7 +61,7 @@ export function useStoredAttachmentImageUri(
       : undefined;
   const refused =
     environmentId !== null && cacheKey !== undefined
-      ? refusedImages.sync(environmentId, cacheKey, state, phase)
+      ? storedAttachmentImageRefusals.sync(environmentId, cacheKey, state, phase)
       : false;
   const use = cacheKey === undefined ? "none" : storedImageUse(state, phase, refused);
   const [stored, setStored] = useState<{ readonly key: string; readonly uri: string } | null>(null);
@@ -74,7 +73,7 @@ export function useStoredAttachmentImageUri(
     let active = true;
     Image.getCachePathAsync(lookUpKey).then(
       (path) => {
-        if (!active || !path || refusedImages.isRefused(lookUpKey)) return;
+        if (!active || !path || storedAttachmentImageRefusals.isRefused(lookUpKey)) return;
         setStored({ key: lookUpKey, uri: toFileUri(path) });
       },
       () => undefined,
