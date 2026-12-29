@@ -11,7 +11,11 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ApnsEnvironment, type ApnsCredentials } from "../Config.ts";
 import { aggregateExpiresAt } from "./agentActivityAggregate.ts";
 import { MAX_SUMMARY_TEXT_LENGTH, truncateText } from "./agentActivityPayloads.ts";
-import type { ApnsLiveActivityAlert, ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
+import type {
+  ApnsLiveActivityAlert,
+  ApnsNotificationPayload,
+  ApnsPushPayload,
+} from "./apnsDeliveryJobs.ts";
 import type { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
 
@@ -42,7 +46,8 @@ interface ApnsLiveActivityRequest {
 
 interface ApnsPushNotificationRequest {
   readonly token: string;
-  readonly priority: "10";
+  readonly priority: "5" | "10";
+  readonly pushType: "alert" | "background";
   readonly payload: unknown;
 }
 
@@ -225,11 +230,24 @@ function notificationThreadId(notification: ApnsNotificationPayload): string {
 
 function makePushNotificationRequest(input: {
   readonly token: string;
-  readonly notification: ApnsNotificationPayload;
+  readonly notification: ApnsPushPayload;
 }): ApnsPushNotificationRequest {
+  const { environmentId, threadId } = input.notification;
+  if ("readThrough" in input.notification) {
+    return {
+      token: input.token,
+      priority: "5",
+      pushType: "background",
+      payload: {
+        aps: { "content-available": 1 },
+        body: { environmentId, threadId, readThrough: input.notification.readThrough },
+      },
+    };
+  }
   return {
     token: input.token,
     priority: "10",
+    pushType: "alert",
     payload: {
       aps: {
         alert: {
@@ -241,9 +259,10 @@ function makePushNotificationRequest(input: {
       },
       // Expo iOS exposes userInfo.body as notification.content.data for remote pushes.
       body: {
-        environmentId: input.notification.environmentId,
-        threadId: input.notification.threadId,
+        environmentId,
+        threadId,
         deepLink: input.notification.deepLink,
+        updatedAt: input.notification.updatedAt,
       },
     },
   };
@@ -370,7 +389,7 @@ const make = Effect.gen(function* () {
         HttpClientRequest.setHeaders({
           authorization: `bearer ${jwt}`,
           "apns-priority": input.request.priority,
-          "apns-push-type": "alert",
+          "apns-push-type": input.request.pushType,
           "apns-topic": input.credentials.bundleId,
         }),
         HttpClientRequest.bodyJson(input.request.payload),

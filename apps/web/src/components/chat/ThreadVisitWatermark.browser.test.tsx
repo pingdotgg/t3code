@@ -65,6 +65,7 @@ it("does not mark a run that finishes in a background window as seen", async () 
     .mockImplementation(() => visibility);
   using _timers = fakeTimers();
   vi.setSystemTime(NOW);
+  window.dispatchEvent(new Event("focus"));
 
   await using _screen = await render(
     <AppAtomRegistryProvider>
@@ -97,4 +98,9 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
+  vi.advanceTimersByTime(121_000);
+  setShell(threadC, "2026-01-04T00:00:00.000Z");
+  expect(visitedThreadIds()).toEqual(["c", "c"]);
+  window.dispatchEvent(new Event("pointermove"));
+  expect(visitedThreadIds()).toEqual(["c", "c", "c"]);
 });

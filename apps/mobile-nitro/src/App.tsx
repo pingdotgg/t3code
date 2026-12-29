@@ -59,7 +59,7 @@ import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
-import { installIdleThreadPages } from "./state/threads.ts";
+import { installIdleThreadPages, installReadNotifications } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
@@ -185,10 +185,12 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
+    const stopReadNotifications = installReadNotifications();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
       stopMovedThreadDrafts();
       stopIdleThreadPages();
+      stopReadNotifications();
       stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();

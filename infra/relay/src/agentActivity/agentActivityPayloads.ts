@@ -6,7 +6,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import type { ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
+import type { ApnsNotificationPayload, ApnsPushPayload } from "./apnsDeliveryJobs.ts";
 
 export function isTerminalPhase(state: RelayAgentActivityState): boolean {
   return state.phase === "completed" || state.phase === "failed";
@@ -98,9 +98,11 @@ export function sanitizeAgentActivityAggregateState(
   };
 }
 
-export function sanitizeApnsNotificationPayload(
-  notification: ApnsNotificationPayload,
-): ApnsNotificationPayload {
+export function sanitizeApnsNotificationPayload(notification: ApnsPushPayload): ApnsPushPayload {
+  return "readThrough" in notification ? notification : sanitizeApnsAlert(notification);
+}
+
+function sanitizeApnsAlert(notification: ApnsNotificationPayload): ApnsNotificationPayload {
   return {
     ...notification,
     title: truncateText(notification.title, MAX_SUMMARY_TEXT_LENGTH),
@@ -113,7 +115,7 @@ export function notificationForActivity(
   row: RelayAgentActivityAggregateRow,
 ): ApnsNotificationPayload {
   const activity = sanitizeAgentActivityAggregateRow(row);
-  return sanitizeApnsNotificationPayload({
+  return sanitizeApnsAlert({
     title: activity.threadTitle,
     body: `${activity.status}: ${activity.projectTitle}`,
     environmentId: activity.environmentId,

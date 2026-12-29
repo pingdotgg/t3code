@@ -84,6 +84,17 @@ export function subagentUserWait(
   ) {
     return { id: request.id, waitsForInput: request.kind === "user_input" };
   }
+  const id = backgroundTaskWaitId(thread);
+  return id === null ? null : { id, waitsForInput: true };
+}
+
+export function backgroundWaitId(taskId: string, at: string): string {
+  return at === "" ? `background:${taskId}` : `background:${taskId}@${at}`;
+}
+
+export function backgroundTaskWaitId(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
+): string | null {
   // The newest mark wins, ties by task id, so roster order never changes the wait. The mark time
   // is in the id so a re-mark alerts again; undated marks keep their older id.
   let task: { readonly taskId: string; readonly at: string } | null = null;
@@ -95,10 +106,7 @@ export function subagentUserWait(
     }
   }
   if (task === null) return null;
-  return {
-    id: task.at === "" ? `background:${task.taskId}` : `background:${task.taskId}@${task.at}`,
-    waitsForInput: true,
-  };
+  return backgroundWaitId(task.taskId, task.at);
 }
 
 export interface AgentAwarenessState {

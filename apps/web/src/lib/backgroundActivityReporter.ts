@@ -18,7 +18,14 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { isPageInView, subscribePageInView } from "./documentActivity";
+import { focusedThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
+import {
+  isPageInView,
+  RECENT_INTERACTION_WINDOW_MS,
+  recentlyInteracted,
+  subscribeDocumentActivity,
+  subscribeRecentInteraction,
+} from "./documentActivity";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -30,11 +37,10 @@ const REPORT_TIMEOUT_MS = 15_000;
 // Bounded retry delay keeping worst-case renewal + retry dispatch under the 120s lease.
 const RETRY_DELAY_MS = 2_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
-const LEASE_TTL_MS = 120_000;
+const LEASE_TTL_MS = RECENT_INTERACTION_WINDOW_MS;
 // Unchanged re-sends within 15s skip. Worst-case renewal + retry dispatch (15s skip + 75s cadence
 // + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
-const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
 interface ReportStateKey {
@@ -114,16 +120,12 @@ function resolveClientKind(): ClientActivityReportInput["clientKind"] {
   return window.desktopBridge ? "desktop-renderer" : "web";
 }
 
-function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
-  return (
-    lastInteractionAtMs <= observedAtMs &&
-    observedAtMs - lastInteractionAtMs <= RECENT_INTERACTION_WINDOW_MS
-  );
+function activityWindow() {
+  return focusedThreadPopout()?.window ?? window;
 }
 
 function createActivityReport(
   environmentId: EnvironmentId,
-  lastInteractionAtMs: number,
   observedAtMs: number,
 ): ClientActivityReportInput {
   const scopes = [...BASELINE_SCOPES];
@@ -140,14 +142,16 @@ function createActivityReport(
       scopes.push(entry.scope);
     }
   }
+  const view = activityWindow();
+  const visible = isPageInView(view);
   return {
     environmentId,
     clientId: getClientId(),
     clientKind: resolveClientKind(),
-    visible: isPageInView(window),
-    focused: document.hasFocus(),
-    recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
-    appState: isPageInView(window) ? "active" : "background",
+    visible,
+    focused: view.document.hasFocus(),
+    recentlyInteracted: recentlyInteracted(view),
+    appState: visible ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,
     observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -236,7 +240,6 @@ export const layer = Layer.effectDiscard(
     }
 
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const clock = yield* Clock.Clock;
     const layerScope = yield* Effect.scope;
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
@@ -250,7 +253,6 @@ export const layer = Layer.effectDiscard(
     const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
     let nextAttemptSeq = 0;
     let disposed = false;
-    let stopWatchingView = () => {};
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -318,22 +320,11 @@ export const layer = Layer.effectDiscard(
       requestReport();
     };
     const handleVisibilityChange = () => {
-      if (!isPageInView(window)) {
+      if (!isPageInView(activityWindow())) {
         cancelAllPendingRetries();
       }
       requestReport();
     };
-    let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
-    const recordInteraction = () => {
-      const observedAtMs = clock.currentTimeMillisUnsafe();
-      const wasRecent = wasRecentlyInteracted(lastInteractionAtMs, observedAtMs);
-      lastInteractionAtMs = observedAtMs;
-      if (!wasRecent) {
-        requestReport();
-      }
-    };
-    const passiveListenerOptions = { passive: true } as const;
-
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
     ) {
@@ -399,7 +390,7 @@ export const layer = Layer.effectDiscard(
               retryRecord.cancelled ||
               pendingRetryByEnvironment.get(environmentId) !== retryRecord ||
               latestAttemptByEnvironment.get(environmentId)?.attemptSeq !== attemptSeq ||
-              !isPageInView(window)
+              !isPageInView(activityWindow())
             ) {
               return;
             }
@@ -485,7 +476,7 @@ export const layer = Layer.effectDiscard(
           const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
           const observedAtMs = yield* Clock.currentTimeMillis;
           const observedAtNanos = yield* Clock.monotonicTimeNanos;
-          const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
+          const payload = createActivityReport(environmentId, observedAtMs);
           if (attemptIsRetry && !payload.visible) {
             return;
           }
@@ -560,7 +551,12 @@ export const layer = Layer.effectDiscard(
                 }
                 if (Exit.isFailure(exit)) {
                   lastSentByEnvironment.delete(environmentId);
-                  if (!attemptIsRetry && payload.visible && !disposed && isPageInView(window)) {
+                  if (
+                    !attemptIsRetry &&
+                    payload.visible &&
+                    !disposed &&
+                    isPageInView(activityWindow())
+                  ) {
                     yield* scheduleRetry(environmentId, currentEntry, attemptSeq);
                   }
                   return;
@@ -601,16 +597,33 @@ export const layer = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         retainedScopeListeners.add(requestReport);
-        stopWatchingView = subscribePageInView(handleVisibilityChange, window);
-        window.addEventListener("focus", requestReport);
-        window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        const observe = (view: Window) => {
+          const stopActivity = subscribeDocumentActivity(handleVisibilityChange, view);
+          const stopInteraction = subscribeRecentInteraction(view, requestReport);
+          return () => {
+            stopActivity();
+            stopInteraction();
+          };
+        };
+        const stopMain = observe(window);
+        let popout = focusedThreadPopout()?.window;
+        let stopPopout = popout && observe(popout);
+        const unsubscribe = useThreadPopoutStore.subscribe(() => {
+          const next = focusedThreadPopout()?.window;
+          if (popout === next) return;
+          stopPopout?.();
+          popout = next;
+          stopPopout = next && observe(next);
+          handleVisibilityChange();
+        });
+        return () => {
+          unsubscribe();
+          stopPopout?.();
+          stopMain();
+        };
       }),
-      () =>
+      (stopInteraction) =>
         Effect.sync(() => {
           disposed = true;
           cancelAllPendingRetries();
@@ -618,14 +631,8 @@ export const layer = Layer.effectDiscard(
             cancelPendingLookup(environmentId);
           }
           retainedScopeListeners.delete(requestReport);
-          stopWatchingView();
-          window.removeEventListener("focus", requestReport);
-          window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pointermove", recordInteraction);
-          window.removeEventListener("keydown", recordInteraction);
-          window.removeEventListener("wheel", recordInteraction);
-          window.removeEventListener("touchstart", recordInteraction);
+          stopInteraction();
         }),
     );
 

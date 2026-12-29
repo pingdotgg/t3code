@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.t3tools.notifications.ReadNotifications
 import java.security.MessageDigest
 
 class T3AgentActivityDismissReceiver : BroadcastReceiver() {
@@ -136,6 +137,9 @@ object T3AgentNotifications {
       data["user_hash"] == userHash(userId, deviceId)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+      val group = data["dismiss_group"]
+      val through = data["dismiss_through"]?.toLongOrNull()
+      if (group != null && through != null) dismissRead(context, group, through)
       channels(context)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       val alerted = showAlert(context, prefs, scheme, data)
@@ -201,11 +205,13 @@ object T3AgentNotifications {
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
       .build()
+    notification.extras.putString("alert_members", data["alert_members"])
     manager(context).notify(tag, id, notification)
     postGroupSummary(context, scheme, group, data)
   }
 
   private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
+    if (ReadNotifications.covered(prefs, data["alert_members"])) return false
     val group = data["alert_group"]?.takeIf { it.isNotBlank() }
     val at = data["updated_at"]?.toLongOrNull()
     if (group == null || at == null) return true
@@ -221,6 +227,30 @@ object T3AgentNotifications {
       prefs.edit().putString("threadAlertTimes", (kept + "$at\t$group").joinToString("\n")).apply()
     }
     return !late
+  }
+
+  fun deliveredNotificationGroups(context: Context): Array<String> =
+    ReadNotifications.groups(manager(context))
+
+  fun dismissReadNotifications(
+    context: Context,
+    environmentId: String,
+    threadId: String,
+    readThrough: Double
+  ) {
+    dismissRead(context, ReadNotifications.group(environmentId, threadId), readThrough.toLong())
+  }
+
+  @Synchronized
+  private fun dismissRead(context: Context, group: String, through: Long) {
+    ReadNotifications.dismiss(
+      manager(context),
+      context.getSharedPreferences(STORE, Context.MODE_PRIVATE),
+      group,
+      through,
+      ALERT_TAG,
+      System.currentTimeMillis() - MAX_LIFETIME_MS - MAX_MESSAGE_AGE_MS
+    )
   }
 
   private fun postGroupSummary(
