@@ -255,6 +255,7 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -817,7 +818,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(ProviderRegistryMock.layer(options?.providers ?? [boxClaude])),
     Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
@@ -1533,6 +1534,62 @@ it.effect("options named for a task there replace only those of the parent's", (
       expect(yield* launchedOptions({ model: "gpt-another", options: [lowEffort] })).toEqual([
         lowEffort,
       ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("the parent's options that the model there does not offer stay behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const select = (id: string, values: ReadonlyArray<string>) => ({
+        id,
+        label: id,
+        type: "select" as const,
+        options: values.map((value) => ({ id: value, label: value })),
+      });
+      const boxCodex: ServerProvider = {
+        ...boxClaude,
+        instanceId,
+        driver,
+        models: [
+          {
+            slug: modelSelection.model,
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                select("reasoningEffort", ["low", "high"]),
+                select("verbosity", ["low"]),
+              ],
+            },
+          },
+        ],
+      };
+      const effort = { id: "reasoningEffort", value: "high" };
+      const lowEffort = { id: "reasoningEffort", value: "low" };
+      const verbosity = { id: "verbosity", value: "low" };
+      const tier = { id: "serviceTier", value: "priority" };
+      const { thread, a } = yield* setupDelegation({
+        parentModelSelection: { ...modelSelection, options: [effort, verbosity, tier] },
+        box: { providers: [boxCodex] },
+      });
+      const delegate = (target: object) =>
+        a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        });
+
+      const partial = yield* delegate({ options: [lowEffort] });
+      expect(partial.isError, JSON.stringify(partial.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.options).toEqual([
+        verbosity,
+        lowEffort,
+      ]);
+
+      // An option the caller named is still refused.
+      const unknown = yield* delegate({ options: [tier] });
+      expect(unknown.isError).toBe(true);
+      expect(JSON.stringify(unknown.content)).toContain("Unknown option serviceTier");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

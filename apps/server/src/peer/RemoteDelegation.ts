@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
@@ -283,6 +285,24 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  /** The options that the model there offers with the same value. */
+  const supportedThere = Effect.fn("RemoteDelegation.supportedThere")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    selection: Pick<ModelSelection, "instanceId" | "model">,
+    options: ReadonlyArray<ProviderOptionSelection>,
+  ) {
+    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
+      search: selection.model,
+    });
+    const offered = providers
+      .find((provider) => provider.providerInstanceId === selection.instanceId)
+      ?.models.find((model) => model.id === selection.model)?.options;
+    return options.filter(({ id, value }) =>
+      offered?.some((option) => option.id === id && option.values.includes(value)),
+    );
+  });
+
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads
@@ -357,18 +377,11 @@ const make = Effect.gen(function* () {
               ),
             );
       // As for a task here: named options replace the parent's one by one, and an empty list clears them.
-      const requestedOptions = target.options;
-      const options =
-        requestedOptions === undefined
-          ? carriedOptions
-          : requestedOptions.length === 0
-            ? []
-            : [
-                ...(carriedOptions ?? []).filter(
-                  ({ id }) => !requestedOptions.some((requested) => requested.id === id),
-                ),
-                ...requestedOptions,
-              ];
+      const named = target.options;
+      const carried =
+        named?.length === 0
+          ? []
+          : carriedOptions?.filter(({ id }) => !named?.some((option) => option.id === id));
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -392,8 +405,9 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
-      const launched = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
+      const launchCarrying = (kept: typeof carried) => {
+        const options = named === undefined ? kept : [...(kept ?? []), ...named];
+        return forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
           title,
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
@@ -413,21 +427,34 @@ const make = Effect.gen(function* () {
             threadId: parent.thread.id,
             title: parent.thread.title,
           },
-        })
-        .pipe(
-          Effect.catchIf(
-            (error) =>
-              input.isolation === "worktree" &&
-              error.code === "invalid_request" &&
-              error.message.includes("baseRef"),
-            () =>
-              new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
-              }),
-          ),
-        );
+        });
+      };
+      const launched = yield* launchCarrying(carried).pipe(
+        // The other side validates every option as if named, but may not offer all of the
+        // parent's. Its options are read only once it refuses, so other launches never wait.
+        Effect.catchIf(
+          (error) => error.code === "invalid_request" && (carried ?? []).length > 0,
+          (refusal) =>
+            supportedThere(scope, target.environmentId, { instanceId, model }, carried ?? []).pipe(
+              Effect.mapError(() => refusal),
+              Effect.flatMap((kept) =>
+                kept.length === carried?.length ? Effect.fail(refusal) : launchCarrying(kept),
+              ),
+            ),
+        ),
+        Effect.catchIf(
+          (error) =>
+            input.isolation === "worktree" &&
+            error.code === "invalid_request" &&
+            error.message.includes("baseRef"),
+          () =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
+            }),
+        ),
+      );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
