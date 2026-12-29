@@ -1270,17 +1270,18 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       yield* git(["add", "locked.txt"]);
       yield* git(["commit", "-m", "locked"]);
       yield* fileSystem.writeFileString(path.join(cwd, "locked.txt"), "changed\n");
-      yield* fileSystem.writeFileString(path.join(cwd, "secret.txt"), "untracked\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, "drafts"));
+      yield* fileSystem.writeFileString(path.join(cwd, "drafts/secret.txt"), "untracked\n");
       yield* fileSystem.writeFileString(path.join(cwd, "untracked.txt"), "new\n");
       yield* Effect.acquireRelease(
         Effect.all([
           fileSystem.chmod(path.join(cwd, "locked.txt"), 0),
-          fileSystem.chmod(path.join(cwd, "secret.txt"), 0),
+          fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0),
         ]),
         () =>
           Effect.all([
             fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644),
-            fileSystem.chmod(path.join(cwd, "secret.txt"), 0o644),
+            fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0o644),
           ]).pipe(Effect.orDie),
       );
 
@@ -1292,14 +1293,17 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         (yield* git(["show", `${checkpointRef}:locked.txt`])).stdout,
         "committed\n",
       );
-      assert.strictEqual((yield* git(["ls-tree", checkpointRef, "--", "secret.txt"])).stdout, "");
+      assert.strictEqual(
+        (yield* git(["ls-tree", checkpointRef, "--", "drafts/secret.txt"])).stdout,
+        "",
+      );
 
       yield* fileSystem.chmod(path.join(cwd, "locked.txt"), 0o644);
-      yield* fileSystem.chmod(path.join(cwd, "secret.txt"), 0o644);
+      yield* fileSystem.chmod(path.join(cwd, "drafts/secret.txt"), 0o644);
       const currentCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/current");
       for (const targeted of [true, false]) {
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "turn\n");
-        yield* fileSystem.writeFileString(path.join(cwd, "turn.txt"), "turn\n");
+        yield* fileSystem.writeFileString(path.join(cwd, "drafts/turn.txt"), "turn\n");
         if (targeted) {
           yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
         }
@@ -1310,9 +1314,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         });
         const read = (file: string) => fileSystem.readFileString(path.join(cwd, file));
         assert.strictEqual(yield* read("file.txt"), "unstaged\n");
-        assert.isFalse(yield* fileSystem.exists(path.join(cwd, "turn.txt")));
+        assert.isFalse(yield* fileSystem.exists(path.join(cwd, "drafts/turn.txt")));
         assert.strictEqual(yield* read("locked.txt"), "changed\n");
-        assert.strictEqual(yield* read("secret.txt"), "untracked\n");
+        assert.strictEqual(yield* read("drafts/secret.txt"), "untracked\n");
       }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
