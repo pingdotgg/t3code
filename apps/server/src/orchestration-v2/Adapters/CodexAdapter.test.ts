@@ -1,3 +1,5 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { requestBrowserAccess } from "../../provider/testFixtures/browserAccessClient.ts";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -704,6 +706,7 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
 const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
+    readonly browserEnvironment?: NodeJS.ProcessEnv;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
@@ -732,14 +735,16 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
-    environment: {},
+    environment: options.browserEnvironment ? { T3_CODEX_CHROME: "1" } : {},
     clientFactory: {
-      open: () =>
-        Effect.succeed(
+      open: ({ environment }) => {
+        if (options.browserEnvironment) Object.assign(options.browserEnvironment, environment);
+        return Effect.succeed(
           options.windowsShellThreads === undefined
             ? fake.client
             : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
-        ),
+        );
+      },
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
@@ -799,6 +804,62 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "limits Linux Chrome access to the active turn and respects revocation",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "chrome-access";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const allowed = yield* Ref.make(true);
+        const config = {
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: "provider-session-chrome-access",
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          browserAccessAllowed: Ref.get(allowed),
+        };
+        yield* sessions.set(config);
+        const browserEnvironment: NodeJS.ProcessEnv = {};
+        const started = yield* Deferred.make<{ sessionId: string; turnId: string }>();
+        const { thread, controller } = yield* openCodexHarness({
+          scenario,
+          browserEnvironment,
+          client: {
+            onTurnStart: ({ threadId, turnId }) =>
+              Deferred.succeed(started, { sessionId: threadId, turnId }).pipe(Effect.asVoid),
+          },
+        });
+        const turn = yield* thread.startTurn("Check Chrome");
+        const request = yield* Deferred.await(started);
+        assert.isTrue(yield* requestBrowserAccess(browserEnvironment, request));
+        assert.isFalse(
+          yield* requestBrowserAccess(browserEnvironment, { ...request, sessionId: "other" }),
+        );
+        assert.isFalse(
+          yield* requestBrowserAccess(browserEnvironment, { ...request, executorId: "other" }),
+        );
+        assert.isFalse(
+          yield* requestBrowserAccess(browserEnvironment, { ...request, turnId: "unknown" }),
+        );
+        yield* sessions.set({ ...config, browserToolsAvailable: false });
+        assert.isFalse(yield* requestBrowserAccess(browserEnvironment, request));
+        yield* sessions.set(config);
+        yield* Ref.set(allowed, false);
+        assert.isFalse(yield* requestBrowserAccess(browserEnvironment, request));
+        yield* Ref.set(allowed, true);
+        yield* controller.completeTurn({
+          threadId: request.sessionId,
+          turnId: request.turnId,
+          status: "completed",
+        });
+        yield* turn.awaitTerminal();
+        assert.isFalse(yield* requestBrowserAccess(browserEnvironment, request));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);

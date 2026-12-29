@@ -104,6 +104,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
+import { makeCodexBrowserAccessHost } from "../../provider/CodexBrowserAccessHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,
@@ -2638,6 +2639,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const linux = (yield* HostProcess.Platform) === "linux";
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -2704,13 +2706,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+        const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
+        const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        const browserHost =
+          linux && environment.T3_CODEX_CHROME === "1"
+            ? yield* makeCodexBrowserAccessHost(
+                Effect.fn("CodexAdapter.authorizeBrowserAccess")(function* (request) {
+                  const turn = (yield* Ref.get(activeTurns)).get(request.turnId);
+                  if (!turn) return false;
+                  const { owner } = rootCodexTurn(turn);
+                  if (
+                    turn.providerThread.nativeThreadRef?.nativeId !== request.sessionId &&
+                    owner.providerThread.nativeThreadRef?.nativeId !== request.sessionId
+                  )
+                    return false;
+                  const session = yield* mcpSessions.read(turn.input.threadId);
+                  if (!session?.browserToolsAvailable || !session.browserAccessAllowed)
+                    return false;
+                  const allowed = yield* session.browserAccessAllowed;
+                  return allowed && (yield* Ref.get(activeTurns)).get(request.turnId) === turn;
+                }),
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Linux Chrome access unavailable", { cause }).pipe(
+                    Effect.as({
+                      BROWSER_USE_ACCESS_EXECUTOR_ID: "",
+                      BROWSER_USE_ACCESS_PIPE_PATH: "",
+                      BROWSER_USE_ACCESS_VERIFYING_IDENTITY: "",
+                    }),
+                  ),
+                ),
+              )
+            : undefined;
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          environment: browserHost ? { ...environment, ...browserHost } : environment,
         });
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
@@ -2975,7 +3009,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const limitedTurnItems = yield* Ref.make(
           new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
         );
-        const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By native thread. An ended load stays until the next one, so late reports find it ended.

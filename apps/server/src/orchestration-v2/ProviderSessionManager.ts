@@ -1006,6 +1006,9 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              browserAccessAllowed: agentAccessSettings(threadId).pipe(
+                Effect.map((access) => access.browser),
+              ),
               subagent,
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
