@@ -316,6 +316,7 @@ it("keeps text typed on a suggested project, which counts as chosen only once th
   const draftKey = screen.current.draftKey!;
   act(() => screen.current.setPrompt("hello"));
   expect(screen.current.projectSuggested).toBe(true);
+  expect(screen.snapshot(draftKey).project?.suggested).toBe(true);
 
   act(() => screen.current.setProject(shown!));
   expect(screen.current.projectSuggested).toBe(false);

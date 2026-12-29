@@ -620,13 +620,16 @@ export function NewTaskFlowProvider(
       draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
-      projectSuggested: false,
     });
   };
 
   const suggestProject = (project: EnvironmentProject) => {
     setProject(project);
-    updateFlow({ projectSuggested: true });
+    const { draftKey } = readFlow();
+    const stamp = draftKey === null ? undefined : getComposerDraftSnapshot(draftKey).project;
+    if (draftKey === null || stamp === undefined) return;
+    // Kept on the draft, so reopening it later still waits for a choice.
+    updateComposerDraftSettings(draftKey, { project: { ...stamp, suggested: true } });
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
@@ -645,7 +648,6 @@ export function NewTaskFlowProvider(
       draftKey,
       environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
-      projectSuggested: false,
     });
     const base =
       match && draftKey !== null
@@ -1030,7 +1032,7 @@ export function NewTaskFlowProvider(
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
-    projectSuggested: flowState.projectSuggested,
+    projectSuggested: draftStamp?.suggested === true,
     setProject,
     suggestProject,
     getSelectedProjectKey: () => {

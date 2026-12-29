@@ -1443,6 +1443,26 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
   });
 
+  it("remembers a suggested project across a restart until the user chooses it", () => {
+    const project = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const key = createNewTaskDraft(project);
+    const stamp = getComposerDraftSnapshot(key).project!;
+    updateComposerDraftSettings(key, { project: { ...stamp, suggested: true } });
+    setComposerDraftText(key, "hello");
+
+    const saved = JSON.parse(
+      JSON.stringify({ schemaVersion: 1, drafts: { [key]: getComposerDraftSnapshot(key) } }),
+    );
+    expect(decodePersistedComposerState(saved).drafts[key]?.project?.suggested).toBe(true);
+
+    retargetNewTaskDraft(key, project);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ text: "hello" });
+    expect(getComposerDraftSnapshot(key).project).toEqual(stamp);
+  });
+
   it("keeps a new worktree's base when a new-task draft switches machine", () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),

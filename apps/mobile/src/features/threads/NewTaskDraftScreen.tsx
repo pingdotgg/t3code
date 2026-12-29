@@ -364,7 +364,6 @@ export function NewTaskDraftScreen(props: {
   // has chosen where it goes. Shared text stays on this device until it is sent.
   const awaitsProjectChoice = (share: typeof incomingShare) =>
     flow.projectSuggested && share !== null && share.attachments.length > 0;
-  const isIncomingShareAwaitingProject = awaitsProjectChoice(incomingShare);
   // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
   const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
     if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
@@ -410,11 +409,14 @@ export function NewTaskDraftScreen(props: {
   const handedShareId = useAtomValue(
     flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
   );
+  const handedShare = handedShareId ? getShare(handedShareId) : null;
+  const isShareAwaitingProject =
+    awaitsProjectChoice(incomingShare) || awaitsProjectChoice(handedShare);
   // A share handed to this open draft merges in once the route's own share has finished. Not while
   // submitting: the post-submit clear would drop content the queued message doesn't contain.
   const handedShareImportTarget =
     handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
-      ? importTargetFor(getShare(handedShareId), false)
+      ? importTargetFor(handedShare, false)
       : null;
   useAtomValue(
     handedShareImportTarget === null
@@ -435,7 +437,7 @@ export function NewTaskDraftScreen(props: {
     incomingShare &&
     shareImportPhase !== "cancelled" &&
     !isIncomingShareAwaitingServerConfig &&
-    !isIncomingShareAwaitingProject,
+    !awaitsProjectChoice(incomingShare),
   );
   // A failed import waits in a modal alert, and a cancel finishes its undo even
   // after the route leaves, so neither holds the route: the cancel can leave as
@@ -693,6 +695,7 @@ export function NewTaskDraftScreen(props: {
       !draftKey ||
       cloneBlocksStart ||
       !isIncomingShareReady ||
+      isShareAwaitingProject ||
       isImportingShare ||
       isComposerInteractionLocked
     ) {
@@ -823,8 +826,9 @@ export function NewTaskDraftScreen(props: {
   // an empty loading surface here flashes between two already-cached threads.
   if (!selectedProject) return null;
 
-  const setupBlockReason =
-    isIncomingShareReady && !isImportingShare
+  const setupBlockReason = isShareAwaitingProject
+    ? gt`Choose a project for what you shared`
+    : isIncomingShareReady && !isImportingShare
       ? cloneBlocksStart
         ? gt`Wait for the project clone to finish.`
         : flow.submitting
@@ -833,9 +837,7 @@ export function NewTaskDraftScreen(props: {
               (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
             ? gt`Choose a base branch before creating a worktree.`
             : null
-      : isIncomingShareAwaitingProject
-        ? gt`Choose a project for what you shared`
-        : gt`Wait for shared content to finish importing.`;
+      : gt`Wait for shared content to finish importing.`;
   const chooseProject = () => {
     if (isComposerInteractionLocked) {
       return;
@@ -865,7 +867,7 @@ export function NewTaskDraftScreen(props: {
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
-  const shareNotice = isIncomingShareAwaitingProject ? (
+  const shareNotice = isShareAwaitingProject ? (
     <Text textRole="footnote" className="text-center text-foreground-muted">
       {gt`Choose a project for what you shared`}
     </Text>

@@ -29,8 +29,6 @@ export function newTaskFlowKey(route: {
 export interface NewTaskFlowState {
   readonly environmentId: EnvironmentId | null;
   readonly projectKey: string | null;
-  /** The project was filled in, not chosen: shared files must not reach its server yet. */
-  readonly projectSuggested: boolean;
   readonly draftKey: string | null;
   readonly submitting: boolean;
   readonly expandedProvider: string | null;
@@ -39,7 +37,6 @@ export interface NewTaskFlowState {
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   environmentId: null,
   projectKey: null,
-  projectSuggested: false,
   draftKey: null,
   submitting: false,
   expandedProvider: null,
