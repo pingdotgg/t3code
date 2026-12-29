@@ -10931,8 +10931,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // Another Git client stages an unrelated file while the commit checks the conflict.
         yield* writeTextFile(cwd, "same.txt", "staged\n");
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let stageDuring = "--ours";
         const spawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command) && command.args.includes("--ours")) {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes(stageDuring)) {
             NodeChildProcess.execFileSync("git", ["add", "same.txt"], { cwd });
           }
           return delegate.spawn(command);
@@ -10949,6 +10950,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged");
 
         // A missing path makes add fail after reset has cleared the conflict stages.
+        stageDuring = "add";
         const markers = yield* (yield* FileSystem.FileSystem).readFileString(
           (yield* Path.Path).join(cwd, "README.md"),
         );
@@ -10961,6 +10963,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
         assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
         assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged again");
+
+        // This time add succeeds, but resolving to HEAD leaves nothing selected to commit.
+        yield* writeTextFile(cwd, "README.md", "committed version\n");
+        yield* writeTextFile(cwd, "same.txt", "before add\n");
+        const unchanged = yield* committing
+          .commit(cwd, "Unchanged", "", { stage: { filePaths } })
+          .pipe(Effect.flip);
+        assert.equal(unchanged._tag, "GitNothingToCommitError");
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "before add");
         yield* writeTextFile(cwd, "README.md", markers);
 
         // A selected file staged and then reverted has nothing to commit despite the conflict.
@@ -11113,6 +11125,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["show", ":a"], { GIT_INDEX_FILE: backup }),
           "only in the index",
         );
+      }),
+    );
+
+    it.effect("keeps concurrent staging when git add -A fails", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        // Git cannot add a nested repository without a checked-out commit.
+        yield* git(cwd, ["init", "unborn"]);
+        yield* writeTextFile(cwd, "other.txt", "concurrent\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("add")) {
+            NodeChildProcess.execFileSync("git", ["add", "other.txt"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const failed = yield* driver.commit(cwd, "All", "", { stage: {} }).pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addAll");
+        assert.equal(yield* git(cwd, ["show", ":other.txt"]), "concurrent");
       }),
     );
 
