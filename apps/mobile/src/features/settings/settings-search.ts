@@ -165,6 +165,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
     msg("Archive project"),
+    msg("Unarchive project"),
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,

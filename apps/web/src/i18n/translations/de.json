@@ -1206,8 +1206,11 @@
   "cba52a6b34d8905d": "Unbegrenzt",
   "2f6c81d757321d23": "jetzt",
   "8d962e28492f3fd6": [["minutes"], " Min."],
+  "e48dba0e71d104c4": [["minutes", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
   "410d2dafa1c24692": [["hours"], " Std."],
+  "1b43172eb12c288d": [["hours", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
   "82e06f1c9780e8ed": [["days"], " T."],
+  "fcc134741bd4606a": [["days", "plural", { "other": ["Zurückgestellt, noch ", ["remaining"]] }]],
   "758efd84eae21704": [
     [
       "kind",
@@ -6011,7 +6014,6 @@
   "47858a23ae75e538": "Checkout gewechselt, aber der Thread konnte nicht aktualisiert werden",
   "61538f025c25d18f": "Hintergrundarbeit konnte nicht gestoppt werden.",
   "7675677d0e0f3d4d": "Dieser Thread ist nicht mehr verfügbar",
-  "28b9ab2fb372233a": ["Zurückgestellt, noch ", ["remaining"]],
   "5d941e754e3b1b2f": "Zurückgestellt",
   "4a837115df4980bb": "Wird geweckt...",
   "623ede11df14bf5a": ["Erledigt ", ["time"]],
@@ -8323,6 +8325,7 @@
   "deac3ea8d60804a3": "Deaktivieren",
   "568aae4a722512f5": "Erteilte Berechtigungen",
   "95e792b0c8b0121a": "Erstelle einen neuen Link, den du von diesem Client aus teilen kannst.",
+  "2dd5b32bd8fa8e0e": ["Der Netzwerkzugriff ist deaktiviert, daher hat dieser Link keinen QR-Code. Um über dein lokales Netzwerk zu koppeln, aktiviere „Netzwerkzugriff“ unter „Freigabe & Zugriff“. Erstelle nach dem Neustart von ", { "i": 1, "v": "v" }, " einen neuen Link."],
   "c70997735272aa6c": "Kopiere das Token und kopple von einem anderen Client über den erreichbaren Host dieses Backends.",
   "13488d9b83ff07dc": "Teilen",
   "5adbfd44f824ee4e": "Diesen Rechner erreichen über",
