@@ -16,6 +16,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { selectOnlySettingsEnvironment } from "./EnvironmentPicker.tsx";
+import { EnvironmentIdentitySection } from "./EnvironmentIdentitySection.tsx";
 import { ProvidersSection, RoutesSection, ServerUpdateSection } from "./EnvironmentSections.tsx";
 import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection.tsx";
 import { SharedThreadsSection } from "./SharedThreadsSection.tsx";
@@ -85,6 +86,7 @@ export function EnvironmentScreen() {
           onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
+      <EnvironmentIdentitySection presentation={presentation} />
       <RoutesSection environmentId={environmentId} />
       <GroupedSection>
         <GroupedRow
