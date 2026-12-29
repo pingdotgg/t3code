@@ -1,10 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
-import {
-  type AssetUrlState,
-  createStoredImageRefusals,
-  storedImageUse,
-} from "@t3tools/client-runtime/state/assets";
+import { type AssetUrlState, storedImageUse } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -19,6 +15,10 @@ import { NO_CONNECTION_PHASE_ATOM } from "../state/assets.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { environmentPresentations } from "../state/environments.ts";
 import { appAtomRegistry } from "../state/registry.ts";
+import {
+  onStoredAttachmentImageRefused,
+  storedAttachmentImageRefusals,
+} from "../state/storedAttachmentImageRefusals.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
 
 // Below this, images stay after their last view, so that they come back at once.
@@ -40,7 +40,6 @@ interface AssetImage {
 /** Every loader that is not disposed, also one that another took the place of. */
 const images = new Set<AssetImage>();
 const imageByKey = new Map<string, AssetImage>();
-const refusedImages = createStoredImageRefusals();
 let freeTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Garbage collection comes too late for this: a loader holds its file and its decoded picture. */
@@ -69,20 +68,18 @@ function scheduleFree() {
   freeTimer ??= setTimeout(freeUnseenImages, MIN_UNSEEN_MS);
 }
 
-function evictStoredImage(environmentId: EnvironmentId, key: string) {
+onStoredAttachmentImageRefused((_environmentId, key) => {
   const known = imageByKey.get(key);
   if (known !== undefined) {
     imageByKey.delete(key);
     scheduleFree();
   }
-  void imageStore.remove(environmentId, key);
-}
+});
 
 clearWhenEnvironmentRemoved((environmentId) => {
   for (const image of images) {
     if (image.environmentId === environmentId) imageByKey.delete(image.key);
   }
-  refusedImages.clearEnvironment(environmentId);
   scheduleFree();
 });
 
@@ -123,7 +120,7 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
         environmentId,
         key,
         () => downloadImage(source.url),
-        () => isRegistered(environmentId) && !refusedImages.isRefused(key),
+        () => isRegistered(environmentId) && !storedAttachmentImageRefusals.isRefused(key),
       );
       source.bytes = bytes.byteLength + DECODED_BYTES;
       source.isImage = isImage(bytes);
@@ -144,7 +141,11 @@ function loadedImage(key: string): AssetImage | null {
 /** Puts the stored file of `key` in memory, if there is one. */
 async function restoreImage(environmentId: EnvironmentId, key: string): Promise<boolean> {
   const bytes = await imageStore.read(environmentId, key);
-  if (bytes === undefined || !isRegistered(environmentId) || refusedImages.isRefused(key)) {
+  if (
+    bytes === undefined ||
+    !isRegistered(environmentId) ||
+    storedAttachmentImageRefusals.isRefused(key)
+  ) {
     return false;
   }
   if (loadedImage(key) === null) {
@@ -169,7 +170,7 @@ function holdImage(image: AssetImage) {
   };
 }
 
-/** Evaluates stored-image access outside React, keeping refusal tracking in sync. */
+/** Evaluates stored-image access outside React against current connection and refusal state. */
 export function storedAttachmentImageUse(
   environmentId: EnvironmentId,
   resource: AssetResource,
@@ -178,17 +179,10 @@ export function storedAttachmentImageUse(
   if (resource._tag !== "attachment") return "none";
   const key = assetImageCacheKey(environmentId, resource);
   if (key === undefined) return "none";
-  if (state._tag === "Success") {
-    refusedImages.clear(key);
-    return "none";
-  }
   const connectionPhase = appAtomRegistry.get(
     environmentPresentations.connectionPhaseAtom(environmentId),
   );
-  const refused = refusedImages.sync(environmentId, key, state, connectionPhase, () =>
-    evictStoredImage(environmentId, key),
-  );
-  return storedImageUse(state, connectionPhase, refused);
+  return storedImageUse(state, connectionPhase, storedAttachmentImageRefusals.isRefused(key));
 }
 
 /**
@@ -201,9 +195,13 @@ export async function copyStoredAttachmentImageUrl(
 ): Promise<{ readonly url: string; readonly dispose: () => void } | null> {
   if (resource._tag !== "attachment") return null;
   const key = assetImageCacheKey(environmentId, resource);
-  if (key === undefined || refusedImages.isRefused(key)) return null;
+  if (key === undefined || storedAttachmentImageRefusals.isRefused(key)) return null;
   const storedPath = await imageStore.locatePath(environmentId, key);
-  if (storedPath === undefined || !isRegistered(environmentId) || refusedImages.isRefused(key)) {
+  if (
+    storedPath === undefined ||
+    !isRegistered(environmentId) ||
+    storedAttachmentImageRefusals.isRefused(key)
+  ) {
     return null;
   }
   const copyPath = imagePreviewCopyPath(environmentId, randomUUID());
@@ -216,7 +214,7 @@ export async function copyStoredAttachmentImageUrl(
       .removeCacheFiles(copyPath)
       .catch(() => undefined);
   };
-  if (refusedImages.isRefused(key)) {
+  if (storedAttachmentImageRefusals.isRefused(key)) {
     dispose();
     return null;
   }
@@ -241,12 +239,7 @@ export function useStoredAttachmentImageUrl(
       ? environmentPresentations.connectionPhaseAtom(environmentId)
       : NO_CONNECTION_PHASE_ATOM,
   );
-  const refused =
-    key !== undefined
-      ? refusedImages.sync(environmentId, key, state, connectionPhase, () =>
-          evictStoredImage(environmentId, key),
-        )
-      : false;
+  const refused = key !== undefined && storedAttachmentImageRefusals.isRefused(key);
   const storedUse = mayUseStored ? storedImageUse(state, connectionPhase, refused) : "none";
   const [stored, setStored] = useState<{ readonly key: string; readonly url: string } | null>(null);
   if (storedUse === "none" && stored !== null) setStored(null);
@@ -303,11 +296,9 @@ export function useAssetImageLoader(
       : NO_CONNECTION_PHASE_ATOM,
   );
   const refused =
-    state !== null && key !== undefined && resource._tag === "attachment"
-      ? refusedImages.sync(environmentId, key, state, connectionPhase, () =>
-          evictStoredImage(environmentId, key),
-        )
-      : false;
+    key !== undefined &&
+    resource._tag === "attachment" &&
+    storedAttachmentImageRefusals.isRefused(key);
   const storedUse = mayUseStored ? storedImageUse(state, connectionPhase, refused) : "none";
   const image =
     key === undefined

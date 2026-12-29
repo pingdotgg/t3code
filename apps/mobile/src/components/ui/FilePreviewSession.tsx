@@ -1,3 +1,4 @@
+import { isAssetUrlRefusalError } from "@t3tools/client-runtime/state/assets";
 import {
   AssetSourceControlMediaUrlValidationError,
   AssetWorkspaceAssetNotFoundError,
@@ -9,7 +10,7 @@ import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
 
 import {
-  clearStoredAttachmentImageRefusal,
+  beginStoredAttachmentImageAuthorization,
   readStoredAttachmentImageUri,
 } from "../../lib/attachmentImage";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
@@ -86,23 +87,29 @@ async function resolvePreviewUri(
       });
     });
   }
+  const finishAuthorization =
+    item.kind === "image" && item.resource._tag === "attachment"
+      ? beginStoredAttachmentImageAuthorization(item.environmentId, item.resource)
+      : undefined;
   // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
   const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
     .then((value) => {
       if (!value) throw translatableError(msg("Reconnect to this environment and try again."));
-      if (item.kind === "image" && item.resource._tag === "attachment") {
-        clearStoredAttachmentImageRefusal(item.environmentId, item.resource);
-      }
+      finishAuthorization?.("authorized");
       return value;
     })
     .catch(async (error: unknown) => {
-      if (signal.aborted) throw error;
+      if (signal.aborted) {
+        finishAuthorization?.("ignore");
+        throw error;
+      }
       // The server cannot fetch this host (an older release, or the host turned off), so the
       // inline image loaded it directly; the preview does the same.
       if (item.resource._tag === SOURCE_CONTROL_MEDIA_ASSET && isUnproxiedMediaError(error)) {
         return item.resource.url;
       }
       if (item.kind === "image" && item.resource._tag === "attachment") {
+        finishAuthorization?.(isAssetUrlRefusalError(error) ? "refused" : "ignore");
         const stored = await readStoredAttachmentImageUri(item.environmentId, item.resource);
         if (stored !== null) return stored;
       }

@@ -34,4 +34,27 @@ describe("deriveAssetUrlState", () => {
       });
     }
   });
+
+  it("preserves explicit refusals across offline transitions while keeping operational failures separate", () => {
+    expect(
+      deriveAssetUrlState({
+        connectionPhase: "connected",
+        shared: { _tag: "Failure" },
+      }),
+    ).toEqual({ _tag: "Failure", reason: "failed" });
+    for (const connectionPhase of ["connected", "offline", "reconnecting"] as const) {
+      expect(
+        deriveAssetUrlState({
+          connectionPhase,
+          shared: { _tag: "Failure", reason: "refused" },
+        }),
+      ).toEqual({ _tag: "Failure", reason: "refused" });
+      expect(
+        deriveAssetUrlState({
+          connectionPhase,
+          shared: { _tag: "Failure", reason: "missing-file-access" },
+        }),
+      ).toEqual({ _tag: "Failure", reason: "missing-file-access" });
+    }
+  });
 });

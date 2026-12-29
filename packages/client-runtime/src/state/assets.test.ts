@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AssetAttachmentNotFoundError,
   type AssetCreateUrlResult,
   type AssetResource,
+  AssetSigningKeyLoadError,
   AssetWorkspaceAssetNotFoundError,
 } from "@t3tools/contracts/assets";
+import { AuthOrchestrationReadScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
@@ -29,12 +32,15 @@ import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
+import { assetImageCacheKey } from "./assetImageCacheKey.ts";
 import {
   AssetUrlMinter,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   createStoredImageRefusals,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
+  isAssetUrlRefusalError,
   isAssetUrlRefused,
   retainShownAssetUrl,
   storedImageUse,
@@ -511,48 +517,73 @@ describe("retainShownAssetUrl", () => {
   const shown = { key: "image", state };
 
   // regression: #54948 a dropped connection clears the route and fails the query
-  it("keeps the shown URL while the connection is down or the URL is minted again", () => {
+  it("keeps the shown URL on disconnected, operational, or waiting failures", () => {
     expect(retainShownAssetUrl(null, "image", state, false)).toEqual(shown);
     expect(retainShownAssetUrl(shown, "image", { ...state }, false)).toBe(shown);
-    for (const phase of ["offline", "reconnecting", "connecting", "available", "error"] as const) {
-      // The route is cleared before the query settles, then the query fails.
-      for (const lost of [{ _tag: "Loading" }, { _tag: "Failure" }] as const) {
-        expect(
-          retainShownAssetUrl(shown, "image", lost, isAssetUrlRefused(lost, phase, false)),
-        ).toBe(shown);
-      }
+    for (const lost of [{ _tag: "Loading" }, { _tag: "Failure" }] as const) {
+      expect(retainShownAssetUrl(shown, "image", lost, isAssetUrlRefused(lost, false))).toBe(shown);
     }
-    // Connected again, with the failed query running once more.
+    // Connected again, with a previously refused query re-running.
+    const refusedWaiting = { _tag: "Failure", reason: "refused" } as const;
     expect(
-      retainShownAssetUrl(
-        shown,
-        "image",
-        { _tag: "Failure" },
-        isAssetUrlRefused({ _tag: "Failure" }, "connected", true),
-      ),
+      retainShownAssetUrl(shown, "image", refusedWaiting, isAssetUrlRefused(refusedWaiting, true)),
     ).toBe(shown);
   });
 
-  it("drops the shown URL when the host refuses it or the image changes", () => {
-    const failure = { _tag: "Failure" } as const;
+  it("drops the shown URL when the host explicitly refuses it or the image changes", () => {
+    const refused = { _tag: "Failure", reason: "refused" } as const;
     expect(
-      retainShownAssetUrl(shown, "image", failure, isAssetUrlRefused(failure, "connected", false)),
+      retainShownAssetUrl(shown, "image", refused, isAssetUrlRefused(refused, false)),
     ).toBeNull();
     const denied = { _tag: "Failure", reason: "missing-file-access" } as const;
     expect(
-      retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
+      retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, false)),
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
 });
 
 describe("storedImageUse", () => {
-  it("reads the disk only while the host is away, and drops the copy once it refuses", () => {
+  const attachment: AssetResource = { _tag: "attachment", attachmentId: "att-1" };
+
+  it("distinguishes explicit access refusals from operational or transport failures", () => {
+    const notFound = new AssetAttachmentNotFoundError({ resource: attachment });
+    const unauthorized = new EnvironmentAuthorizationError({
+      message: "Denied",
+      requiredScope: AuthOrchestrationReadScope,
+    });
+    const signingKey = new AssetSigningKeyLoadError({
+      resource: attachment,
+      cause: new Error("EIO"),
+    });
+
+    expect(isAssetUrlRefusalError(notFound)).toBe(true);
+    expect(isAssetUrlRefusalError(unauthorized)).toBe(true);
+    expect(isAssetUrlRefusalError(signingKey)).toBe(false);
+    expect(isAssetUrlRefusalError(new Error("transport closed"))).toBe(false);
+
+    expect(
+      assetUrlStateFromResult(AsyncResult.failure(Cause.fail(notFound)), "https://host.test"),
+    ).toEqual({ _tag: "Failure", reason: "refused" });
+    expect(
+      assetUrlStateFromResult(AsyncResult.failure(Cause.fail(unauthorized)), "https://host.test"),
+    ).toEqual({ _tag: "Failure", reason: "refused" });
+    expect(
+      assetUrlStateFromResult(AsyncResult.failure(Cause.fail(signingKey)), "https://host.test"),
+    ).toEqual({ _tag: "Failure" });
+    expect(
+      assetUrlStateFromResult(AsyncResult.failure(Cause.die("boom")), "https://host.test"),
+    ).toEqual({ _tag: "Failure" });
+  });
+
+  it("reads the disk only while the host is away, and blocks explicitly refused copies", () => {
     const loading = { _tag: "Loading" } as const;
     const failure = { _tag: "Failure" } as const;
+    const refused = { _tag: "Failure", reason: "refused" } as const;
     const denied = { _tag: "Failure", reason: "missing-file-access" } as const;
     for (const phase of ["offline", "reconnecting", "error"] as const) {
       expect(storedImageUse(failure, phase)).toBe("look-up");
+      expect(storedImageUse(refused, phase)).toBe("none");
       expect(storedImageUse(denied, phase)).toBe("none");
       expect(storedImageUse(failure, phase, true)).toBe("none");
     }
@@ -562,43 +593,212 @@ describe("storedImageUse", () => {
     expect(storedImageUse(loading, "offline", true)).toBe("none");
   });
 
-  it("preserves a connected refusal across offline/reconnecting switches until a fresh Success", () => {
+  it("orders refusals and authorizations by request generation and ignores stale display states", () => {
     const envA = EnvironmentId.make("env-a");
     const envB = EnvironmentId.make("env-b");
     const refusals = createStoredImageRefusals();
     const failure = { _tag: "Failure" } as const;
-    const success = { _tag: "Success" } as const;
     let evicted = 0;
 
     // Legitimate offline cache hit before any refusal.
-    const beforeRefusal = refusals.sync(envA, "att-1", failure, "offline");
-    expect(beforeRefusal).toBe(false);
-    expect(storedImageUse(failure, "offline", beforeRefusal)).toBe("look-up");
+    expect(refusals.isRefused("att-1")).toBe(false);
+    expect(storedImageUse(failure, "offline", refusals.isRefused("att-1"))).toBe("look-up");
 
-    // Host refuses while connected: record refusal and fire eviction once.
-    expect(refusals.sync(envA, "att-1", failure, "connected", () => (evicted += 1))).toBe(true);
-    expect(refusals.sync(envA, "att-1", failure, "connected", () => (evicted += 1))).toBe(true);
+    // Operational failure settles as "ignore" and neither records a refusal nor evicts.
+    const operational = refusals.begin(envA, "att-1", () => (evicted += 1));
+    operational("ignore");
+    expect(evicted).toBe(0);
+    expect(refusals.isRefused("att-1")).toBe(false);
+    expect(storedImageUse(failure, "offline", refusals.isRefused("att-1"))).toBe("look-up");
+
+    // Earlier in-flight request begins before a newer explicit refusal.
+    const earlierRequest = refusals.begin(envA, "att-1", () => (evicted += 1));
+    const newerRefusal = refusals.begin(envA, "att-1", () => (evicted += 1));
+    newerRefusal("refused");
+    refusals.refuse(envA, "att-1", () => (evicted += 1));
     expect(evicted).toBe(1);
-    expect(storedImageUse(failure, "connected", refusals.isRefused("att-1"))).toBe("none");
+    expect(refusals.isRefused("att-1")).toBe(true);
+
+    // Late success from the older request must NOT clear the newer refusal.
+    earlierRequest("authorized");
+    expect(refusals.isRefused("att-1")).toBe(true);
 
     // Switching to offline or reconnecting must NOT resurrect the refused cached image.
     for (const phase of ["offline", "reconnecting", "error", "available", "connecting"] as const) {
-      const stillRefused = refusals.sync(envA, "att-1", failure, phase);
-      expect(stillRefused).toBe(true);
-      expect(storedImageUse(failure, phase, stillRefused)).toBe("none");
+      expect(storedImageUse(failure, phase, refusals.isRefused("att-1"))).toBe("none");
     }
 
     // Other environments remain independent; clearing envA only clears envA keys.
-    expect(refusals.sync(envB, "att-2", failure, "connected")).toBe(true);
+    refusals.refuse(envB, "att-2");
     refusals.clearEnvironment(envA);
     expect(refusals.isRefused("att-1")).toBe(false);
     expect(refusals.isRefused("att-2")).toBe(true);
 
-    // Fresh authorized Success clears the refusal so a later offline drop can use the cache again.
-    expect(refusals.sync(envB, "att-2", success, "connected")).toBe(false);
+    // Fresh authorized response started after the refusal clears it so offline lookup works again.
+    const freshSuccess = refusals.begin(envB, "att-2");
+    freshSuccess("authorized");
     expect(refusals.isRefused("att-2")).toBe(false);
-    expect(
-      storedImageUse(failure, "offline", refusals.sync(envB, "att-2", failure, "offline")),
-    ).toBe("look-up");
+    expect(storedImageUse(failure, "offline", refusals.isRefused("att-2"))).toBe("look-up");
+
+    // An older in-flight refusal settling after a newer fresh success must not reinstate a refusal.
+    const staleRefusal = refusals.begin(envB, "att-2", () => (evicted += 1));
+    const newerSuccess = refusals.begin(envB, "att-2");
+    newerSuccess("authorized");
+    staleRefusal("refused");
+    expect(refusals.isRefused("att-2")).toBe(false);
+    expect(evicted).toBe(1);
   });
+
+  it.effect(
+    "preserves offline cache on operational mint errors and keeps refusals across resource representations",
+    () =>
+      Effect.gen(function* () {
+        const env = EnvironmentId.make("env-auth");
+        const repPlain: AssetResource = { _tag: "attachment", attachmentId: "att-1" };
+        const repDetailed: AssetResource = {
+          _tag: "attachment",
+          attachmentId: "att-1",
+          fileName: "photo.jpg",
+          mimeType: "image/jpeg",
+        };
+        const cacheKey = assetImageCacheKey(env, repPlain)!;
+        expect(assetImageCacheKey(env, repDetailed)).toBe(cacheKey);
+
+        let mode: "ok" | "signing-error" | "not-found" = "ok";
+        const session = {
+          client: {
+            [WS_METHODS.assetsCreateUrl]: ({ resource }: { resource: AssetResource }) =>
+              Effect.suspend(
+                (): Effect.Effect<
+                  AssetCreateUrlResult,
+                  AssetSigningKeyLoadError | AssetAttachmentNotFoundError
+                > => {
+                  if (mode === "signing-error") {
+                    return Effect.fail(
+                      new AssetSigningKeyLoadError({ resource, cause: new Error("EIO") }),
+                    );
+                  }
+                  if (mode === "not-found") {
+                    return Effect.fail(new AssetAttachmentNotFoundError({ resource }));
+                  }
+                  return Effect.succeed({
+                    relativeUrl: "/api/assets/t/photo.jpg",
+                    expiresAt: 4_000_000_000_000,
+                  });
+                },
+              ),
+          },
+        } as unknown as RpcSession.RpcSession;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: new PrimaryConnectionTarget({
+            environmentId: env,
+            label: env,
+            httpBaseUrl: "https://env-auth.test",
+            wsBaseUrl: "wss://env-auth.test",
+          }),
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            desired: true,
+            network: "online",
+            phase: "connected",
+            attempt: 1,
+            generation: 1,
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session)),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        type Registry = EnvironmentRegistry.EnvironmentRegistry["Service"];
+        const run: Registry["run"] = (_id, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const followStream: Registry["followStream"] = (_id, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+        const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          run,
+          followStream,
+        } as unknown as Registry);
+
+        const registry = AtomRegistry.make();
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        const refusals = createStoredImageRefusals();
+        let evicted = 0;
+        const atoms = createAssetEnvironmentAtoms(
+          Atom.runtime(
+            AssetUrlMinter.layer.pipe(
+              Layer.provideMerge(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+              ),
+            ),
+          ),
+          undefined,
+          {
+            observeAuthorization: ({ environmentId, resource }) => {
+              if (resource._tag !== "attachment") return undefined;
+              const key = assetImageCacheKey(environmentId, resource);
+              return key === undefined
+                ? undefined
+                : refusals.begin(environmentId, key, () => (evicted += 1));
+            },
+          },
+        );
+
+        const plainAtom = atoms.createUrl({ environmentId: env, input: { resource: repPlain } });
+        const detailedAtom = atoms.createUrl({
+          environmentId: env,
+          input: { resource: repDetailed },
+        });
+        const releasePlain = registry.mount(plainAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(releasePlain));
+
+        // 1. Plain representation succeeds and stays cached in its query atom.
+        const first = yield* AtomRegistry.getResult(registry, plainAtom);
+        expect(first.relativeUrl).toBe("/api/assets/t/photo.jpg");
+        expect(refusals.isRefused(cacheKey)).toBe(false);
+
+        // 2. Operational signing-key error on detailed representation must NOT record refusal or evict.
+        mode = "signing-error";
+        const signingFailure = yield* AtomRegistry.getResult(registry, detailedAtom).pipe(
+          Effect.result,
+        );
+        expect(signingFailure._tag).toBe("Failure");
+        expect(evicted).toBe(0);
+        expect(refusals.isRefused(cacheKey)).toBe(false);
+        expect(
+          storedImageUse(
+            assetUrlStateFromResult(registry.get(detailedAtom), "https://env-auth.test"),
+            "offline",
+            refusals.isRefused(cacheKey),
+          ),
+        ).toBe("look-up");
+
+        // 3. Explicit refusal on detailed representation records refusal and evicts once.
+        mode = "not-found";
+        registry.refresh(detailedAtom);
+        const refusedFailure = yield* AtomRegistry.getResult(registry, detailedAtom).pipe(
+          Effect.result,
+        );
+        expect(refusedFailure._tag).toBe("Failure");
+        expect(evicted).toBe(1);
+        expect(refusals.isRefused(cacheKey)).toBe(true);
+
+        // 4. Re-reading the cached Success on the plain representation must NOT clear the refusal.
+        const cachedPlain = assetUrlStateFromResult(
+          registry.get(plainAtom),
+          "https://env-auth.test",
+        );
+        expect(cachedPlain._tag).toBe("Success");
+        expect(refusals.isRefused(cacheKey)).toBe(true);
+        expect(storedImageUse({ _tag: "Failure" }, "offline", refusals.isRefused(cacheKey))).toBe(
+          "none",
+        );
+
+        // 5. A fresh successful server mint clears the refusal.
+        mode = "ok";
+        registry.refresh(detailedAtom);
+        yield* AtomRegistry.getResult(registry, detailedAtom);
+        expect(refusals.isRefused(cacheKey)).toBe(false);
+      }),
+  );
 });

@@ -7,6 +7,7 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
+  isAssetUrlRefused,
   makeRevisionedAssetUrlFamily,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
@@ -27,6 +28,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
+import { observeStoredAttachmentImageAuthorization } from "../lib/storedAttachmentImageRefusals";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
@@ -37,7 +39,9 @@ import { useAtomQueryRunner } from "./use-atom-query-runner";
 
 export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
 
-export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
+export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime, undefined, {
+  observeAuthorization: observeStoredAttachmentImageAuthorization,
+});
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   runtime: connectionAtomRuntime,
@@ -71,12 +75,7 @@ export function useImageAssetUrlState(
   const state = useDerivedAssetUrlState(environmentId, resource, revision, false);
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
-  const next = retainShownAssetUrl(
-    shown,
-    key,
-    state,
-    state._tag === "Failure" && state.reason !== "disconnected",
-  );
+  const next = retainShownAssetUrl(shown, key, state, isAssetUrlRefused(state));
   if (next !== shown) setShown(next);
   return state._tag === "Success" ? state : (next?.state ?? state);
 }

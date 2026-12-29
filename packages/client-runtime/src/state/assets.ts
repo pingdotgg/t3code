@@ -48,7 +48,7 @@ export type AssetUrlState =
   | { readonly _tag: "Loading" }
   | {
       readonly _tag: "Failure";
-      readonly reason?: "missing-file-access";
+      readonly reason?: "missing-file-access" | "refused";
     }
   | {
       readonly _tag: "Success";
@@ -59,6 +59,32 @@ export type AssetUrlState =
       readonly fileRevision?: string;
       readonly mcpAppDocumentProof?: string;
     };
+
+const ASSET_REFUSAL_ERROR_TAGS = new Set<string>([
+  "EnvironmentAuthorizationError",
+  "AssetAttachmentNotFoundError",
+  "AssetWorkspaceAssetNotFoundError",
+  "AssetWorkspaceContextNotFoundError",
+  "AssetWorkspacePathValidationError",
+  "AssetPreviewTypeValidationError",
+  "AssetProjectFaviconNotFoundError",
+  "AssetGitHubMediaUrlValidationError",
+]);
+
+/**
+ * Whether a failed asset URL mint is an explicit access denial or missing/disallowed resource
+ * answer from the host, rather than an operational, signing, or transport failure.
+ * Uses a structural `_tag` check because squashed RPC causes are not guaranteed to be class instances.
+ */
+export function isAssetUrlRefusalError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    typeof error._tag === "string" &&
+    ASSET_REFUSAL_ERROR_TAGS.has(error._tag)
+  );
+}
 
 export function blockedAssetUrlState(
   resource: AssetResource | null,
@@ -88,7 +114,12 @@ export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
 ): AssetUrlState {
-  if (result._tag === "Failure") return { _tag: "Failure" };
+  if (result._tag === "Failure") {
+    const error = Option.getOrUndefined(Cause.findErrorOption(result.cause));
+    return isAssetUrlRefusalError(error)
+      ? { _tag: "Failure", reason: "refused" }
+      : { _tag: "Failure" };
+  }
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
@@ -115,24 +146,23 @@ export interface ShownAssetUrl {
 }
 
 /**
- * Whether the host answered that it will not serve the asset. A failure while the environment
- * is not connected, or while the query runs again, says nothing about the file.
+ * Whether the host explicitly answered that it will not serve the asset. Operational, signing,
+ * or transport failures — and failures while the query runs again — say nothing about the file.
  */
 export function isAssetUrlRefused(
   state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
-  connectionPhase: EnvironmentConnectionPhase | undefined,
-  waiting: boolean,
+  waiting = false,
 ): boolean {
   return (
     state._tag === "Failure" &&
-    (state.reason === "missing-file-access" || (connectionPhase === "connected" && !waiting))
+    (state.reason === "missing-file-access" || (state.reason === "refused" && !waiting))
   );
 }
 
 /**
  * What a client may do with a stored attachment image when it has no URL to show.
  * Disk reads wait until the host is away, and a `refused` key stays hidden across phase changes
- * until a fresh `Success` clears it.
+ * until a newer server `Success` authorizes it again.
  */
 export function storedImageUse(
   state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
@@ -140,7 +170,12 @@ export function storedImageUse(
   refused = false,
 ): "look-up" | "keep" | "none" {
   if (state._tag === "Success" || refused) return "none";
-  if (state._tag === "Failure" && state.reason === "missing-file-access") return "none";
+  if (
+    state._tag === "Failure" &&
+    (state.reason === "missing-file-access" || state.reason === "refused")
+  ) {
+    return "none";
+  }
   switch (connectionPhase) {
     case "connected":
       return state._tag === "Failure" ? "none" : "keep";
@@ -158,39 +193,96 @@ export function storedImageUse(
   }
 }
 
+export type AssetAuthorizationOutcome = "authorized" | "refused";
+
+export type AssetAuthorizationObserver = (input: {
+  readonly environmentId: EnvironmentId;
+  readonly resource: AssetResource;
+}) => ((outcome: AssetAuthorizationOutcome | "ignore") => void) | undefined;
+
 /**
- * Remembers stored attachment keys the host refused while connected so switching to `offline`
- * or `reconnecting` cannot resurrect a cached copy until a fresh `Success` authorizes it again.
+ * Tracks stored attachment keys the host explicitly refused so switching to `offline` or
+ * `reconnecting` cannot resurrect a cached copy until a strictly newer server `Success`
+ * authorizes it again. Display-state retention stays separate from this registry: only fresh
+ * request outcomes ordered by monotonic generation can record or clear a refusal.
  */
 export function createStoredImageRefusals() {
-  const byKey = new Map<string, EnvironmentId>();
+  const refusedByKey = new Map<
+    string,
+    { readonly environmentId: EnvironmentId; readonly generation: number }
+  >();
+  const inFlightByKey = new Map<string, { count: number; latestAuthorized: number }>();
+  let generation = 0;
+
+  const refuseAt = (
+    environmentId: EnvironmentId,
+    key: string,
+    requestGeneration: number,
+    onRefuse?: () => void,
+  ): void => {
+    const latestAuthorized = inFlightByKey.get(key)?.latestAuthorized ?? 0;
+    const existing = refusedByKey.get(key);
+    if (
+      requestGeneration <= latestAuthorized ||
+      (existing !== undefined && requestGeneration < existing.generation)
+    ) {
+      return;
+    }
+    refusedByKey.set(key, { environmentId, generation: requestGeneration });
+    if (existing === undefined) onRefuse?.();
+  };
+
+  const authorizeAt = (key: string, requestGeneration: number): void => {
+    const inFlight = inFlightByKey.get(key);
+    if (inFlight !== undefined && requestGeneration > inFlight.latestAuthorized) {
+      inFlight.latestAuthorized = requestGeneration;
+    }
+    const existing = refusedByKey.get(key);
+    if (existing !== undefined && requestGeneration > existing.generation) {
+      refusedByKey.delete(key);
+    }
+  };
+
   return {
-    sync: (
+    /**
+     * Begins tracking a fresh server authorization request. Call the returned finisher once the
+     * request settles (`"authorized"`, `"refused"`, or `"ignore"` on operational/transport/abort).
+     */
+    begin: (
       environmentId: EnvironmentId,
       key: string,
-      state: Pick<AssetUrlState, "_tag"> & { readonly reason?: string },
-      connectionPhase: EnvironmentConnectionPhase | undefined,
       onRefuse?: () => void,
-    ): boolean => {
-      if (state._tag === "Success") {
-        byKey.delete(key);
-        return false;
-      }
-      if (isAssetUrlRefused(state, connectionPhase, false)) {
-        const alreadyRefused = byKey.has(key);
-        byKey.set(key, environmentId);
-        if (!alreadyRefused) onRefuse?.();
-        return true;
-      }
-      return byKey.has(key);
+    ): ((outcome: AssetAuthorizationOutcome | "ignore") => void) => {
+      const requestGeneration = ++generation;
+      const inFlight = inFlightByKey.get(key) ?? { count: 0, latestAuthorized: 0 };
+      inFlight.count += 1;
+      inFlightByKey.set(key, inFlight);
+      let settled = false;
+      return (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (outcome === "authorized") {
+          authorizeAt(key, requestGeneration);
+        } else if (outcome === "refused") {
+          refuseAt(environmentId, key, requestGeneration, onRefuse);
+        }
+        const current = inFlightByKey.get(key);
+        if (current !== undefined) {
+          current.count -= 1;
+          if (current.count <= 0) inFlightByKey.delete(key);
+        }
+      };
     },
-    clear: (key: string): void => {
-      byKey.delete(key);
+    refuse: (environmentId: EnvironmentId, key: string, onRefuse?: () => void): void => {
+      refuseAt(environmentId, key, ++generation, onRefuse);
     },
-    isRefused: (key: string): boolean => byKey.has(key),
+    authorize: (key: string): void => {
+      authorizeAt(key, ++generation);
+    },
+    isRefused: (key: string): boolean => refusedByKey.has(key),
     clearEnvironment: (environmentId: EnvironmentId): void => {
-      for (const [key, owner] of byKey) {
-        if (owner === environmentId) byKey.delete(key);
+      for (const [key, entry] of refusedByKey) {
+        if (entry.environmentId === environmentId) refusedByKey.delete(key);
       }
     },
   };
@@ -349,37 +441,57 @@ export function createAssetEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly httpBaseUrl: string;
   } | null>,
+  options?: {
+    readonly observeAuthorization?: AssetAuthorizationObserver;
+  },
 ) {
   const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const minter = yield* AssetUrlMinter.AssetUrlMinter;
-    const result = yield* minter.mint(input).pipe(Effect.result);
-    if (Result.isSuccess(result)) return result.success;
-    const error = result.failure;
-    const resource = input.resource;
-    const local = localMediaEnvironment
-      ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
-      : null;
-    if (
-      !local ||
-      local.environmentId === supervisor.target.environmentId ||
-      !(
-        error._tag === "AssetWorkspaceAssetNotFoundError" ||
-        error._tag === "AssetWorkspaceAssetInspectionError" ||
-        error._tag === "AssetWorkspaceContextNotFoundError"
-      ) ||
-      resource._tag !== "media-file" ||
-      resource.hostOnly ||
-      !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
-      mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
-    )
-      return yield* error;
-    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    // Map the full cause so retry defects and interruption survive.
-    const asset = yield* registry
-      .run(local.environmentId, minter.mint(input))
-      .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    const finishAuthorization = options?.observeAuthorization?.({
+      environmentId: supervisor.target.environmentId,
+      resource: input.resource,
+    });
+    return yield* Effect.ensuring(
+      Effect.gen(function* () {
+        const result = yield* minter.mint(input).pipe(Effect.result);
+        if (Result.isSuccess(result)) {
+          finishAuthorization?.("authorized");
+          return result.success;
+        }
+        const error = result.failure;
+        const resource = input.resource;
+        const local = localMediaEnvironment
+          ? (yield* AtomRegistry.AtomRegistry).get(localMediaEnvironment)
+          : null;
+        if (
+          !local ||
+          local.environmentId === supervisor.target.environmentId ||
+          !(
+            error._tag === "AssetWorkspaceAssetNotFoundError" ||
+            error._tag === "AssetWorkspaceAssetInspectionError" ||
+            error._tag === "AssetWorkspaceContextNotFoundError"
+          ) ||
+          resource._tag !== "media-file" ||
+          resource.hostOnly ||
+          !(resource.path.startsWith("/") || isWindowsAbsolutePath(resource.path)) ||
+          mediaMimeTypeFromExtension(resource.path.slice(resource.path.lastIndexOf("."))) === null
+        ) {
+          if (isAssetUrlRefusalError(error)) {
+            finishAuthorization?.("refused");
+          }
+          return yield* error;
+        }
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        // Map the full cause so retry defects and interruption survive.
+        const asset = yield* registry
+          .run(local.environmentId, minter.mint(input))
+          .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
+        finishAuthorization?.("authorized");
+        return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+      }),
+      Effect.sync(() => finishAuthorization?.("ignore")),
+    );
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

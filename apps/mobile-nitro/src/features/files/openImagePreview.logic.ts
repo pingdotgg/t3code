@@ -34,7 +34,6 @@ export function bindImagePreviewItem(input: {
       latestState = state;
       requestId += 1;
       fallbackState = "idle";
-      storedUse(state);
       update(state.url);
       return;
     }
@@ -45,7 +44,7 @@ export function bindImagePreviewItem(input: {
         requestId += 1;
         disposeCopy?.();
         disposeCopy = undefined;
-        fallbackState = "missing";
+        fallbackState = "idle";
       } else if (use === "look-up" && fallbackState === "idle") {
         const token = ++requestId;
         fallbackState = "loading";

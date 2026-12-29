@@ -1,7 +1,11 @@
 import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import {
+  AssetAttachmentNotFoundError,
+  AssetSigningKeyLoadError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts/assets";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,7 +23,15 @@ const harness = vi.hoisted(() => ({
       ) => Promise<string | null>
     >(),
   readStoredAttachmentImageUri: vi.fn<() => Promise<string | null>>(async () => null),
-  clearStoredAttachmentImageRefusal: vi.fn(),
+  authorizationEvents: [] as Array<{ readonly attachmentId: string; readonly outcome: string }>,
+  beginStoredAttachmentImageAuthorization: vi.fn(
+    (_environmentId: string, resource: { readonly attachmentId?: string }) => (outcome: string) => {
+      harness.authorizationEvents.push({
+        attachmentId: resource.attachmentId ?? "",
+        outcome,
+      });
+    },
+  ),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -36,7 +48,7 @@ vi.mock("../../state/assets", () => ({
 }));
 vi.mock("../../lib/attachmentImage", () => ({
   readStoredAttachmentImageUri: harness.readStoredAttachmentImageUri,
-  clearStoredAttachmentImageRefusal: harness.clearStoredAttachmentImageRefusal,
+  beginStoredAttachmentImageAuthorization: harness.beginStoredAttachmentImageAuthorization,
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
@@ -161,6 +173,7 @@ async function openGallery(
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.previews.length = 0;
+  harness.authorizationEvents.length = 0;
   harness.mounts = 0;
   harness.alert.mockClear();
   const container = document.createElement("div");
@@ -335,6 +348,56 @@ it("does not fall back to stored cache for an aborted sibling attachment", async
     environmentId,
     selected.resource,
   );
+  expect(harness.authorizationEvents).toEqual([
+    { attachmentId: "att-selected", outcome: "ignore" },
+    { attachmentId: "att-sibling", outcome: "ignore" },
+  ]);
+});
+
+it("records an explicit preview refusal before consulting stored cache, and ignores operational errors", async () => {
+  const resource = { _tag: "attachment", attachmentId: "att-refused" } as const;
+  const selected: FilePreviewItem = {
+    kind: "image",
+    name: "refused.jpg",
+    environmentId,
+    resource,
+  };
+  const callOrder: string[] = [];
+  harness.beginStoredAttachmentImageAuthorization.mockImplementationOnce(
+    (_envId: string, itemResource: { readonly attachmentId?: string }) => (outcome: string) => {
+      callOrder.push(`auth:${itemResource.attachmentId}:${outcome}`);
+      harness.authorizationEvents.push({
+        attachmentId: itemResource.attachmentId ?? "",
+        outcome,
+      });
+    },
+  );
+  harness.readStoredAttachmentImageUri.mockImplementationOnce(async () => {
+    callOrder.push("read-cache");
+    return null;
+  });
+  harness.refreshAssetUrl.mockRejectedValueOnce(new AssetAttachmentNotFoundError({ resource }));
+
+  await using refusedPreview = await openGallery(selected, [selected], true);
+  expect(refusedPreview.onRequestClose).toHaveBeenCalledOnce();
+  expect(callOrder).toEqual(["auth:att-refused:refused", "read-cache"]);
+
+  // Operational signing-key failure must NOT record a refusal.
+  harness.readStoredAttachmentImageUri.mockResolvedValueOnce(null);
+  harness.refreshAssetUrl.mockRejectedValueOnce(
+    new AssetSigningKeyLoadError({ resource, cause: new Error("EIO") }),
+  );
+  await using operationalPreview = await openGallery(selected, [selected], true);
+  expect(operationalPreview.onRequestClose).toHaveBeenCalledOnce();
+  expect(harness.authorizationEvents).toEqual([{ attachmentId: "att-refused", outcome: "ignore" }]);
+
+  // Fresh authorized refresh records "authorized" to clear any prior refusal.
+  harness.refreshAssetUrl.mockResolvedValueOnce("https://signed.test/refused.jpg");
+  await using authorizedPreview = await openGallery(selected, [selected], true);
+  expect(authorizedPreview.onRequestClose).not.toHaveBeenCalled();
+  expect(harness.authorizationEvents).toEqual([
+    { attachmentId: "att-refused", outcome: "authorized" },
+  ]);
 });
 
 it("still alerts and closes when an offline attachment has no cached copy", async () => {

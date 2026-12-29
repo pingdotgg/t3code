@@ -4,7 +4,12 @@ import {
   storedImageUse,
   type AssetUrlState,
 } from "@t3tools/client-runtime/state/assets";
-import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
+import {
+  AssetAttachmentNotFoundError,
+  type AssetCreateUrlResult,
+  type AssetResource,
+  AssetSigningKeyLoadError,
+} from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -62,9 +67,37 @@ describe("watchAssetUrlAtoms", () => {
     h.registry.set(h.phaseAtom, "connected");
     expect(seen).toEqual(["Failure", "Failure", "Loading"]);
 
-    // Settling as a non-waiting Failure while connected emits Failure.
-    h.registry.set(h.atom, AsyncResult.failure<AssetCreateUrlResult, string>(Cause.fail("denied")));
+    // Settling as a non-waiting refusal Failure while connected emits Failure with reason "refused".
+    h.registry.set(
+      h.atom,
+      AsyncResult.failure<AssetCreateUrlResult, AssetAttachmentNotFoundError>(
+        Cause.fail(new AssetAttachmentNotFoundError({ resource })),
+      ),
+    );
     expect(seen).toEqual(["Failure", "Failure", "Loading", "Failure"]);
+    stop();
+  });
+
+  it("distinguishes explicit refusal errors from operational signing errors", () => {
+    const h = makeWatchHarness({
+      result: AsyncResult.failure<AssetCreateUrlResult, AssetSigningKeyLoadError>(
+        Cause.fail(new AssetSigningKeyLoadError({ resource, cause: new Error("EIO") })),
+      ),
+      phase: "connected",
+    });
+    const seen: Array<AssetUrlState> = [];
+    const stop = h.watch((state) => {
+      seen.push(state);
+    });
+    expect(seen).toEqual([{ _tag: "Failure" }]);
+
+    h.registry.set(
+      h.atom,
+      AsyncResult.failure<AssetCreateUrlResult, AssetAttachmentNotFoundError>(
+        Cause.fail(new AssetAttachmentNotFoundError({ resource })),
+      ),
+    );
+    expect(seen).toEqual([{ _tag: "Failure" }, { _tag: "Failure", reason: "refused" }]);
     stop();
   });
 });
@@ -196,26 +229,72 @@ describe("bindImagePreviewItem", () => {
     });
     const refusals = createStoredImageRefusals();
     const updates: Array<string> = [];
-    let evicted = 0;
     const stop = bindImagePreviewItem({
       resource,
       isActive: () => true,
       watch: h.watch,
-      storedUse: (state) => {
-        const phase = h.registry.get(h.phaseAtom);
-        const refused = refusals.sync(environmentId, "att-1", state, phase, () => {
-          evicted += 1;
-        });
-        return storedImageUse(state, phase, refused);
-      },
+      storedUse: (state) =>
+        storedImageUse(state, h.registry.get(h.phaseAtom), refusals.isRefused("att-1")),
       copyStored: async () => null,
       update: (url) => updates.push(url),
       now: () => FIXED_NOW,
     });
 
-    expect(evicted).toBe(0);
     expect(refusals.isRefused("att-1")).toBe(false);
     expect(updates).toEqual([]);
+    stop();
+  });
+
+  it("preserves offline preview fallback after a connected operational error, but blocks explicit refusals", async () => {
+    const h = makeWatchHarness({
+      result: AsyncResult.failure<AssetCreateUrlResult, AssetSigningKeyLoadError>(
+        Cause.fail(new AssetSigningKeyLoadError({ resource, cause: new Error("EIO") })),
+      ),
+      phase: "connected",
+    });
+    const refusals = createStoredImageRefusals();
+    const updates: Array<string> = [];
+    const stop = bindImagePreviewItem({
+      resource,
+      isActive: () => true,
+      watch: h.watch,
+      storedUse: (state) =>
+        storedImageUse(state, h.registry.get(h.phaseAtom), refusals.isRefused("att-1")),
+      copyStored: async () => ({
+        url: "file:///caches/t3code/env-1/image-preview-preserved",
+        dispose: () => {},
+      }),
+      update: (url) => updates.push(url),
+      now: () => FIXED_NOW,
+    });
+
+    // While connected, operational failure reports failure without reading disk or marking refused.
+    expect(updates).toEqual([""]);
+    expect(refusals.isRefused("att-1")).toBe(false);
+
+    // Dropping offline after an operational failure still delivers the preserved cached photo.
+    h.registry.set(h.phaseAtom, "offline");
+    await Promise.resolve();
+    expect(updates).toEqual(["", "file:///caches/t3code/env-1/image-preview-preserved"]);
+
+    // An explicit refusal blocks offline fallback.
+    refusals.refuse(environmentId, "att-1");
+    h.registry.set(h.phaseAtom, "connected");
+    h.registry.set(
+      h.atom,
+      AsyncResult.failure<AssetCreateUrlResult, AssetAttachmentNotFoundError>(
+        Cause.fail(new AssetAttachmentNotFoundError({ resource })),
+      ),
+    );
+    h.registry.set(h.phaseAtom, "offline");
+    await Promise.resolve();
+    expect(updates).toEqual([
+      "",
+      "file:///caches/t3code/env-1/image-preview-preserved",
+      "",
+      "",
+      "",
+    ]);
     stop();
   });
 

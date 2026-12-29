@@ -23,6 +23,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog, environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
+import { observeStoredAttachmentImageAuthorization } from "./storedAttachmentImageRefusals.ts";
 import { liveAssetUrlState, watchAssetUrlAtoms } from "./watchAssetUrl.ts";
 
 export type { AssetUrlState };
@@ -34,7 +35,9 @@ export const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | u
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
 /** Signed URLs for a host's files and message attachments, as apps/mobile mints them. */
-export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime);
+export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntime, undefined, {
+  observeAuthorization: observeStoredAttachmentImageAuthorization,
+});
 
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
@@ -86,7 +89,7 @@ export function useShownAssetUrl(
   );
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
-  const refused = isAssetUrlRefused(state, connectionPhase, waiting);
+  const refused = isAssetUrlRefused(state, waiting);
   const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
   const liveState = liveAssetUrlState(state, connectionPhase, waiting);
