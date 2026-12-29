@@ -103,6 +103,15 @@ export function isAutomaticWake(
   );
 }
 
+/** A question notice shares the source kind, but only it reports `updated`. */
+export function isDelegatedResultItem(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "notification" &&
+    item.source.kind === "delegated_task" &&
+    item.outcome !== "updated"
+  );
+}
+
 export function isBufferedProviderNotification(
   message: Pick<
     OrchestrationV2ConversationMessage,
