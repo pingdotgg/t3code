@@ -6,6 +6,7 @@ import {
   groupIconSvg,
   groupIconColorLabels,
 } from "@t3tools/client-runtime/thread-group-editor";
+import { threadGroupBreadcrumb } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
@@ -19,12 +20,13 @@ import { ProjectIconGlyphView } from "../../components/ProjectFavicon";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
+import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { THREAD_LIST_GROUP_INSETS } from "./thread-list-row-appearance";
-import { editThreadGroup, threadGroupDraft } from "./threadGroupActions";
+import { editThreadGroup, threadGroupDraft, threadGroupParentChoices } from "./threadGroupActions";
 
 export function ThreadGroupTint(props: {
   readonly color: ProjectIconColor;
@@ -68,8 +70,12 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
   const gt = useGT();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
+  const [parentOptions] = useState(() => threadGroupParentChoices(group.id));
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
+  const parentLabel = draft.parentGroup
+    ? threadGroupBreadcrumb(draft.parentGroup)
+    : gt`None (top-level)`;
   const modes = [
     { value: "lucide", label: gt`Icon` },
     { value: "emoji", label: gt`Emoji` },
@@ -122,6 +128,37 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
           onChangeText={(name) => setDraft({ ...draft, name })}
         />
       </View>
+      {parentOptions.length > 0 || draft.parentGroup !== null ? (
+        <Menu
+          actions={[
+            {
+              id: ":none",
+              title: gt`None (top-level)`,
+              state: draft.parentGroup === null ? "on" : "off",
+            },
+            ...parentOptions.map((option) => ({
+              id: option.id,
+              title: option.breadcrumb,
+              state: draft.parentGroup?.id === option.id ? ("on" as const) : ("off" as const),
+            })),
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === ":none") {
+              setDraft({ ...draft, parentGroup: null });
+              return;
+            }
+            const chosen = parentOptions.find((option) => option.id === nativeEvent.event);
+            if (chosen) setDraft({ ...draft, parentGroup: chosen.group });
+          }}
+        >
+          <View className="min-h-12 flex-row items-center justify-between rounded-xl bg-subtle px-4">
+            <AppText className="text-sm text-foreground-muted">{gt`Parent group`}</AppText>
+            <AppText className="ml-3 flex-1 text-right text-sm text-foreground" numberOfLines={1}>
+              {parentLabel}
+            </AppText>
+          </View>
+        </Menu>
+      ) : null}
       <SegmentedControl
         options={modes}
         selected={draft.mode}

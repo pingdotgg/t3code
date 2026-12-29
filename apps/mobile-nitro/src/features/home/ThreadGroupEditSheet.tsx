@@ -5,6 +5,7 @@ import {
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
+import { threadGroupBreadcrumb } from "@t3tools/client-runtime/state/thread-groups";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
@@ -17,12 +18,18 @@ import type { DetailRoutes } from "../../routes.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { Button } from "../../ui/Button.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ThreadGroupGlyph } from "../../ui/ProjectFavicon.tsx";
 import { svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { editThreadGroup, threadGroupDraft } from "./threadGroupActions.ts";
+import { chooseOption } from "../../ui/uikit.ts";
+import {
+  editThreadGroup,
+  threadGroupDraft,
+  threadGroupParentChoices,
+} from "./threadGroupActions.ts";
 
 export function ThreadGroupTint(props: {
   readonly color: ProjectIconColor;
@@ -64,8 +71,28 @@ export function ThreadGroupEditSheet() {
   const theme = useTheme();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
+  const [parentOptions] = useState(() => threadGroupParentChoices(group.id));
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
+  const parentLabel = draft.parentGroup
+    ? threadGroupBreadcrumb(draft.parentGroup)
+    : m(msg("None (top-level)"));
+  const pickParentGroup = () => {
+    const items = [
+      { title: m(msg("None (top-level)")), selected: draft.parentGroup === null },
+      ...parentOptions.map((option) => ({
+        title: option.breadcrumb,
+        selected: draft.parentGroup?.id === option.id,
+      })),
+    ];
+    void chooseOption(m(msg("Parent group")), items).then((index) => {
+      if (index === 0) setDraft({ ...draft, parentGroup: null });
+      else if (index > 0) {
+        const chosen = parentOptions[index - 1];
+        if (chosen) setDraft({ ...draft, parentGroup: chosen.group });
+      }
+    });
+  };
   const modes = [
     { value: "lucide", label: m(msg("Icon")) },
     { value: "emoji", label: m(msg("Emoji")) },
@@ -104,6 +131,33 @@ export function ThreadGroupEditSheet() {
           onTextChanged={({ text }) => setDraft({ ...draft, name: text })}
         />
       </View>
+      {parentOptions.length > 0 || draft.parentGroup !== null ? (
+        <Pressable
+          onPress={pickParentGroup}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            minHeight: 48,
+            gap: 12,
+            paddingHorizontal: 14,
+          }}
+          style={inputStyle}
+        >
+          <Text fontSize={14} color={theme.muted}>
+            {m(msg("Parent group"))}
+          </Text>
+          <Text
+            fontSize={14}
+            color={theme.foreground}
+            numberOfLines={1}
+            layout={{ flex: 1 }}
+            textAlign="end"
+          >
+            {parentLabel}
+          </Text>
+        </Pressable>
+      ) : null}
       <SegmentedControl
         options={modes}
         selected={draft.mode}

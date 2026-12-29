@@ -4,10 +4,11 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
   adjacentGroupMembers,
+  canonicalThreadGroupForest,
   placePinnedGroups,
+  threadGroupAllMembers,
   threadGroupIcons,
   threadGroupCollapsed,
-  threadGroups,
   threadGroupPullRequestCount,
   pinnedThreadsByGroup,
   threadGroupPinTargets,
@@ -17,6 +18,7 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   type ThreadGroup,
   sameThreadGroup,
+  threadGroupContainsId,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
@@ -583,6 +585,8 @@ export interface ThreadListGroupHeading {
   readonly key: string;
   readonly group: ThreadGroup;
   readonly section: ThreadListSection;
+  /** Nesting depth within this section's group forest (0 for top-level, 1+ for subgroups). */
+  readonly depth: number;
   readonly count: number;
   /** The shelf lists only some of the group's loaded threads, so the count reads "3+". */
   readonly partial: boolean;
@@ -670,7 +674,7 @@ export function resolveThreadGroupHeadingAction(input: {
   // render, so a thread that has since left the group is dropped.
   const members = heading.threadKeys.flatMap((key) => {
     const thread = byKey.get(key);
-    return thread?.group?.id === heading.group.id ? [thread] : [];
+    return thread && threadGroupContainsId(thread.group, heading.group.id) ? [thread] : [];
   });
   switch (action) {
     case "pin":
@@ -705,6 +709,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
   return (
     a.key === b.key &&
     sameThreadGroup(a.group, b.group) &&
+    a.depth === b.depth &&
     a.count === b.count &&
     a.partial === b.partial &&
     a.collapsed === b.collapsed &&
@@ -733,46 +738,71 @@ function layoutThreadGroupSection(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { threads, section } = input;
-  const groups = threadGroups(threads);
+  const forest = canonicalThreadGroupForest(threads);
   const headings: ThreadListGroupHeadingPlacement[] = [];
   const ends = new Set<EnvironmentThreadShell>();
   const activeIds = new Set<string>();
-  if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
-  const loadedGroups =
-    input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
+  if (forest.size === 0) return { threads, outlines: null, headings, ends, activeIds };
+  const loadedThreads =
+    input.loaded === undefined || input.loaded === threads ? null : input.loaded;
   const outlines = threadGroupRows(threads, input.groupIcons);
+  const membersByGroup = new Map<string, ReadonlyArray<EnvironmentThreadShell>>();
+  const collapsedByGroup = new Map<string, boolean>();
+  const activeByGroup = new Map<string, boolean>();
+  for (const [groupId] of forest) {
+    const members = threadGroupAllMembers(threads, groupId);
+    membersByGroup.set(groupId, members);
+    collapsedByGroup.set(groupId, threadGroupCollapsed(section, groupId, input.toggledGroupKeys));
+    const hasSelected = members.some(
+      (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
+    );
+    activeByGroup.set(groupId, hasSelected);
+    if (hasSelected) activeIds.add(groupId);
+  }
   const shown: EnvironmentThreadShell[] = [];
-  const collapsedIds = new Set<string>();
+  const emitted = new Set<string>();
+  const lastShownByGroup = new Map<string, EnvironmentThreadShell>();
   for (const thread of threads) {
     const key = `${thread.environmentId}:${thread.id}`;
-    const group = thread.group;
-    if (!group) {
+    const directGroup = thread.group;
+    if (!directGroup) {
       shown.push(thread);
       continue;
     }
-    const members = groups.get(group.id);
-    if (members) {
-      groups.delete(group.id);
-      const collapsed = threadGroupCollapsed(section, group.id, input.toggledGroupKeys);
-      if (collapsed) collapsedIds.add(group.id);
+    const directNode = forest.get(directGroup.id);
+    const chainIds = directNode
+      ? [...directNode.parents.map((parent) => parent.id), directNode.id]
+      : [directGroup.id];
+    for (let index = 0; index < chainIds.length; index += 1) {
+      const groupId = chainIds[index]!;
+      if (emitted.has(groupId)) continue;
+      emitted.add(groupId);
+      const node = forest.get(groupId);
+      const members = membersByGroup.get(groupId) ?? [];
+      if (!node || members.length === 0) continue;
+      const ancestorIds = chainIds.slice(0, index);
+      const hiddenByAncestor = ancestorIds.some((id) => collapsedByGroup.get(id) === true);
+      const active = activeByGroup.get(groupId) === true;
+      if (hiddenByAncestor && !active) continue;
+      const collapsed = collapsedByGroup.get(groupId) === true;
       const wake = members[0]!.snoozedUntil ?? null;
-      const selected = members.find(
-        (member) => `${member.environmentId}:${member.id}` === input.selectedThreadKey,
-      );
-      const last = collapsed ? selected : members.at(-1);
-      if (last) ends.add(last);
-      if (selected) activeIds.add(group.id);
-      const icon = input.groupIcons.get(group.id);
+      const icon = input.groupIcons.get(groupId);
+      const group = icon ? { ...node.group, icon } : node.group;
+      const loadedCount =
+        loadedThreads === null
+          ? members.length
+          : threadGroupAllMembers(loadedThreads, groupId).length;
       headings.push({
         index: input.startIndex + shown.length,
         heading: {
-          key: `group:${section}:${group.id}`,
-          group: icon ? { ...group, icon } : group,
+          key: `group:${section}:${groupId}`,
+          group,
           section,
+          depth: ancestorIds.length,
           count: members.length,
-          partial: (loadedGroups?.get(group.id)?.length ?? 0) > members.length,
+          partial: loadedCount > members.length,
           collapsed,
-          active: selected !== undefined,
+          active,
           dot: collapsed ? resolveProjectFolderDot(members) : null,
           pullRequestCount: threadGroupPullRequestCount(members),
           sharedWakeAt:
@@ -784,7 +814,16 @@ function layoutThreadGroupSection(input: {
         },
       });
     }
-    if (!collapsedIds.has(group.id) || key === input.selectedThreadKey) shown.push(thread);
+    const hidden = chainIds.some((id) => collapsedByGroup.get(id) === true);
+    if (!hidden || key === input.selectedThreadKey) {
+      shown.push(thread);
+      for (const groupId of chainIds) {
+        lastShownByGroup.set(groupId, thread);
+      }
+    }
+  }
+  for (const thread of lastShownByGroup.values()) {
+    ends.add(thread);
   }
   return { threads: shown, outlines, headings, ends, activeIds };
 }

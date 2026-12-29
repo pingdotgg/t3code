@@ -39,6 +39,7 @@ import {
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
+  threadGroupBreadcrumb,
   threadGroupRowLayout,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -1238,20 +1239,20 @@ function ThreadGroupRail(props: {
   readonly active: boolean;
   readonly sidebarPane: boolean;
   readonly theme: Theme;
+  readonly depth?: number;
 }) {
-  const { theme, sidebarPane, active, end } = props;
+  const { theme, sidebarPane, active, end, depth = 0 } = props;
   const color = sidebarPane ? theme.drawerForeground : theme.foreground;
   const opacities =
     theme.appearance === "dark" || Platform.OS !== "android"
       ? GROUP_RAIL_OPACITY
       : GROUP_RAIL_ANDROID_LIGHT_OPACITY;
   const opacity = active ? opacities.active : opacities.idle;
+  const baseLayout = sidebarPane ? GROUP_RAIL_SIDEBAR_LAYOUT : GROUP_RAIL_SCREEN_LAYOUT;
+  const railLayout =
+    depth > 0 ? { ...baseLayout, left: baseLayout.left + Math.min(depth, 6) * 12 } : baseLayout;
   return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={sidebarPane ? GROUP_RAIL_SIDEBAR_LAYOUT : GROUP_RAIL_SCREEN_LAYOUT}
-      style={{ opacity }}
-    >
+    <View isUserInteractionEnabled={false} layout={railLayout} style={{ opacity }}>
       {end ? null : <View layout={GROUP_RAIL_CONTINUATION_LAYOUT} style={{ background: color }} />}
       <View layout={GROUP_RAIL_ELBOW_CLIP_LAYOUT}>
         <View
@@ -1882,6 +1883,13 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
+  const depthIndent = outline && outline.depth > 0 ? Math.min(outline.depth, 6) * 12 : 0;
+  const indentedBody =
+    depthIndent > 0 ? (
+      <View layout={{ paddingLeft: depthIndent }}>{bodyWithSelection}</View>
+    ) : (
+      bodyWithSelection
+    );
   const rowContent = (
     <>
       {outline?.color ? (
@@ -1897,9 +1905,10 @@ function ThreadListRowView(props: ThreadRowData) {
           active={item.item.groupActive === true}
           sidebarPane={sidebarPane}
           theme={theme}
+          depth={outline?.depth}
         />
       ) : null}
-      {bodyWithSelection}
+      {indentedBody}
       {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
       item.showTrailingDivider &&
       !sidebarPane ? (
@@ -2118,7 +2127,10 @@ function threadRowMenu(input: {
           title: m(msg({ context: "submenu, a thread's group actions" })`Group`),
           image: "list.bullet.indent",
           subactions: [
-            ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+            ...joinable.map((group) => ({
+              id: `group:join:${group.id}`,
+              title: threadGroupBreadcrumb(group),
+            })),
             { id: "group:new", title: m(msg("New group…")), image: "plus" },
             { id: "group:remove", title: m(msg("Remove from group")), image: "minus" },
           ],
@@ -2136,7 +2148,10 @@ function threadRowMenu(input: {
             title,
             image: "list.bullet.indent",
             subactions: [
-              ...joinable.map((group) => ({ id: `group:join:${group.id}`, title: group.name })),
+              ...joinable.map((group) => ({
+                id: `group:join:${group.id}`,
+                title: threadGroupBreadcrumb(group),
+              })),
               { id: "group:new", title: m(msg("New group…")), image: "plus" },
             ],
           },

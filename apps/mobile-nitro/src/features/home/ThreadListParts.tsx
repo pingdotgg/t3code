@@ -35,6 +35,7 @@ import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import {
   chooseNewThreadInGroup,
+  createThreadSubgroup,
   runThreadGroupHeadingAction,
   startNewThreadInGroup,
   ungroupThreadGroup,
@@ -102,6 +103,7 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
 
 const GROUP_MENU_ACTION_IDS = {
   newThread: "group:new-thread",
+  newSubgroup: "group:new-subgroup",
   edit: "group:edit",
   ungroup: "group:ungroup",
   pin: "group:pin",
@@ -171,6 +173,12 @@ export function ThreadGroupHeader(props: {
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
   const newThreadTitle = m(msg("New thread in group"));
+  const newSubgroupEntry: MenuEntry = {
+    id: GROUP_MENU_ACTION_IDS.newSubgroup,
+    title: m(msg("New subgroup…")),
+    systemImage: "folder.badge.plus",
+    disabled: props.newThreadDestinations.length === 0 || !props.canEdit,
+  };
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -231,7 +239,8 @@ export function ThreadGroupHeader(props: {
             systemImage: "square.and.pencil",
             disabled: destinations.length === 0,
           };
-    if (snoozed) return [newThreadEntry, ...leadingEntries, wakeEntry, ...editEntries];
+    if (snoozed)
+      return [newThreadEntry, newSubgroupEntry, ...leadingEntries, wakeEntry, ...editEntries];
     const presets = resolveThreadListSnoozePresets(
       { secondary: "snooze", now: new Date().toISOString(), presets: props.snoozePresetSettings },
       m,
@@ -239,6 +248,7 @@ export function ThreadGroupHeader(props: {
     shownSnoozePresets.current = presets;
     return [
       newThreadEntry,
+      newSubgroupEntry,
       ...leadingEntries,
       {
         id: GROUP_MENU_ACTION_IDS.snooze,
@@ -271,6 +281,7 @@ export function ThreadGroupHeader(props: {
       systemImage: "square.and.pencil",
       disabled: props.newThreadDestinations.length === 0,
     },
+    newSubgroupEntry,
     ...leadingEntries,
     snoozed
       ? wakeEntry
@@ -302,6 +313,10 @@ export function ThreadGroupHeader(props: {
         (entry) => scopedProjectKey(entry.projectRef) === key,
       );
       if (destination) startNewThreadInGroup(heading.group, destination);
+      return;
+    }
+    if (id === GROUP_MENU_ACTION_IDS.newSubgroup && props.canEdit) {
+      void createThreadSubgroup(heading.group, props.newThreadDestinations);
       return;
     }
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
@@ -338,13 +353,15 @@ export function ThreadGroupHeader(props: {
       );
     }
   };
+  const visualDepth = Math.min(heading.depth, 6);
+  const depthIndent = visualDepth * 12;
   return (
     <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
         marginTop: 4,
-        paddingLeft: 20,
+        paddingLeft: 20 + depthIndent,
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
@@ -376,6 +393,11 @@ export function ThreadGroupHeader(props: {
           >
             {heading.group.name}
           </Text>
+          {heading.depth > 6 ? (
+            <Text fontSize={11} color={mutedColor} numberOfLines={1} iosRenderer="core-text">
+              {`L${heading.depth}`}
+            </Text>
+          ) : null}
           {heading.dot !== null ? (
             <View
               layout={GROUP_DOT_LAYOUT}

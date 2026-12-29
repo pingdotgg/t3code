@@ -616,6 +616,76 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         group: { id: moved.id, name: "Shipped" },
       });
       assert.deepEqual(yield* groupOf(parent), { id: moved.id, name: "Shipped", icon });
+      // Nested groups preserve parents on same-group rename, update/clear when explicitly passed, and reject cycles.
+      const rootRef = { id: "root-org", name: "Platform" };
+      const childRef = {
+        id: "child-domain",
+        name: "Backend",
+        icon: { kind: "lucide", name: "server", color: "blue" } as const,
+      };
+      const nestedGroup = {
+        id: "nested-leaf",
+        name: "Auth",
+        icon,
+        parents: [rootRef, childRef],
+      };
+      yield* setGroup(parent, null);
+      assert.equal(
+        (yield* call(agent(true), "t3_thread_group", { action: "group", group: nestedGroup }))
+          .isError,
+        false,
+      );
+      assert.deepEqual(yield* groupOf(parent), nestedGroup);
+      assert.deepEqual((yield* listed(agent(true))).group, nestedGroup);
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2" },
+      });
+      assert.deepEqual(yield* groupOf(parent), { ...nestedGroup, name: "Auth v2" });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2", parents: [rootRef] },
+      });
+      assert.deepEqual(yield* groupOf(parent), {
+        id: nestedGroup.id,
+        name: "Auth v2",
+        icon,
+        parents: [rootRef],
+      });
+      yield* call(agent(true), "t3_thread_group", {
+        action: "group",
+        group: { id: nestedGroup.id, name: "Auth v2", parents: [] },
+      });
+      assert.deepEqual(yield* groupOf(parent), { id: nestedGroup.id, name: "Auth v2", icon });
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_group", {
+            action: "group",
+            group: {
+              id: nestedGroup.id,
+              name: "Self loop",
+              parents: [{ id: nestedGroup.id, name: "Self loop" }],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
+      assert.equal(
+        failureCode(
+          yield* call(agent(true), "t3_thread_group", {
+            action: "group",
+            group: {
+              id: nestedGroup.id,
+              name: "Dup anc",
+              parents: [
+                { id: "dup", name: "One" },
+                { id: "dup", name: "Two" },
+              ],
+            },
+          }),
+        ),
+        "invalid_request",
+      );
 
       // An ungrouped parent joins a new group with its next launch. Earlier ones stay put.
       yield* setGroup(parent, null);

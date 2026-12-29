@@ -475,4 +475,78 @@ describe("buildThreadListRowItems time labels", () => {
     ).toEqual([undefined, "5m"]);
     expect(invalidatedRows(before, after)).toBe(2);
   });
+
+  it("emits nested group headings with aggregate counts, hides collapsed descendants, and applies heading actions across subtrees", () => {
+    const rootRef = { id: "root", name: "Emergency" };
+    const midRef = { id: "mid", name: "Funneling" };
+    const leafGroup = { id: "leaf", name: "Warm Leads", parents: [rootRef, midRef] };
+    const directRoot = { ...active!, id: ThreadId.make("direct-root"), group: rootRef };
+    const leafOne = {
+      ...working!,
+      id: ThreadId.make("leaf-1"),
+      status: "idle" as const,
+      latestRun: null,
+      runtime: null,
+      group: leafGroup,
+    };
+    const leafTwo = { ...pinned!, id: ThreadId.make("leaf-2"), pinnedAt: null, group: leafGroup };
+    const threads = [directRoot, leafOne, leafTwo];
+
+    const expanded = buildThreadListItems({
+      threads,
+      environmentId: active!.environmentId,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey: null,
+    });
+    expect(
+      expanded.groupHeadings?.map((entry) => [
+        entry.heading.group.id,
+        entry.heading.depth,
+        entry.heading.count,
+      ]),
+    ).toEqual([
+      ["root", 0, 3],
+      ["mid", 1, 2],
+      ["leaf", 2, 2],
+    ]);
+
+    const rootHeading = expanded.groupHeadings![0]!.heading;
+    const settlePlan = resolveThreadGroupHeadingAction({
+      heading: rootHeading,
+      action: "settle",
+      threads,
+      now: NOW,
+    });
+    expect(settlePlan.kind).toBe("settle");
+    if (settlePlan.kind === "settle") {
+      expect(settlePlan.threads.map((t) => t.id)).toEqual(["direct-root", "leaf-1", "leaf-2"]);
+    }
+
+    const collapsedNoSelection = buildThreadListItems({
+      threads,
+      environmentId: active!.environmentId,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey: null,
+      toggledGroupKeys: new Set(["root"]),
+    });
+    expect(collapsedNoSelection.groupHeadings?.map((entry) => entry.heading.group.id)).toEqual([
+      "root",
+    ]);
+    expect(collapsedNoSelection.items).toEqual([]);
+
+    const collapsedWithLeafSelected = buildThreadListItems({
+      threads,
+      environmentId: active!.environmentId,
+      searchQuery: "",
+      now: NOW,
+      selectedThreadKey: `${leafOne.environmentId}:${leafOne.id}`,
+      toggledGroupKeys: new Set(["root"]),
+    });
+    expect(collapsedWithLeafSelected.groupHeadings?.map((entry) => entry.heading.group.id)).toEqual(
+      ["root", "mid", "leaf"],
+    );
+    expect(collapsedWithLeafSelected.items.map((item) => item.thread.id)).toEqual(["leaf-1"]);
+  });
 });

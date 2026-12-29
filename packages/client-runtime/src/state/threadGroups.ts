@@ -1,7 +1,16 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import {
+  normalizeThreadGroup,
+  sameThreadGroup,
+  threadGroupContainsId,
+  threadGroupHasCycle,
+  threadGroupPath,
+  threadGroupRefOf,
+  type ThreadGroup,
+  type ThreadGroupRef,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
@@ -14,16 +23,318 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
+type Archivable = Grouped & { readonly archivedAt: string | null };
 
-export function threadGroupIcons(threads: readonly Listed[]) {
+export interface CanonicalThreadGroup {
+  readonly group: ThreadGroup;
+  readonly id: string;
+  readonly name: string;
+  readonly icon: ThreadGroup["icon"] | undefined;
+  readonly parentId: string | null;
+  readonly parents: readonly ThreadGroupRef[];
+  readonly depth: number;
+  readonly childIds: readonly string[];
+  readonly breadcrumb: string;
+}
+
+export function threadGroupBreadcrumb(group: ThreadGroup): string {
+  return threadGroupPath(group)
+    .map((ref) => ref.name)
+    .join(" / ");
+}
+
+export function canonicalThreadGroupForest(
+  threads: readonly Grouped[],
+): ReadonlyMap<string, CanonicalThreadGroup> {
+  interface RawNode {
+    id: string;
+    name: string;
+    icon: ThreadGroup["icon"] | undefined;
+    parentId: string | null;
+    fromDirect: boolean;
+    iconFromDirect: boolean;
+  }
+
+  const nodes = new Map<string, RawNode>();
+  for (const thread of threads) {
+    if (!thread.group) continue;
+    const rawPath = threadGroupPath(thread.group);
+    const seenInPath = new Set<string>();
+    const cleanPath: ThreadGroupRef[] = [];
+    for (const ref of rawPath) {
+      if (seenInPath.has(ref.id)) {
+        const existing = cleanPath.find((entry) => entry.id === ref.id);
+        if (existing && existing.icon === undefined && ref.icon !== undefined) {
+          cleanPath[cleanPath.indexOf(existing)] = ref;
+        }
+        continue;
+      }
+      seenInPath.add(ref.id);
+      cleanPath.push(ref);
+    }
+    for (let index = 0; index < cleanPath.length; index += 1) {
+      const ref = cleanPath[index]!;
+      const isDirect = index === cleanPath.length - 1;
+      const parentId = index > 0 ? cleanPath[index - 1]!.id : null;
+      const existing = nodes.get(ref.id);
+      if (!existing) {
+        nodes.set(ref.id, {
+          id: ref.id,
+          name: ref.name,
+          icon: ref.icon,
+          parentId,
+          fromDirect: isDirect,
+          iconFromDirect: isDirect && ref.icon !== undefined,
+        });
+        continue;
+      }
+      if (isDirect && !existing.fromDirect) {
+        existing.name = ref.name;
+        existing.parentId = parentId;
+        existing.fromDirect = true;
+      }
+      if (ref.icon !== undefined) {
+        if (isDirect && !existing.iconFromDirect) {
+          existing.icon = ref.icon;
+          existing.iconFromDirect = true;
+        } else if (existing.icon === undefined) {
+          existing.icon = ref.icon;
+        }
+      }
+    }
+  }
+
+  if (nodes.size === 0) return new Map();
+
+  // Break any cross-thread parent cycles before building ancestor paths and child lists.
+  const effectiveParent = new Map<string, string | null>();
+  const reaches = (start: string, target: string): boolean => {
+    let cursor: string | null | undefined = start;
+    const visited = new Set<string>();
+    while (cursor != null && !visited.has(cursor)) {
+      if (cursor === target) return true;
+      visited.add(cursor);
+      cursor = effectiveParent.get(cursor);
+    }
+    return false;
+  };
+  for (const [id, node] of nodes) {
+    const candidate = node.parentId;
+    const valid =
+      candidate !== null && candidate !== id && nodes.has(candidate) && !reaches(candidate, id);
+    effectiveParent.set(id, valid ? candidate : null);
+  }
+
+  const childrenByParent = new Map<string, string[]>();
+  for (const [id, parentId] of effectiveParent) {
+    if (parentId === null) continue;
+    const children = childrenByParent.get(parentId);
+    if (children) children.push(id);
+    else childrenByParent.set(parentId, [id]);
+  }
+
+  const forest = new Map<string, CanonicalThreadGroup>();
+  for (const [id, node] of nodes) {
+    const ancestorIds: string[] = [];
+    const visited = new Set<string>([id]);
+    let cursor = effectiveParent.get(id) ?? null;
+    while (cursor !== null && !visited.has(cursor)) {
+      visited.add(cursor);
+      ancestorIds.push(cursor);
+      cursor = effectiveParent.get(cursor) ?? null;
+    }
+    ancestorIds.reverse();
+    const parents: ThreadGroupRef[] = ancestorIds.map((ancestorId) => {
+      const ancestor = nodes.get(ancestorId)!;
+      return threadGroupRefOf({
+        id: ancestor.id,
+        name: ancestor.name,
+        ...(ancestor.icon !== undefined ? { icon: ancestor.icon } : {}),
+      });
+    });
+    const group = normalizeThreadGroup({
+      id: node.id,
+      name: node.name,
+      ...(node.icon !== undefined ? { icon: node.icon } : {}),
+      ...(parents.length > 0 ? { parents } : {}),
+    });
+    forest.set(id, {
+      group,
+      id: node.id,
+      name: node.name,
+      icon: node.icon,
+      parentId: parents.at(-1)?.id ?? null,
+      parents,
+      depth: parents.length,
+      childIds: childrenByParent.get(id) ?? [],
+      breadcrumb: threadGroupBreadcrumb(group),
+    });
+  }
+
+  return forest;
+}
+
+export function threadGroupAllMembers<T extends Grouped>(
+  threads: readonly T[],
+  groupId: string,
+): T[] {
+  return threads.filter((thread) => threadGroupContainsId(thread.group, groupId));
+}
+
+export function canReparentThreadGroup(
+  forest: ReadonlyMap<string, CanonicalThreadGroup>,
+  groupId: string,
+  targetParentId: string | null,
+): boolean {
+  if (targetParentId === null) return true;
+  if (targetParentId === groupId) return false;
+  const visited = new Set<string>();
+  let cursor: string | null = targetParentId;
+  while (cursor !== null && !visited.has(cursor)) {
+    if (cursor === groupId) return false;
+    visited.add(cursor);
+    const node = forest.get(cursor);
+    if (!node) break;
+    if (node.parents.some((parent) => parent.id === groupId)) return false;
+    cursor = node.parentId;
+  }
+  return true;
+}
+
+export function buildNewSubgroup(
+  parent: ThreadGroup,
+  child: {
+    readonly id: string;
+    readonly name: string;
+    readonly icon?: ThreadGroup["icon"];
+  },
+): ThreadGroup {
+  return normalizeThreadGroup({
+    id: child.id,
+    name: child.name,
+    ...(child.icon !== undefined ? { icon: child.icon } : {}),
+    parents: threadGroupPath(parent),
+  });
+}
+
+export function buildThreadGroupEditChanges<T extends Archivable>(
+  threads: readonly T[],
+  groupId: string,
+  next: {
+    readonly name: string;
+    readonly icon: ThreadGroup["icon"] | undefined;
+    readonly parentGroup?: ThreadGroup | null | undefined;
+  },
+): Array<{ readonly thread: T; readonly group: ThreadGroup }> {
+  const liveThreads = threads.filter((thread) => thread.archivedAt === null);
+  let nextParents: readonly ThreadGroupRef[] | undefined;
+  if (next.parentGroup !== undefined) {
+    if (
+      next.parentGroup !== null &&
+      (threadGroupHasCycle(next.parentGroup) || threadGroupContainsId(next.parentGroup, groupId))
+    ) {
+      return [];
+    }
+    const forest = canonicalThreadGroupForest(liveThreads);
+    if (!canReparentThreadGroup(forest, groupId, next.parentGroup?.id ?? null)) {
+      return [];
+    }
+    nextParents = next.parentGroup ? threadGroupPath(next.parentGroup) : [];
+  }
+
+  const updatedRef = threadGroupRefOf({
+    id: groupId,
+    name: next.name,
+    ...(next.icon !== undefined ? { icon: next.icon } : {}),
+  });
+
+  const changes: Array<{ readonly thread: T; readonly group: ThreadGroup }> = [];
+  for (const thread of liveThreads) {
+    const live = thread.group;
+    if (!live || !threadGroupContainsId(live, groupId)) continue;
+    let nextGroup: ThreadGroup;
+    if (live.id === groupId) {
+      const parents = nextParents !== undefined ? nextParents : (live.parents ?? []);
+      nextGroup = normalizeThreadGroup({
+        id: live.id,
+        name: next.name,
+        ...(next.icon !== undefined ? { icon: next.icon } : {}),
+        ...(parents.length > 0 ? { parents } : {}),
+      });
+    } else {
+      const liveParents = live.parents ?? [];
+      const index = liveParents.findIndex((parent) => parent.id === groupId);
+      if (index < 0) continue;
+      const prefix = nextParents !== undefined ? nextParents : liveParents.slice(0, index);
+      const suffix = liveParents.slice(index + 1);
+      nextGroup = normalizeThreadGroup({
+        ...live,
+        parents: [...prefix, updatedRef, ...suffix],
+      });
+    }
+    if (threadGroupHasCycle(nextGroup) || sameThreadGroup(live, nextGroup)) continue;
+    changes.push({ thread, group: nextGroup });
+  }
+  return changes;
+}
+
+export function buildThreadGroupDissolveChanges<T extends Archivable>(
+  threads: readonly T[],
+  groupId: string,
+): Array<{ readonly thread: T; readonly group: ThreadGroup | null }> {
+  const changes: Array<{ readonly thread: T; readonly group: ThreadGroup | null }> = [];
+  for (const thread of threads) {
+    if (
+      thread.archivedAt !== null ||
+      !thread.group ||
+      !threadGroupContainsId(thread.group, groupId)
+    ) {
+      continue;
+    }
+    const live = thread.group;
+    if (live.id === groupId) {
+      const parents = live.parents ?? [];
+      if (parents.length > 0) {
+        const parent = parents.at(-1)!;
+        changes.push({
+          thread,
+          group: normalizeThreadGroup({ ...parent, parents: parents.slice(0, -1) }),
+        });
+      } else {
+        changes.push({ thread, group: null });
+      }
+      continue;
+    }
+    const liveParents = live.parents ?? [];
+    const nextParents = liveParents.filter((parent) => parent.id !== groupId);
+    changes.push({
+      thread,
+      group: normalizeThreadGroup({
+        id: live.id,
+        name: live.name,
+        ...(live.icon !== undefined ? { icon: live.icon } : {}),
+        ...(nextParents.length > 0 ? { parents: nextParents } : {}),
+      }),
+    });
+  }
+  return changes;
+}
+
+export function threadGroupIcons(threads: readonly Archivable[]) {
   const icons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
   for (const { group, archivedAt } of threads) {
     if (archivedAt === null && group?.icon && !icons.has(group.id)) icons.set(group.id, group.icon);
   }
+  for (const { group, archivedAt } of threads) {
+    if (archivedAt !== null || !group?.parents) continue;
+    for (const parent of group.parents) {
+      if (parent.icon && !icons.has(parent.id)) icons.set(parent.id, parent.icon);
+    }
+  }
   return icons;
 }
 
-export function threadGroups<T extends Grouped>(threads: readonly T[]) {
+function threadGroups<T extends Grouped>(threads: readonly T[]) {
   const groups = new Map<string, T[]>();
   for (const thread of threads) {
     if (!thread.group) continue;
@@ -34,25 +345,92 @@ export function threadGroups<T extends Grouped>(threads: readonly T[]) {
   return groups;
 }
 
-// Each block takes its highest member's position in the shelf order. With `groupsFirst`, the
-// blocks keep that order but list before every ungrouped thread. Pinned keeps the order of its
-// pins, and Settled the order it pages in, so neither asks for it.
+// Each root group and nested subtree takes its highest member's position in shelf order. With
+// `groupsFirst`, root subtrees keep that order but list before every ungrouped thread. Pinned
+// keeps the order of its pins, and Settled the order it pages in, so neither asks for it.
 export function adjacentGroupMembers<T extends Grouped>(
   threads: readonly T[],
   groupsFirst = false,
 ): readonly T[] {
-  const groups = threadGroups(threads);
-  if (groups.size === 0) return threads;
-  if (groupsFirst)
-    return [...groups.values()].flat().concat(threads.filter((thread) => !thread.group));
-  const result: T[] = [];
-  for (const thread of threads) {
-    if (!thread.group) result.push(thread);
-    else {
-      const members = groups.get(thread.group.id);
-      if (members) result.push(...members);
-      groups.delete(thread.group.id);
+  const forest = canonicalThreadGroupForest(threads);
+  if (forest.size === 0) return threads;
+
+  type DirectItem = { readonly kind: "thread"; readonly thread: T; readonly rank: number };
+  type GroupItem = { readonly kind: "group"; readonly id: string; readonly rank: number };
+
+  const ungrouped: DirectItem[] = [];
+  const directItems = new Map<string, DirectItem[]>();
+  const childGroups = new Map<string, Set<string>>();
+  const minRank = new Map<string, number>();
+  const rootGroups = new Set<string>();
+
+  for (let rank = 0; rank < threads.length; rank += 1) {
+    const thread = threads[rank]!;
+    if (!thread.group) {
+      ungrouped.push({ kind: "thread", thread, rank });
+      continue;
     }
+    const node = forest.get(thread.group.id);
+    if (!node) {
+      ungrouped.push({ kind: "thread", thread, rank });
+      continue;
+    }
+    const list = directItems.get(node.id);
+    const item: DirectItem = { kind: "thread", thread, rank };
+    if (list) list.push(item);
+    else directItems.set(node.id, [item]);
+
+    const chain = [...node.parents.map((parent) => parent.id), node.id];
+    for (let index = 0; index < chain.length; index += 1) {
+      const id = chain[index]!;
+      if (!minRank.has(id)) minRank.set(id, rank);
+      if (index === 0) {
+        rootGroups.add(id);
+      } else {
+        const parentId = chain[index - 1]!;
+        let children = childGroups.get(parentId);
+        if (!children) {
+          children = new Set();
+          childGroups.set(parentId, children);
+        }
+        children.add(id);
+      }
+    }
+  }
+
+  const result: T[] = [];
+  const emitted = new Set<string>();
+  const emitGroup = (groupId: string) => {
+    if (emitted.has(groupId)) return;
+    emitted.add(groupId);
+    const entries: Array<DirectItem | GroupItem> = [...(directItems.get(groupId) ?? [])];
+    for (const childId of childGroups.get(groupId) ?? []) {
+      entries.push({ kind: "group", id: childId, rank: minRank.get(childId)! });
+    }
+    entries.sort((left, right) => left.rank - right.rank);
+    for (const entry of entries) {
+      if (entry.kind === "thread") result.push(entry.thread);
+      else emitGroup(entry.id);
+    }
+  };
+
+  if (groupsFirst) {
+    const orderedRoots = [...rootGroups].sort(
+      (left, right) => minRank.get(left)! - minRank.get(right)!,
+    );
+    for (const rootId of orderedRoots) emitGroup(rootId);
+    for (const entry of ungrouped) result.push(entry.thread);
+    return result;
+  }
+
+  const topEntries: Array<DirectItem | GroupItem> = [
+    ...ungrouped,
+    ...[...rootGroups].map((id): GroupItem => ({ kind: "group", id, rank: minRank.get(id)! })),
+  ];
+  topEntries.sort((left, right) => left.rank - right.rank);
+  for (const entry of topEntries) {
+    if (entry.kind === "thread") result.push(entry.thread);
+    else emitGroup(entry.id);
   }
   return result;
 }
@@ -82,11 +460,21 @@ export function threadGroupPinnable(section: ThreadListSection) {
   return section !== "snoozed" && section !== "settled";
 }
 
-/** Every unarchived pinned thread, by group. */
+/** Every unarchived pinned thread, indexed under every group id in its ancestor path. */
 export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
-  return threadGroups(
-    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
-  );
+  const groups = new Map<string, T[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.pinnedAt == null || !thread.group) continue;
+    const seen = new Set<string>();
+    for (const ref of threadGroupPath(thread.group)) {
+      if (seen.has(ref.id)) continue;
+      seen.add(ref.id);
+      const members = groups.get(ref.id);
+      if (members) members.push(thread);
+      else groups.set(ref.id, [thread]);
+    }
+  }
+  return groups;
 }
 
 /**
@@ -220,12 +608,17 @@ export interface ThreadGroupRow {
   readonly heading: string | null;
   readonly differences: GroupDifferences;
   readonly color: ProjectIconColor | undefined;
+  /** Nesting depth of the thread's direct group (0 for top-level, 1+ for nested subgroups). */
+  readonly depth: number;
 }
 
 export function groupRowsEqual(a: ThreadGroupRow | undefined, b: ThreadGroupRow | undefined) {
   return (
     a === b ||
-    (a?.heading === b?.heading && a?.differences === b?.differences && a?.color === b?.color)
+    (a?.heading === b?.heading &&
+      a?.differences === b?.differences &&
+      a?.color === b?.color &&
+      a?.depth === b?.depth)
   );
 }
 
@@ -249,6 +642,7 @@ export function threadGroupRows(
           thread === members[0] ? `${thread.group!.name}  ·  ${members.length}${more}` : null,
         differences,
         color: icon && icon.kind !== "emoji" ? icon.color : undefined,
+        depth: thread.group!.parents?.length ?? 0,
       });
     }
   }
@@ -306,26 +700,38 @@ export function toggleThreadGroupCollapse(
     : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
 }
 
-type Listed = Grouped & {
-  readonly archivedAt: string | null;
+type Listed = Archivable & {
   readonly settledOverride: "settled" | "active" | null;
 };
 
 /**
- * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
- * whose members have all settled is left out; reopen it to add threads again.
+ * The groups a thread can join: one per id among the unarchived `threads`, sorted by breadcrumb.
+ * Includes parent-only intermediate groups with unsettled descendants; a group whose members and
+ * descendants have all settled is left out.
  */
-function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
-  // A member that joined from an older client may lack the icon.
-  return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
-    .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
-    .sort((a, b) => a.name.localeCompare(b.name));
+export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  const live = threads.filter((thread) => thread.archivedAt === null);
+  const forest = canonicalThreadGroupForest(live);
+  if (forest.size === 0) return [];
+  const activeIds = new Set<string>();
+  for (const thread of live) {
+    if (thread.settledOverride === "settled" || !thread.group) continue;
+    const node = forest.get(thread.group.id);
+    if (!node) continue;
+    activeIds.add(node.id);
+    for (const parent of node.parents) activeIds.add(parent.id);
+  }
+  const groups: ThreadGroup[] = [];
+  for (const id of activeIds) {
+    const entry = forest.get(id);
+    if (entry) groups.push(entry.group);
+  }
+  return groups.sort((a, b) => threadGroupBreadcrumb(a).localeCompare(threadGroupBreadcrumb(b)));
 }
 
 /**
- * `listedThreadGroups` that returns the previous array while the groups and their names stay
- * the same, so list rows that take it re-render only when a group changes.
+ * `listedThreadGroups` that returns the previous array while the groups, their names, icons, and
+ * ancestor chains stay the same, so list rows that take it re-render only when a group changes.
  */
 export function createListedThreadGroupsCache() {
   let previous: ThreadGroup[] = [];
@@ -333,7 +739,14 @@ export function createListedThreadGroupsCache() {
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
     const key = groups
-      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .map((group) =>
+        [
+          group.id,
+          group.name,
+          JSON.stringify(group.icon ?? null),
+          JSON.stringify(group.parents ?? null),
+        ].join("\u0000"),
+      )
       .join("\n");
     if (key !== previousKey) {
       previous = groups;
@@ -343,12 +756,14 @@ export function createListedThreadGroupsCache() {
   };
 }
 
-/** A rename or ungroup covers every member, including threads a filter hides. */
-export function threadGroupEditTargets<T extends Listed>(
+/** A rename or ungroup covers every direct and descendant member, including threads a filter hides. */
+export function threadGroupEditTargets<T extends Archivable>(
   threads: readonly T[],
   groupId: string,
 ): T[] {
-  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
+  return threads.filter(
+    (thread) => thread.archivedAt === null && threadGroupContainsId(thread.group, groupId),
+  );
 }
 
 /** A typed group name the contract accepts, or null when nothing is left. */
@@ -362,28 +777,45 @@ export function threadGroupName(raw: string) {
   return name.length > 0 ? name : null;
 }
 
-/** Groups with their names prepared for `threadGroupSearch`, so typing does not fold them again. */
+/** Groups with their names and breadcrumbs prepared for `threadGroupSearch`, so typing does not fold them again. */
 export function searchableThreadGroups(groups: readonly ThreadGroup[]) {
   return groups.map((group) => {
     const lowercaseName = group.name.toLowerCase();
     const foldedName = foldSearchText(group.name);
-    // Null when folding changes nothing, so most names need only one search.
-    return { group, lowercaseName, foldedName: foldedName === lowercaseName ? null : foldedName };
+    const breadcrumb = threadGroupBreadcrumb(group);
+    const lowercaseBreadcrumb = breadcrumb.toLowerCase();
+    const foldedBreadcrumb = foldSearchText(breadcrumb);
+    // Null when folding or breadcrumb adds nothing, so flat ASCII names need only one search.
+    return {
+      group,
+      lowercaseName,
+      foldedName: foldedName === lowercaseName ? null : foldedName,
+      lowercaseBreadcrumb: lowercaseBreadcrumb === lowercaseName ? null : lowercaseBreadcrumb,
+      foldedBreadcrumb:
+        foldedBreadcrumb === lowercaseBreadcrumb || foldedBreadcrumb === foldedName
+          ? null
+          : foldedBreadcrumb,
+    };
   });
 }
 
-/** Whether a group's name contains `query`, as typed or without Latin accents, ignoring case. */
+/** Whether a group's name or breadcrumb contains `query`, as typed or without Latin accents, ignoring case. */
 export function threadGroupSearch(query: string) {
   const lowercaseQuery = query.toLowerCase();
   const foldedQuery = foldSearchText(query);
+  const matches = (lowercase: string, folded: string | null) =>
+    folded === null
+      ? lowercase.includes(foldedQuery)
+      : // Folding composes か + U+3099 into が, which alone would hide it from か.
+        lowercase.includes(lowercaseQuery) || folded.includes(foldedQuery);
   return ({
     lowercaseName,
     foldedName,
+    lowercaseBreadcrumb,
+    foldedBreadcrumb,
   }: ReturnType<typeof searchableThreadGroups>[number]): boolean =>
-    foldedName === null
-      ? lowercaseName.includes(foldedQuery)
-      : // Folding composes か + U+3099 into が, which alone would hide it from か.
-        lowercaseName.includes(lowercaseQuery) || foldedName.includes(foldedQuery);
+    matches(lowercaseName, foldedName) ||
+    (lowercaseBreadcrumb !== null && matches(lowercaseBreadcrumb, foldedBreadcrumb));
 }
 
 export interface ThreadGroupDestination {
@@ -426,17 +858,11 @@ export function threadGroupDestinations(input: {
 }
 
 /**
- * The group a new thread joins under the group's current name and icon: a member's copy with an
- * icon, else any member's copy, else `group` as the draft stored it.
+ * The canonical group a new thread joins under the group's current name, icon, and ancestor chain
+ * from the forest, else `group` normalized as stored.
  */
 export function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
-  let copy: ThreadGroup | undefined;
-  for (const thread of threads) {
-    if (thread.group?.id !== group.id) continue;
-    if (thread.group.icon) return thread.group;
-    copy ??= thread.group;
-  }
-  return copy ?? group;
+  return canonicalThreadGroupForest(threads).get(group.id)?.group ?? normalizeThreadGroup(group);
 }
 
 const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];
@@ -458,8 +884,22 @@ export function createThreadGroupDestinationsCache() {
     readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
   }) => {
     const next = new Map<string, { key: string; destinations: ThreadGroupDestination[] }>();
-    const live = input.threads.filter((thread) => thread.archivedAt === null);
-    for (const [groupId, members] of threadGroups(live)) {
+    const membersByGroup = new Map<
+      string,
+      Array<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>
+    >();
+    for (const thread of input.threads) {
+      if (thread.archivedAt !== null || !thread.group) continue;
+      const seen = new Set<string>();
+      for (const ref of threadGroupPath(thread.group)) {
+        if (seen.has(ref.id)) continue;
+        seen.add(ref.id);
+        const members = membersByGroup.get(ref.id);
+        if (members) members.push(thread);
+        else membersByGroup.set(ref.id, [thread]);
+      }
+    }
+    for (const [groupId, members] of membersByGroup) {
       const destinations = threadGroupDestinations({ ...input, members });
       const key = destinations
         .map(({ projectRef, projectLabel, environmentLabel }) =>

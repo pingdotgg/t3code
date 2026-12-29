@@ -3815,6 +3815,222 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "stores unlimited-depth nested thread groups, validates cycles and parent monograms, and checks parent identity",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ threadGroupsEnabled: true });
+
+        const projectId = ProjectId.make("runtime-layer-nested-groups-project");
+        yield* seedProject({
+          projectId,
+          title: "Nested groups project",
+          workspaceRoot: "/workspace/nested-groups",
+          defaultModelSelection: null,
+          createdAt: "2026-09-07T00:00:00.000Z",
+        });
+
+        const threadId = ThreadId.make("runtime-layer-nested-groups-thread");
+        const createBase = {
+          type: "thread.create" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          projectId,
+          title: "Nested group thread",
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+        };
+        yield* orchestrator.dispatch({
+          ...createBase,
+          commandId: CommandId.make("nested-groups-create"),
+          threadId,
+        });
+
+        const shellGroup = (id: ThreadId) =>
+          orchestrator
+            .getShellSnapshot()
+            .pipe(Effect.map((snap) => snap.threads.find((t) => t.id === id)?.group ?? null));
+
+        const root = {
+          id: "root-org",
+          name: "Platform",
+          icon: { kind: "lucide" as const, name: "layers", color: "blue" as const },
+        };
+        const child = {
+          id: "child-domain",
+          name: "Backend",
+          icon: { kind: "monogram" as const, text: "BE", color: "emerald" as const },
+        };
+        const grandchild = {
+          id: "leaf-feature",
+          name: "Auth",
+          icon: { kind: "lucide" as const, name: "shield", color: "violet" as const },
+          parents: [root, child],
+        };
+
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("nested-groups-set-3level"),
+          threadId,
+          group: grandchild,
+          expectedGroup: null,
+        });
+        assert.deepEqual(yield* shellGroup(threadId), grandchild);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.group,
+          grandchild,
+        );
+
+        // Optimistic concurrency rejects mismatched parent chains, while tolerating omitted icons.
+        const staleParentExpected = yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("nested-groups-stale-parents"),
+            threadId,
+            group: null,
+            expectedGroup: {
+              id: grandchild.id,
+              name: grandchild.name,
+              parents: [{ id: root.id, name: root.name }],
+            },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(staleParentExpected, Orchestrator.OrchestratorDispatchError);
+
+        for (const [id, cyclicGroup] of [
+          [
+            "nested-groups-cycle-self",
+            { id: "loop", name: "Loop", parents: [{ id: "loop", name: "Loop" }] },
+          ],
+          [
+            "nested-groups-cycle-dup",
+            {
+              id: "dup-leaf",
+              name: "Leaf",
+              parents: [
+                { id: "dup-anc", name: "First" },
+                { id: "dup-anc", name: "Second" },
+              ],
+            },
+          ],
+        ] as const) {
+          const cyclicFailure = yield* orchestrator
+            .dispatch({
+              type: "thread.group.set",
+              commandId: CommandId.make(id),
+              threadId,
+              group: cyclicGroup,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(cyclicFailure, Orchestrator.OrchestratorDispatchError);
+          assert.include(String(cyclicFailure.cause), "cycles");
+        }
+
+        const longParentMonogram = yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("nested-groups-parent-long-monogram"),
+            threadId,
+            group: {
+              id: "leaf-bad-parent",
+              name: "Leaf",
+              parents: [
+                {
+                  id: "bad-parent",
+                  name: "Bad",
+                  icon: { kind: "monogram", text: "XYZ", color: "red" },
+                },
+              ],
+            },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(longParentMonogram, Orchestrator.OrchestratorDispatchError);
+
+        // Icon-omitted expectedGroup passes identity check, and empty parents: [] is normalized away.
+        const flat = { id: "flat", name: "Flat" };
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("nested-groups-normalize-empty-parents"),
+          threadId,
+          group: { ...flat, parents: [] },
+          expectedGroup: {
+            id: grandchild.id,
+            name: grandchild.name,
+            parents: [
+              { id: root.id, name: root.name },
+              { id: child.id, name: child.name },
+            ],
+          },
+        });
+        assert.deepEqual(yield* shellGroup(threadId), flat);
+
+        // thread.create stores nested groups, strips empty parents, and rejects cycles & long parent monograms.
+        const nestedCreatedId = ThreadId.make("nested-groups-create-3level");
+        yield* orchestrator.dispatch({
+          ...createBase,
+          commandId: CommandId.make("nested-groups-create-3level"),
+          threadId: nestedCreatedId,
+          group: grandchild,
+        });
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(nestedCreatedId)).thread.group,
+          grandchild,
+        );
+
+        const emptyParentsCreatedId = ThreadId.make("nested-groups-create-empty-parents");
+        yield* orchestrator.dispatch({
+          ...createBase,
+          commandId: CommandId.make("nested-groups-create-empty-parents"),
+          threadId: emptyParentsCreatedId,
+          group: { ...flat, parents: [] },
+        });
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(emptyParentsCreatedId)).thread.group,
+          flat,
+        );
+
+        const cyclicCreate = yield* orchestrator
+          .dispatch({
+            ...createBase,
+            commandId: CommandId.make("nested-groups-create-cycle"),
+            threadId: ThreadId.make("nested-groups-create-cycle"),
+            group: {
+              id: "self-create",
+              name: "Self",
+              parents: [{ id: "self-create", name: "Self" }],
+            },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(cyclicCreate, Orchestrator.OrchestratorDispatchError);
+        assert.include(String(cyclicCreate.cause), "cycles");
+
+        const longParentCreate = yield* orchestrator
+          .dispatch({
+            ...createBase,
+            commandId: CommandId.make("nested-groups-create-long-parent-monogram"),
+            threadId: ThreadId.make("nested-groups-create-long-parent-monogram"),
+            group: {
+              id: "leaf-create",
+              name: "Leaf",
+              parents: [
+                {
+                  id: "parent-create",
+                  name: "Parent",
+                  icon: { kind: "monogram", text: "ABC", color: "amber" },
+                },
+              ],
+            },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(longParentCreate, Orchestrator.OrchestratorDispatchError);
+      }),
+  );
+
   it.effect.each([
     ["completed", "shell", false],
     ["cancelled", "shell", false],
