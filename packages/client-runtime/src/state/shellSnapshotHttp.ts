@@ -130,7 +130,7 @@ export class ShellSnapshotLoader extends Context.Service<
   {
     readonly load: (
       prepared: PreparedConnection,
-      options?: ShellSnapshotOptions,
+      options?: ShellSnapshotOptions & { readonly timeoutMs?: number },
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
   }
 >()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
