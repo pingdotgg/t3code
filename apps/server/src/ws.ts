@@ -213,6 +213,8 @@ import {
   ThreadWorktreeRestore,
 } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
+import { ClientLink, makeClientLink } from "./clientLink.ts";
+import { omitHeldConfigSections } from "./serverConfigSections.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -306,6 +308,7 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
+import { batchSocketWrites } from "@t3tools/shared/socketWriteBatching";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
 import {
   sameUsageLimitCommandCoverage,
@@ -3792,7 +3795,7 @@ export const layerWsRpc = (
                 },
                 { resolve: () => Fiber.join(directResult) },
               );
-              return Stream.concat(
+              const events = Stream.concat(
                 rpcInitialItems([
                   { version: 1 as const, type: "snapshot" as const, config: initialConfig },
                 ]),
@@ -3800,6 +3803,9 @@ export const layerWsRpc = (
                   ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
                   : updates,
               );
+              return input.heldSections === undefined
+                ? events
+                : Stream.map(events, omitHeldConfigSections(input.heldSections));
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
@@ -3962,10 +3968,11 @@ export const layer = Layer.unwrap(
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
+        const link = yield* makeClientLink;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, link)),
             Effect.provide(
               Layer.merge(
                 RpcAuthorization.layer(session.scopes, (method, payload) => {
@@ -4024,7 +4031,9 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
-              Layer.provide(OtlpEndpointCheck.layer),
+              Layer.provide(
+                Layer.merge(OtlpEndpointCheck.layer, Layer.succeed(ClientLink, link.service)),
+              ),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,
@@ -4067,7 +4076,10 @@ export const layer = Layer.unwrap(
             Object.create(request, {
               upgrade: {
                 value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                  batchSocketWrites(
+                    withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                    link.gather,
+                  ),
                 ),
               },
             }),

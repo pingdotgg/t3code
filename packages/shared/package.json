@@ -31,6 +31,14 @@
       "types": "./src/socketFrameParts.ts",
       "import": "./src/socketFrameParts.ts"
     },
+    "./roundTrips": {
+      "types": "./src/roundTrips.ts",
+      "import": "./src/roundTrips.ts"
+    },
+    "./socketWriteBatching": {
+      "types": "./src/socketWriteBatching.ts",
+      "import": "./src/socketWriteBatching.ts"
+    },
     "./composerPullRequestMatches": {
       "types": "./src/composerPullRequestMatches.ts",
       "import": "./src/composerPullRequestMatches.ts"

@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { isEnvironmentLinkConstrained } from "@t3tools/client-runtime/environment-link";
 import { useRouter } from "@tanstack/react-router";
 import { useContext } from "react";
 
@@ -20,6 +21,7 @@ export function useSettingsSectionPrefetch() {
   const environment = scope?.environment ?? null;
   const peerLinkHosts = usePeerLinkHosts();
   return (to: SettingsPath) => {
+    if (environment !== null && isEnvironmentLinkConstrained(environment.environmentId)) return;
     void router.preloadRoute({ to });
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };

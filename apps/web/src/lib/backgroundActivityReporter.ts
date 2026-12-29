@@ -1,4 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { makeActivityLeases } from "@t3tools/client-runtime/environment-link";
 import {
   EnvironmentRpcSubscriptionObserver,
   request,
@@ -25,8 +26,7 @@ const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
 const REPORT_INTERVAL_MS = 25_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
-const LEASE_TTL_MS = 45_000;
-const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
+const RECENT_INTERACTION_WINDOW_MS = 45_000;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
 interface RetainedScope {
@@ -88,7 +88,7 @@ function createActivityReport(
   environmentId: EnvironmentId,
   lastInteractionAtMs: number,
   observedAtMs: number,
-): ClientActivityReportInput {
+): Omit<ClientActivityReportInput, "ttlMs" | "observedAt"> {
   const scopes = [...BASELINE_SCOPES];
   for (const entry of retainedScopes.values()) {
     if (entry.environmentId === environmentId) {
@@ -104,8 +104,6 @@ function createActivityReport(
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: document.visibilityState === "visible" ? "active" : "background",
     scopes,
-    ttlMs: LEASE_TTL_MS,
-    observedAt: DateTime.makeUnsafe(observedAtMs),
   };
 }
 
@@ -180,6 +178,7 @@ export const layer = Layer.effectDiscard(
 
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const clock = yield* Clock.Clock;
+    const leaseFor = makeActivityLeases();
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
@@ -198,19 +197,26 @@ export const layer = Layer.effectDiscard(
       const entries = yield* SubscriptionRef.get(registry.entries);
       yield* Effect.forEach(
         entries.keys(),
-        (environmentId) =>
-          registry
-            .run(
-              environmentId,
-              request(
-                WS_METHODS.serverReportClientActivity,
-                createActivityReport(environmentId, lastInteractionAtMs, observedAtMs),
-              ),
-            )
-            // Not `ignore`: tearing down an environment mid-request interrupts its report,
-            // and an interrupt leaking out here would end the reporting loop for good.
-            // The timeout covers a live connection that never answers, which would stall it.
-            .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause),
+        (environmentId) => {
+          const activity = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
+          const lease = leaseFor(environmentId, activity, observedAtMs);
+          if (lease === null) return Effect.void;
+          return (
+            registry
+              .run(
+                environmentId,
+                request(WS_METHODS.serverReportClientActivity, {
+                  ...activity,
+                  ...lease,
+                  observedAt: DateTime.makeUnsafe(observedAtMs),
+                }),
+              )
+              // Not `ignore`: tearing down an environment mid-request interrupts its report,
+              // and an interrupt leaking out here would end the reporting loop for good.
+              // The timeout covers a live connection that never answers, which would stall it.
+              .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause)
+          );
+        },
         { concurrency: "unbounded", discard: true },
       );
     }).pipe(Effect.withSpan("web.backgroundActivity.report"));

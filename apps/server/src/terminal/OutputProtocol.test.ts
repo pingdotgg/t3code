@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 
+import { makeClientLink } from "../clientLink.ts";
 import { terminalOutputStream, withOutputWindow } from "./OutputProtocol.ts";
 
 const eventWith = (
@@ -30,20 +31,50 @@ const eventWith = (
 
 describe("terminal output window", () => {
   it.effect.each([
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 1, limit: 8 },
-    { tag: WS_METHODS.terminalAttach, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalObserve, field: "data", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "message", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.terminalAttach, field: "threadId", size: 64 * 1024, limit: 1 },
-    { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell, field: "data", size: 1, limit: 8 },
-    { tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread, field: "data", size: 64 * 1024, limit: 8 },
-    { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1 },
+    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 8, roundTripMs: 0 },
+    { tag: WS_METHODS.terminalObserve, field: "data", size: 1, limit: 8, roundTripMs: 0 },
+    { tag: WS_METHODS.terminalAttach, field: "data", size: 64 * 1024, limit: 1, roundTripMs: 0 },
+    { tag: WS_METHODS.terminalObserve, field: "data", size: 64 * 1024, limit: 1, roundTripMs: 0 },
+    { tag: WS_METHODS.terminalAttach, field: "message", size: 64 * 1024, limit: 1, roundTripMs: 0 },
+    {
+      tag: WS_METHODS.terminalAttach,
+      field: "threadId",
+      size: 64 * 1024,
+      limit: 1,
+      roundTripMs: 0,
+    },
+    { tag: WS_METHODS.subscribeServerConfig, field: "data", size: 1, limit: 8, roundTripMs: 0 },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+      field: "data",
+      size: 1,
+      limit: 8,
+      roundTripMs: 0,
+    },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 64 * 1024,
+      limit: 8,
+      roundTripMs: 0,
+    },
+    { tag: WS_METHODS.subscribeTerminalMetadata, field: "data", size: 1, limit: 1, roundTripMs: 0 },
+    { tag: WS_METHODS.terminalAttach, field: "data", size: 1, limit: 1, roundTripMs: 400 },
+    {
+      tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+      field: "data",
+      size: 1,
+      limit: 8,
+      roundTripMs: 400,
+    },
   ] as const)(
-    "limits $tag with $size-byte $field values to $limit pending chunks",
-    ({ tag, field, size, limit }) =>
+    "limits $tag with $size-byte $field values to $limit pending chunks at $roundTripMs ms",
+    ({ tag, field, size, limit, roundTripMs }) =>
       Effect.gen(function* () {
+        const link = yield* makeClientLink;
+        link.chunkSent("sample");
+        yield* TestClock.adjust(roundTripMs);
+        link.chunkReceived("sample");
         const group = RpcGroup.make(
           Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
         );
@@ -70,7 +101,7 @@ describe("terminal output window", () => {
         );
         yield* RpcServer.make(group).pipe(
           Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
-          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
+          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, link)),
           Effect.forkScoped,
         );
         const write = yield* Deferred.await(receive);
@@ -91,6 +122,7 @@ describe("terminal output window", () => {
         yield* Queue.offer(output, resumedValue);
         yield* TestClock.adjust(0);
         assert.equal(yield* Queue.size(responses), 0);
+        yield* TestClock.adjust(roundTripMs);
         yield* write(0, { _tag: "Ack", requestId: "1" });
         const resumed = yield* Queue.take(responses);
         assert.equal(resumed._tag, "Chunk");

@@ -12,7 +12,7 @@ import {
 } from "./socketHeartbeat.ts";
 
 describe("withSocketHeartbeat", () => {
-  it.effect("writes a heartbeat each interval until the writer's scope closes", () =>
+  it.effect("writes a heartbeat after each silent interval until the writer's scope closes", () =>
     Effect.gen(function* () {
       const written: Array<string | Uint8Array | Socket.CloseEvent> = [];
       const socket = withSocketHeartbeat(
@@ -25,15 +25,22 @@ describe("withSocketHeartbeat", () => {
         }),
       );
       const scope = yield* Scope.make();
-      yield* Scope.provide(socket.writer, scope);
+      const writer = yield* Scope.provide(socket.writer, scope);
 
       yield* TestClock.adjust(SOCKET_HEARTBEAT_INTERVAL);
       yield* TestClock.adjust(SOCKET_HEARTBEAT_INTERVAL);
       assert.deepStrictEqual(written, [SOCKET_HEARTBEAT_FRAME, SOCKET_HEARTBEAT_FRAME]);
 
+      yield* TestClock.adjust("19 seconds");
+      yield* writer.write("{}");
+      yield* TestClock.adjust("19 seconds");
+      assert.deepStrictEqual(written.slice(2), ["{}"]);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(written.slice(2), ["{}", SOCKET_HEARTBEAT_FRAME]);
+
       yield* Scope.close(scope, Exit.void);
       yield* TestClock.adjust(SOCKET_HEARTBEAT_INTERVAL);
-      assert.strictEqual(written.length, 2);
+      assert.strictEqual(written.length, 4);
     }),
   );
 });

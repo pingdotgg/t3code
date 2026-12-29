@@ -10,6 +10,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { ClientLink } from "../clientLink.ts";
+
 export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferError>()(
   "LiveStreamBufferError",
   { message: Schema.String },
@@ -248,6 +250,7 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
+      const link = yield* ClientLink;
       const budget = yield* makeLiveStreamBudget(limits);
       const ready = yield* Queue.bounded<void, E | LiveStreamBufferError | Cause.Done>(1);
       const mutex = yield* Semaphore.make(1);
@@ -298,6 +301,7 @@ export const bufferLatestLiveStream = <A extends { readonly sequence: number }, 
         Stream.fromPull(
           Effect.succeed(
             Queue.take(ready).pipe(
+              Effect.andThen(link.departure("ambient")),
               Effect.andThen(
                 mutex.withPermit(
                   Effect.sync(() => {

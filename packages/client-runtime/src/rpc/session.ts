@@ -10,6 +10,7 @@ import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
+import { batchSocketWrites } from "@t3tools/shared/socketWriteBatching";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -33,6 +34,8 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import { makeHeldServerConfigs } from "./heldServerConfig.ts";
+import { makeSocketLink } from "./socketLink.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -50,6 +53,7 @@ import {
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
+import { registerEnvironmentLink } from "../environmentLink.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
@@ -192,11 +196,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
     ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
   };
-  // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
-  const onDemandSnapshots = (input: ServerConfigSubscriptionInput) => ({
-    ...input,
-    workspaceSnapshotsOnDemand: true,
-  });
+  const heldConfigs = makeHeldServerConfigs();
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const via = connection.target._tag === "RelayConnectionTarget" ? "relay" : "direct";
@@ -251,9 +251,21 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    const socketLink = yield* makeSocketLink({
+      pingInterval: options.pingInterval,
+      // Runs before RpcClient fails the open requests.
+      onTimeout: Effect.sync(() => {
+        pingTimedOut = true;
+      }),
+    });
+    yield* registerEnvironmentLink(connection.environmentId, {
+      isConstrained: socketLink.isConstrained,
+    });
     const layerSocket = Layer.effect(
       Socket.Socket,
-      Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
+      Effect.map(Effect.service(Socket.Socket), (socket) =>
+        batchSocketWrites(joinSocketFrameParts(socketLink.watch(socket))),
+      ),
     ).pipe(
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
@@ -265,24 +277,28 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
-        pingInterval: options.pingInterval,
-        pingTimeout: PING_TIMEOUT,
+        // The socket link pings instead, and only when the socket is silent.
+        pingInterval: Duration.infinity,
         retryTransientErrors: false,
         retryPolicy: Schedule.recurs(0),
-        // RpcClient runs this before it fails the open requests.
-        onPingTimeout: Effect.sync(() => {
-          pingTimedOut = true;
-        }),
       }).pipe(
         // Teardown sends an interrupt per open stream, and a write to a closed
         // socket waits out the client's 1s interrupt timeout before reconnecting.
         // Requests still go through, so they fail with the protocol error.
         Effect.map((protocol) => ({
           ...protocol,
-          send: (clientId, request, transferables) =>
-            request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)
-              ? Effect.void
-              : protocol.send(clientId, request, transferables),
+          run: (clientId, receive) =>
+            protocol.run(clientId, (response) => {
+              if (response._tag === "Chunk" || response._tag === "Exit") {
+                socketLink.responseReceived(String(response.requestId));
+              }
+              return receive(response);
+            }),
+          send: (clientId, request, transferables) => {
+            if (request._tag === "Request") socketLink.requestSent(String(request.id));
+            else if (Deferred.isDoneUnsafe(disconnected)) return Effect.void;
+            return protocol.send(clientId, request, transferables);
+          },
         })),
       ),
     ).pipe(
@@ -305,7 +321,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.ignore,
       Effect.forkScoped,
     );
-    const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const groupClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    const protocolClient: WsRpcProtocolClient = {
+      ...groupClient,
+      [WS_METHODS.subscribeServerConfig]: (input) =>
+        Stream.suspend(() =>
+          groupClient[WS_METHODS.subscribeServerConfig]({
+            ...input,
+            // Config state merges the snapshots it fetches back in, so no subscriber needs them broadcast.
+            workspaceSnapshotsOnDemand: true,
+            heldSections: heldConfigs.digests(connection.environmentId),
+          }).pipe(Stream.map(heldConfigs.restore(connection.environmentId))),
+        ),
+    };
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
       void,
@@ -322,7 +350,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let closingSession = false;
     const configRequestedAtMs = yield* Clock.currentTimeMillis;
     const serverConfigSource = protocolClient[WS_METHODS.subscribeServerConfig](
-      onDemandSnapshots(serverConfigInput),
+      serverConfigInput,
     ).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
@@ -511,7 +539,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           Effect.as(
             Equal.equals(input, serverConfigInput)
               ? serverConfigEvents
-              : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)),
+              : protocolClient[WS_METHODS.subscribeServerConfig](input),
           ),
         ),
       );

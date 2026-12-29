@@ -13,11 +13,13 @@ import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
 import type { RpcServer } from "effect/rpc";
 
+import type { TrackedClientLink } from "../clientLink.ts";
+
 const MAX_PENDING_CHUNKS = 8;
 const MAX_PENDING_BYTES = 64 * 1024;
 // Charge an envelope so tiny events cannot bypass the byte budget.
 const EVENT_OVERHEAD = 128;
-const isFull = (sizes: number[]) =>
+const windowIsFull = (sizes: number[]) =>
   sizes.length >= MAX_PENDING_CHUNKS ||
   sizes.reduce((total, size) => total + size, 0) >= MAX_PENDING_BYTES;
 // Terminal output is small chunks, so its window also caps bytes. The other streams
@@ -68,14 +70,21 @@ const chunkSize = (values: ReadonlyArray<unknown>) =>
 interface Window {
   readonly bytes: boolean;
   readonly sizes: number[];
+  /** The stream is held until the client's own ACK. */
+  waiting: boolean;
 }
 
 export function withOutputWindow(
   protocol: RpcServer.Protocol["Service"],
+  link?: TrackedClientLink,
 ): RpcServer.Protocol["Service"] {
   // RpcServer drops a disconnected client before its streams exit, so their Exit never
   // reaches send; departed clients are pruned when a window opens instead.
   const clients = new Map<number, Map<string, Window>>();
+  // Queued terminal output merges into one chunk, so a slow link takes one at a time.
+  const isFull = (window: Window) =>
+    windowIsFull(window.sizes) ||
+    (window.bytes && window.sizes.length > 0 && link?.isConstrained() === true);
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0];
   const windowFor = (clientId: number, requestId: string) => clients.get(clientId)?.get(requestId);
   const openWindow = Effect.fnUntraced(function* (
@@ -87,7 +96,7 @@ export function withOutputWindow(
     for (const id of clients.keys()) if (!connected.has(id)) clients.delete(id);
     let windows = clients.get(clientId);
     if (!windows) clients.set(clientId, (windows = new Map()));
-    if (!windows.has(requestId)) windows.set(requestId, { bytes, sizes: [] });
+    if (!windows.has(requestId)) windows.set(requestId, { bytes, sizes: [], waiting: false });
   });
   return {
     ...protocol,
@@ -105,9 +114,10 @@ export function withOutputWindow(
           } else if (message._tag === "Ack") {
             const window = windowFor(clientId, String(message.requestId));
             if (window) {
-              const wasFull = isFull(window.sizes);
+              link?.chunkReceived(String(message.requestId));
               window.sizes.shift();
-              if (!wasFull || isFull(window.sizes)) return Effect.void;
+              if (!window.waiting || isFull(window)) return Effect.void;
+              window.waiting = false;
             }
           }
           return write(clientId, message);
@@ -117,13 +127,17 @@ export function withOutputWindow(
     send: (clientId, response, transferables) =>
       Effect.suspend(() => {
         const send = protocol.send(clientId, response, transferables);
+        link?.departed();
         if (response._tag === "Exit") {
+          link?.streamEnded(String(response.requestId));
           clients.get(clientId)?.delete(String(response.requestId));
         } else if (response._tag === "Chunk") {
           const window = windowFor(clientId, String(response.requestId));
           if (window) {
+            link?.chunkSent(String(response.requestId));
             window.sizes.push(window.bytes ? chunkSize(response.values) : 0);
-            if (!isFull(window.sizes)) {
+            window.waiting = isFull(window);
+            if (!window.waiting) {
               return send.pipe(
                 Effect.andThen(() =>
                   receive(clientId, {

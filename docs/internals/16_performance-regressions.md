@@ -1,17 +1,18 @@
 # Performance regression checks
 
-One benchmark per surface, a CI gate on wire size, and a startup profiler:
+One benchmark per surface, one for slow links, a CI gate on wire size, and a startup profiler:
 
 | Checks                 | Run                               | Source                                                                       |
 | :--------------------- | :-------------------------------- | :--------------------------------------------------------------------------- |
 | Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
 | Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
 | Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
+| Slow links             | `vp run report:link`              | [`scripts/metrics/link`](../../scripts/metrics/link)                         |
 | Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
 | Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
 
-Each benchmark takes `run`, `ab <checkoutA> <checkoutB>` and `compare`, and `--help` says what
-each case measures. Isolated runs on a loaded machine say nothing: compare refs with `ab` on one
+Each surface benchmark takes `run`, `ab <checkoutA> <checkoutB>` and `compare`, and `--help` says
+what each case measures. Isolated runs on a loaded machine say nothing: compare refs with `ab` on one
 machine, which alternates them (A B, then B A) so drift lands on both sides.
 
 [`scripts/metrics/core`](../../scripts/metrics/core) is what the benchmarks share: the alternating
@@ -43,6 +44,19 @@ Core wire invariants:
 - **Incremental shell sync.** Initial shells send active navigation rows only (omitting archived
   rows, idle subagents, and older settled threads), and resumes send deltas rather than full
   snapshots.
+
+## Link metrics
+
+`report:link` runs the real server and the real client session over a loopback shaped with Linux
+netem (`--profile slow-3g`, `edge`, `lte` or `lan`), in a private network namespace that needs no
+root. It counts IP packets each way for an idle client, one watching a working thread, a blackout
+and a reconnect, and how stale the client gets.
+
+- Compare checkouts by running it in each at the same time, so machine load hits both.
+- Packet counts repeat well. Blackout recovery does not: it depends on where TCP's retransmission
+  backoff stood when the link returned.
+- Fewer packets with worse staleness is not a win. Read both.
+- `lan` and `lte` should barely move when a change targets slow links.
 
 ## Server process metrics
 

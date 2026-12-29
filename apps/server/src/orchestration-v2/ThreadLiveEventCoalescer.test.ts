@@ -13,9 +13,12 @@ import {
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
+import { ClientLink, makeClientLink } from "../clientLink.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
@@ -187,6 +190,39 @@ describe("ThreadLiveEventCoalescer", () => {
       yield* coalescer.offerAll(updates);
       yield* coalescer.end;
       expect(yield* coalescer.stream.pipe(Stream.runCollect)).toEqual([updates.at(-1)]);
+    }),
+  );
+
+  it.effect("keeps replacing updates on a slow link until the last chunk landed", () =>
+    Effect.gen(function* () {
+      const link = yield* makeClientLink;
+      link.chunkSent("thread");
+      yield* TestClock.adjust("400 millis");
+      const coalescer = yield* makeThreadLiveEventCoalescer().pipe(
+        Effect.provideService(ClientLink, link.service),
+      );
+      const updates = [
+        makeToolActivity(1),
+        makeToolActivity(2),
+        makeToolActivity(3, { kind: "tool.completed" }),
+        makeToolActivity(4, { toolCallId: "call-next" }),
+        makeToolActivity(5, { toolCallId: "call-next" }),
+      ];
+      for (const update of updates) {
+        yield* coalescer.offer(update);
+        yield* TestClock.adjust("1 second");
+      }
+      const received = yield* coalescer.stream.pipe(
+        Stream.chunks,
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      link.chunkReceived("thread");
+      expect(Option.getOrThrow(yield* Fiber.join(received))).toEqual([
+        updates[1],
+        updates[2],
+        updates[4],
+      ]);
     }),
   );
 

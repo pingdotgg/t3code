@@ -1,3 +1,4 @@
+import { isEnvironmentLinkConstrained } from "@t3tools/client-runtime/environment-link";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 
@@ -49,7 +50,7 @@ export function usePullRequestIntentPrefetch(
   );
   return useStableCallback((next: PullRequestIntentTarget | null) => {
     clearTimeout(timer.current);
-    if (next === null) {
+    if (next === null || isEnvironmentLinkConstrained(next.environmentId)) {
       setTarget(null);
       return;
     }

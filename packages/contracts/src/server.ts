@@ -952,6 +952,34 @@ export const ServerConfigStreamEvent = Schema.Union([
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 
+/** The large parts of a config that seldom change between two connections. */
+export const SERVER_CONFIG_SECTIONS = ["providers", "settings", "keybindings"] as const;
+
+export const ServerConfigSectionDigests = Schema.Record(Schema.String, Schema.String);
+export type ServerConfigSectionDigests = typeof ServerConfigSectionDigests.Type;
+
+const { providers, settings, keybindings, ...serverConfigRest } = ServerConfig.fields;
+
+/** A snapshot without the sections whose digest the client already named. */
+const ServerConfigStreamSnapshotSectionsEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("snapshotSections"),
+  config: Schema.Struct(serverConfigRest),
+  sections: Schema.Struct({
+    providers: Schema.optionalKey(providers),
+    settings: Schema.optionalKey(settings),
+    keybindings: Schema.optionalKey(keybindings),
+  }),
+  digests: ServerConfigSectionDigests,
+});
+
+/** What the subscription sends. Only clients that sent `heldSections` get `snapshotSections`. */
+export const ServerConfigSubscriptionEvent = Schema.Union([
+  ServerConfigStreamEvent,
+  ServerConfigStreamSnapshotSectionsEvent,
+]);
+export type ServerConfigSubscriptionEvent = typeof ServerConfigSubscriptionEvent.Type;
+
 export const ServerSelfUpdateOutcome = Schema.Struct({
   id: TrimmedNonEmptyString,
   fromVersion: TrimmedNonEmptyString,

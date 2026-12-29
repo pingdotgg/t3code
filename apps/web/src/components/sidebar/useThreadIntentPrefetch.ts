@@ -1,3 +1,4 @@
+import { isEnvironmentLinkConstrained } from "@t3tools/client-runtime/environment-link";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 
@@ -11,7 +12,8 @@ const RELEASE_DELAY_MS = 1_000;
 /**
  * Loads a thread's detail once the pointer rests on its row, or at pointerdown, so the click
  * renders the timeline in its first frame instead of an empty one. The opened thread holds its own
- * subscription, so the row lets go soon after the pointer leaves.
+ * subscription, so the row lets go soon after the pointer leaves. A constrained link waits for the
+ * pointerdown: there, threads the pointer only rests on would delay the one that gets opened.
  */
 export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -40,6 +42,7 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   return {
     onPointerEnter: (event: React.PointerEvent) => {
       if (event.pointerType !== "mouse") return;
+      if (isEnvironmentLinkConstrained(threadRef.environmentId)) return;
       clearTimeout(timer.current);
       timer.current = setTimeout(start, release.current === null ? INTENT_DELAY_MS : 0);
     },

@@ -1,4 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import { makeActivityLeases } from "@t3tools/client-runtime/environment-link";
 import { EnvironmentRpcSubscriptionObserver, request } from "@t3tools/client-runtime/rpc";
 import {
   type BackgroundScope,
@@ -26,7 +27,6 @@ import {
 const REPORT_INTERVAL_MS = 25_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
 const REPORT_TIMEOUT_MS = 15_000;
-const LEASE_TTL_MS = 45_000;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
 
 function normalizeAppState(
@@ -51,6 +51,7 @@ export const layerObserver = Layer.succeed(
 export const layerReporter = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const leaseFor = makeActivityLeases();
     const storage = yield* MobileStorage.MobileStorage;
     const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
       Effect.map((deviceId) => `mobile-${deviceId}`),
@@ -66,30 +67,38 @@ export const layerReporter = Layer.effectDiscard(
       const entries = yield* SubscriptionRef.get(registry.entries);
       yield* Effect.forEach(
         entries.keys(),
-        (environmentId) =>
-          registry
-            .run(
-              environmentId,
-              request(WS_METHODS.serverReportClientActivity, {
-                environmentId: environmentId as EnvironmentId,
-                clientId,
-                clientKind: "mobile",
-                visible: foreground,
-                focused: foreground,
-                recentlyInteracted: foreground,
-                appState: normalizeAppState(appState),
-                scopes: [
-                  ...BASELINE_SCOPES,
-                  ...retainedMobileBackgroundScopes(environmentId as EnvironmentId),
-                ],
-                ttlMs: LEASE_TTL_MS,
-                observedAt: DateTime.makeUnsafe(observedAtMs),
-              }),
-            )
-            // Not `ignore`: tearing down an environment mid-request interrupts its report,
-            // and an interrupt leaking out here would end the reporting loop for good.
-            // The timeout covers a live connection that never answers, which would stall it.
-            .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause),
+        (environmentId) => {
+          const activity = {
+            environmentId: environmentId as EnvironmentId,
+            clientId,
+            clientKind: "mobile",
+            visible: foreground,
+            focused: foreground,
+            recentlyInteracted: foreground,
+            appState: normalizeAppState(appState),
+            scopes: [
+              ...BASELINE_SCOPES,
+              ...retainedMobileBackgroundScopes(environmentId as EnvironmentId),
+            ],
+          } as const;
+          const lease = leaseFor(activity.environmentId, activity, observedAtMs);
+          if (lease === null) return Effect.void;
+          return (
+            registry
+              .run(
+                environmentId,
+                request(WS_METHODS.serverReportClientActivity, {
+                  ...activity,
+                  ...lease,
+                  observedAt: DateTime.makeUnsafe(observedAtMs),
+                }),
+              )
+              // Not `ignore`: tearing down an environment mid-request interrupts its report,
+              // and an interrupt leaking out here would end the reporting loop for good.
+              // The timeout covers a live connection that never answers, which would stall it.
+              .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause)
+          );
+        },
         { concurrency: "unbounded", discard: true },
       );
     }).pipe(Effect.withSpan("mobile.backgroundActivity.report"));

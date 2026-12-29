@@ -9,6 +9,7 @@ import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { ClientLink } from "../clientLink.ts";
 import {
   LiveStreamBufferError,
   makeLiveStreamBudget,
@@ -83,6 +84,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
   readonly maxSerializedBytes?: number;
 }) {
   const coalescerScope = yield* Effect.scope;
+  const link = yield* ClientLink;
   const budget = yield* makeLiveStreamBudget(options);
   const cleanupComplete = yield* Deferred.make<void>();
   const output = yield* Queue.unbounded<
@@ -120,6 +122,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
 
   const flushWindow = (generation: number) =>
     Effect.sleep(COALESCE_WINDOW).pipe(
+      Effect.andThen(link.departure("live")),
       Effect.andThen(
         mutex.withPermits(1)(
           Effect.suspend(() => (generation === windowGeneration ? flushPending() : Effect.void)),
@@ -133,6 +136,11 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
         }),
       ),
     );
+
+  const startWindow = Effect.fnUntraced(function* () {
+    const generation = ++windowGeneration;
+    windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
+  });
 
   // Keep each source batch together so a synchronization marker cannot pass
   // events already pulled from PubSub but still being coalesced.
@@ -160,10 +168,7 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
                 ),
                 Effect.uninterruptible,
               );
-              if (startsWindow) {
-                const generation = ++windowGeneration;
-                windowFiber = yield* Effect.forkIn(flushWindow(generation), coalescerScope);
-              }
+              if (startsWindow) yield* startWindow();
               if (pendingUpdates.size >= MAX_PENDING_UPDATES) {
                 yield* cancelWindow();
                 windowGeneration += 1;
@@ -177,6 +182,13 @@ export const makeThreadLiveEventCoalescer = Effect.fn(
                 Effect.tap((item) => Effect.sync(() => pendingUpdates.add(item))),
                 Effect.uninterruptible,
               );
+              if (pendingUpdates.size < MAX_PENDING_UPDATES && !(yield* link.clear("live"))) {
+                // Later updates must not move ahead of this event.
+                latestUpdates.clear();
+                pendingKeys.clear();
+                if (startsWindow) yield* startWindow();
+                return;
+              }
             }
             yield* cancelWindow();
             windowGeneration += 1;

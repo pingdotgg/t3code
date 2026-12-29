@@ -416,7 +416,8 @@ import {
   DeviceShutdownInput,
 } from "./device.ts";
 import {
-  ServerConfigStreamEvent,
+  ServerConfigSectionDigests,
+  ServerConfigSubscriptionEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
   ServerPrepareTriageError,
@@ -2562,8 +2563,10 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
+    /** Digests of the config sections the client holds. Snapshots then leave those out. */
+    heldSections: Schema.optional(ServerConfigSectionDigests),
   }),
-  success: ServerConfigStreamEvent,
+  success: ServerConfigSubscriptionEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
   stream: true,
 });
