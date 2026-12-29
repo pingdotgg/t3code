@@ -39,6 +39,9 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "thread.unarchived",
   "thread.settled",
   "thread.unsettled",
+  // Pinning a settled thread or a guest message in it also ends Settled.
+  "thread.pinned",
+  "thread.guest-share-updated",
   "thread.deleted",
 ]);
 
