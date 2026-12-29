@@ -1,13 +1,13 @@
 import {
   type WorkflowCounts,
   type WorkflowHook,
-  WorkflowQuestion,
   type WorkflowRunReference,
   type WorkflowRunsAboutInput,
-  applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
   type WorkflowRunsUpdate,
-} from "@t3tools/contracts";
+  WorkflowQuestion,
+  applyWorkflowRunsUpdate,
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -116,8 +116,14 @@ export class Workflows extends Context.Service<
       runId: string,
       name: string,
       value: Schema.Json,
-      /** Who answered, as the server knows them; kept with the answer. */
-      answeredBy?: { readonly label: string; readonly sessionId?: string | undefined },
+      /**
+       * Who answered, as the server knows them; kept with the answer. Looked up as part of
+       * answering, so a caller that leaves during the lookup does not take the answer with it.
+       */
+      answeredBy?: Effect.Effect<{
+        readonly label: string;
+        readonly sessionId?: string | undefined;
+      }>,
     ) => Effect.Effect<void, WorkflowInputError>;
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;

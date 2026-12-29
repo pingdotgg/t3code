@@ -9,11 +9,12 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as EffectAcpErrors from "effect-acp/errors";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
   applyFxEffortDefault,
@@ -48,6 +49,7 @@ import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel
 import { FxProviderCapabilities } from "./constants.ts";
 export { FX_DRIVER_KIND } from "./constants.ts";
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const decodeFxSteeringCapability = Schema.decodeUnknownOption(
   Schema.Struct({ fx: Schema.Struct({ steering: Schema.Literal(true) }) }),
 );
@@ -201,7 +203,7 @@ export interface FxAdapterOptions {
   ) => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     EffectAcpErrors.AcpError,
-    ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
@@ -239,6 +241,14 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
+    promptFailure: (cause) =>
+      isAcpRequestError(cause) && cause.code === -32602
+        ? makeProviderFailure({
+            class: "provider_error",
+            message: cause.errorMessage,
+            code: String(cause.code),
+          })
+        : undefined,
     extractSubagentUpdate: extractFxSubagentUpdate,
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
@@ -257,6 +267,7 @@ export const makeFxAdapter = Effect.fn("makeFxAdapter")(function* (options: FxAd
     instanceId: options.instanceId,
     flavor: makeFxAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
+    environment: options.environment,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.testHooks === undefined ? {} : { testHooks: options.testHooks }),
   });

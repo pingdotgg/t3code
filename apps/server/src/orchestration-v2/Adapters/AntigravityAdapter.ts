@@ -1,11 +1,8 @@
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
-  type ProviderSetupError,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +27,7 @@ import {
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
+  applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
   legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
@@ -39,6 +37,8 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravitySubagentTranscriptBatch,
+  readAntigravityBackgroundTaskToolCallId,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -133,6 +133,7 @@ function subagentModelSelection(
 export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly makeRuntime: (
     input: AntigravityAdapterRuntimeInput,
   ) => Effect.Effect<
@@ -412,13 +413,33 @@ export function makeAntigravityAcpAdapterFlavor(
         ),
       } satisfies typeof runtime;
     },
-    Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
       cause._tag === "ProviderSetupError"
         ? new EffectAcpErrors.AcpTransportError({ detail: cause.detail, cause })
         : cause,
     ),
   );
+
+  const wrapSubagentTranscriptReader = (
+    profileDir: string,
+    reader: typeof readAntigravitySubagentTranscript,
+  ): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+    Effect.fn("AntigravityAdapter.readSubagentTranscript")(function* ({ sessionId, ...input }) {
+      const transcript = yield* reader({
+        ...input,
+        profileDirectory: profileDir,
+        rootSessionId: sessionId,
+      });
+      if (!transcript.model || !options.models) return transcript;
+      return {
+        ...transcript,
+        modelSelection: subagentModelSelection(
+          options.instanceId,
+          yield* options.models,
+          transcript.model,
+        ),
+      };
+    });
 
   return {
     driver: ANTIGRAVITY_PROVIDER,
@@ -487,15 +508,21 @@ export function makeAntigravityAcpAdapterFlavor(
           !antigravityModelOptions(yield* runtime.getConfigOptions).some(
             (option) => option.value === model,
           ));
-      const applied = yield* applyAntigravityAcpModelSelection({
+      const appliedModel = yield* applyAntigravityAcpModelSelection({
         runtime,
         model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      const wroteLevel = yield* applyAntigravityThinkingLevel({
+        runtime,
+        modelSelection,
+        appliedModel,
+        models: yield* options.models ?? Effect.succeed([]),
+      });
       // Until T3 sets a level in a fresh session, the level agy reports for each selected model is
       // that model's default, as in the catalog probe. Resumed sessions carry a saved level.
-      if (setsLevel) {
+      if (setsLevel || wroteLevel) {
         untouchedSessionIds.delete(startResult.sessionId);
       } else if (untouchedSessionIds.has(startResult.sessionId) && options.onModelDefaults) {
         const configOptions = yield* runtime.getConfigOptions;
@@ -503,7 +530,7 @@ export function makeAntigravityAcpAdapterFlavor(
           yield* options.onModelDefaults(configOptions);
         }
       }
-      return applied;
+      return appliedModel;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
@@ -546,47 +573,58 @@ export function makeAntigravityAcpAdapterFlavor(
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
-          subagentsOutlivingPrompt: ({
-            sessionId,
-            nativeTaskIds,
-            childSessionIds,
-            parkedChildrenOnly,
-            parkedTaskIds,
-          }) =>
-            readAntigravityChildrenAtWork({
-              profileDirectory,
-              rootSessionId: sessionId,
-              toolCallIds: nativeTaskIds,
-              ...(childSessionIds === undefined ? {} : { childSessionIds }),
-              ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
-              ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-            }),
-          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
-          readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
-            function* ({ sessionId, ...input }) {
-              const transcript = yield* readAntigravitySubagentTranscript({
-                ...input,
+          subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
+            function* ({
+              sessionId,
+              nativeTaskIds,
+              childSessionIds,
+              parkedChildrenOnly,
+              parkedTaskIds,
+            }) {
+              const { models, ...report } = yield* readAntigravityChildrenAtWork({
                 profileDirectory,
                 rootSessionId: sessionId,
+                toolCallIds: nativeTaskIds,
+                ...(childSessionIds === undefined ? {} : { childSessionIds }),
+                ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+                ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
               });
-              if (!transcript.model || !options.models) return transcript;
+              if (models === undefined) return report;
+              const catalog = options.models === undefined ? [] : yield* options.models;
               return {
-                ...transcript,
-                modelSelection: subagentModelSelection(
-                  options.instanceId,
-                  yield* options.models,
-                  transcript.model,
+                ...report,
+                models: new Map(
+                  [...models].map(([taskId, model]) => [
+                    taskId,
+                    {
+                      model,
+                      modelSelection: subagentModelSelection(options.instanceId, catalog, model),
+                    },
+                  ]),
                 ),
               };
             },
           ),
-          hasPendingReply: (sessionId: string) =>
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          outlivingSubagentsAtWork: ({ sessionId }) =>
+            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          readSubagentTranscript: wrapSubagentTranscriptReader(
+            profileDirectory,
+            readAntigravitySubagentTranscript,
+          ),
+          makeSubagentTranscriptBatch: () =>
+            wrapSubagentTranscriptReader(
+              profileDirectory,
+              makeAntigravitySubagentTranscriptBatch(),
+            ),
+          hasPendingReply: (sessionId, promptSentAt) =>
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
+              promptSentAt,
             }),
+          backgroundTaskToolCallId: (sessionId, taskId) =>
+            readAntigravityBackgroundTaskToolCallId({ profileDirectory, sessionId, taskId }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({
               profileDirectory,
@@ -612,6 +650,7 @@ export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(functi
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
+    ...(options.environment === undefined ? {} : { environment: options.environment }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

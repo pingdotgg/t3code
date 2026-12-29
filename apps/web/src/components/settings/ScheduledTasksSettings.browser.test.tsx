@@ -1,18 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
-  DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
-  type ServerProvider,
-  type UnifiedSettings,
   ScheduledTaskId,
   ThreadId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -60,12 +61,20 @@ const threadFamilyRead = {
   ],
 };
 
+const taskReaders = vi.hoisted(() => new Set<() => void>());
 const state = vi.hoisted(() => ({
   connected: true,
   pendingPhase: null as "connecting" | "connected" | null,
   tasksLoaded: true,
   remove: vi.fn(),
-  tasks: [] as ScheduledTask[],
+  taskRows: [] as ScheduledTask[],
+  get tasks() {
+    return this.taskRows;
+  },
+  set tasks(rows: ScheduledTask[]) {
+    this.taskRows = rows;
+    for (const notify of taskReaders) notify();
+  },
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
@@ -172,18 +181,26 @@ vi.mock(import("../../state/threads"), async (original) => {
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
   };
 });
-// Mirrors the real query: a null request (disconnected environment) has no data.
+function subscribeToTasks(notify: () => void) {
+  taskReaders.add(notify);
+  return () => void taskReaders.delete(notify);
+}
+// Mirrors the real query: a null request (disconnected environment) has no data, and a changed
+// list re-renders its readers.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: unknown) => ({
-    data:
-      request === null || request === threadFamilyRead
-        ? request
-        : { tasks: state.tasksLoaded ? state.tasks : [] },
-    error: null,
-    isPending: false,
-    refresh: vi.fn(),
-  })) as never,
+  useEnvironmentQuery: ((request: unknown) => {
+    const tasks = useSyncExternalStore(subscribeToTasks, () => state.tasks);
+    return {
+      data:
+        request === null || request === threadFamilyRead
+          ? request
+          : { tasks: state.tasksLoaded ? tasks : [] },
+      error: null,
+      isPending: false,
+      refresh: vi.fn(),
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
@@ -281,31 +298,24 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false])(
-    "keeps model options when the same model is reselected (existing task: %s)",
-    async (editing) => {
-      const selection = setupEffortTask();
-      await using screen = await render(
-        <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
-      );
-      if (!editing) {
-        await screen.getByRole("button", { name: "New task" }).click();
-        await page.getByRole("combobox", { name: "Workspace" }).click();
-        await page.getByRole("option", { name: "Use the project checkout" }).click();
-      }
-      await fillTitleAndPrompt();
-      await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
-      await page.getByRole("option", { name: /GPT-5.4/ }).click();
-      await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: editing ? "Save task" : "Create task" }).click();
-      await vi.waitFor(() =>
-        expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
-          environmentId,
-          input: expect.objectContaining({ modelSelection: selection }),
-        }),
-      );
-    },
-  );
+  it("keeps model options when the same model is reselected on a new task", async () => {
+    const selection = setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    await page.getByRole("combobox", { name: "Workspace" }).click();
+    await page.getByRole("option", { name: "Use the project checkout" }).click();
+    await fillTitleAndPrompt();
+    await page.getByRole("button", { name: "Model: GPT-5.4", exact: true }).click();
+    await page.getByRole("option", { name: /GPT-5.4/ }).click();
+    await expect.element(page.getByRole("button", { name: "High", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Create task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ modelSelection: selection }),
+      }),
+    );
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
@@ -329,7 +339,7 @@ describe("ScheduledTasksSettings", () => {
 
     await screen.rerender(<ScheduledTasksSettings />);
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+    await page.getByRole("button", { name: "Model: GPT-5.4", exact: true }).click();
     await page.getByRole("option", { name: /Plain model/ }).click();
     expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
     await page.getByRole("button", { name: "Save task" }).click();
@@ -341,6 +351,52 @@ describe("ScheduledTasksSettings", () => {
         }),
       }),
     );
+  });
+
+  it.each([
+    { runs: "in new threads", threadId: null, hidden: "gpt-5.4", name: "Model: GPT-5.4" },
+    {
+      runs: "in one thread",
+      threadId: task.threadId,
+      hidden: "gpt-5.5",
+      name: "Model: Bound model",
+    },
+  ])("names the hidden model of a task that runs $runs", async ({ threadId, hidden, name }) => {
+    const selection = setupEffortTask();
+    state.tasks = [{ ...task, threadId, modelSelection: selection }];
+    state.settings = {
+      ...state.settings,
+      providerModelPreferences: {
+        [selection.instanceId]: { hiddenModels: [hidden], modelOrder: [] },
+      },
+    };
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByRole("button", { name: "Save task" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name, exact: true }), { timeout: 3_000 })
+      .toBeVisible();
+  });
+
+  it("keeps changes another client saved while the form was open", async () => {
+    setupEffortTask();
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "New title");
+    const live = { ...state.tasks[0]!, prompt: "Prompt from another client", enabled: false };
+    state.tasks = [live];
+    await screen.rerender(
+      <ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />,
+    );
+    // Any task's run sends the whole list again.
+    state.tasks = [{ ...live }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    // Fields left out of the request keep their stored value.
+    expect({ ...live, ...state.upsert.mock.lastCall?.[1].input }).toMatchObject({
+      title: "New title",
+      prompt: live.prompt,
+      enabled: false,
+    });
   });
 
   it("shows loading instead of disconnected while a machine's config is pending", async () => {
