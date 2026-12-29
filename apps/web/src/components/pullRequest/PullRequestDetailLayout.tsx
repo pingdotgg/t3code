@@ -120,7 +120,7 @@ export function PullRequestDetailTabBar<Tab extends string>({
     >
       <ToggleGroup
         className="max-w-full shrink-0 flex-wrap"
-        size="segmented"
+        size={tabs.length > 4 ? "compact" : "segmented"}
         variant="segmented"
         value={[value]}
         onValueChange={(next) => {
