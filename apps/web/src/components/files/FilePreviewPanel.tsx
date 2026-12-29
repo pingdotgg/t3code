@@ -879,7 +879,8 @@ function useFileLineReveal(
       const { position } = state;
       // A pending line reveal owns the scroll position.
       if (position && (revealLine === null || state.handledRequestId === revealRequestId)) {
-        const { line, offset } = position;
+        const { offset } = position;
+        let { line } = position;
         let frameId = 0;
         let scrollsLeft = REVEAL_MAX_ATTEMPTS;
         const readerInput = new AbortController();
@@ -907,6 +908,8 @@ function useFileLineReveal(
               : Infinity;
             // Rows measured on arrival can make the file taller than the height that clamped the scroll.
             if (line !== null && distance > scrollContainer.clientHeight && scrollsLeft > 0) {
+              // The file can have lost the saved line since.
+              line = resolveRevealLine(instance.file?.contents, line, complete) ?? line;
               scrollToSavedLine(line);
               return;
             }
@@ -930,7 +933,8 @@ function useFileLineReveal(
               line === null
                 ? scrollContainer.scrollHeight - scrollContainer.clientHeight >= offset
                 : scrollContainer.scrollHeight >= Math.floor(instance.height) &&
-                  resolveRevealLine(instance.file?.contents, line, complete) !== null;
+                  (complete !== false ||
+                    resolveRevealLine(instance.file?.contents, line, complete) !== null);
             if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
               restoreScroll(attempt + 1);
             } else if (line === null) {
