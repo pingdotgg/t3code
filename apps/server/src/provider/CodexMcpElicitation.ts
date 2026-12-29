@@ -462,9 +462,16 @@ export function mcpElicitationOffersSessionApproval(payload: McpElicitationRespo
 }
 
 function isPlainRefusal(value: string, label?: string | null): boolean {
-  // A refusal label alone can mask an affirmative wire value (and vice versa).
-  const refusal = /^(no|deny|decline|reject|refuse)$/i;
-  return refusal.test(value.trim()) && (!label?.trim() || refusal.test(label.trim()));
+  if (!/^(no|deny|decline|reject|refuse)$/i.test(value.trim())) return false;
+  if (!label?.trim()) return true;
+  // "Do not notify" describes an opt-out. "Approve? No" gives conflicting signals.
+  const words = choiceWords(label);
+  return (
+    isRefusingChoice(label) &&
+    /^(?:no|deny|decline|reject|refuse|do not|dont|never|not)\b/.test(words.join(" ")) &&
+    !words.some((word) => APPROVING_CHOICE_WORDS.has(word) || word === "once") &&
+    !mcpElicitationPersistenceDecision(label)
+  );
 }
 
 export function toMcpElicitationResponse(
@@ -549,7 +556,15 @@ export function mcpElicitationRequiresConfirmation(payload: McpElicitationRespon
   return fields.some(([key, field]) => {
     const answer = answers.get(key);
     if (field.type === "boolean" && answer === true) {
-      return /^(accept|allow|approve|approval|confirm|confirmation|consent)$/i.test(key.trim());
+      // A compound setting like allowNotifications is not by itself a consent prompt.
+      const confirmation = /^(approve|approval|confirm|confirmation|consent)$/;
+      return (
+        /^(accept|allow)$/i.test(key.trim()) ||
+        choiceWords(key).some((word) => confirmation.test(word)) ||
+        choiceWords(field.title ?? "").some(
+          (word) => confirmation.test(word) || word === "accept" || word === "allow",
+        )
+      );
     }
     return (
       typeof answer === "string" &&

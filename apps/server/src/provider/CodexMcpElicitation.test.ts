@@ -241,7 +241,12 @@ describe("Codex MCP elicitation approvals", () => {
 
     const withRefusals = form({
       approval: { type: "string", enum: ["once", "deny"] },
-      notify: { type: "string", enum: ["yes", "no"], default: "no" },
+      notify: {
+        type: "string",
+        enum: ["yes", "no"],
+        enumNames: ["Notify", "Do not notify"],
+        default: "no",
+      },
       alerts: { type: "array", items: { type: "string", enum: ["yes", "no"] }, default: ["no"] },
     });
     NodeAssert.equal(mcpElicitationRequiresConfirmation(withRefusals), true);
@@ -259,6 +264,7 @@ describe("Codex MCP elicitation approvals", () => {
     for (const field of [
       { items: { type: "string" as const, enum: ["allow_always"] }, default: ["allow_always"] },
       { items: { anyOf: [{ const: "allow", title: "No" }] }, default: ["allow"] },
+      { items: { anyOf: [{ const: "no", title: "Approve? No" }] }, default: ["no"] },
       { items: { anyOf: [{ const: "tool", title: "Always allow this tool" }] }, default: ["tool"] },
     ]) {
       NodeAssert.deepStrictEqual(
@@ -361,6 +367,16 @@ describe("Codex MCP elicitation approvals", () => {
   });
 
   it("requires confirmation for explicit refusals and non-Codex empty forms", () => {
+    const flag = { type: "boolean", default: true } as const;
+    for (const key of ["approve", "approval_choice", "confirmSend"]) {
+      NodeAssert.equal(mcpElicitationRequiresConfirmation(form({ [key]: flag })), true, key);
+    }
+    NodeAssert.equal(
+      mcpElicitationRequiresConfirmation(
+        form({ proceed: { ...flag, title: "Approve sending this email?" } }),
+      ),
+      true,
+    );
     for (const values of [
       ["allow_once", "deny_once"],
       ["approve", "reject"],
