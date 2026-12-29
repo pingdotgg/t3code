@@ -60,6 +60,8 @@ const branch = "feature/rewind";
 interface Options {
   /** The project folder is a repository, so the task folder checks it out; otherwise it is linked. */
   readonly projectIsRepository: boolean;
+  /** The thread works in a plain worktree of the project, with `child` as a submodule. */
+  readonly submodule?: true;
 }
 
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
@@ -260,7 +262,16 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       projectCommands: "permitted",
     })
     .pipe(Effect.provide(TestClock.layer()));
-  const worktreePath = taskFolder.projectPath;
+  let worktreePath = taskFolder.projectPath;
+  if (options.submodule) {
+    const allowFile = ["-c", "protocol.file.allow=always"];
+    yield* repository(path.join(tmp, "library"));
+    yield* run(shop, ...allowFile, "submodule", "add", path.join(tmp, "library"), "child");
+    yield* run(shop, "commit", "-m", "add child");
+    worktreePath = path.join(tmp, "worktree");
+    yield* run(shop, "worktree", "add", "-b", "feature/submodule", worktreePath);
+    yield* run(worktreePath, ...allowFile, "submodule", "update", "--init");
+  }
   const folders = {
     shop: worktreePath,
     api: path.join(worktreePath, "api"),
@@ -769,6 +780,131 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
         2: "stale",
         3: "stale",
       });
+    }),
+  ),
+);
+
+it.live("a plain worktree's rewind names a submodule whose snapshot was refused", () =>
+  withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const child = path.join(folders.shop, "child");
+      const files = [path.join(folders.shop, "a.txt"), path.join(child, "a.txt")] as const;
+      const edit = (contents: string) =>
+        Effect.forEach(files, (file) => write(file, contents), { discard: true });
+      const contents = Effect.forEach(files, read);
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+      // As a refused capture leaves it: an error on record, and no ref in the submodule.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const childScope = checkpointScopes.find((scope) => scope.label === "child")!;
+      for (const checkpoint of checkpoints) {
+        if (checkpoint.ordinalWithinScope !== 2) continue;
+        yield* thread.run(child, "update-ref", "-d", checkpoint.ref);
+        if (checkpoint.scopeId !== childScope.id) continue;
+        yield* thread.apply({
+          type: "checkpoint.captured",
+          nodeId: checkpoint.nodeId,
+          payload: { ...checkpoint, status: "error", files: [] },
+        });
+      }
+      yield* thread.turn(3, edit("3"));
+      const requestId = CommandId.make("command:rewind:submodule");
+
+      yield* thread.rewind(2, requestId);
+
+      assert.deepEqual(yield* contents, ["2", "3"]);
+      assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
+        requestId,
+        repositories: ["child"],
+      });
+
+      yield* thread.rewind(1);
+
+      assert.deepEqual(yield* contents, ["1", "1"]);
+    }),
+  ),
+);
+
+it.live(
+  "a plain worktree's rewind completes when a submodule's snapshots went with its checkout",
+  () =>
+    withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read } = thread;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const child = path.join(folders.shop, "child");
+        const files = [path.join(folders.shop, "a.txt"), path.join(child, "a.txt")] as const;
+        const edit = (contents: string) =>
+          Effect.forEach(files, (file) => write(file, contents), { discard: true });
+        yield* thread.turn(1, edit("1"));
+        yield* thread.turn(2, edit("2"));
+        for (const { ref } of (yield* thread.records).checkpoints) {
+          yield* thread.run(child, "update-ref", "-d", ref);
+        }
+        const requestId = CommandId.make("command:rewind:recreated");
+
+        yield* thread.rewind(1, requestId);
+
+        assert.deepEqual(yield* Effect.forEach(files, read), ["1", "2"]);
+        assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
+          requestId,
+          repositories: ["child"],
+        });
+      }),
+    ),
+);
+
+it.live("a plain worktree's rewind restores a submodule its own records missed a turn of", () =>
+  withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const file = path.join(folders.shop, "child", "README.md");
+      yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"));
+      yield* thread.turn(2, write(file, "two\n"));
+      yield* thread.turn(3, write(file, "three\n"));
+      // A restart during turn 2 leaves only the baseline turn 3 took.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const childScope = checkpointScopes.find((scope) => scope.label === "child")!;
+      for (const checkpoint of checkpoints) {
+        if (checkpoint.scopeId !== childScope.id || checkpoint.ordinalWithinScope === 3) continue;
+        yield* thread.apply({
+          type: "checkpoint.captured",
+          nodeId: checkpoint.nodeId,
+          payload:
+            checkpoint.ordinalWithinScope === 2
+              ? { ...checkpoint, runId: null }
+              : { ...checkpoint, status: "stale" },
+        });
+      }
+
+      yield* thread.rewind(1, CommandId.make("command:rewind:gap"));
+
+      assert.equal(yield* read(file), "start\n");
+      assert.isUndefined((yield* store.getThread(threadId)).rollbackUnrestored);
+    }),
+  ),
+);
+
+it.live("a plain worktree's rewind is refused while a submodule it would restore is locked", () =>
+  withThread({ projectIsRepository: true, submodule: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const child = path.join(folders.shop, "child");
+      const files = [path.join(folders.shop, "a.txt"), path.join(child, "a.txt")] as const;
+      const edit = (contents: string) =>
+        Effect.forEach(files, (file) => write(file, contents), { discard: true });
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+      const lock = yield* thread.run(child, "rev-parse", "--git-path", "index.lock");
+      yield* write(path.resolve(child, lock), "");
+
+      yield* thread.rewind(1).pipe(Effect.flip);
+
+      assert.deepEqual(yield* Effect.forEach(files, read), ["2", "2"]);
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
     }),
   ),
 );
