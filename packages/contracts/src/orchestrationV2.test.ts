@@ -17,6 +17,7 @@ import {
 import { ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
   latestProviderTurnForAttempt,
+  latestResultCompletedAt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2ProviderCapabilities,
@@ -776,6 +777,47 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("latestResultCompletedAt", () => {
+  it("returns null for a quiet run with no prior result", () => {
+    const earlier = DateTime.makeUnsafe("2026-04-19T00:00:00.000Z");
+    expect(
+      latestResultCompletedAt({
+        latestRunQuiet: true,
+        lastResultAt: null,
+        latestRunCompletedAt: now,
+      }),
+    ).toBeNull();
+    expect(
+      latestResultCompletedAt({
+        latestRunQuiet: true,
+        lastResultAt: undefined,
+        latestRunCompletedAt: now,
+      }),
+    ).toBeNull();
+    expect(
+      latestResultCompletedAt({
+        latestRunQuiet: true,
+        lastResultAt: earlier,
+        latestRunCompletedAt: now,
+      }),
+    ).toEqual(earlier);
+    expect(
+      latestResultCompletedAt({
+        latestRunQuiet: false,
+        lastResultAt: earlier,
+        latestRunCompletedAt: now,
+      }),
+    ).toEqual(now);
+    expect(
+      latestResultCompletedAt({
+        latestRunQuiet: undefined,
+        lastResultAt: null,
+        latestRunCompletedAt: now,
+      }),
+    ).toEqual(now);
   });
 });
 

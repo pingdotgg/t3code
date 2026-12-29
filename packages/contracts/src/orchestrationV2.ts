@@ -2959,8 +2959,7 @@ export const latestResultCompletedAt = (
     OrchestrationV2ThreadShell,
     "latestRunQuiet" | "lastResultAt" | "latestRunCompletedAt"
   >,
-) =>
-  (shell.latestRunQuiet === true ? shell.lastResultAt : null) ?? shell.latestRunCompletedAt ?? null;
+) => (shell.latestRunQuiet === true ? shell.lastResultAt : shell.latestRunCompletedAt) ?? null;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
