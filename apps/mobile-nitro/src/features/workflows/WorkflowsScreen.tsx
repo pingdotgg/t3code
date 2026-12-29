@@ -276,7 +276,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
-      JSON.stringify(environments.map((environment) => environment.environmentId)),
+      JSON.stringify(environments.map((environment) => environment.environmentId).toSorted()),
     ),
   );
   const preferences = useAtomValue(preferencesAtom);

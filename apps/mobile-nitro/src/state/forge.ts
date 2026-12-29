@@ -351,8 +351,9 @@ function sameForgeEnvironments(
  */
 export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnvironment> => {
   const configs = get(environmentPresentations.serverConfigsAtom);
-  const next = [...get(environmentPresentations.presentationsAtom).values()]
-    .map((presentation) => {
+  const next = Array.from(
+    get(environmentPresentations.presentationsAtom).values(),
+    (presentation) => {
       const environmentId = presentation.entry.target.environmentId;
       const capabilities = configs.get(environmentId)?.environment.capabilities;
       return {
@@ -364,8 +365,8 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
         issues: capabilities?.issues === true,
         issueLinkedThreads: capabilities?.issueLinkedThreads === true,
       };
-    })
-    .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
+    },
+  );
   if (sameForgeEnvironments(lastForgeEnvironments, next)) return lastForgeEnvironments;
   lastForgeEnvironments = next;
   return next;

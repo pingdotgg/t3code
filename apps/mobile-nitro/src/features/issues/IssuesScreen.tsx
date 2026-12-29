@@ -312,7 +312,9 @@ export function IssuesScreen() {
     ...(assignee === null ? {} : { assignee: assignee.login }),
     ...(sort === "updated" ? {} : { sort }),
   };
-  const capable = environments.filter((environment) => environment.issues);
+  const capable = environments
+    .filter((environment) => environment.issues)
+    .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId));
   const targets = capable
     .filter(
       (environment) =>

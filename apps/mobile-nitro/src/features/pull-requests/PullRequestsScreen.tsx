@@ -221,7 +221,10 @@ export function PullRequestsScreen() {
   );
   const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
   const targets = useMemo(
-    () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
+    () =>
+      serving
+        .map((environment) => ({ environmentId: environment.environmentId, input }))
+        .toSorted((left, right) => left.environmentId.localeCompare(right.environmentId)),
     [input, serving],
   );
   const list = usePullRequestList(targets, environments);
