@@ -2273,10 +2273,6 @@ export const layer: Layer.Layer<
         const previousUsage = measuredContext
           ? { ...threadUsage, ...measuredContext.usage }
           : threadUsage;
-        // Adapters that report usage on the provider thread reset it there when they compact.
-        const compactedBy =
-          measuredContext &&
-          compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
         const reuseTelemetry =
           sameSelection ||
           (previousSelection !== undefined &&
@@ -2285,14 +2281,13 @@ export const layer: Layer.Layer<
           run.modelSelection,
           resolvedRuntimePolicy.cwd,
         );
-        const carriedUsage = contextUsageForHandoff({
+        const handoffUsage = contextUsageForHandoff({
           sameNativeThread,
           sameSelection,
           reuseTelemetry,
           previousUsage,
           knownModelWindow,
         });
-        const handoffUsage = compactedBy === undefined ? carriedUsage : null;
         const settledHandoffs = projection.contextHandoffs.filter(
           (handoff) =>
             handoff.toProviderThreadId === providerThread.id &&
@@ -2325,8 +2320,28 @@ export const layer: Layer.Layer<
             source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
         );
         // Without telemetry a handoff's budget includes every native input accepted since /compact.
-        const nativeContextEstimate = Effect.gen(function* () {
+        const nativeContextEstimate = Effect.fnUntraced(function* (
+          budgetProviderThread: OrchestrationV2ProviderThread,
+          compactedBy: OrchestrationV2Run | undefined,
+        ) {
           if (!sameNativeThread) return 0;
+          if (compactedBy !== undefined) {
+            // The projection always holds the last completed run, so it shows whether any ran since.
+            const ranSince = new Set(
+              projection.runs
+                .filter((source) => runRanAfter(source, compactedBy))
+                .map((source) => source.id),
+            );
+            if (
+              !acceptedAttempts.some(
+                (source) => source.runId !== run.id && ranSince.has(source.runId),
+              ) &&
+              !settledHandoffs.some((handoff) =>
+                ranSince.has(handoff.delivery?.runId ?? handoff.targetRunId),
+              )
+            )
+              return 0;
+          }
           const records = yield* fullTurnRecords;
           const delivered = new Set(
             records.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
@@ -2419,11 +2434,7 @@ export const layer: Layer.Layer<
         });
         const modelContextWindow =
           knownModelWindow ??
-          (carriedUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
-        const budgetProviderThread = {
-          ...loadedProviderThread,
-          contextUsage: handoffUsage,
-        };
+          (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
         const missedRuns = projection.runs.filter(
           (source) =>
             source.ordinal < run.ordinal &&
@@ -2443,6 +2454,15 @@ export const layer: Layer.Layer<
           missedRuns,
           missedRunIds,
           budget: Effect.gen(function* () {
+            // Adapters that report usage on the provider thread reset it there when they compact.
+            const compactedBy =
+              handoffUsage === null || measuredContext === undefined
+                ? undefined
+                : compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
+            const budgetProviderThread = {
+              ...loadedProviderThread,
+              contextUsage: compactedBy === undefined ? handoffUsage : null,
+            };
             return handoffBudget({
               tokenCap,
               modelContextWindow,
@@ -2451,7 +2471,7 @@ export const layer: Layer.Layer<
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
-                  ? yield* nativeContextEstimate
+                  ? yield* nativeContextEstimate(budgetProviderThread, compactedBy)
                   : 0,
             });
           }),
