@@ -8938,22 +8938,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* fail("Commit graph metadata exceeds the response limit.");
     }
     const afterShallowDigest = yield* readShallowDigest;
-    const shallowChanged = afterShallowDigest === "unknown" || afterShallowDigest !== shallowDigest;
-    if (skip > 0 && shallowChanged) {
-      return {
-        isRepo: true,
-        headSha,
-        commits: [],
-        truncated: false,
-        snapshotStale: true,
-      };
+    const shallowChanged =
+      shallowDigest === "unknown" ||
+      afterShallowDigest === "unknown" ||
+      afterShallowDigest !== shallowDigest;
+    if (shallowChanged) {
+      if (skip > 0) {
+        return {
+          isRepo: true,
+          headSha,
+          commits: [],
+          truncated: false,
+          snapshotStale: true,
+        };
+      }
+      return yield* fail("Repository history changed while reading the commit graph.");
     }
     return {
       isRepo: true,
       headSha,
       commits,
       truncated: result.stdoutTruncated || count > REVIEW_COMMIT_GRAPH_LIMIT,
-      ...(snapshotToken === undefined || shallowChanged ? {} : { snapshotToken }),
+      ...(snapshotToken === undefined ? {} : { snapshotToken }),
       ...(uncommitted === undefined ? {} : { uncommitted }),
     };
   });
