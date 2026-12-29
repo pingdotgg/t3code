@@ -16,9 +16,11 @@ import {
   TERMINAL_BRACKETED_PASTE_END,
   TERMINAL_BRACKETED_PASTE_START,
   terminalModeSequence,
+  terminalModeSnapshot,
   terminalReplayStateAfter,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
+  terminalSnapshotState,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -1753,14 +1755,8 @@ function boundedSnapshotHistory(
 ) {
   const retained = retainTerminalSnapshotHistory(history, maxBytes, prefixState);
   if (supportsSnapshotSequenceState) return retained;
-  return {
-    history: retained.history,
-    ...(retained.historyModes
-      ? {
-          historyModes: retained.historyModes,
-        }
-      : {}),
-  };
+  const { historySequenceState: _, historyModePrefix: _prefix, ...snapshot } = retained;
+  return snapshot;
 }
 
 function snapshotHistory(
@@ -1793,12 +1789,7 @@ function snapshotHistory(
             : { history: closedHistory, historySequenceState: state };
         })();
   if (maxHistoryBytes === undefined) {
-    return prefixState.modes.length === 0
-      ? base
-      : {
-          ...base,
-          historyModes: prefixState.modes,
-        };
+    return { ...base, ...terminalModeSnapshot(prefixState) };
   }
   return {
     ...base,
@@ -4522,14 +4513,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             if (!("snapshot" in event) || event.snapshot.incremental === true) {
               return rawListener(event);
             }
-            const { history, historyModes, ...snapshot } = event.snapshot;
+            const { history, historyModes, historyModeFlags, historySavedModes, ...snapshot } =
+              event.snapshot;
             const retained = boundedSnapshotHistory(
               history,
               maxHistoryBytes,
-              {
-                ...INITIAL_TERMINAL_REPLAY_STATE,
-                modes: historyModes ?? [],
-              },
+              terminalSnapshotState({ historyModes, historyModeFlags, historySavedModes }),
               supportsSnapshotSequenceState,
             );
             return rawListener({
@@ -5193,15 +5182,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.history.clear({
           ...INITIAL_TERMINAL_REPLAY_STATE,
           modes: replay.modes,
+          flags: replay.flags,
+          savedModes: replay.savedModes,
         });
         session.pendingProcessEvents = queuedExit ? [queuedExit] : [];
         session.pendingProcessEventIndex = 0;
         const eventStamp = advanceEventSequence(session);
         resetSessionGeneration(session);
         // Attached viewers missed the queued mode changes but already applied the earlier ones.
-        const disabled = before.modes.filter((mode) => !replay.modes.includes(mode));
-        const enabled = replay.modes.filter((mode) => !before.modes.includes(mode));
-        const modeChanges = terminalModeSequence(disabled, false) + terminalModeSequence(enabled);
+        const modeChanges = terminalModeSequence(replay, before);
         const pendingControlSequence = unfinishedSequenceReplay(
           String(session.pendingHistoryControlSequence),
         );

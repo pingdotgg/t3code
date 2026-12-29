@@ -9,8 +9,8 @@ import {
   terminalReplayStateAfter,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
+  terminalSnapshotState,
   type TerminalReplayState,
-  type TerminalSessionSnapshot,
 } from "@t3tools/contracts/terminal";
 
 export interface TerminalOutputChunk {
@@ -413,16 +413,14 @@ function appendRetainedOutput(
 
 function resetOutput(
   current: TerminalOutputState,
-  snapshot: Pick<
-    TerminalSessionSnapshot,
-    "history" | "historyModes" | "historySequenceState" | "historyModePrefix"
-  >,
+  snapshot: ReturnType<typeof retainTerminalSnapshotHistory>,
   maxBufferBytes: number,
 ): TerminalOutputState {
-  const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes, {
-    ...INITIAL_TERMINAL_REPLAY_STATE,
-    modes: snapshot.historyModes ?? [],
-  });
+  const retained = retainTerminalSnapshotHistory(
+    snapshot.history,
+    maxBufferBytes,
+    terminalSnapshotState(snapshot),
+  );
   const reset = splitOutputChunks(
     retained.history,
     0,
@@ -434,10 +432,7 @@ function resetOutput(
     retainedBytes: reset.byteLength,
     resetVersion: current.resetVersion + 1,
     nextOffset: reset.nextOffset,
-    replayState: {
-      ...INITIAL_TERMINAL_REPLAY_STATE,
-      modes: retained.historyModes ?? [],
-    },
+    replayState: terminalSnapshotState(retained),
     pendingSnapshotSequenceState: snapshot.historySequenceState ?? retained.historySequenceState,
     pendingSnapshotModePrefix: snapshot.historyModePrefix ?? retained.historyModePrefix,
     textStartOffset: 0,
@@ -495,7 +490,7 @@ export function withoutTerminalQueries(output: TerminalOutputState): TerminalOut
 function replayOutput(output: TerminalOutputState) {
   const text = output.chunks.map((chunk) => chunk.data).join("");
   const { replayState } = output;
-  const modes = terminalModeSequence(replayState.modes);
+  const modes = terminalModeSequence(replayState);
   if (
     replayState.sequenceState === TERMINAL_SEQUENCE_GROUND &&
     modes.length + output.retainedBytes <= DEFAULT_MAX_TERMINAL_BUFFER_BYTES
@@ -512,7 +507,7 @@ function replayOutput(output: TerminalOutputState) {
       : DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
   const retained = retainTerminalSnapshotHistory(text, budget, replayState);
   return {
-    data: terminalModeSequence(retained.historyModes ?? []) + retained.history,
+    data: terminalModeSequence(terminalSnapshotState(retained)) + retained.history,
     sequenceState: retained.historySequenceState ?? TERMINAL_SEQUENCE_GROUND,
     modePrefix: retained.historyModePrefix,
   };

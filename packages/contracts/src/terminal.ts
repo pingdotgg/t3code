@@ -33,25 +33,38 @@ const REPLAY_MODES = [
   ...MOUSE_ENCODING,
 ] as const;
 type TerminalMode = (typeof REPLAY_MODES)[number];
+type TerminalModes = readonly TerminalMode[];
+type ModeAction = "h" | "l" | "s" | "r";
 
 export interface TerminalReplayState {
   readonly sequenceState: number;
-  readonly modes: readonly TerminalMode[];
-  // A cut can split a private mode setter before its final h/l.
+  readonly modes: TerminalModes;
+  // Ghostty saves individual mode bits, even when another member of a group is active.
+  readonly flags: TerminalModes;
+  readonly savedModes: TerminalModes;
+  // A cut can split a private mode command before its final byte.
   readonly modePrefix?: string | undefined;
 }
 
 export const INITIAL_TERMINAL_REPLAY_STATE: TerminalReplayState = {
   sequenceState: TERMINAL_SEQUENCE_GROUND,
   modes: [],
+  flags: [],
+  savedModes: [],
 };
 
-export function terminalModeSequence(modes: readonly TerminalMode[], enabled = true): string {
+function modeCommand(modes: TerminalModes, action: ModeAction): string {
   if (modes.length === 0) return "";
-  return "\u001b[?" + modes.join(";") + (enabled ? "h" : "l");
+  return "\u001b[?" + modes.join(";") + action;
 }
 
-export const MAX_TERMINAL_MODE_BYTES = terminalModeSequence(REPLAY_MODES).length;
+// A fresh replay can set, save and reset bits, then select the active modes and reset groups.
+export const MAX_TERMINAL_MODE_BYTES = 5 * modeCommand(REPLAY_MODES, "h").length;
+
+function setModeBit(bits: TerminalModes, mode: TerminalMode, enabled: boolean) {
+  if (bits.includes(mode) === enabled) return bits;
+  return enabled ? [...bits, mode] : bits.filter((bit) => bit !== mode);
+}
 
 function setTerminalMode(modes: readonly TerminalMode[], mode: TerminalMode, enabled: boolean) {
   // Ghostty treats these as selectors. Resetting any variant leaves the group.
@@ -64,6 +77,68 @@ function setTerminalMode(modes: readonly TerminalMode[], mode: TerminalMode, ena
   return modes.map((previous, position) => (position === index ? mode : previous));
 }
 
+/** Rebuild the saved bits before selecting the live modes. Clear starts from an attached viewer. */
+export function terminalModeSequence(
+  state: TerminalReplayState,
+  before = INITIAL_TERMINAL_REPLAY_STATE,
+): string {
+  if (
+    state.modes === before.modes &&
+    state.flags === before.flags &&
+    state.savedModes === before.savedModes
+  ) {
+    return "";
+  }
+  const saveOn = state.savedModes.filter((mode) => !before.savedModes.includes(mode));
+  const saveOff = before.savedModes.filter((mode) => !state.savedModes.includes(mode));
+  const inactive = state.flags.filter((mode) => !state.modes.includes(mode));
+  if (
+    !saveOn.length &&
+    !saveOff.length &&
+    !inactive.length &&
+    before.flags.length === before.modes.length
+  ) {
+    return (
+      modeCommand(
+        before.modes.filter((mode) => !state.modes.includes(mode)),
+        "l",
+      ) +
+      modeCommand(
+        state.modes.filter((mode) => !before.modes.includes(mode)),
+        "h",
+      )
+    );
+  }
+
+  // The first screen selector wins, but the last mouse selector wins. When a group
+  // is off with a bit still set, reset a different member after setting that bit.
+  const screen = (mode: TerminalMode) => SCREEN_MODES.some((value) => value === mode);
+  const enabled = [
+    ...state.modes.filter(screen),
+    ...inactive,
+    ...state.modes.filter((mode) => !screen(mode)),
+  ];
+  const resets: TerminalMode[] = [];
+  for (const group of MODE_GROUPS) {
+    if (
+      inactive.some((mode) => group.includes(mode)) &&
+      !state.modes.some((mode) => group.includes(mode))
+    ) {
+      const off = REPLAY_MODES.find((mode) => group.includes(mode) && !state.flags.includes(mode));
+      if (off !== undefined) resets.push(off);
+    }
+  }
+  return (
+    modeCommand(before.flags, "l") +
+    modeCommand(saveOff, "s") +
+    modeCommand(saveOn, "h") +
+    modeCommand(saveOn, "s") +
+    modeCommand(saveOn, "l") +
+    modeCommand(enabled, "h") +
+    modeCommand(resets, "l")
+  );
+}
+
 const MAX_MODE_PREFIX = 128;
 
 function nextModePrefix(prefix: string, unit: number): string | undefined {
@@ -74,15 +149,20 @@ function nextModePrefix(prefix: string, unit: number): string | undefined {
   return prefix + String.fromCharCode(unit);
 }
 
-function modeChange(prefix: string, final: number) {
+function modeChange(
+  prefix: string,
+  final: number,
+): { modes: TerminalModes; action: ModeAction } | undefined {
   // DECSTR resets cursor and keypad input without leaving the alternate screen.
   if (prefix === "!" && final === 0x70) {
     return {
       modes: [1, 66] as const,
-      enabled: false,
+      action: "l",
     };
   }
-  if (!prefix.startsWith("?") || (final !== 0x68 && final !== 0x6c)) return undefined;
+  if (!prefix.startsWith("?")) return undefined;
+  const action = String.fromCharCode(final);
+  if (action !== "h" && action !== "l" && action !== "s" && action !== "r") return undefined;
   const modes = prefix
     .slice(1)
     .split(";")
@@ -91,10 +171,7 @@ function modeChange(prefix: string, final: number) {
       const mode = REPLAY_MODES.find((candidate) => candidate === value);
       return mode === undefined ? [] : [mode];
     });
-  return {
-    modes,
-    enabled: final === 0x68,
-  };
+  return { modes, action };
 }
 
 // Bits above the low three hold a high surrogate until its other half arrives.
@@ -160,7 +237,7 @@ export function terminalReplayStateAfter(
   start = 0,
   end = text.length,
 ): TerminalReplayState {
-  let { sequenceState, modes, modePrefix } = initial;
+  let { sequenceState, modes, flags, savedModes, modePrefix } = initial;
   if (end < text.length) text = text.slice(0, end);
   for (let index = start; index < end; index += 1) {
     if (sequenceState === TERMINAL_SEQUENCE_GROUND) {
@@ -171,15 +248,30 @@ export function terminalReplayStateAfter(
     const previous = sequenceState;
     sequenceState = nextTerminalSequenceState(previous, unit);
     if (previous === SEQUENCE_ESCAPE) {
-      if (unit === 0x63) modes = [];
-      if (unit === 0x3d || unit === 0x3e) modes = setTerminalMode(modes, 66, unit === 0x3d);
+      if (unit === 0x63) {
+        modes = [];
+        flags = [];
+        savedModes = [];
+      }
+      if (unit === 0x3d || unit === 0x3e) {
+        modes = setModeBit(modes, 66, unit === 0x3d);
+        flags = setModeBit(flags, 66, unit === 0x3d);
+      }
       modePrefix = unit === 0x5b ? "" : undefined;
     } else if (modePrefix !== undefined && sequenceState === SEQUENCE_CSI) {
       modePrefix = nextModePrefix(modePrefix, unit);
     } else if (modePrefix !== undefined) {
       const change = modeChange(modePrefix, unit);
       if (change) {
-        for (const mode of change.modes) modes = setTerminalMode(modes, mode, change.enabled);
+        for (const mode of change.modes) {
+          if (change.action === "s") {
+            savedModes = setModeBit(savedModes, mode, flags.includes(mode));
+            continue;
+          }
+          const enabled = change.action === "r" ? savedModes.includes(mode) : change.action === "h";
+          flags = setModeBit(flags, mode, enabled);
+          modes = setTerminalMode(modes, mode, enabled);
+        }
       }
       modePrefix = undefined;
     }
@@ -187,6 +279,8 @@ export function terminalReplayStateAfter(
   if (
     sequenceState === initial.sequenceState &&
     modes === initial.modes &&
+    flags === initial.flags &&
+    savedModes === initial.savedModes &&
     modePrefix === initial.modePrefix
   ) {
     return initial;
@@ -194,6 +288,8 @@ export function terminalReplayStateAfter(
   return {
     sequenceState,
     modes,
+    flags,
+    savedModes,
     modePrefix,
   };
 }
@@ -289,7 +385,7 @@ export function skipTerminalSnapshotContinuation(state: number, data: string, mo
       prefix !== undefined && next === TERMINAL_SEQUENCE_GROUND
         ? modeChange(prefix, data.charCodeAt(end - 1))
         : undefined;
-    const completed = change ? terminalModeSequence(change.modes, change.enabled) : "";
+    const completed = change ? modeCommand(change.modes, change.action) : "";
     return {
       state: next,
       data: control + completed + "\ufffd".repeat(replacementCount) + data.slice(end),
@@ -389,9 +485,32 @@ export function retainedTerminalHistory(
   initialState = TERMINAL_SEQUENCE_GROUND,
 ): string {
   return cutTerminalHistory(history, maxBytes, {
+    ...INITIAL_TERMINAL_REPLAY_STATE,
     sequenceState: initialState,
-    modes: [],
   }).history;
+}
+
+type TerminalModeSnapshot = Pick<
+  TerminalSessionSnapshot,
+  "historyModes" | "historyModeFlags" | "historySavedModes"
+>;
+
+export function terminalModeSnapshot(state: TerminalReplayState): TerminalModeSnapshot {
+  return {
+    ...(state.modes.length > 0 ? { historyModes: state.modes } : {}),
+    ...(state.flags.length !== state.modes.length ? { historyModeFlags: state.flags } : {}),
+    ...(state.savedModes.length > 0 ? { historySavedModes: state.savedModes } : {}),
+  };
+}
+
+export function terminalSnapshotState(snapshot: TerminalModeSnapshot): TerminalReplayState {
+  const modes = snapshot.historyModes ?? [];
+  return {
+    sequenceState: TERMINAL_SEQUENCE_GROUND,
+    modes,
+    flags: snapshot.historyModeFlags ?? modes,
+    savedModes: snapshot.historySavedModes ?? [],
+  };
 }
 
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
@@ -399,21 +518,19 @@ export function retainTerminalSnapshotHistory(
   history: string,
   maxBytes: number,
   initialState: number | TerminalReplayState = INITIAL_TERMINAL_REPLAY_STATE,
-): Pick<
-  TerminalSessionSnapshot,
-  "history" | "historyModes" | "historySequenceState" | "historyModePrefix"
-> {
+): TerminalModeSnapshot &
+  Pick<TerminalSessionSnapshot, "history" | "historySequenceState" | "historyModePrefix"> {
   const initial =
     typeof initialState === "number"
       ? {
+          ...INITIAL_TERMINAL_REPLAY_STATE,
           sequenceState: initialState,
-          modes: [],
         }
       : initialState;
   const { history: retained, prefix } = cutTerminalHistory(history, maxBytes, initial);
   const snapshot = {
     history: retained,
-    ...(prefix.modes.length > 0 ? { historyModes: prefix.modes } : {}),
+    ...terminalModeSnapshot(prefix),
   };
   // A retained ESC starts its own sequence, independently of the discarded prefix.
   if (prefix.sequenceState === TERMINAL_SEQUENCE_GROUND || retained.includes("\u001b")) {
@@ -560,6 +677,10 @@ export type TerminalCloseInput = typeof TerminalCloseInput.Type;
 export const TerminalSessionStatus = Schema.Literals(["starting", "running", "exited", "error"]);
 export type TerminalSessionStatus = typeof TerminalSessionStatus.Type;
 
+const TerminalModesSchema = Schema.optional(
+  Schema.Array(Schema.Literals(REPLAY_MODES)).check(Schema.isMaxLength(REPLAY_MODES.length)),
+);
+
 export const TerminalSessionSnapshot = Schema.Struct({
   threadId: Schema.String.check(Schema.isNonEmpty()),
   terminalId: Schema.String.check(Schema.isNonEmpty()),
@@ -569,9 +690,9 @@ export const TerminalSessionSnapshot = Schema.Struct({
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   supportsConditionalWrites: Schema.optional(Schema.Boolean),
   history: Schema.String,
-  historyModes: Schema.optional(
-    Schema.Array(Schema.Literals(REPLAY_MODES)).check(Schema.isMaxLength(REPLAY_MODES.length)),
-  ),
+  historyModes: TerminalModesSchema,
+  historyModeFlags: TerminalModesSchema,
+  historySavedModes: TerminalModesSchema,
   historyModePrefix: Schema.optional(
     Schema.String.check(Schema.isMaxLength(MAX_MODE_PREFIX), Schema.isPattern(/^(?:\?[\d;]*|!|)$/)),
   ),
