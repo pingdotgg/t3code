@@ -13,8 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { hashAdminToken, instanceRoleOf } from "../admin/AdminAuth.ts";
-import { isLastSuperadmin, lockSuperadmins } from "../admin/guards.ts";
+import { isLastSuperadmin, lockMemberships, lockSuperadmins } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { deleteCredentials } from "../auth/credentials.ts";
 import {
   addMember,
   auditHandOver,
@@ -34,6 +35,7 @@ import {
   holdsRole,
   isActiveUser,
 } from "../auth/organizations.ts";
+import { domainClaim } from "../auth/sso.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
@@ -135,21 +137,17 @@ const DEPROVISIONED = "Deprovisioned via SCIM";
 
 const isUuid = Schema.is(Uuid);
 const forbidden = (detail: string) => new ScimError({ status: 403, detail });
+/** Whoever holds an org's token may be an admin, who manages everyone but the owners. */
+const ownersOnly = () => forbidden("Only an owner can manage the organization's owners.");
 const conflict = (detail: string) => new ScimError({ status: 409, detail });
 const taken = (detail: string) => new ScimError({ status: 409, scimType: "uniqueness", detail });
-
-/** PostgreSQL's `unique_violation`, however deep the driver's error is wrapped. */
-const isDuplicate = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  (Reflect.get(cause, "code") === "23505" || isDuplicate(Reflect.get(cause, "cause")));
 
 const answer = <A>(effect: Effect.Effect<A, CloudDb.CloudDbError>): Answer<A> =>
   effect.pipe(
     Effect.catch((error) => {
       // Thrown inside a transaction, which rolls it back.
       if (isScimError(error.cause)) return Effect.fail(error.cause);
-      if (isDuplicate(error.cause)) {
+      if (CloudDb.isUniqueViolation(error.cause)) {
         return Effect.fail(taken("Something else already has this name."));
       }
       return Effect.logError(error).pipe(
@@ -168,8 +166,14 @@ const deactivatedIn = (match: SQL) =>
 /** What a directory sees of accounts. For an org's, only those it has or had in the org exist. */
 const userView = ({ orgId }: ScimCaller) => {
   const isMember = orgId === null ? sql`true` : memberOf(eq(member.organizationId, orgId));
-  const isDeactivated =
-    orgId === null ? sql`false` : deactivatedIn(eq(scimDeactivations.orgId, orgId));
+  /** For the instance's directory, by any org's. */
+  const isDeactivated = deactivatedIn(
+    orgId === null ? sql`true` : eq(scimDeactivations.orgId, orgId),
+  );
+  const isOwner =
+    orgId === null
+      ? sql`false`
+      : memberOf(and(eq(member.organizationId, orgId), holdsRole(member.role, "owner"))!);
   /** Such an account is not the org's to rename, or to move to an address of its choice. */
   const isShared =
     orgId === null
@@ -195,6 +199,8 @@ const userView = ({ orgId }: ScimCaller) => {
       isMember: sql<boolean>`${isMember}`,
       isDeactivated: sql<boolean>`${isDeactivated}`,
       isShared: sql<boolean>`${isShared}`,
+      /** Of the token's org. */
+      isOwner: sql<boolean>`${isOwner}`,
       isUsable: sql<boolean>`${isActiveUser} is true`,
     },
   };
@@ -268,8 +274,11 @@ const lockOrg = async (tx: CloudDb.CloudDatabase, orgId: string) => {
   if (!active) throw forbidden("The organization is suspended.");
 };
 
-const NOTHING_ENDED = { queued: [], closing: [] };
-type Departure = Awaited<ReturnType<typeof EnvironmentSessions.queueDeparture>>;
+type Departure = Pick<
+  Parameters<EnvironmentSessions.EnvironmentSessions["Service"]["deliver"]>[0],
+  "queued" | "closing"
+>;
+const NOTHING_ENDED: Departure = { queued: [] };
 
 /**
  * Ends the access of an account that is locked, as are the `members` of the orgs it leaves. An
@@ -283,6 +292,7 @@ const deprovision = async (
 ): Promise<Departure> => {
   const { orgId } = caller;
   const userId = target.id;
+  if (target.isOwner) throw ownersOnly();
   if (instanceRoleOf(target.role) === "superadmin") {
     if (orgId !== null) throw forbidden("Only an instance-wide token can deactivate a superadmin.");
     if (await isLastSuperadmin(tx, userId)) {
@@ -303,15 +313,16 @@ const deprovision = async (
   const leavesNobody = (row: LockedMember) =>
     isLastOwner(members, row) &&
     // Someone banned stays the owner of an org they have to themselves.
-    (orgId !== null ||
-      members.some((other) => other.orgId === row.orgId && other.userId !== userId));
+    members.some((other) => other.orgId === row.orgId && other.userId !== userId);
   if (memberships.some(leavesNobody)) {
     throw conflict("This is the last owner of an organization. Make someone else its owner first.");
   }
 
   const bans =
-    orgId === null ||
-    (target.isUsable && !current.some((membership) => membership.orgId !== orgId));
+    orgId === null
+      ? // One that an administrator decided on stays theirs to lift.
+        target.isUsable || target.banReason === DEPROVISIONED
+      : target.isUsable && !current.some((membership) => membership.orgId !== orgId);
   const ended = bans ? await banAccount(tx, userId, DEPROVISIONED) : {};
   let departure: Departure | undefined;
   if (orgId === null) {
@@ -391,17 +402,23 @@ const lockUser = async (
   // Nobody whom this token does not reach is locked, or could be told apart by the wait.
   await findUser(tx, caller, userId);
   const members = endsAccess ? await lockMembersAround(tx, caller, userId) : [];
+  // Nobody may make them an owner before the change to them is through.
+  if (!endsAccess && caller.orgId !== null) await lockMemberships(tx, caller.orgId, [userId]);
   await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
   return { target: await findUser(tx, caller, userId), members };
 };
 
+/**
+ * What changed, for the audit log once every other lock is taken. An address decides who signs in
+ * and which invitations are theirs, so a new one ends all that the old one signed in with. Pass
+ * `renamed` on to `queueRevocationsEverywhere`.
+ */
 const saveProfile = async (
   tx: CloudDb.CloudDatabase,
   caller: ScimCaller,
   target: UserRow,
   { rename, userName, externalId }: UserChanges,
 ) => {
-  if (target.isShared) return;
   const next = {
     name: rename?.(target.name) ?? target.name,
     email: userName ?? target.email,
@@ -410,7 +427,18 @@ const saveProfile = async (
   const changed = (["name", "email", "externalId"] as const).filter(
     (field) => next[field] !== target[field],
   );
-  if (changed.length === 0) return;
+  if (changed.length === 0) return undefined;
+  if (target.isOwner) throw ownersOnly();
+  if (target.isShared) return undefined;
+  const renamed = changed.includes("email");
+  if (renamed && caller.orgId !== null) {
+    const { authorized } = await domainClaim(tx, next.email, caller.orgId);
+    if (!authorized) {
+      throw forbidden(
+        "Only an address in a domain of this organization's single sign-on provider can be set.",
+      );
+    }
+  }
   const { externalId: _, ...profile } = next;
   await tx
     .update(user)
@@ -418,19 +446,15 @@ const saveProfile = async (
       ...profile,
       updatedAt: CloudDb.utcNow,
       // The directory vouches for the address, as when it created the account.
-      ...(changed.includes("email") && { emailVerified: true }),
+      ...(renamed && { emailVerified: true }),
     })
     .where(eq(user.id, target.id));
   if (changed.includes("externalId")) await saveExternalId(tx, target.id, next.externalId);
-  await audit(tx, caller, {
-    action: "scim.user_updated",
-    targetType: "user",
-    targetId: target.id,
-    metadata: {
-      changed,
-      ...(changed.includes("email") && { from: target.email, to: next.email }),
-    },
-  });
+  const ended = renamed ? await deleteCredentials(tx, target.id) : {};
+  return {
+    renamed,
+    metadata: { changed, ...(renamed && { from: target.email, to: next.email }), ...ended },
+  };
 };
 
 // Groups
@@ -485,12 +509,15 @@ const saveGroup = async (
   const memberByUser = new Map(members.map((row) => [row.userId, row]));
   const joining = added.filter((userId) => !memberByUser.has(userId));
   if (joining.length > 0) {
+    // All of them before the first entry in the audit log, which locks webhooks.
     const known =
       caller.orgId === null
         ? await tx
             .select({ id: user.id })
             .from(user)
             .where(and(inArray(user.id, joining), isActiveUser))
+            .orderBy(asc(user.id))
+            .for("no key update")
         : [];
     if (known.length < joining.length) {
       throw invalidValue("Every member of a group has to be an active user of this directory.");
@@ -526,13 +553,10 @@ const saveGroup = async (
     ...(state.memberIds.has(userId) ? [state.mappedRole] : []),
   ];
   const by = changedBy(caller);
-  for (const userId of joining) {
-    await addMember(tx, { orgId, userId, role: highest(rolesOf(userId, after))! }, by);
-  }
   if (added.length > 0) {
     await tx.insert(scimGroupMembers).values(added.map((userId) => ({ groupId, userId })));
   }
-  return changeRoles(
+  const queued = await changeRoles(
     tx,
     affected.flatMap((userId) => {
       const held = memberByUser.get(userId);
@@ -543,6 +567,10 @@ const saveGroup = async (
     }),
     by,
   );
+  for (const userId of joining) {
+    await addMember(tx, { orgId, userId, role: highest(rolesOf(userId, after))! }, by);
+  }
+  return queued;
 };
 
 const auditGroup = (
@@ -755,6 +783,13 @@ export const layer = Layer.effect(
             if (email === undefined) throw invalidValue("A user needs a userName.");
             const { orgId } = caller;
             if (orgId !== null) await lockOrg(tx, orgId);
+            const { claimed, authorized } =
+              orgId === null
+                ? { claimed: false, authorized: true }
+                : await domainClaim(tx, email, orgId);
+            if (claimed && !authorized) {
+              throw forbidden("Another organization signs in with addresses in this domain.");
+            }
             const userId = NodeCrypto.randomUUID();
             const name = changes.rename?.("") || email.split("@")[0]!;
             const created = await tx
@@ -764,7 +799,8 @@ export const layer = Layer.effect(
                 id: userId,
                 name,
                 email,
-                emailVerified: true,
+                // Or whoever makes the account first would share it with the address's real owner.
+                emailVerified: authorized,
                 role: "user",
                 ...(!active && { banned: true, banReason: DEPROVISIONED }),
               })
@@ -795,9 +831,14 @@ export const layer = Layer.effect(
               changesAccess: changes.active !== undefined,
               endsAccess: changes.active === false,
             });
-            await saveProfile(tx, caller, target, changes);
+            const profile = await saveProfile(tx, caller, target, changes);
             let departure: Departure | undefined;
-            if (changes.active !== undefined && changes.active !== isActive(target)) {
+            const outranksOrgs =
+              caller.orgId === null && changes.active === false && target.isDeactivated;
+            if (
+              (changes.active !== undefined && changes.active !== isActive(target)) ||
+              outranksOrgs
+            ) {
               if (changes.active) await reactivate(tx, caller, target);
               else {
                 departure = await deprovision(tx, caller, target, members);
@@ -808,6 +849,23 @@ export const layer = Layer.effect(
                     .onConflictDoNothing();
                 }
               }
+            }
+            if (profile?.renamed) {
+              departure ??= {
+                queued: await EnvironmentSessions.queueRevocationsEverywhere(tx, {
+                  actorUserId: userId,
+                  ownMachines: true,
+                  reason: "scim.user_updated",
+                }),
+              };
+            }
+            if (profile) {
+              await audit(tx, caller, {
+                action: "scim.user_updated",
+                targetType: "user",
+                targetId: userId,
+                metadata: profile.metadata,
+              });
             }
             return { departure, resource: toUser(await findUser(tx, caller, userId)) };
           }),
@@ -824,7 +882,8 @@ export const layer = Layer.effect(
             });
             const { orgId } = caller;
             // A banned member of the org still has a membership to end.
-            const holdsAccess = orgId === null ? target.isUsable : target.isMember;
+            const holdsAccess =
+              orgId === null ? target.isUsable || target.isDeactivated : target.isMember;
             const ended = holdsAccess
               ? await deprovision(tx, caller, target, members)
               : NOTHING_ENDED;

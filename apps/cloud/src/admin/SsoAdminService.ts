@@ -122,18 +122,21 @@ const mapsTwice = (mappings: ReadonlyArray<CabriCodeSsoGroupMapping>) =>
   new Set(mappings.map(({ orgId, groupName }) => `${orgId} ${groupName}`)).size < mappings.length;
 const MAPPED_TWICE = "A group can be mapped to an organization only once.";
 
-/** Refuses an org that does not exist or is suspended, unless the provider named it before. */
+/**
+ * Take it first, for the lock order in TRD.md. The answer refuses an org that does not exist or is
+ * suspended, unless the provider named it before.
+ */
 const lockNamedOrgs = async (
   tx: CloudDb.CloudDatabase,
   orgIds: ReadonlyArray<string | null | undefined>,
-  before: ReadonlyArray<string | null> = [],
 ) => {
+  const refusals: Array<readonly [string, Awaited<ReturnType<typeof lockActiveOrg>>]> = [];
   for (const orgId of [...new Set(orgIds)].filter((id) => id != null).sort()) {
-    // One suspended since must not keep the other settings from being saved.
-    const refused = before.includes(orgId) ? undefined : await lockActiveOrg(tx, orgId);
-    if (refused) return refused;
+    refusals.push([orgId, await lockActiveOrg(tx, orgId)]);
   }
-  return undefined;
+  // One suspended since must not keep the other settings from being saved.
+  return (before: ReadonlyArray<string | null> = []) =>
+    refusals.find(([orgId, refused]) => refused && !before.includes(orgId))?.[1];
 };
 
 /** Makes these all the mappings the provider has. */
@@ -202,12 +205,13 @@ export const layer = Layer.effect(
             invalid(isDiscoveryError(error) ? error.detail : "The issuer could not be read."),
         });
         return yield* transaction("create-sso-provider", async (tx) => {
-          const allowed = await lockSuperadmin(tx, caller);
-          if (isForbidden(allowed)) return allowed;
-          const refused = await lockNamedOrgs(tx, [
+          const refusalOf = await lockNamedOrgs(tx, [
             autoProvisionOrgId,
             ...groupMappings.map(({ orgId }) => orgId),
           ]);
+          const allowed = await lockSuperadmin(tx, caller);
+          if (isForbidden(allowed)) return allowed;
+          const refused = refusalOf();
           if (refused) return refused;
           const [created] = await tx
             .insert(ssoProviders)
@@ -256,6 +260,10 @@ export const layer = Layer.effect(
         }
         if (groupMappings && mapsTwice(groupMappings)) return yield* invalid(MAPPED_TWICE);
         return yield* transaction("update-sso-provider", async (tx) => {
+          const refusalOf = await lockNamedOrgs(tx, [
+            autoProvisionOrgId,
+            ...(groupMappings ?? []).map(({ orgId }) => orgId),
+          ]);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const [current] = await tx
@@ -265,11 +273,10 @@ export const layer = Layer.effect(
             .for("update");
           if (!current) return notFound("Provider");
           const before = (await loadMappings(tx, [providerId]))(providerId);
-          const refused = await lockNamedOrgs(
-            tx,
-            [autoProvisionOrgId, ...(groupMappings ?? []).map(({ orgId }) => orgId)],
-            [current.autoProvisionOrgId, ...before.map(({ orgId }) => orgId)],
-          );
+          const refused = refusalOf([
+            current.autoProvisionOrgId,
+            ...before.map(({ orgId }) => orgId),
+          ]);
           if (refused) return refused;
           const [updated] = await tx
             .update(ssoProviders)

@@ -33,6 +33,23 @@ const directory = (secret: string): Scim => {
   return (method, path, body) =>
     send(method, `${BASE}${path}`, typeof body === "object" ? JSON.stringify(body) : body);
 };
+/** What a superadmin's sign-in provider for the domain leaves in the database. */
+const claimDomain = async (
+  domain: string,
+  orgId: string,
+  { mapped = false, enabled = true } = {},
+) => {
+  await instance.cloud.db.execute(`
+    insert into cabricode_sso_providers (provider_id, display_name, issuer, client_id,
+        client_secret_encrypted, scopes, domains, auto_provision_org_id, enabled)
+      values ('${domain}', '${domain}', 'https://idp.invalid', 'id', 'secret', '["openid"]',
+        '["${domain}"]', ${mapped ? "null" : `'${orgId}'`}, ${enabled})`);
+  if (mapped) {
+    await instance.cloud.db.execute(`
+      insert into cabricode_sso_group_mappings (provider_id, group_name, org_id, role)
+        values ('${domain}', 'Staff', '${orgId}', 'member')`);
+  }
+};
 const newToken = async (by: CloudUser, orgId: string | null) =>
   (await done(by.api("POST", TOKENS, { orgId, name: "Okta" }))).json;
 
@@ -44,6 +61,7 @@ beforeAll(async () => {
   everywhere = directory((await newToken(root, null)).secret);
   ours = directory((await newToken(owner, owner.orgId)).secret);
   theirs = directory((await newToken(outsider, outsider.orgId)).secret);
+  await claimDomain("acme.test", owner.orgId);
 });
 afterAll(() => instance.cloud.stop());
 
@@ -191,10 +209,10 @@ describe("provisioning a user", () => {
   it("makes a verified account without a password, in the token's org alone", async () => {
     const reply = await ours("POST", "/Users", {
       schemas: [USER],
-      userName: "Ada@Corp.test",
+      userName: "Ada@Acme.test",
       externalId: "00u1",
       name: { givenName: "Ada", familyName: "King Lovelace" },
-      emails: [{ primary: true, value: "ada@corp.test", type: "work" }],
+      emails: [{ primary: true, value: "ada@acme.test", type: "work" }],
       title: "Countess",
       active: true,
     });
@@ -206,10 +224,10 @@ describe("provisioning a user", () => {
       schemas: [USER],
       id,
       externalId: "00u1",
-      userName: "ada@corp.test",
+      userName: "ada@acme.test",
       displayName: "Ada King Lovelace",
       name: { formatted: "Ada King Lovelace", givenName: "Ada", familyName: "King Lovelace" },
-      emails: [{ value: "ada@corp.test", type: "work", primary: true }],
+      emails: [{ value: "ada@acme.test", type: "work", primary: true }],
       active: true,
       meta: {
         resourceType: "User",
@@ -228,10 +246,10 @@ describe("provisioning a user", () => {
       {
         orgId: owner.orgId,
         actorUserId: null,
-        metadata: { email: "ada@corp.test", scimTokenId: expect.any(String) },
+        metadata: { email: "ada@acme.test", scimTokenId: expect.any(String) },
       },
     ]);
-    expectRefusal(await ours("POST", "/Users", { userName: "ADA@corp.test" }), 409, "uniqueness");
+    expectRefusal(await ours("POST", "/Users", { userName: "ADA@acme.test" }), 409, "uniqueness");
   });
 
   it("through an instance-wide token gives them an org of their own", async () => {
@@ -341,12 +359,12 @@ describe("changing a user", () => {
     ).toMatchObject({ displayName: "Admiral Hopper" });
     expect(
       await change(
-        { op: "Replace", path: `${USER}:userName`, value: "Hopper@corp.test" },
+        { op: "Replace", path: `${USER}:userName`, value: "Hopper@acme.test" },
         { op: "Add", path: "title", value: "Admiral" },
         { op: "remove", path: "externalId" },
       ),
     ).not.toHaveProperty("externalId");
-    expect(await accountOf(id)).toMatchObject({ email: "hopper@corp.test", email_verified: true });
+    expect(await accountOf(id)).toMatchObject({ email: "hopper@acme.test", email_verified: true });
 
     for (const [off, on] of [
       [
@@ -370,7 +388,7 @@ describe("changing a user", () => {
       ours("PUT", `/Users/${id}`, {
         schemas: [USER],
         id,
-        userName: "hopper@corp.test",
+        userName: "hopper@acme.test",
         name: { givenName: "Grace", familyName: "Hopper" },
         active: true,
       }),
@@ -391,10 +409,16 @@ describe("changing a user", () => {
   });
 
   it("gives nobody an address that someone else has", async () => {
+    await instance.cloud.db.execute(
+      `update cabricode_sso_providers set domains = '["acme.test", "example.com"]' where provider_id = 'acme.test'`,
+    );
     const id = await newUser(ours, "copycat");
     const steal = patch({ op: "replace", path: "userName", value: outsider.email });
     expectRefusal(await ours("PATCH", `/Users/${id}`, steal), 409, "uniqueness");
     expect(await accountOf(id)).toMatchObject({ email: "copycat@corp.test" });
+    await instance.cloud.db.execute(
+      `update cabricode_sso_providers set domains = '["acme.test"]' where provider_id = 'acme.test'`,
+    );
   });
 
   it("leaves the account of someone who is also elsewhere alone", async () => {
@@ -566,17 +590,13 @@ describe("switching a user off", () => {
 
   it("spares the last owner of an org", async () => {
     const { boss, scim } = await newOwner("Lone");
-    // Alone in it: the org's token would leave it to nobody.
-    expectRefusal(await scim("DELETE", `/Users/${boss.id}`), 409);
     const id = await newUser(scim, "staff");
-    for (const by of [scim, everywhere]) {
-      expectRefusal(await by("PATCH", `/Users/${boss.id}`, OFF), 409);
-      expectRefusal(await by("DELETE", `/Users/${boss.id}`), 409);
-    }
+    expectRefusal(await everywhere("PATCH", `/Users/${boss.id}`, OFF), 409);
+    expectRefusal(await everywhere("DELETE", `/Users/${boss.id}`), 409);
     expect(await roleIn(boss.orgId, boss.id)).toBe("owner");
     await instance.cloud.db.execute(`update member set role = 'owner' where user_id = '${id}'`);
-    await done(scim("PATCH", `/Users/${boss.id}`, OFF));
-    expectRefusal(await scim("PATCH", `/Users/${id}`, OFF), 409);
+    await done(everywhere("PATCH", `/Users/${boss.id}`, OFF));
+    expectRefusal(await everywhere("PATCH", `/Users/${id}`, OFF), 409);
   });
 });
 
@@ -610,6 +630,185 @@ describe("an org's token", () => {
     expect(await accountOf(id)).toEqual(before);
     expect((await done(everywhere("GET", `/Users/${id}`))).json.externalId).toBe("hidden-1");
   });
+});
+
+describe("an org's token and the org's owners", () => {
+  it("renames, switches off and deletes none of them, however many there are", async () => {
+    const { boss, scim } = await newOwner("Ruth");
+    await claimDomain("ruth.test", boss.orgId);
+    // One who belongs to no other org, and would otherwise be the directory's to change.
+    const second = await newUser(scim, "second");
+    await instance.cloud.db.execute(`update member set role = 'owner' where user_id = '${second}'`);
+    const third = await newUser(scim, "third");
+    await instance.cloud.db.execute(`update member set role = 'owner' where user_id = '${third}'`);
+    for (const id of [boss.id, second]) {
+      const before = await accountOf(id);
+      for (const [method, body] of [
+        ["PATCH", OFF],
+        ["PUT", { active: false }],
+        ["PATCH", patch({ op: "replace", path: "userName", value: "mine@ruth.test" })],
+        ["PATCH", patch({ op: "replace", path: "displayName", value: "Mine" })],
+        ["PATCH", patch({ op: "replace", path: "externalId", value: "mine" })],
+        ["DELETE"],
+      ] as const) {
+        expectRefusal(await scim(method, `/Users/${id}`, body), 403);
+      }
+      expect(await accountOf(id)).toEqual(before);
+      expect(await roleIn(boss.orgId, id)).toBe("owner");
+      // A directory repeats what it knows, which changes nothing.
+      await done(scim("PUT", `/Users/${id}`, { userName: before!.email, active: true }));
+    }
+    await done(boss.api("GET", "/v1/orgs"));
+    expect((await done(everywhere("PATCH", `/Users/${second}`, OFF))).json.active).toBe(false);
+  });
+});
+
+describe("an address", () => {
+  const rename = (scim: Scim, id: string, userName: string) =>
+    scim("PATCH", `/Users/${id}`, patch({ op: "replace", path: "userName", value: userName }));
+
+  it("is an org's token to give only in a domain its own sign-in provider serves", async () => {
+    const { boss, scim } = await newOwner("Dom");
+    await claimDomain("dom.test", boss.orgId);
+    await claimDomain("mapped.test", boss.orgId, { mapped: true });
+    await claimDomain("paused.test", boss.orgId, { enabled: false });
+    const id = await newUser(scim, "mover");
+    for (const address of [
+      "ceo@victim.test",
+      "ceo@acme.test",
+      "ceo@paused.test",
+      "ceo@sub.dom.test",
+      "ceo@dom.test.evil.test",
+    ]) {
+      expectRefusal(await rename(scim, id, address), 403);
+    }
+    expect(await accountOf(id)).toMatchObject({ email: "mover@corp.test", email_verified: false });
+    for (const address of ["mover@dom.test", "mover@mapped.test"]) {
+      expect((await done(rename(scim, id, address))).json.userName).toBe(address);
+      expect(await accountOf(id)).toMatchObject({ email: address, email_verified: true });
+    }
+  });
+
+  it("in another org's domain makes no account, and in nobody's an unverified one", async () => {
+    const { boss, scim } = await newOwner("Nia");
+    await claimDomain("nia.test", boss.orgId, { mapped: true });
+    expectRefusal(await scim("POST", "/Users", { userName: "ceo@acme.test" }), 403);
+    expectRefusal(await ours("POST", "/Users", { userName: "ceo@nia.test" }), 403);
+    expect(
+      await instance.rows(`select id from "user" where email in ('ceo@acme.test', 'ceo@nia.test')`),
+    ).toEqual([]);
+    const verified = async (by: Scim, userName: string) =>
+      (await accountOf((await done(by("POST", "/Users", { userName }))).json.id))!.email_verified;
+    expect(await verified(scim, "own@nia.test")).toBe(true);
+    expect(await verified(scim, "squat@nobody.test")).toBe(false);
+    expect(await verified(everywhere, "any@nia.test")).toBe(true);
+  });
+
+  it("that changes ends all that the old one was signed in with", async () => {
+    for (const [name, scim] of [
+      ["Rena", ours],
+      ["Remy", everywhere],
+    ] as const) {
+      const target = await newColleague(name);
+      // Theirs alone, as if the directory had made the account.
+      await instance.cloud.db.execute(
+        `delete from member where user_id = '${target.id}' and organization_id = '${target.orgId}'`,
+      );
+      const { key } = (await done(target.auth("POST", "/api/auth/api-key/create", { name: "ci" })))
+        .json;
+      const withKey = instance.cloud.client({ authorization: `Bearer ${key}` });
+      const cli = instance.cloud.client({
+        authorization: `Bearer ${await instance.cliTokenOf(target)}`,
+      });
+      const { host } = await instance.cloud.onlineMachine(owner);
+      const signedIn = async () => [
+        (await target.api("GET", "/v1/orgs")).status,
+        (await withKey("GET", "/v1/orgs")).status,
+        (await cli("GET", "/v1/environments")).status,
+      ];
+      expect(await signedIn()).toEqual([200, 200, 200]);
+      await done(
+        scim("PATCH", `/Users/${target.id}`, patch({ op: "replace", value: { displayName: "R" } })),
+      );
+      expect(await signedIn()).toEqual([200, 200, 200]);
+
+      await done(rename(scim, target.id, `${name}@acme.test`));
+      expect(await signedIn()).toEqual([401, 401, 401]);
+      expect(await instance.rows(`select id from session where user_id = '${target.id}'`)).toEqual(
+        [],
+      );
+      await expect.poll(() => host.revocations.at(-1)?.actorUserId).toBe(target.id);
+      expect((await audited("scim.user_updated", target.id))[0]).toMatchObject({
+        metadata: { changed: ["email"], from: target.email, revokedApiKeys: 1 },
+      });
+      host.disconnect();
+    }
+  });
+});
+
+it("the instance's directory has the last word on whom an org's switched off", async () => {
+  const deactivations = (id: string) =>
+    instance.rows(`select org_id from cabricode_scim_deactivations where user_id = '${id}'`);
+  for (const request of [["PATCH", OFF], ["PUT", { active: false }], ["DELETE"]] as const) {
+    const [method, body] = request;
+    const id = await newUser(ours, `overruled-${method.toLowerCase()}`);
+    await done(ours("PATCH", `/Users/${id}`, OFF));
+    expect(await deactivations(id)).toHaveLength(1);
+    await done(everywhere(method, `/Users/${id}`, body));
+    expect(await deactivations(id)).toEqual([]);
+    // They are in no org, so to its directory they are nobody.
+    expectRefusal(await ours("PATCH", `/Users/${id}`, ON), 404);
+    expect(await accountOf(id)).toMatchObject({ banned: true });
+    expect(await roleIn(owner.orgId, id)).toBeUndefined();
+    // Asking again changes nothing.
+    await done(everywhere(method, `/Users/${id}`, body));
+    expect(await audited("scim.user_deprovisioned", id)).toHaveLength(2);
+    expect((await done(everywhere("PATCH", `/Users/${id}`, ON))).json.active).toBe(true);
+  }
+
+  // Someone the org took back is still its member, whom it sees and may not bring back.
+  const back = await newUser(ours, "overruled-member");
+  await done(ours("PATCH", `/Users/${back}`, OFF));
+  await done(ours("PATCH", `/Users/${back}`, ON));
+  await done(everywhere("PATCH", `/Users/${back}`, OFF));
+  expectRefusal(await ours("PATCH", `/Users/${back}`, ON), 403);
+
+  // A ban of an administrator's stays one that no directory lifts.
+  const barred = await newUser(ours, "overruled-barred");
+  await done(ours("PATCH", `/Users/${barred}`, OFF));
+  await done(root.api("POST", `/v1/admin/users/${barred}/ban`, { reason: "Fraud" }));
+  await done(everywhere("PATCH", `/Users/${barred}`, OFF));
+  expect(await deactivations(barred)).toEqual([]);
+  expectRefusal(await everywhere("PATCH", `/Users/${barred}`, ON), 403);
+  expect(await accountOf(barred)).toMatchObject({ ban_reason: "Fraud" });
+});
+
+it("someone their directory added cannot join a second time by invitation", async () => {
+  const invitee = await instance.cloud.signUp("Twice");
+  const { id: invitationId } = (
+    await done(
+      owner.auth("POST", "/api/auth/organization/invite-member", {
+        email: invitee.email,
+        role: "admin",
+        organizationId: owner.orgId,
+      }),
+    )
+  ).json;
+  const members = [{ value: invitee.id }];
+  const group = (await done(ours("POST", "/Groups", { displayName: "Twice" }))).json.id;
+  await done(
+    everywhere("PATCH", `/Groups/${group}`, patch({ op: "add", path: "members", value: members })),
+  );
+  const accepted = await invitee.auth("POST", "/api/auth/organization/accept-invitation", {
+    invitationId,
+  });
+  expect(accepted.status).toBe(400);
+  expect(accepted.json.code).toBe("USER_IS_ALREADY_A_MEMBER_OF_THIS_ORGANIZATION");
+  expect(
+    await instance.rows(
+      `select role from member where organization_id = '${owner.orgId}' and user_id = '${invitee.id}'`,
+    ),
+  ).toEqual([{ role: "member" }]);
 });
 
 describe("groups", () => {

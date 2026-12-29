@@ -1,4 +1,5 @@
 import type * as NodeDns from "node:dns";
+import * as NodeNet from "node:net";
 
 import { eq, sql } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
@@ -288,6 +289,88 @@ describe("a delivery", () => {
   });
 });
 
+/** A receiver that answers each request with these bytes, or never when there are none. */
+const startRawReceiver = async (answer: string | null) => {
+  const sockets = new Set<NodeNet.Socket>();
+  let requests = 0;
+  const waiting = new Set<() => void>();
+  const server = NodeNet.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    socket.once("data", () => {
+      requests += 1;
+      if (answer !== null) socket.write(answer);
+      for (const resolve of waiting) resolve();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as NodeNet.AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/hook`,
+    asked: new Promise<void>((resolve) => void waiting.add(resolve)),
+    get requests() {
+      return requests;
+    },
+    stop: () => {
+      for (const socket of sockets) socket.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+};
+
+describe("a receiver that breaks the protocol", () => {
+  const SWITCH =
+    "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+
+  it("fails at once when it switches protocols or hangs up, and holds up nobody", async () => {
+    for (const [answer, error] of [
+      [SWITCH, "HTTP 101"],
+      ["", "without an answer"],
+    ] as const) {
+      const hostile = await startRawReceiver(answer);
+      try {
+        const { webhook } = await create(ada, {});
+        await db.update(webhooks).set({ url: hostile.url }).where(eq(webhooks.id, webhook.id));
+        await create(root, { orgId: OTHER });
+        await record("member.removed");
+        await record("member.added", OTHER);
+        const round = deliver();
+        if (answer === "") void hostile.asked.then(hostile.stop);
+        await round;
+        expect(actionsReceived()).toEqual(["member.added"]);
+        expect(await stored(webhook.id)).toMatchObject({
+          failureCount: 1,
+          lastError: expect.stringMatching(answer ? error : /without an answer|socket hang up/),
+        });
+        expect(hostile.requests).toBe(1);
+      } finally {
+        await hostile.stop();
+        await db.delete(webhooks);
+        siem.received.length = 0;
+      }
+    }
+  });
+
+  it("does not keep the next round from the webhooks of others while it stays silent", async () => {
+    const silent = await startRawReceiver(null);
+    const { webhook } = await create(ada, {});
+    await db.update(webhooks).set({ url: silent.url }).where(eq(webhooks.id, webhook.id));
+    await create(root, { orgId: OTHER });
+    await record("member.removed");
+    await record("member.removed");
+    const first = deliver();
+    await silent.asked;
+    await record("member.added", OTHER);
+    await deliver();
+    expect(actionsReceived()).toEqual(["member.added"]);
+    // Its second delivery waits its turn.
+    expect(silent.requests).toBe(1);
+    await silent.stop();
+    await first;
+    expect((await stored(webhook.id)).failureCount).toBe(1);
+  });
+});
+
 describe("a test", () => {
   it("is signed, sent at once, never retried, and works while the webhook is off", async () => {
     const { webhook, secret } = await create(ada, {});
@@ -346,6 +429,22 @@ describe("a webhook's address", () => {
     "https://[64:ff9b::a9fe:a9fe]/",
     "https://224.0.0.1/",
     "https://255.255.255.255/",
+    // RFC 2544 benchmarks.
+    "https://198.18.0.1/",
+    "https://198.19.255.255/",
+    // NAT64 for local use.
+    "https://[64:ff9b:1::a9fe:a9fe]/",
+    "https://[64:ff9b:1:ffff::1]/",
+    // Site-local.
+    "https://[fec0::1]/",
+    "https://[feff::1]/",
+    // IPv4-compatible.
+    "https://[::169.254.169.254]/",
+    "https://[::127.0.0.1]/",
+    "https://[::8.8.8.8]/",
+    // IPv4-translated.
+    "https://[::ffff:0:169.254.169.254]/",
+    "https://[::ffff:0:127.0.0.1]/",
   ];
   const LOOPBACK = ["http://127.0.0.1:9/", "http://localhost/", "https://[::1]/"];
 
@@ -361,7 +460,18 @@ describe("a webhook's address", () => {
         "password",
       );
       expect(webhookUrlProblem("nonsense", { loopback })).toContain("not a URL");
-      expect(webhookUrlProblem("https://siem.example.com/hook?a=1", { loopback })).toBeUndefined();
+      // Beside each of the networks above.
+      for (const url of [
+        "https://siem.example.com/hook?a=1",
+        "https://198.17.255.255/",
+        "https://198.20.0.0/",
+        "https://[64:ff9b:2::1]/",
+        "https://[::1:0:0]/",
+        "https://[::ffff:8.8.8.8]/",
+        "https://[2606:4700::1111]/",
+      ]) {
+        expect(webhookUrlProblem(url, { loopback }), url).toBeUndefined();
+      }
     }
     for (const url of LOOPBACK) {
       expect(webhookUrlProblem(url, { loopback: false }), url).toContain("private network");

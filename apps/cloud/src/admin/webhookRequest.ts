@@ -71,6 +71,7 @@ const post = (
 ) =>
   new Promise<{ readonly status: number; readonly snippet: string }>((resolve, reject) => {
     const { request } = url.protocol === "https:" ? NodeHttps : NodeHttp;
+    let answered = false;
     request(url, {
       method: "POST",
       // A pooled connection would skip the check of its address.
@@ -80,7 +81,16 @@ const post = (
       signal,
     })
       .on("error", reject)
+      // Without this, Node closes the connection and tells nobody.
+      .on("upgrade", (_response, socket) => {
+        socket.destroy();
+        reject(new Error("The receiver tried to switch protocols (HTTP 101)."));
+      })
+      .on("close", () => {
+        if (!answered) reject(new Error("The receiver closed the connection without an answer."));
+      })
       .on("response", (response) => {
+        answered = true;
         const status = response.statusCode ?? 0;
         if (status >= 200 && status < 300) {
           response.destroy();

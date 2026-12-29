@@ -43,6 +43,9 @@ export const notFound = (what: string) =>
 export const conflict = (detail: string) => new CabriCodeConflictError({ detail });
 export const invalid = (detail: string) => new CabriCodeValidationError({ detail });
 
+export const ownersOnly = () =>
+  new CabriCodeForbiddenError({ detail: "Only an owner can manage the organization's owners." });
+
 export const requireSuperadmin = ({ principal }: AdminCaller) =>
   isSuperadmin(principal)
     ? Effect.void
@@ -50,6 +53,11 @@ export const requireSuperadmin = ({ principal }: AdminCaller) =>
 
 export const managesOrg = (orgId: string) => (principal: AdminPrincipal) =>
   isSuperadmin(principal) || managedOrgIds(principal).some((id) => id === orgId);
+
+/** An org's admins manage everyone in it but its owners. */
+export const managesOwners = (orgId: string) => (principal: AdminPrincipal) =>
+  isSuperadmin(principal) ||
+  principal.orgMemberships.some((held) => held.orgId === orgId && held.role === "owner");
 
 /** Null means everywhere, which only a superadmin gets; an empty list matches nothing. */
 export type Scope = ReadonlyArray<string> | null;

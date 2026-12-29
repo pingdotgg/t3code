@@ -149,8 +149,10 @@ import {
   makeRequireOrg,
   makeResolveScope,
   makeTransaction,
+  managesOwners,
   managesOrg,
   notFound,
+  ownersOnly,
   requireSuperadmin,
   type Scope,
   within,
@@ -341,9 +343,6 @@ export class AdminService extends Context.Service<
 >()("@cabricode/cloud/admin/AdminService") {}
 
 // Refusals
-
-const ownersOnly = () =>
-  new CabriCodeForbiddenError({ detail: "Only an owner can manage the organization's owners." });
 
 // Rows
 
@@ -585,11 +584,6 @@ export const layer = Layer.effect(
       );
     });
 
-    /** An org's admins manage everyone in it but its owners. */
-    const managesOwners = ({ principal }: AdminCaller, orgId: string) =>
-      isSuperadmin(principal) ||
-      principal.orgMemberships.some((held) => held.orgId === orgId && held.role === "owner");
-
     /** The member to change to `nextRole`, or to remove when it is null, unless that is refused. */
     const lockMember = async (
       tx: CloudDb.CloudDatabase,
@@ -602,7 +596,10 @@ export const layer = Layer.effect(
       if (isForbidden(caller)) return caller;
       const target = members.find(({ id }) => id === input.memberId);
       if (!target) return notFound("Member");
-      if ((isOwner(target) || nextRole === "owner") && !managesOwners(caller, input.orgId)) {
+      if (
+        (isOwner(target) || nextRole === "owner") &&
+        !managesOwners(input.orgId)(caller.principal)
+      ) {
         return ownersOnly();
       }
       if (nextRole !== "owner" && isLastOwner(members, target)) {
@@ -847,7 +844,7 @@ export const layer = Layer.effect(
           yield* requireOrg(caller, orgId);
           return yield* transaction("admin-update-org-settings", async (tx) => {
             // One at a time, so the audit log names what each change replaced. Not by locking the
-            // org's row: grants and invitations share it after they locked members.
+            // org's row, which much that has nothing to do with settings shares.
             await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 6))`);
             const refused = await lockActiveOrg(tx, orgId);
             if (refused) return refused;
@@ -961,7 +958,7 @@ export const layer = Layer.effect(
               eq(invitation.organizationId, orgId),
               gt(invitation.expiresAt, CloudDb.utcNow),
               // Whoever holds an invitation's id can sign up as its invitee.
-              managesOwners(caller, orgId)
+              managesOwners(orgId)(caller.principal)
                 ? undefined
                 : sql`${holdsRole(invitation.role, "owner")} is not true`,
             )!,
@@ -970,7 +967,7 @@ export const layer = Layer.effect(
       }),
       invite: Effect.fn("AdminService.invite")(function* (caller, orgId, { email, role }) {
         yield* requireOrg(caller, orgId);
-        if (role === "owner" && !managesOwners(caller, orgId)) return yield* ownersOnly();
+        if (role === "owner" && !managesOwners(orgId)(caller.principal)) return yield* ownersOnly();
         const address = yield* parseAddress(email);
         const { userId } = caller.principal;
         yield* enforceRateLimit(
@@ -979,11 +976,11 @@ export const layer = Layer.effect(
           "You are inviting people too quickly. Try again in a minute.",
         );
         return yield* transaction("admin-invite", async (tx) => {
+          const suspended = await lockActiveOrg(tx, orgId);
           const current = await lockManager(tx, caller, orgId);
           if (isForbidden(current)) return current;
-          const suspended = await lockActiveOrg(tx, orgId);
           if (suspended) return suspended;
-          const mayManageOwners = managesOwners(current, orgId);
+          const mayManageOwners = managesOwners(orgId)(current.principal);
           if (role === "owner" && !mayManageOwners) return ownersOnly();
           const [existing] = await tx
             .select({ id: member.id })
@@ -1037,7 +1034,7 @@ export const layer = Layer.effect(
             and(eq(invitation.id, invitationId), eq(invitation.organizationId, orgId)),
           );
           if (!pending) return notFound("Invitation");
-          if (isForOwner(pending) && !managesOwners(current, orgId)) return ownersOnly();
+          if (isForOwner(pending) && !managesOwners(orgId)(current.principal)) return ownersOnly();
           await cancelInvitations(tx, [pending]);
           await recordAudit(tx, {
             action: "invitation.canceled",
@@ -1091,9 +1088,9 @@ export const layer = Layer.effect(
         const email = yield* parseAddress(input.email);
         const password = yield* Effect.promise(() => hashPassword(Redacted.value(input.password)));
         return yield* transaction("admin-create-user", async (tx) => {
+          const refused = orgId && (await lockActiveOrg(tx, orgId));
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
-          const refused = orgId && (await lockActiveOrg(tx, orgId));
           if (refused) return refused;
           const userId = NodeCrypto.randomUUID();
           const created = await tx
@@ -1205,7 +1202,15 @@ export const layer = Layer.effect(
             .where(ownLinks)
             .orderBy(asc(environmentLinks.id))
             .for("update");
-          const members = await lockMembers(tx, await selectOrgIdsOf(tx, userId));
+          const orgIds = await selectOrgIdsOf(tx, userId);
+          // Those they leave empty are suspended below, too late to wait for whoever shares them.
+          await tx
+            .select({ id: organization.id })
+            .from(organization)
+            .where(inArray(organization.id, orgIds))
+            .orderBy(asc(organization.id))
+            .for("no key update");
+          const members = await lockMembers(tx, orgIds);
           const allowed = await lockSuperadmin(tx, caller);
           if (isForbidden(allowed)) return allowed;
           const [target] = await tx
@@ -1466,7 +1471,7 @@ export const layer = Layer.effect(
           const previous = members.find(({ userId }) => userId === link.ownerUserId);
           // A machine whose owner left works no more.
           if (!previous) return notFound("Environment");
-          if (isOwner(previous) && !managesOwners(current, orgId)) {
+          if (isOwner(previous) && !managesOwners(orgId)(current.principal)) {
             return new CabriCodeForbiddenError({
               detail: "Only an owner can change who owns an owner's machine.",
             });
@@ -1592,6 +1597,7 @@ export const layer = Layer.effect(
           // Waits for an unlink under way, which would miss the new grant.
           const [link, ...others] = await selectMachines(tx, target).for("share");
           if (!link) return notFound("Environment");
+          const suspended = await lockActiveOrg(tx, orgId);
           // And for the removal of a member, or a change of the team.
           await lockMemberships(tx, orgId, [
             caller.principal.userId,
@@ -1607,7 +1613,6 @@ export const layer = Layer.effect(
           if (team === undefined) return notFound("Team");
           // As it is stored: a uuid can be written in more than one way.
           const subjectId = team?.id ?? input.subjectId;
-          const suspended = await lockActiveOrg(tx, orgId);
           if (suspended) return suspended;
           const { defaultGrantMaxHours: maxHours } = await loadOrgSettings(tx, orgId);
           if (maxHours !== null && (expiresInHours ?? Infinity) > maxHours) {
@@ -1638,7 +1643,10 @@ export const layer = Layer.effect(
             );
           }
           const { userId } = current.principal;
-          if (roles.get(link.ownerUserId)?.has("owner") && !managesOwners(current, orgId)) {
+          if (
+            roles.get(link.ownerUserId)?.has("owner") &&
+            !managesOwners(orgId)(current.principal)
+          ) {
             return new CabriCodeForbiddenError({
               detail: "Only an owner can grant access to an owner's machine.",
             });

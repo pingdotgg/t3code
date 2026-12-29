@@ -53,6 +53,8 @@ import { type Attempt, sendWebhook, webhookUrlProblem } from "./webhookRequest.t
 const DEFAULT_PAGE_SIZE = 50;
 /** The wait after each failed attempt. The one after the last of these is the final one. */
 const RETRY_SECONDS = [10, 30, 120, 600];
+/** For an attempt whose own time limit fails, so that no receiver holds up a round for good. */
+const ATTEMPT_TIMEOUT = "12 seconds";
 /** Longer than any attempt takes. One that a restart cut short is made again after it. */
 const LEASE = sql`now() + interval '60 seconds'`;
 const MAX_WEBHOOKS_AT_ONCE = 20;
@@ -99,7 +101,8 @@ export class WebhookService extends Context.Service<
     ) => Effect.Effect<CabriCodeWebhookDelivery, WriteError>;
     /**
      * Attempts what is due now, each webhook's in order. Receivers may see a delivery twice, for
-     * example after a restart, and know it by its id.
+     * example after a restart, and know it by its id. Start the next round without waiting for this
+     * one, which lasts as long as the slowest receiver takes.
      */
     readonly deliverPending: Effect.Effect<void, CloudDb.CloudDbError>;
   }
@@ -318,6 +321,11 @@ export const layer = Layer.effect(
           }),
         ),
         Effect.catch(Effect.succeed),
+        Effect.timeoutOrElse({
+          duration: ATTEMPT_TIMEOUT,
+          orElse: () =>
+            Effect.succeed<Attempt>({ status: null, error: "The receiver took too long." }),
+        }),
       );
 
     /** Stops at a failure: what else waits for that receiver would likely fail too. */
@@ -330,6 +338,17 @@ export const layer = Layer.effect(
         if (result.error !== null) return;
       }
     });
+
+    /** What a round is still sending to. Others leave it alone and serve the rest meanwhile. */
+    const busy = new Set<string>();
+    const deliverAlone = (webhookId: string) =>
+      Effect.suspend(() => {
+        if (busy.has(webhookId)) return Effect.void;
+        busy.add(webhookId);
+        return deliverDue(webhookId).pipe(
+          Effect.ensuring(Effect.sync(() => busy.delete(webhookId))),
+        );
+      });
 
     return WebhookService.of({
       list: Effect.fn("WebhookService.list")(function* (caller, orgId) {
@@ -542,7 +561,7 @@ export const layer = Layer.effect(
             .leftJoin(organization, eq(organization.id, webhooks.orgId))
             .where(isDue),
         );
-        yield* Effect.forEach(due, ({ id }) => deliverDue(id), {
+        yield* Effect.forEach(due, ({ id }) => deliverAlone(id), {
           concurrency: MAX_WEBHOOKS_AT_ONCE,
           discard: true,
         });

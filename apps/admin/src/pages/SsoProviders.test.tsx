@@ -6,6 +6,7 @@ import {
   fakeCloud,
   formOf,
   openPage,
+  refusal,
 } from "../testkit/admin";
 
 import { CabriCodeAdminSsoProvider } from "@t3tools/contracts/cabricodeAdmin";
@@ -184,6 +185,21 @@ describe("single sign-on providers", () => {
 });
 
 describe("SCIM tokens", () => {
+  it("are kept from an org's admin who does not own it", async () => {
+    fakeCloud({
+      ...asOrgAdmin,
+      [`GET ${TOKENS}`]: () =>
+        refusal(
+          "CabriCodeForbiddenError",
+          403,
+          "Only an owner can manage the organization's owners.",
+        ),
+    });
+    const html = await (await openPage("/sso", SsoProvidersPage)).html();
+    expect(html).toContain("owners can manage its SCIM tokens");
+    expect(html).not.toContain("Create SCIM token");
+  });
+
   it("are listed for the chosen organization, with where to send them", async () => {
     const cloud = fakeCloud({
       ...asOrgAdmin,

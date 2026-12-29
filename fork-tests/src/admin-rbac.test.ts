@@ -353,13 +353,15 @@ const newMcpServer = async (by: CloudUser, orgId: string): Promise<string> =>
       }),
     )
   ).json.id;
-const newIntegrations = async (by: CloudUser, orgId: string) => {
+/** An org's admins get no SCIM token, so `ownedBy` makes it for them. */
+const newIntegrations = async (by: CloudUser, orgId: string, ownedBy = by) => {
   const { webhook } = (await done(by.api("POST", "/v1/admin/webhooks", { ...WEBHOOK, orgId })))
     .json;
   const test = await done(by.api("POST", `/v1/admin/webhooks/${webhook.id}/test`));
   const { adminToken } = (await done(by.api("POST", "/v1/admin/tokens", { ...TOKEN, orgId }))).json;
-  const { token } = (await done(by.api("POST", "/v1/admin/scim-tokens", { ...SCIM_TOKEN, orgId })))
-    .json;
+  const { token } = (
+    await done(ownedBy.api("POST", "/v1/admin/scim-tokens", { ...SCIM_TOKEN, orgId }))
+  ).json;
   return {
     webhookId: webhook.id,
     deliveryId: test.json.deliveryId,
@@ -547,9 +549,12 @@ describe("the admin API", () => {
         for (const [path, key, id] of [
           ["/webhooks", "webhooks", ours.webhookId],
           ["/tokens", "tokens", ours.tokenId],
-          ["/scim-tokens", "tokens", ours.scimTokenId],
+          ...(who === owner ? [["/scim-tokens", "tokens", ours.scimTokenId] as const] : []),
         ] as const) {
           expect((await read(`${path}${query}`))[key]).toMatchObject([{ orgId: ours.orgId, id }]);
+        }
+        if (who === admin) {
+          expect((await who.api("GET", `/v1/admin/scim-tokens${query}`)).status).toBe(403);
         }
         expect((await read(`/shared-threads${query}`)).items).toMatchObject([
           { orgId: ours.orgId, id: ours.snapshotId },
@@ -604,7 +609,7 @@ describe("the admin API", () => {
         ...(await newScope(who, ours.orgId)),
         keyId: await newRetiringKey(who, ours.orgId),
         serverId: await newMcpServer(who, ours.orgId),
-        ...(await newIntegrations(who, ours.orgId)),
+        ...(await newIntegrations(who, ours.orgId, who === admin ? owner : who)),
       };
       const routes = {
         ...TEAM_ROUTES,
@@ -616,6 +621,13 @@ describe("the admin API", () => {
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
       expect(await refusals(who, routes, target), who.email).toEqual([
         ["GET /v1/admin/orgs/:orgId/policy/bootstrap", 409],
+        // A SCIM token decides who is in the org, its owners included.
+        ...(who === admin
+          ? [
+              ["POST /v1/admin/scim-tokens", 403],
+              ["DELETE /v1/admin/scim-tokens/:tokenId", 403],
+            ]
+          : []),
       ]);
       const own = `where org_id = '${ours.orgId}' and key`;
       expect(await rows(`select name from cabricode_issue_scopes ${own} = 'MINE'`)).toHaveLength(1);
@@ -641,6 +653,28 @@ describe("the admin API", () => {
       "acme-2",
       "mine",
     ]);
+  });
+
+  it("keeps SCIM tokens of an org from an admin who owns another", async () => {
+    const mixed = await cloud.signUp("Mixed");
+    await cloud.join(owner, mixed, "admin");
+    const path = "/v1/admin/scim-tokens";
+    const { token } = (await done(mixed.api("POST", path, { ...SCIM_TOKEN, orgId: mixed.orgId })))
+      .json;
+    const { tokens } = (await done(mixed.api("GET", path))).json;
+    expect(tokens).toContainEqual(token);
+    expect(tokens.map((held: { orgId: string }) => held.orgId)).not.toContain(ours.orgId);
+    const refused = await mixed.api("POST", path, { ...SCIM_TOKEN, orgId: ours.orgId });
+    expect(refused.status).toBe(403);
+    expect(refused.json.detail).toBe("Only an owner can manage the organization's owners.");
+    expect((await mixed.api("GET", `${path}?orgId=${ours.orgId}`)).status).toBe(403);
+    expect((await mixed.api("DELETE", `${path}/${ours.scimTokenId}`)).status).toBe(403);
+    expect(
+      await rows(`select revoked_at from cabricode_scim_tokens where id = '${ours.scimTokenId}'`),
+    ).toEqual([{ revoked_at: null }]);
+    await cloud.db.execute(
+      `delete from member where user_id = '${mixed.id}' and organization_id = '${ours.orgId}'`,
+    );
   });
 
   it("lets an org's owner and admin, and a superadmin, read and change its settings", async () => {

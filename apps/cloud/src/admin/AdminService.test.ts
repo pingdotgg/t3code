@@ -1219,6 +1219,19 @@ describe("the audit log", () => {
       'a "quoted", b',
       "two\nlines",
       "ok",
+      "  =1+1",
+      "\u00a0\u3000@x",
+      "\n=1+1",
+      "\uff1d1+1",
+      "\uff0b1",
+      "\uff0d1",
+      "\uff201",
+      " \uff1d1",
+      "ok\n=1+1",
+      "ok\r+1",
+      "ok\n\t @x\n\uff1d1",
+      "1 = 1",
+      "a-b@c+d",
     ];
     await cloud.db.insert(auditLogs).values(
       cells.map((userAgent, index) => ({
@@ -1255,6 +1268,19 @@ describe("the audit log", () => {
       '"a ""quoted"", b"',
       '"two\nlines"',
       "ok",
+      "'  =1+1",
+      "'\u00a0\u3000@x",
+      `"'\n'=1+1"`,
+      "'\uff1d1+1",
+      "'\uff0b1",
+      "'\uff0d1",
+      "'\uff201",
+      "' \uff1d1",
+      `"ok\n'=1+1"`,
+      `"ok\r'+1"`,
+      `"ok\n'\t @x\n'\uff1d1"`,
+      "1 = 1",
+      "a-b@c+d",
     ]);
     const json = await root.api("GET", `${path}json`);
     expect(json.headers).toMatchObject({

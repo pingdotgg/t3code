@@ -2,7 +2,13 @@
  * What PGlite cannot show, because its one connection never waits for a lock. Needs a server of
  * its own, which TRD.md says how to start, and is skipped without one.
  */
-import { type CloudUser, type Machine, makeMachine } from "@cabricode/cloud/testkit/cloudServer";
+import {
+  type CloudUser,
+  epochSeconds,
+  isoTime,
+  type Machine,
+  makeMachine,
+} from "@cabricode/cloud/testkit/cloudServer";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +18,7 @@ import { done, startInstance } from "./instance.ts";
 
 const SERVER = process.env.CABRICODE_TEST_POSTGRES_URL ?? "";
 const TEAMS_MIGRATION = "20261229142538";
+const UNIQUE_MEMBERS_MIGRATION = "20261229185517";
 /** More than the 20 connections of the server, so that some wait for one as well. */
 const WORKERS = 24;
 const OPERATIONS_EACH = 51;
@@ -21,6 +28,33 @@ const rowsOf =
   ({ db }: Pick<Database, "db">) =>
   async (query: string) =>
     ((await db.execute(query)) as unknown as { rows: Array<Record<string, any>> }).rows;
+
+/** An instance with an org, whose groups the directory of the whole instance fills. */
+const startWithDirectory = async () => {
+  const database = await createDatabase(SERVER);
+  await database.upgrade();
+  const instance = await startInstance({}, database.db);
+  const { cloud, root } = instance;
+  const owner = await cloud.signUp("Olive");
+  const directory = async (by: CloudUser, orgId: string | null) => {
+    const token = { orgId, name: "Okta" };
+    const { secret } = (await done(by.api("POST", "/v1/admin/scim-tokens", token))).json;
+    return cloud.client({ authorization: `Bearer ${secret}` });
+  };
+  const [everywhere, ours] = [await directory(root, null), await directory(owner, owner.orgId)];
+  return {
+    database,
+    instance,
+    owner,
+    newGroup: async (displayName: string): Promise<string> =>
+      (await done(ours("POST", "/v1/scim/v2/Groups", { displayName }))).json.id,
+    addToGroup: (group: string, userIds: ReadonlyArray<string>) =>
+      everywhere("PATCH", `/v1/scim/v2/Groups/${group}`, {
+        schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        Operations: [{ op: "add", path: "members", value: userIds.map((value) => ({ value })) }],
+      }),
+  };
+};
 
 describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
   it("migrates a new database and one that is in use to the same schema", async () => {
@@ -86,6 +120,173 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
     `);
     expect(await rows("select * from cabricode_team_members")).toEqual([]);
     await Promise.all([fresh.drop(), used.drop()]);
+  });
+
+  it("keeps the strongest of the memberships that someone has twice in one org", async () => {
+    const database = await createDatabase(SERVER, UNIQUE_MEMBERS_MIGRATION);
+    const rows = rowsOf(database);
+    await database.db.execute(`
+      insert into "user" (id, name, email)
+        select 'u' || n, 'User', 'u' || n || '@example.com' from generate_series(1, 5) n;
+      insert into organization (id, name, slug, created_at)
+        values ('o1', 'Acme', 'acme', now()), ('o2', 'Other', 'other', now());
+      insert into member (id, organization_id, user_id, role, created_at) values
+        ('viewer-first', 'o1', 'u1', 'viewer', '2026-01-01'),
+        ('owner-last', 'o1', 'u1', 'owner', '2026-01-03'),
+        ('admin-between', 'o1', 'u1', 'admin', '2026-01-02'),
+        ('late', 'o1', 'u2', 'member', '2026-01-02'),
+        ('early', 'o1', 'u2', 'member', '2026-01-01'),
+        ('b-same-time', 'o1', 'u3', 'admin', '2026-01-01'),
+        ('a-same-time', 'o1', 'u3', 'admin', '2026-01-01'),
+        ('several-roles', 'o1', 'u4', 'member, admin', '2026-01-02'),
+        ('one-role', 'o1', 'u4', 'member', '2026-01-01'),
+        ('unknown-role', 'o1', 'u5', 'billing', '2026-01-01'),
+        ('viewer-role', 'o1', 'u5', 'viewer', '2026-01-02'),
+        ('elsewhere', 'o2', 'u1', 'viewer', '2026-01-01');
+    `);
+    await Promise.all([database.upgrade(), database.upgrade()]);
+    expect((await rows("select id from member order by id")).map(({ id }) => id)).toEqual([
+      "a-same-time",
+      "early",
+      "elsewhere",
+      "owner-last",
+      "several-roles",
+      "viewer-role",
+    ]);
+    await expect(
+      database.db.execute(
+        "insert into member (id, organization_id, user_id, role, created_at) values ('again', 'o1', 'u1', 'viewer', now())",
+      ),
+    ).rejects.toMatchObject({
+      cause: { code: "23505", constraint: "member_organization_user_uidx" },
+    });
+    expect(await database.drop()).toBe(0);
+  });
+
+  it("gives one membership to someone who joins by invitation and by directory at once", async () => {
+    const { instance, database, owner, newGroup, addToGroup } = await startWithDirectory();
+    const { cloud, rows } = instance;
+    const ROUNDS = 40;
+    const invited = [];
+    for (let round = 0; round < ROUNDS; round++) {
+      const who = await cloud.signUp(`Guest${round}`);
+      const invitationId = `invitation-${round}`;
+      await cloud.db.execute(`
+        insert into invitation (id, organization_id, email, role, status, expires_at, created_at, inviter_id)
+          values ('${invitationId}', '${owner.orgId}', '${who.email}', 'admin', 'pending',
+            now() + interval '1 day', now(), '${owner.id}')`);
+      const groups = [await newGroup(`A ${round}`), await newGroup(`B ${round}`)];
+      invited.push({ who, invitationId, groups });
+    }
+    for (const { who, invitationId, groups } of invited) {
+      const [answer, ...added] = await Promise.all([
+        who.auth("POST", "/api/auth/organization/accept-invitation", { invitationId }),
+        ...groups.map((group) => addToGroup(group, [who.id])),
+      ]);
+      expect([200, 400], answer.text).toContain(answer.status);
+      expect(added.map(({ status, text }) => `${status}${status === 200 ? "" : text}`)).toEqual([
+        "200",
+        "200",
+      ]);
+    }
+    expect(
+      await rows(
+        "select user_id from member group by organization_id, user_id having count(*) > 1",
+      ),
+    ).toEqual([]);
+    expect(
+      await rows(
+        `select count(*)::int as members from member where organization_id = '${owner.orgId}'`,
+      ),
+    ).toEqual([{ members: ROUNDS + 1 }]);
+    await cloud.stop();
+    expect(await database.drop()).toBe(0);
+  });
+
+  it("never deadlocks while accounts are deleted and their machines report use", async () => {
+    const { instance, database, owner } = await startWithDirectory();
+    const { cloud, root, rows } = instance;
+    const report = {
+      buckets: [
+        {
+          bucketDate: isoTime(epochSeconds()).slice(0, 10),
+          provider: "claude",
+          model: "claude-opus-5-6",
+          turnCount: 1,
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadTokens: 1,
+          cacheWriteTokens: 1,
+          estimatedCostUsdMicros: 1,
+        },
+      ],
+    };
+    const reported: Array<number> = [];
+    for (let round = 0; round < 20; round++) {
+      // Alone in an org, which their deletion suspends, and a member of another.
+      const leaver = await cloud.signUp(`Leaver${round}`);
+      const settings = `/v1/admin/orgs/${leaver.orgId}/settings`;
+      await done(leaver.api("PATCH", settings, { usageReportingEnabled: true }));
+      const machines: Array<ReturnType<typeof cloud.client>> = [];
+      for (let count = 0; count < 3; count++) {
+        const { environmentCredential } = await cloud.link(leaver, makeMachine());
+        machines.push(cloud.client({ authorization: `Bearer ${environmentCredential}` }));
+      }
+      await cloud.join(owner, leaver, "member");
+      const reports = machines.map(async (machine) => {
+        // Until the machine goes with its owner.
+        for (let status = 200; status === 200;) {
+          const reply = await machine("POST", "/v1/usage/report", report);
+          status = reply.status;
+          reported.push(status);
+          expect([200, 401, 403, 429], reply.text).toContain(status);
+        }
+      });
+      await done(root.api("DELETE", `/v1/admin/users/${leaver.id}`));
+      await Promise.all(reports);
+    }
+    expect(reported.filter((status) => status === 200).length).toBeGreaterThan(20);
+    expect(await rows(`select id from "user" where name like 'Leaver%'`)).toEqual([]);
+    await cloud.stop();
+    expect(await database.drop()).toBe(0);
+  });
+
+  it("never deadlocks while a directory adds the admin who deletes a webhook", async () => {
+    const { instance, database, owner, newGroup, addToGroup } = await startWithDirectory();
+    const { cloud, rows } = instance;
+    const people: Array<CloudUser> = [];
+    for (const name of ["Ann", "Ben", "Cas"]) people.push(await cloud.signUp(name));
+    // The last whose row the group change locks, so that it holds the others' by then.
+    const [{ id: lastId }] = (await rows(
+      `select id from "user" where name in ('Ann', 'Ben', 'Cas') order by id desc limit 1`,
+    )) as [{ id: string }];
+    const admin = people.find(({ id }) => id === lastId)!;
+    await cloud.db.execute(`update "user" set role = 'superadmin' where id = '${admin.id}'`);
+    const ids = people.map(({ id }) => id);
+    for (let round = 0; round < 40; round++) {
+      const { webhook } = (
+        await done(
+          admin.api("POST", "/v1/admin/webhooks", {
+            orgId: null,
+            name: "SIEM",
+            url: "https://siem.example.com/hook",
+            events: ["*"],
+          }),
+        )
+      ).json;
+      const group = await newGroup(`Group ${round}`);
+      const [added, deleted] = await Promise.all([
+        addToGroup(group, ids),
+        admin.api("DELETE", `/v1/admin/webhooks/${webhook.id}`),
+      ]);
+      expect(added.status, added.text).toBe(200);
+      expect(deleted.status, deleted.text).toBeLessThan(300);
+      const joined = `organization_id = '${owner.orgId}' and user_id in ('${ids.join("', '")}')`;
+      expect(await rows(`select role from member where ${joined}`)).toHaveLength(3);
+      await cloud.db.execute(`delete from member where ${joined}`);
+    }
+    await cloud.stop();
+    expect(await database.drop()).toBe(0);
   });
 
   it("never deadlocks while teams, grants, memberships and owners change at once", async () => {

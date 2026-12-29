@@ -19,10 +19,16 @@ const COLUMNS = [
   "metadata",
 ] as const satisfies ReadonlyArray<keyof CabriCodeAuditLog>;
 
-/** A spreadsheet runs a cell that starts like a formula, and strangers choose some of these texts. */
+/**
+ * Where a spreadsheet may see a formula: at the start of the cell, past any blanks, and at the start
+ * of a line in it, which some take for a cell of its own. The last four are the full-width forms.
+ */
+const FORMULA_START =
+  /^(?=[\t\r]|\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])|(?<=[\r\n])(?=[^\S\r\n]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g;
+
+/** A spreadsheet runs what looks like a formula, and strangers choose some of these texts. */
 const cell = (value: string | null) => {
-  const text = value ?? "";
-  const inert = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const inert = (value ?? "").replace(FORMULA_START, "'");
   return /[",\r\n]/.test(inert) ? `"${inert.replaceAll('"', '""')}"` : inert;
 };
 

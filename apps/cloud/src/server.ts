@@ -137,6 +137,7 @@ const sweepGrants = Effect.gen(function* () {
 
 const deliverWebhooks = WebhookService.deliverPendingWebhooks.pipe(
   Effect.catchCause((cause) => Effect.logWarning("Delivering webhooks failed", cause)),
+  Effect.forkScoped,
   Effect.repeat(Schedule.spaced("5 seconds")),
 );
 

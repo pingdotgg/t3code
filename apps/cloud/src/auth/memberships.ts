@@ -94,20 +94,21 @@ export const addMember = async (
   }: { readonly orgId: string; readonly userId: string; readonly role: string },
   by: ChangedBy,
 ) => {
-  // No constraint keeps someone from joining twice, so two sign-ins at once wait for each other.
+  // Whoever bans or deletes the account relies on this lock to see every org it is in.
   await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("no key update");
-  const held = await tx
-    .select({ id: member.id })
-    .from(member)
-    .where(and(eq(member.organizationId, orgId), eq(member.userId, userId)));
-  if (held.length > 0) return false;
-  await tx.insert(member).values({
-    id: NodeCrypto.randomUUID(),
-    organizationId: orgId,
-    userId,
-    role,
-    createdAt: utcNow,
-  });
+  const added = await tx
+    .insert(member)
+    .values({
+      id: NodeCrypto.randomUUID(),
+      organizationId: orgId,
+      userId,
+      role,
+      createdAt: utcNow,
+    })
+    // Better Auth adds members too, without that lock. The index is in the migrations alone.
+    .onConflictDoNothing({ target: [member.organizationId, member.userId] })
+    .returning({ id: member.id });
+  if (added.length === 0) return false;
   await recordAudit(tx, {
     action: "member.added",
     orgId,
@@ -334,10 +335,10 @@ export const banAccount = async (tx: CloudDatabase, userId: string, reason: stri
  */
 export const endMembership = async (
   tx: CloudDatabase,
-  { id, orgId, userId }: LockedMember,
+  { orgId, userId }: LockedMember,
   by: ChangedBy & { readonly action: "member.removed" | "member.left" },
 ) => {
-  await tx.delete(member).where(eq(member.id, id));
+  await tx.delete(member).where(and(eq(member.organizationId, orgId), eq(member.userId, userId)));
   await tx
     .delete(scimGroupMembers)
     .where(
