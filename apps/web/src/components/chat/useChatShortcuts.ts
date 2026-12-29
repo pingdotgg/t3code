@@ -24,9 +24,9 @@ import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
+  OPEN_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
-  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
@@ -54,9 +54,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.previousTurn",
   "thread.nextTurn",
 ]);
-// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
-const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
-const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER_SELECTOR}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
 function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document): boolean {
   if (command === "threadPanel.toggle")
@@ -68,12 +66,12 @@ function isBlockedByOpenLayer(command: KeybindingCommand, doc: Document): boolea
       command === "terminal.toggle" ||
       command === "diff.toggle" ||
       command === "thread.copyReference") &&
-    doc.querySelector(OPEN_LAYER) !== null
+    doc.querySelector(OPEN_LAYER_SELECTOR) !== null
   );
 }
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
-const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
+const PORTALLED_POPUP = `${OPEN_LAYER_SELECTOR}:not([data-slot="sidebar"])`;
 
 // Popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
@@ -200,7 +198,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context.terminalFocus ||
       context.previewFocus ||
       context.modelPickerOpen ||
-      doc.querySelector(OPEN_LAYER) ||
+      doc.querySelector(OPEN_LAYER_SELECTOR) ||
       (!inBar && target?.closest('[role="search"], [role="searchbox"], input[type="search"]')) ||
       (context.editableFocus && (step === null || (!inBar && !context.composerFocus)))
     ) {
