@@ -69,8 +69,8 @@ export const PreviewRenderedViewportSize = Schema.Struct({
 export type PreviewRenderedViewportSize = typeof PreviewRenderedViewportSize.Type;
 
 // CSS pixels in the visible viewport. A wrapped link can have multiple independent hit areas.
-export const PREVIEW_ACCESSIBILITY_MAX_NODES = 300;
-export const PREVIEW_ACCESSIBILITY_MAX_BYTES = 96 * 1024;
+export const PREVIEW_ACCESSIBILITY_MAX_NODES = 1024;
+export const PREVIEW_ACCESSIBILITY_MAX_BYTES = 1024 * 1024;
 const Position = Schema.Finite.check(Schema.isBetween({ minimum: -16_384, maximum: 16_384 }));
 const Extent = Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16_384));
 const AccessibleText = Schema.String.check(Schema.isMaxLength(2048));

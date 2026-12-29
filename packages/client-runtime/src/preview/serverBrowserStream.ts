@@ -285,8 +285,18 @@ export interface PreviewStreamClient {
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
-const isPreviewAccessibility = Schema.is(PreviewAccessibility);
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+const isPreviewAccessibility = Schema.is(PreviewAccessibility);
+
+function fitsAccessibilityBudget(message: string) {
+  // Each UTF-16 code unit needs at most three UTF-8 bytes. Skip encoding small updates.
+  if (message.length * 3 <= PREVIEW_ACCESSIBILITY_MAX_BYTES) return true;
+  return (
+    message.length <= PREVIEW_ACCESSIBILITY_MAX_BYTES &&
+    new TextEncoder().encode(message).byteLength <= PREVIEW_ACCESSIBILITY_MAX_BYTES
+  );
+}
+
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -399,7 +409,7 @@ export function createPreviewStreamClient(
         if (!paused && target.interactive !== false && control?.canOperate && !control.dialog) {
           events.onAccessibility?.(
             page === "moving" ||
-              (event.data.length <= PREVIEW_ACCESSIBILITY_MAX_BYTES && isPreviewAccessibility(page))
+              (fitsAccessibilityBudget(event.data) && isPreviewAccessibility(page))
               ? page
               : null,
           );

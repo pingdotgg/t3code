@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts/preview";
+import {
+  PREVIEW_ACCESSIBILITY_MAX_NODES,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+} from "@t3tools/contracts/preview";
 
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
@@ -91,6 +94,18 @@ describe("preview stream control", () => {
     expect(onAccessibility).toHaveBeenLastCalledWith(page);
     expect(onFrame).not.toHaveBeenCalled();
     expect(socket.sent).toEqual(['{"type":"accessibilityAck"}', '{"type":"accessibilityAck"}']);
+    const received = (count: number, name: string) => {
+      const nodes = Array.from({ length: count }, (_, id) => ({ ...page.nodes[0], id, name }));
+      onAccessibility.mockClear();
+      socket.message(JSON.stringify({ type: "accessibility", page: { ...page, nodes } }));
+      const update = onAccessibility.mock.lastCall?.[0];
+      return update === null ? null : update?.nodes.length;
+    };
+    const max = PREVIEW_ACCESSIBILITY_MAX_NODES;
+    expect(received(max, "a".repeat(400))).toBe(max);
+    expect(received(max + 1, "News")).toBeNull();
+    // Same string length as the accepted update, but over the UTF-8 byte limit.
+    expect(received(max, "文".repeat(400))).toBeNull();
     socket.message(message.replace('"link"', '"script"'));
     expect(onAccessibility).toHaveBeenLastCalledWith(null);
     socket.message(message);

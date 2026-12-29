@@ -135,7 +135,8 @@ export async function readPreviewAccessibility(
       items: Geometry[];
     };
     const nodes: PreviewAccessibleNode[] = [];
-    let bytes = 100;
+    const page = { width, height, nodes };
+    let bytes = Buffer.byteLength(JSON.stringify({ type: "accessibility", page }));
     const handles = new Map(
       elements.result.map(({ name, value }) => [Number(name), value?.objectId]),
     );
@@ -149,13 +150,12 @@ export async function readPreviewAccessibility(
       );
       for (const node of batch) {
         if (!node || !isNode(node)) continue;
-        bytes += Buffer.byteLength(JSON.stringify(node)) + 1;
-        if (bytes > PREVIEW_ACCESSIBILITY_MAX_BYTES) break;
+        bytes += Buffer.byteLength(JSON.stringify(node)) + (nodes.length ? 1 : 0);
+        if (bytes > PREVIEW_ACCESSIBILITY_MAX_BYTES) return page;
         nodes.push(node);
       }
-      if (bytes > PREVIEW_ACCESSIBILITY_MAX_BYTES) break;
     }
-    return { width, height, nodes };
+    return page;
   } finally {
     await session.send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => undefined);
   }

@@ -91,7 +91,7 @@ function visibleText(maxNodes, roles) {
   }
 
   function visit(node, owner, clip, depth) {
-    if (depth > 100 || ++visited > 40_000 || items.length >= maxNodes || remaining <= 0) return;
+    if (depth > 100 || ++visited > 40_000 || remaining <= 0) return;
     if (node.nodeType === Node.TEXT_NODE) return readText(node, owner, clip);
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     if (node.matches("script,style,noscript,template,head,[aria-hidden=true],[inert]")) return;
@@ -160,6 +160,7 @@ function visibleText(maxNodes, roles) {
         // one copy of the link text, not a second label across the entire row.
         if (owner && node.localName === "img") return;
         if (owner) owner.nested = true;
+        if (items.length >= maxNodes) return;
         owner = add(node, box, clip);
       }
       // A textarea's DOM children hold the default value, not the user's current text.
@@ -185,7 +186,8 @@ function visibleText(maxNodes, roles) {
     const assigned = node.localName === "slot" ? node.assignedNodes({ flatten: true }) : null;
     const children = assigned?.length ? assigned : (node.shadowRoot ?? node).childNodes;
     for (const child of children) {
-      if (visited >= 40_000 || items.length >= maxNodes || remaining <= 0) break;
+      // Finish the last control's text and masking checks even when no more nodes fit.
+      if (visited >= 40_000 || (!owner && items.length >= maxNodes) || remaining <= 0) break;
       visit(child, owner, clip, depth + 1);
     }
   }
