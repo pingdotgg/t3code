@@ -424,6 +424,12 @@ it.live.each(["current", "legacy"] as const)(
           const legacy = yield* readGit("commit-tree", tree, "-p", parent, "-m", message);
           yield* git("update-ref", ref, legacy);
         }
+        const reflog = (name: string) => path.join(repo, ".git", "worktrees", name, "logs", "HEAD");
+        // More HEAD moves since the snapshot than a capture reads back.
+        const moves = yield* fs.readFileString(reflog("first"));
+        const [, head] = moves.trimEnd().split("\n").at(-1)!.split(" ");
+        const later = `${head} ${head} Test <test@test.local> 4000000000 +0000\tcommit: later\n`;
+        yield* fs.writeFileString(reflog("first"), moves + later.repeat(600));
         const target = { threadId, providerThreadId, checkpointId, scopeId };
         const { thread } =
           yield* (yield* ProjectionStore.ProjectionStoreV2).getCheckpointRollbackContext(
@@ -442,8 +448,8 @@ it.live.each(["current", "legacy"] as const)(
         yield* validateIn(first);
         yield* Effect.flip(validateIn(second));
         // Worktrees created in the same second from one commit have the same reflog entry.
-        const reflog = (name: string) => path.join(repo, ".git", "worktrees", name, "logs", "HEAD");
         yield* fs.copyFile(reflog("first"), reflog("second"));
+        if (version === "legacy") yield* Effect.flip(validateIn(first));
         const sink = yield* EventSink.EventSinkV2;
         const scope = makeCheckpointScope(threadId, scopeId, NOW, {
           cwd: second,
@@ -471,10 +477,13 @@ it.live.each(["current", "legacy"] as const)(
           appRunOrdinal: 1,
           capturedAt: NOW,
         });
-        assert.deepEqual(
-          turn.files.map((file) => file.path),
-          ["agent.txt"],
-        );
+        // Turn starts don't pay for tracing an older snapshot; only a restore does.
+        if (version === "current") {
+          assert.deepEqual(
+            turn.files.map((file) => file.path),
+            ["agent.txt"],
+          );
+        }
         const restoreTurn = checkpoints.validateRestore({ targets: [{ scope, checkpoint: turn }] });
         yield* restoreTurn;
         // A new baseline can reuse a lost ref, but it cannot stand in for that turn's snapshot.

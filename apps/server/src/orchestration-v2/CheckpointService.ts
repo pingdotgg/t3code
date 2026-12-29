@@ -636,7 +636,7 @@ export const layer: Layer.Layer<
       ref: CheckpointRef,
     ) =>
       checkpointStore
-        .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: ref, sameWorktree: true })
+        .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: ref, sameWorktree: "assumed" })
         .pipe(
           Effect.map((exists) => (exists ? null : ref)),
           Effect.catchIf(
@@ -1115,7 +1115,7 @@ export const layer: Layer.Layer<
       checkpointStore.hasCheckpointRef({
         cwd: target.scope.cwd,
         checkpointRef,
-        sameWorktree: true,
+        sameWorktree: "proven",
         runId: checkpointRef === target.checkpoint.ref ? target.checkpoint.runId : null,
       });
 

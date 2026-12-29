@@ -141,8 +141,12 @@ export interface VcsCheckpointOps {
   }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead"> & {
-      /** Worktrees share refs. Fails with `CHECKPOINT_WORKTREE_MISMATCH` when another one wrote it. */
-      readonly sameWorktree?: boolean;
+      /**
+       * Worktrees share refs. Fails with `CHECKPOINT_WORKTREE_MISMATCH` when another one wrote it.
+       * Older checkpoints don't name theirs: "assumed" accepts them, and "proven", for a restore
+       * that overwrites files, looks for evidence in every worktree's reflog.
+       */
+      readonly sameWorktree?: "assumed" | "proven";
       /** With `sameWorktree`: also fails when the ref no longer holds this run's snapshot. */
       readonly runId?: RunId | null;
     },
