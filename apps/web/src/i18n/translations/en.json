@@ -12698,5 +12698,8 @@
   "210fb15851e41271": "Disconnect",
   "1e951d5a6faa6e31": "Done",
   "1aeab1d5a9d82800": "No environment matches.",
-  "263994226044747d": "Open Safari > Settings > Extensions and turn on T3 Code. If it is not listed, quit and reopen T3 Code once."
+  "263994226044747d": "Open Safari > Settings > Extensions and turn on T3 Code. If it is not listed, quit and reopen T3 Code once.",
+  "48fd373df4539bf2": "Beta",
+  "2cf0cc2a3dca19c5": "Paired · reconnects within a minute",
+  "cc814f7034977e7a": "Paired · not running"
 }
