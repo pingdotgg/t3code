@@ -9,6 +9,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import { withCurrentSubagentModel } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -38,6 +39,7 @@ type MetaSubagent = Pick<
   "threadId" | "childThreadId" | "model" | "modelSelection" | "providerInstanceId" | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly origin?: OrchestrationV2Subagent["origin"] | undefined;
 };
 
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
@@ -236,6 +238,26 @@ export function useSubagentProvider(
   };
 }
 
+/** The subagent with the model its thread uses now; see withCurrentSubagentModel. */
+export function useCurrentSubagentModel<
+  Agent extends Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId"> &
+    Partial<Pick<OrchestrationV2Subagent, "origin" | "remoteChild">>,
+>(environmentId: EnvironmentId, subagent: Agent): Agent {
+  const { childThreadId, remoteChild } = subagent;
+  const childRef =
+    childThreadId !== null
+      ? scopeThreadRef(environmentId, childThreadId)
+      : remoteChild
+        ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+        : null;
+  const child = useAtomValue(
+    childRef === null
+      ? NO_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(childRef),
+  )?.source;
+  return withCurrentSubagentModel(subagent, child);
+}
+
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
 export function SubagentProviderMark(props: {
@@ -323,10 +345,12 @@ function RemoteSubagentMetadataSegments(
   },
 ) {
   const { environmentId, ...rest } = props;
+  const subagent = useCurrentSubagentModel(environmentId, props.subagent);
   return (
     <ResolvedSubagentMetadataSegments
       {...rest}
-      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
+      subagent={subagent}
+      subagentProvider={useSubagentProvider(environmentId, subagent)}
     />
   );
 }

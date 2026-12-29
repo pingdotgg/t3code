@@ -5,7 +5,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
-import { useThreadShell, useProject } from "../../state/entities";
+import { useProject, useQuietThreadShellSelector, useThreadShell } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -37,6 +37,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { withCurrentSubagentModel } from "@t3tools/client-runtime/state/thread-subagents";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -504,6 +505,15 @@ export function SubagentTurnItemLink({
 
 const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
+function subagentChildRef(
+  parentRef: ScopedThreadRef,
+  threadId: ThreadId | null,
+  remote: OrchestrationV2RemoteTaskChild | undefined,
+) {
+  if (threadId !== null) return scopeThreadRef(parentRef.environmentId, threadId);
+  return remote ? scopeThreadRef(remote.environmentId, remote.threadId) : null;
+}
+
 function SubagentTimelineLink(props: {
   readonly background?:
     | {
@@ -547,6 +557,10 @@ function SubagentTimelineLink(props: {
   const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
+  const childInstanceId = useQuietThreadShellSelector(
+    props.origin === "app_owned" ? subagentChildRef(props.parentRef, threadId, remote) : null,
+    (shell) => shell?.modelSelection.instanceId,
+  );
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
   const open = !canOpen
@@ -661,7 +675,7 @@ function SubagentTimelineLink(props: {
     icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
-        providerInstanceId={props.providerInstanceId}
+        providerInstanceId={childInstanceId ?? props.providerInstanceId}
         driver={props.driver}
         remote={remote}
         plain
@@ -763,16 +777,18 @@ function SubagentTimelineTooltip(
     providersIgnoringCheckedAtAtom(props.remote?.environmentId ?? environmentId),
   );
   const parent = useThreadShell(props.parentRef)?.source;
-  const childRef = props.threadId
-    ? scopeThreadRef(environmentId, props.threadId)
-    : props.remote
-      ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
-      : null;
+  const childRef = subagentChildRef(props.parentRef, props.threadId, props.remote);
   const child = useThreadShell(childRef)?.source;
-  const modelSelection =
-    props.modelSelection ??
-    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
-  const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
+  const { model, modelSelection, ...current } = withCurrentSubagentModel(
+    {
+      origin: props.origin,
+      providerInstanceId: props.providerInstanceId,
+      model: props.model,
+      modelSelection: props.modelSelection,
+    },
+    child,
+  );
+  const providerInstanceId = modelSelection?.instanceId ?? current.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
@@ -782,7 +798,7 @@ function SubagentTimelineTooltip(
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
-      model={props.model}
+      model={model}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}

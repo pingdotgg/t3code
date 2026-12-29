@@ -132,7 +132,12 @@ import {
   isMediaAttachment,
   UserMessageMedia,
 } from "./MessageAttachments.tsx";
-import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
+import {
+  SubagentProviderMark,
+  useCurrentSubagentModel,
+  useSubagentProvider,
+  SubagentStatusDot,
+} from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
@@ -1945,9 +1950,10 @@ function AgentMark(props: {
   item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
 }) {
   const { threadRef } = useActions();
+  const agent = useCurrentSubagentModel(threadRef.environmentId, props.item);
   return (
     <SubagentProviderMark
-      provider={useSubagentProvider(threadRef.environmentId, props.item)}
+      provider={useSubagentProvider(threadRef.environmentId, agent)}
       size={16}
     />
   );

@@ -23,6 +23,7 @@ import {
 import {
   deriveThreadSubagentsOverview,
   type ThreadSubagentOverviewRow,
+  withCurrentSubagentModel,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -363,10 +364,11 @@ function RemoteSubagentRow(props: {
   const ctx = use(PanelCtx)!;
   const gt = useGT();
   const trigger = useSideThreadTrigger();
-  const { row, subagent } = props;
-  const { remoteChild } = subagent;
+  const { row } = props;
+  const { remoteChild } = props.subagent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childShell = useQuietThreadShell(childRef);
+  const subagent = withCurrentSubagentModel(props.subagent, childShell);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
   const titles = useEnvironmentQuery(
     connected && childShell === null

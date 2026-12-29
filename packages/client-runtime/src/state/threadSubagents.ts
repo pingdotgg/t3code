@@ -378,6 +378,36 @@ export function reconcileProjectedSubagentWithShell(
   };
 }
 
+/**
+ * A subagent with the model its thread uses now. The task records the model it was delegated with,
+ * and an app-owned child can be switched to another one. A native child's selection is only
+ * inherited from its parent, so its own record wins.
+ */
+export function withCurrentSubagentModel<
+  Agent extends Pick<Subagent, "providerInstanceId"> &
+    Partial<Pick<Subagent, "origin" | "model" | "modelSelection" | "executedModel">>,
+>(
+  subagent: Agent,
+  childShell: Pick<OrchestrationV2ThreadShell, "modelSelection"> | null | undefined,
+): Agent {
+  const selection = childShell?.modelSelection;
+  if (
+    subagent.origin !== "app_owned" ||
+    selection === undefined ||
+    (selection.instanceId === subagent.providerInstanceId &&
+      selection.model === (subagent.modelSelection?.model ?? subagent.model))
+  ) {
+    return subagent;
+  }
+  return {
+    ...subagent,
+    providerInstanceId: selection.instanceId,
+    model: selection.model,
+    modelSelection: selection,
+    executedModel: undefined,
+  };
+}
+
 function remoteSubagentRank(status: OrchestrationV2TurnItemStatus): number {
   if (!isOrchestrationV2WorkActive(status)) return 0;
   return status === "pending" ? 1 : 2;
@@ -838,7 +868,12 @@ export function deriveThreadSubagentsOverview(input: {
           ? null
           : (workflowGroupsById.get(projected.id) ?? null);
     const reconciled =
-      projected === null ? null : reconcileProjectedSubagentWithShell(projected, childShell);
+      projected === null
+        ? null
+        : withCurrentSubagentModel(
+            reconcileProjectedSubagentWithShell(projected, childShell),
+            childShell,
+          );
     const status = workflowGroup
       ? normalizeSubagentStatus(workflowGroup.workflow.status)
       : reconciled !== null
