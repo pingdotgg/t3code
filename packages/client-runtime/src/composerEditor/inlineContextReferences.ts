@@ -5,8 +5,10 @@ import {
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -31,6 +33,19 @@ export function formatInlineContextReference(reference: ComposerContextReference
   });
 }
 
+/** A later attachment's chip marks the insertion point even after the editor has remounted. */
+export function firstLaterAttachmentPosition(prompt: string, ids: ReadonlySet<string>) {
+  if (ids.size === 0) return undefined;
+  const contextIds = new Set(
+    [...ids].flatMap((id) => [
+      toKindScopedComposerContextId("file", id),
+      toKindScopedComposerContextId("image", id),
+    ]),
+  );
+  return collectComposerContextReferences(prompt).find(({ contextId }) => contextIds.has(contextId))
+    ?.start;
+}
+
 export function collectInlineContextIds(prompt: string): string[] {
   return Array.from(
     new Set(collectComposerContextReferences(prompt).map((occurrence) => occurrence.contextId)),
@@ -41,17 +56,25 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
+const HIDDEN_MODEL_PREFIX = "model\u0000:";
+
 /** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
 export function draftPromptPreview(
   prompt: string,
   labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
-  return (
+  const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
+  // Only the user's own text names models: chip labels hide `model:` from the scan, and quotes expand after it.
+  const prose = replaceComposerContextReferences(prompt, (reference) =>
+    labelFor(reference).replaceAll("model:", HIDDEN_MODEL_PREFIX),
+  );
+  return firstLine(
     assistantCitationsToPlainText(
-      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? ""
+      composerModelMentionsToPlainText(
+        firstLine(composerFileLinksToPlainText(prose)),
+        (_source, { model }) => model,
+      ).replaceAll(HIDDEN_MODEL_PREFIX, "model:"),
+    ),
   );
 }
 
@@ -161,13 +184,19 @@ export function removeInlineContextReference(
 export function ensureInlineContextReferences(
   prompt: string,
   references: ReadonlyArray<ComposerContextReference>,
+  laterAttachmentIds?: ReadonlySet<string>,
 ): string {
   const referenced = new Set(collectInlineContextIds(prompt));
+  let cursor = laterAttachmentIds
+    ? (firstLaterAttachmentPosition(prompt, laterAttachmentIds) ?? prompt.length)
+    : prompt.length;
   let result = prompt;
   for (const reference of references) {
     if (referenced.has(reference.contextId)) continue;
     referenced.add(reference.contextId);
-    result = appendInlineContextReference(result, reference);
+    const inserted = insertInlineContextReference(result, cursor, reference);
+    result = inserted.prompt;
+    cursor = inserted.cursor;
   }
   return result;
 }
