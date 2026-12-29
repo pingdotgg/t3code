@@ -1120,7 +1120,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           const options = withSafariExtension(
             {
               app,
-              ignore: (file) => file.startsWith("/Contents/PlugIns", app.length),
+              ignore: (file) => file.startsWith(path.join("/Contents", "PlugIns"), app.length),
               optionsForFile: () => ({ entitlements: "app.plist", hardenedRuntime: true }),
             },
             "extension.plist",
