@@ -605,11 +605,7 @@ function ConnectStep({
         {message ? (
           <CopyRow label={gt({ context: "message to send" })`Message`} value={message} />
         ) : null}
-        <ol className="list-decimal space-y-1 ps-5 text-sm">
-          {(app?.steps ?? OTHER_MCP_APP_STEPS).map((step) => (
-            <li key={step}>{m(step)}</li>
-          ))}
-        </ol>
+        <SetupSteps steps={app?.steps ?? OTHER_MCP_APP_STEPS} />
         {app === null ? (
           <p className="text-xs text-muted-foreground">
             <T>Apps that require their own client ID cannot connect.</T>
@@ -633,19 +629,24 @@ function ConnectStep({
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
       <CopyRow label={gt`URL`} value={mcpUrl} />
-      {app.handoff.kind === "copy-url" && app.steps.length > 0 ? (
-        <ol className="list-decimal space-y-1 ps-5 text-sm">
-          {app.steps.map((step) => (
-            <li key={step}>{m(step)}</li>
-          ))}
-        </ol>
-      ) : null}
+      {app.handoff.kind === "copy-url" ? <SetupSteps steps={app.steps} /> : null}
       {code}
       <TextButton onClick={() => setAnotherWay(true)}>
         <T>Set up another way</T>
       </TextButton>
       <LinkedLine environment={environment} access={access} />
     </section>
+  );
+}
+
+function SetupSteps({ steps }: { readonly steps: readonly string[] }) {
+  const m = useMessages();
+  return (
+    <ol className="list-decimal space-y-1 ps-5 text-sm">
+      {steps.map((step) => (
+        <li key={step}>{m(step)}</li>
+      ))}
+    </ol>
   );
 }
 
