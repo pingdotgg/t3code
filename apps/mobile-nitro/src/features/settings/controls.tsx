@@ -738,7 +738,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
   readonly selected: Id | null;
   readonly unselected?: string;
   readonly disabled?: boolean;
-  /** Not called for the option that is already selected. */
+  /** Also called for the current option: a project that inherits a value can pick it to keep it. */
   readonly onSelect: (id: Id) => void;
 }) {
   const m = useMessages();
@@ -761,7 +761,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
           }))}
           onSelect={(chosen) => {
             const option = props.options.find(({ id }) => id === chosen);
-            if (option && option.id !== props.selected) props.onSelect(option.id);
+            if (option) props.onSelect(option.id);
           }}
         />
       }

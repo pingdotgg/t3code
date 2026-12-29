@@ -141,7 +141,9 @@ export function providerConfigSections(
             selected={current}
             disabled={disabled || managedReason !== undefined}
             // The first option is the default, so choosing it clears the key.
-            onSelect={(value) => applyField(field, value === options[0]?.value ? "" : value)}
+            onSelect={(value) => {
+              if (value !== current) applyField(field, value === options[0]?.value ? "" : value);
+            }}
           />
         </GroupedSection>
       );

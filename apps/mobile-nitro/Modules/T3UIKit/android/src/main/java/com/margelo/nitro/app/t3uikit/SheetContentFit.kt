@@ -122,6 +122,8 @@ internal class SheetContentFit(
     val found = findPage(sheet as? ViewGroup ?: return) ?: return
     val bounds = Rect(0, 0, found.width, found.height)
     sheet.offsetDescendantRectToMyCoords(found, bounds)
+    // The rect comes back shifted by how far the page itself has scrolled.
+    bounds.offset(0, found.scrollY)
     if (found !== page) {
       page = found
       below = (sheet.height - sheet.paddingBottom - bounds.bottom).coerceAtLeast(0)

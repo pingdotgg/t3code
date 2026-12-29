@@ -130,12 +130,10 @@ function SourceSection(props: {
         ]}
         selected={draft.sourceId ?? TYPED_SOURCE}
         disabled={disabled}
-        onSelect={(id) =>
-          props.onChange({
-            sourceId: sources.find((source) => source.id === id)?.id ?? null,
-            text: "",
-          })
-        }
+        onSelect={(id) => {
+          const sourceId = sources.find((source) => source.id === id)?.id ?? null;
+          if (sourceId !== draft.sourceId) props.onChange({ sourceId, text: "" });
+        }}
       />
     </GroupedSection>
   );
