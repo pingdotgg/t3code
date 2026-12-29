@@ -207,19 +207,26 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func shareFile(base64: String, fileName: String) throws -> any Promise<Bool> {
+  func shareFile(
+    base64: String, fileName: String, canShare: (any Callback<(), Bool>)?
+  ) throws -> any Promise<Bool> {
     return .async { @MainActor in
-      guard let bytes = Data(base64Encoded: base64), let presenter = topViewController() else {
-        return false
-      }
+      guard let bytes = Data(base64Encoded: base64) else { return false }
       let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: directory) }
       let name = (fileName as NSString).lastPathComponent
       let file = directory.appendingPathComponent(name.isEmpty ? "file" : name)
       do {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try bytes.write(to: file)
       } catch {
+        if canShare != nil { throw error }
+        return false
+      }
+      if let canShare, try await !canShare() { return false }
+      guard let presenter = topViewController() else {
+        if canShare != nil { throw RuntimeError("No presenter for file sharing") }
         return false
       }
       return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
@@ -229,7 +236,6 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
         share.popoverPresentationController?.permittedArrowDirections = []
         share.completionWithItemsHandler = { _, completed, _, _ in
-          try? FileManager.default.removeItem(at: directory)
           continuation.resume(returning: completed)
         }
         presenter.present(share, animated: true)

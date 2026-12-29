@@ -23,6 +23,7 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const voice = useGlobalVoiceInput();
   const resolveMessage = useMessages();
   const visible =
+    voice.state.canRetryExport ||
     voice.state.waitingForExport ||
     (resolveVoiceComposerPresentation(voice.state, resolveMessage).statusLabel !== null &&
       !voice.ownerFocused);
@@ -61,6 +62,19 @@ function EdgeDictationPill() {
     Platform.OS === "android"
       ? insets.bottom + fabClearance + 16
       : Math.max(insets.bottom, 12) + IOS_BOTTOM_CHROME_CLEARANCE;
+
+  if (voice.state.canRetryExport && voice.state.error) {
+    return (
+      <View className="absolute inset-x-4" style={{ top: insets.top + 8 }}>
+        <Toast
+          tone="danger"
+          message={voice.state.error}
+          action={{ label: gt`Retry`, onPress: () => void voice.session.retry() }}
+          onDismiss={voice.cancel}
+        />
+      </View>
+    );
+  }
 
   if (voice.state.waitingForExport) {
     return (

@@ -69,6 +69,7 @@ import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.core.callAsync
 import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
@@ -86,6 +87,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -631,36 +633,43 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun shareFile(base64: String, fileName: String): Promise<Boolean> =
+  override fun shareFile(
+    base64: String,
+    fileName: String,
+    canShare: Callback<() -> Boolean>?,
+  ): Promise<Boolean> =
     Promise.async {
-      val bytes = withContext(Dispatchers.IO) { Base64.decode(base64, Base64.DEFAULT) }
       val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "shared-file" }
-      val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
-      val file = File(dir, safeName)
-      withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
+      val file = withContext(Dispatchers.IO) {
+        val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        val recording = Regex("""recording-[0-9]+[.](wav|m4a)""")
+        dir.listFiles()?.forEach { entry ->
+          if (recording.matches(entry.name) && entry.isFile && entry.lastModified() < cutoff) {
+            entry.delete()
           }
-          val ok = runCatching {
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            val intent = Intent(Intent.ACTION_SEND).apply {
-              type = mime
-              putExtra(Intent.EXTRA_STREAM, uri)
-              putExtra(Intent.EXTRA_SUBJECT, safeName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            activity.startActivity(Intent.createChooser(intent, safeName))
-            true
-          }.getOrDefault(false)
-          if (cont.isActive) cont.resume(ok)
         }
+        File(dir, safeName).apply { writeBytes(Base64.decode(base64, Base64.DEFAULT)) }
       }
+      val shared = withContext(Dispatchers.Main) {
+        runCatching {
+          val context = AndroidHost.context
+          val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+          val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+          val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          if (canShare != null && !canShare.callAsync().await()) return@runCatching false
+          AndroidHost.activity.startActivity(Intent.createChooser(intent, safeName))
+          true
+        }.getOrDefault(false)
+      }
+      if (!shared && canShare != null) withContext(Dispatchers.IO) { file.delete() }
+      shared
     }
 
   override fun saveToMediaLibrary(

@@ -190,6 +190,16 @@ describe("attachment preview files", () => {
 });
 
 describe("rejected voice recordings", () => {
+  it.each(["pcm", "m4a"])("reports an unavailable share sheet for %s exports", async (ext) => {
+    mocks.available.mockResolvedValue(false);
+    mocks.bytes.mockResolvedValue(new Uint8Array([0, 1]));
+    await expect(
+      shareVoiceRecording(`file:///cache/original.${ext}`, new AbortController().signal),
+    ).rejects.toThrow();
+    expect(mocks.share).not.toHaveBeenCalled();
+    expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
   it("keeps a separate M4A for receivers that open it after the chooser returns", async () => {
     const source = "file:///cache/original.m4a";
     await shareVoiceRecording(source, new AbortController().signal);

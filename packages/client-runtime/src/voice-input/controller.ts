@@ -64,6 +64,7 @@ export type VoiceInputErrorCode =
 export type VoiceInputState = {
   readonly phase: VoiceInputPhase;
   readonly waitingForExport?: boolean;
+  readonly canRetryExport?: boolean;
   readonly error: string | null;
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
@@ -119,7 +120,10 @@ export type VoiceInputControllerDependencies = {
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
-  readonly exportRejectedRecording?: (uri: string, signal: AbortSignal) => Promise<void>;
+  readonly exportRejectedRecording?: (
+    uri: string,
+    signal: AbortSignal,
+  ) => Promise<void | VoiceInputFailure>;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
@@ -405,6 +409,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private retryExport: { uri: string; attachmentFailure: VoiceInputFailure } | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -421,8 +426,8 @@ export class VoiceInputController {
 
   async start(): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
-    const initiatingDraft = this.dependencies.readDraft();
-    if (!initiatingDraft) {
+    const target = this.retryExport ?? this.dependencies.readDraft();
+    if (!target) {
       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
       return;
     }
@@ -434,6 +439,7 @@ export class VoiceInputController {
         ? { ...preparing, waitingForExport: true }
         : preparing,
     );
+    if (!this.isCurrent(operationToken)) return;
 
     try {
       for (
@@ -461,6 +467,13 @@ export class VoiceInputController {
       const abortController = new AbortController();
       this.transcriptionAbortController = abortController;
 
+      if ("attachmentFailure" in target) {
+        this.retryExport = null;
+        this.setState({ phase: "transcribing", error: null, errorAction: null });
+        await this.exportRecording(target.uri, target.attachmentFailure, abortController.signal);
+        return;
+      }
+      const initiatingDraft = target;
       this.recordingHandler = this.dependencies.getRecordingHandler?.() ?? null;
       if (
         this.retryRecording &&
@@ -569,13 +582,12 @@ export class VoiceInputController {
     switch (this.state.phase) {
       case "idle":
         return;
-      case "error":
-        this.retryRecording = null;
-        this.deleteOwnedRecordings();
-        this.setState(IDLE_STATE);
-        return;
       case "preparing":
-        this.invalidateOperation();
+      case "error":
+        if (this.state.phase === "preparing") this.invalidateOperation();
+        this.retryExport = null;
+        this.retryRecording = null;
+        if (!this.sessionToken) this.deleteOwnedRecordings();
         this.setState(IDLE_STATE);
         return;
       case "recording":
@@ -644,19 +656,7 @@ export class VoiceInputController {
   }
 
   dispose(): void {
-    switch (this.state.phase) {
-      case "idle":
-        return;
-      case "error":
-        this.cancel();
-        return;
-      case "recording":
-        this.discardRecording(null);
-        return;
-      default:
-        this.invalidateOperation();
-        this.setState(IDLE_STATE);
-    }
+    this.cancel();
   }
 
   private async finishRecording(
@@ -699,20 +699,15 @@ export class VoiceInputController {
             signal,
           });
         } catch (error) {
-          const session = this.sessionToken;
-          if (
-            session &&
-            this.dependencies.exportRejectedRecording &&
-            this.isCurrent(operationToken) &&
-            !signal.aborted
-          ) {
-            session.exporting = true;
-            try {
-              await this.dependencies.exportRejectedRecording(recordingUri, signal);
-            } catch {}
-            session.exporting = false;
-          }
-          throw error;
+          if (!this.isCurrent(operationToken)) return;
+          const failure: VoiceInputFailure = isVoiceTranscriptionError(error)
+            ? transcriptionFailure(error)
+            : {
+                ...translatableMessage(msg("Could not finish voice recording.")),
+                code: "finish-failed",
+              };
+          await this.exportRecording(recordingUri, failure, signal);
+          return;
         }
         if (!this.isCurrent(operationToken)) return;
         if (result !== "cancelled") this.dependencies.onDraftCommitted?.();
@@ -843,6 +838,26 @@ export class VoiceInputController {
     }
   }
 
+  private async exportRecording(
+    uri: string,
+    attachmentFailure: VoiceInputFailure,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const session = this.sessionToken;
+    if (!session || signal.aborted) return;
+    let exportFailure: VoiceInputFailure | void = undefined;
+    if (this.dependencies.exportRejectedRecording) {
+      session.exporting = true;
+      try {
+        exportFailure = await this.dependencies.exportRejectedRecording(uri, signal);
+      } catch {}
+      session.exporting = false;
+    }
+    if (signal.aborted) return;
+    if (exportFailure) this.retryExport = { uri, attachmentFailure };
+    this.setFailure(exportFailure ?? attachmentFailure, "retry");
+  }
+
   private async discardRecording(failure: VoiceInputFailure | null): Promise<void> {
     this.invalidateOperation();
     if (failure?.message) this.setFailure(failure, "retry");
@@ -867,8 +882,8 @@ export class VoiceInputController {
     await this.liveTranscription;
     this.liveTranscription = null;
     this.recordingUri = null;
-    this.deleteOwnedRecordings();
     await this.releaseAudioSession();
+    this.deleteOwnedRecordings();
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
@@ -880,14 +895,15 @@ export class VoiceInputController {
   }
 
   private deleteOwnedRecordings(): void {
+    const retainedUri = this.retryExport?.uri ?? this.retryRecording?.uri;
     for (const uri of this.ownedRecordingUris) {
-      if (uri === this.retryRecording?.uri) continue;
+      if (uri === retainedUri) continue;
       try {
         this.dependencies.deleteRecording(uri);
       } catch {}
     }
     this.ownedRecordingUris.clear();
-    if (this.retryRecording) this.ownedRecordingUris.add(this.retryRecording.uri);
+    if (retainedUri) this.ownedRecordingUris.add(retainedUri);
   }
 
   private rememberRecordingUri(uri: string | null): void {
@@ -926,6 +942,7 @@ export class VoiceInputController {
       phase: "error",
       error: failure.message,
       errorAction,
+      ...(this.retryExport ? { canRetryExport: true } : {}),
       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
     });

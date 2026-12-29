@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showToast, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
@@ -57,24 +58,41 @@ export function GlobalVoiceInputControl() {
       return;
     }
     shownRef.current = true;
-    showVoicePill({
-      phase,
-      label,
-      statusLabel,
-      elapsedText,
-      retryable,
-      onCancel: () => session.cancel(),
-      onStop: () => session.stop(),
-      onRetry: () => {
-        if (openSettings) {
-          session.cancel();
-          t3Platform().openAppSettings();
-          return;
-        }
-        void session.retry();
-      },
-    });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, session]);
+    const show = () =>
+      showVoicePill({
+        phase,
+        label,
+        statusLabel,
+        elapsedText,
+        retryable,
+        onCancel: () => session.cancel(),
+        onStop: () => session.stop(),
+        onRetry: () => {
+          if (openSettings) {
+            session.cancel();
+            t3Platform().openAppSettings();
+            return;
+          }
+          void session.retry();
+        },
+      });
+    show();
+    if (voice.state.canRetryExport) {
+      return onAppStateChange((state) => {
+        if (state === "active" && session.getSnapshot().state.canRetryExport) show();
+      });
+    }
+  }, [
+    visible,
+    phase,
+    label,
+    statusLabel,
+    elapsedText,
+    retryable,
+    openSettings,
+    session,
+    voice.state.canRetryExport,
+  ]);
 
   useEffect(
     () => () => {

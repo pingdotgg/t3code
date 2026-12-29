@@ -141,6 +141,76 @@ describe("environment voice input", () => {
     });
   });
 
+  it("retains an unshared recording for export retry without reattaching or opening the mic", async () => {
+    const attach = vi.fn(async () => {
+      throw new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "Too large",
+      });
+    });
+    const exportFile = vi.fn().mockResolvedValue({ message: "Could not share file" });
+    const { controller, deleted, recorder, setDraft } = createHarness({
+      getRecordingHandler: () => attach,
+      exportRejectedRecording: exportFile,
+    });
+    await controller.start();
+    await controller.stop();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Could not share file",
+      canRetryExport: true,
+    });
+    setDraft(null);
+    await controller.start();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState.canRetryExport).toBe(true);
+    exportFile.mockResolvedValueOnce(undefined);
+    await controller.start();
+    expect(exportFile).toHaveBeenCalledTimes(3);
+    expect(exportFile).toHaveBeenLastCalledWith("file:///voice.m4a", expect.any(AbortSignal));
+    expect(attach).toHaveBeenCalledOnce();
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(controller.currentState.error).toBe("Too large");
+    expect(controller.currentState.canRetryExport).toBeUndefined();
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+
+    setDraft(draft());
+    await controller.start();
+    await controller.stop();
+    expect(controller.currentState.canRetryExport).toBe(true);
+    controller.cancel();
+    expect(controller.currentState.phase).toBe("idle");
+    expect(deleted).toHaveLength(2);
+  });
+
+  it("does not reopen a discarded export when a retry is cancelled during microphone release", async () => {
+    const release = deferred<void>();
+    const failed = deferred<void>();
+    const { controller, deleted, recorder } = createHarness({
+      releaseRecording: () => release.promise,
+      getRecordingHandler: () => async () => {
+        throw new Error("Attachment rejected");
+      },
+      exportRejectedRecording: async () => ({ message: "No share sheet" }),
+      onStateChange: (state) => {
+        if (state.canRetryExport) failed.resolve();
+      },
+    });
+    await controller.start();
+    const stopping = controller.stop();
+    await failed.promise;
+    const retrying = controller.start();
+    controller.cancel();
+    release.resolve();
+    await Promise.all([stopping, retrying]);
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    await controller.start();
+    expect(recorder.record).toHaveBeenCalledTimes(2);
+    await controller.stop();
+    controller.cancel();
+  });
+
   it("aborts an export on cancel and signals why a restart is waiting", async () => {
     const preparing = deferred<AbortSignal>();
     const ready = deferred<void>();

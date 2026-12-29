@@ -485,6 +485,7 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly onRetry?: () => void;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -511,6 +512,17 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.onRetry ? (
+        <Pressable
+          onPress={props.onRetry}
+          accessibilityTitle={m(msg("Retry"))}
+          layout={{ minHeight: 36, paddingHorizontal: 8, justifyContent: "center" }}
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+            {m(msg("Retry"))}
+          </Text>
+        </Pressable>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -2072,6 +2084,9 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            {...(dictation.state.canRetryExport
+              ? { onRetry: () => void globalVoiceSession.retry() }
+              : {})}
             onDismiss={dictation.cancel}
           />
         )

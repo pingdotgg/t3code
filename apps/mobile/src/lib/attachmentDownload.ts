@@ -360,11 +360,14 @@ export async function shareVoiceRecording(uri: string, signal: AbortSignal): Pro
   if (signal.aborted) return;
   const pcm = await new File(uri).bytes();
   if (signal.aborted) return;
-  await shareGeneratedAttachment({
+  const shared = await shareGeneratedAttachment({
     bytes: encodeSpeechWav({ s16le: pcm }),
     attachment: { name: `recording-${Date.now()}.wav`, mimeType: "audio/wav" },
     signal,
   });
+  if (!shared && !signal.aborted) {
+    throw new Error((await getMessages())(msg("Could not open the share sheet. Try again.")));
+  }
 }
 
 export async function shareLocalAttachment(input: {
