@@ -32,6 +32,7 @@
       "package.json"
     ],
     "asar": true,
+    "compression": "maximum",
     "publish": null,
     "win": {
       "target": [

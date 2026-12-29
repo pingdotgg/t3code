@@ -10,7 +10,7 @@ on:
       - '.github/workflows/doudizhu-windows.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows-installer:

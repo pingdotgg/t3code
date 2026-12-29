@@ -47,7 +47,9 @@ npm run dist:win
 
 > 备选方式：GitHub Actions 的「斗地主 Windows 安装包」工作流
 > （`.github/workflows/doudizhu-windows.yml`）会在 `windows-latest` 上自动构建
-> 并提供下载产物；在 Linux/macOS 上也可运行 `scripts/build-installer.sh` 交叉打包。
+> 并提供下载产物；手动触发该工作流还会把安装包发布到 GitHub 预发行版
+> `doudizhu-v1.0.0` 中供直接下载。在 Linux/macOS 上也可运行
+> `scripts/build-installer.sh` 交叉打包。
 
 ## 安装与卸载
 
