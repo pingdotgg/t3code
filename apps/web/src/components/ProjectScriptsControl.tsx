@@ -241,7 +241,7 @@ export default function ProjectScriptsControl({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="size-6"
+                  className="size-6 pointer-coarse:after:min-h-7"
                   aria-label={gt`Edit ${{ name: script.name }}`}
                   onPointerDown={(event) => {
                     event.preventDefault();
