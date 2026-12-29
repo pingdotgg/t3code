@@ -882,7 +882,9 @@ function useFileLineReveal(
         const { line, offset } = position;
         let frameId = 0;
         let scrollsLeft = REVEAL_MAX_ATTEMPTS;
+        const readerInput = new AbortController();
         const finishRestore = () => {
+          readerInput.abort();
           if (state.cancelRestore === cancelRestore) state.cancelRestore = null;
         };
         const scrollToSavedLine = (savedLine: number) => {
@@ -915,6 +917,7 @@ function useFileLineReveal(
         const cancelRestore = () => {
           cancelAnimationFrame(frameId);
           instance.cancelScroll(onScrolled);
+          finishRestore();
         };
         const restoreScroll = (attempt: number) => {
           frameId = requestAnimationFrame(() => {
@@ -939,6 +942,14 @@ function useFileLineReveal(
           });
         };
         state.cancelRestore = cancelRestore;
+        // The viewer stops watching for input once it settles, a frame before the restore finishes.
+        for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+          scrollContainer.addEventListener(type, cancelRestore, {
+            passive: true,
+            capture: true,
+            signal: readerInput.signal,
+          });
+        }
         restoreScroll(0);
       }
     }
