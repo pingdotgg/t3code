@@ -170,6 +170,7 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { useThreadPopoutStore } from "../../threadPopoutStore";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -4591,17 +4592,39 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsDragOverComposer(false);
   };
 
-  // Escape can cancel without dragleave; clear highlights on bubbling dragend.
+  // Escape can cancel without dragleave; clear highlights on dragend from any app window.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window dragend listener clears the drop highlight when a drag is cancelled without dragleave
   useEffect(() => {
     if (!isDragOverComposer) return;
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    const targets = view === window ? [window] : [view, window];
-    for (const target of targets) target.addEventListener("dragend", onWindowDragEnd);
+    const listened = new Set<Window>();
+    const syncTargets = () => {
+      const next = new Set<Window>([window, view]);
+      for (const popout of useThreadPopoutStore.getState().popouts) {
+        next.add(popout.window);
+      }
+      for (const target of listened) {
+        if (!next.has(target)) {
+          target.removeEventListener("dragend", onWindowDragEnd);
+          listened.delete(target);
+        }
+      }
+      for (const target of next) {
+        if (!listened.has(target)) {
+          target.addEventListener("dragend", onWindowDragEnd);
+          listened.add(target);
+        }
+      }
+    };
+    syncTargets();
+    const unsubscribe = useThreadPopoutStore.subscribe(syncTargets);
     return () => {
-      for (const target of targets) target.removeEventListener("dragend", onWindowDragEnd);
+      unsubscribe();
+      for (const target of listened) {
+        target.removeEventListener("dragend", onWindowDragEnd);
+      }
     };
   }, [isDragOverComposer, view]);
   const handleInterruptPrimaryAction = () => {
