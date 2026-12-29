@@ -5,11 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  USAGE_CONTRACT_VERSION,
-  type UsageProviderKind,
-  type UsageSummaryInput,
-} from "@t3tools/contracts/usage";
+import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
@@ -19,6 +15,7 @@ import * as Cause from "effect/Cause";
 import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
+  usageCoverage,
   usageEnvironmentProgress,
   usageLoadingState,
 } from "@t3tools/client-runtime/state/usage-progress";
@@ -47,7 +44,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
-import { useUsage } from "../../state/usage";
+import { useUsage, type UsageView } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   enumerateDays,
@@ -60,11 +57,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import {
-  formatUsageContractMismatch,
-  formatCacheSavings,
-  usageSourceMessages,
-} from "@t3tools/shared/usageFormatCopy";
+import { formatUsageContractMismatch, formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -580,8 +573,7 @@ export function UsagePage() {
               </div>
             ) : (
               <UsageOverview
-                merged={merged}
-                shownWindow={shownWindow}
+                shown={shown}
                 hour12={hour12}
                 days={days}
                 hours={hours}
@@ -628,8 +620,7 @@ export function UsagePage() {
 }
 
 function UsageOverview({
-  merged,
-  shownWindow,
+  shown: { merged, window: shownWindow, environments: shownEnvironments },
   hour12,
   days,
   hours,
@@ -641,8 +632,7 @@ function UsageOverview({
   showChatGptSharing,
   onSelectModel,
 }: {
-  readonly merged: MergedUsage;
-  readonly shownWindow: UsageSummaryInput;
+  readonly shown: NonNullable<UsageView["shown"]>;
   readonly hour12: boolean;
   readonly days: readonly string[];
   readonly hours: readonly string[];
@@ -658,6 +648,12 @@ function UsageOverview({
   const locale = useLocale();
   const m = useMessages();
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const coverage = usageCoverage(shownEnvironments, merged, m, hiddenProviders);
+  if (coverage.unavailable !== null) {
+    return (
+      <p className="text-sm whitespace-pre-line text-muted-foreground">{coverage.unavailable}</p>
+    );
+  }
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -676,15 +672,6 @@ function UsageOverview({
   const chartLoadingProviders = new Set(
     activeProviders.filter((provider) => loadingProviders.has(provider)),
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap(
-      (environment) =>
-        environment.summary?.sources.filter(
-          (source) => !hiddenProviders.has(source.fingerprint.provider),
-        ) ?? [],
-    ),
-    m,
-  );
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
@@ -700,7 +687,7 @@ function UsageOverview({
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
-      {sourceMessages.map((message) => (
+      {coverage.messages.map((message) => (
         <p key={message} className="mb-4 text-sm text-muted-foreground">
           {message}
         </p>
@@ -1191,7 +1178,7 @@ function UsageCoverageNotice({
   return (
     <div className="flex flex-col gap-1 border-t border-border px-2 py-2 text-xs text-muted-foreground">
       {failed.map((environment) => (
-        <span key={environment.label}>
+        <span key={environment.environmentId}>
           {gt`${{ environment: environment.label }}: ${{ error: environment.error }}`}
         </span>
       ))}

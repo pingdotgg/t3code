@@ -2,10 +2,12 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
+  USAGE_MERGE_COMPATIBLE_SINCE,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -14,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { usageCoverage } from "./usageProgress.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -153,4 +156,51 @@ describe("limits refresh cooldown", () => {
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
   });
+});
+
+it("distinguishes zero usage from missing or incompatible reports without hiding partial totals", () => {
+  const laptop = {
+    environmentId: EnvironmentId.make("laptop"),
+    label: "Laptop",
+    isConnected: true,
+    isPending: false,
+    error: null,
+    summary,
+  };
+  const desktop = {
+    ...laptop,
+    environmentId: EnvironmentId.make("desktop"),
+    label: "Desktop",
+    isConnected: false,
+    summary: null,
+  };
+  const empty = mergeUsage([laptop], USAGE_CONTRACT_VERSION);
+  expect(usageCoverage([laptop], empty).unavailable).toBeNull();
+  expect(usageCoverage([laptop, { ...desktop, summary }], empty).unavailable).toBeNull();
+
+  const missing = usageCoverage([laptop, desktop], empty);
+  expect(missing.unavailable).toContain("Desktop");
+  const partial = usageCoverage([laptop, desktop], { ...empty, records: 1 });
+  expect(partial.unavailable).toBeNull();
+  expect(partial.messages).toContain(missing.unavailable);
+  expect(usageCoverage([laptop, { ...desktop, isPending: true }], empty).unavailable).toBe(
+    "Connecting to Desktop…",
+  );
+  const denied = { ...desktop, error: "Access denied" };
+  const other = { ...denied, environmentId: EnvironmentId.make("other") };
+  expect(usageCoverage([laptop, denied, other], empty).messages).toEqual([
+    "Desktop: Access denied",
+  ]);
+
+  for (const [contractVersion, reason] of [
+    [USAGE_MERGE_COMPATIBLE_SINCE - 1, "Desktop runs an older server version"],
+    [USAGE_CONTRACT_VERSION + 1, "This client is older than the server on Desktop"],
+  ] as const) {
+    const reports = [
+      laptop,
+      { ...desktop, isConnected: true, summary: { ...summary, contractVersion } },
+    ];
+    const merged = mergeUsage(reports, USAGE_CONTRACT_VERSION);
+    expect(usageCoverage(reports, merged).unavailable).toContain(reason);
+  }
 });

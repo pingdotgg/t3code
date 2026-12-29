@@ -1,4 +1,7 @@
-import type { UsageProviderKind, UsageSummary } from "@t3tools/contracts/usage";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind, UsageSource, UsageSummary } from "@t3tools/contracts/usage";
+import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -27,6 +30,42 @@ export function usageEnvironmentProgress(
   return providers.length > 0
     ? ({ phase: "partway", providers } as const)
     : ({ phase: "stale" } as const);
+}
+
+/** An empty subtotal can't establish zero usage while a selected report is missing or excluded. */
+export function usageCoverage(
+  environments: readonly (UsageProgressEnvironment & { readonly environmentId: EnvironmentId })[],
+  { records, contractMismatches }: Pick<MergedUsage, "records" | "contractMismatches">,
+  resolve: M = mSource,
+  hiddenProviders?: ReadonlySet<UsageProviderKind>,
+) {
+  const mismatches = new Map(contractMismatches.map((entry) => [entry.environmentId, entry]));
+  const sources: UsageSource[] = [];
+  const offline = new Set<string>();
+  const missing: string[] = [];
+  for (const { environmentId, label, isConnected, isPending, error, summary } of environments) {
+    const mismatch = mismatches.get(environmentId);
+    if (mismatch) missing.push(formatUsageContractMismatch(label, mismatch, resolve));
+    else if (summary !== null) sources.push(...summary.sources);
+    else if (error !== null) missing.push(resolve(msg`${{ environment: label }}: ${{ error }}`));
+    else if (!isConnected && isPending)
+      missing.push(resolve(msg`Connecting to ${{ target: label }}…`));
+    else if (!isConnected) offline.add(label);
+    else if (records === 0) missing.push(resolve(msg`Updating ${{ environment: label }}…`));
+  }
+  if (offline.size > 0) {
+    missing.push(
+      resolve(msg`Not shown while offline: ${{ environments: [...offline].join(", ") }}`),
+    );
+  }
+  const visible = hiddenProviders?.size
+    ? sources.filter((source) => !hiddenProviders.has(source.fingerprint.provider))
+    : sources;
+  const messages = [...new Set([...missing, ...usageSourceMessages(visible, resolve)])];
+  return {
+    messages,
+    unavailable: records === 0 && missing.length > 0 ? messages.join("\n") : null,
+  };
 }
 
 export function updatingProvidersLabel(

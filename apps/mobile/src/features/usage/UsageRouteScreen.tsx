@@ -9,6 +9,7 @@ import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-na
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
+  usageCoverage,
   usageEnvironmentProgress,
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
@@ -28,11 +29,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import {
-  formatUsageContractMismatch,
-  formatCacheSavings,
-  usageSourceMessages,
-} from "@t3tools/shared/usageFormatCopy";
+import { formatUsageContractMismatch, formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
 import {
   msg,
   T,
@@ -184,10 +181,7 @@ function UsageScreen(props: {
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
-    m,
-  );
+  const coverage = usageCoverage(selectedEnvironments, merged, m);
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
@@ -439,16 +433,20 @@ function UsageScreen(props: {
                         </Text>
                       ))}
                     </View>
+                  ) : coverage.unavailable !== null ? (
+                    <Text className="py-16 text-center text-base text-foreground-muted">
+                      {coverage.unavailable}
+                    </Text>
                   ) : hiddenProviders.size > 0 &&
                     merged.providers.length === 0 &&
-                    sourceMessages.length === 0 &&
+                    coverage.messages.length === 0 &&
                     progress.label === null ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>No activity matches these filters.</T>
                     </Text>
                   ) : (
                     <>
-                      {sourceMessages.map((message) => (
+                      {coverage.messages.map((message) => (
                         <Text key={message} className="text-sm text-foreground-muted">
                           {message}
                         </Text>
