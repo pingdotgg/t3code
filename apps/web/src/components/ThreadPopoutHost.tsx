@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
-import { isBrowserSurfaceFocused } from "../lib/previewFocus";
+import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
@@ -118,10 +118,14 @@ function startPopoutWindow(view: Window): () => void {
         "preview.zoomIn": previewCommand("zoom-in"),
         "preview.zoomOut": previewCommand("zoom-out"),
         "preview.resetZoom": previewCommand("reset-zoom"),
+        "preview.find": previewCommand("find"),
       },
       {
         view,
-        when: () => isBrowserSurfaceFocused(view.document),
+        available: (command) =>
+          command === "preview.find"
+            ? isPanelFindAvailable(view.document)
+            : isBrowserSurfaceFocused(view.document),
         context: () => ({ previewOpen: true, rightPanelOpen: true }),
       },
     ),
