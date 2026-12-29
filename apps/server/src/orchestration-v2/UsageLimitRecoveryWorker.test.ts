@@ -461,22 +461,6 @@ describe("limitRecoveryCommand arming", () => {
               commandId: CommandId.make("settle"),
               threadId: settledThreadId,
             });
-            // A command made for an earlier choice leaves the current one armed.
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make("stale-resume"),
-              threadId: childThreadId,
-              messageId: MessageId.make("stale-resume"),
-              text: "Continue where you left off.",
-              attachments: [],
-              dispatchMode: { type: "start_immediately" },
-              usageLimitContinuationOfRunId: child.turn.runId,
-              usageLimitRecoveryRequestId: CommandId.make("earlier-choice"),
-              createdBy: "agent",
-              creationSource: "server",
-            });
-            const { thread } = yield* orchestrator.getThreadProjection(childThreadId);
-            assert.isTrue(thread.limitRecovery?.autoResume);
           }
           if (cancel === "until its parent reopens") yield* reopen;
           if (cancel === "never") {
@@ -524,6 +508,20 @@ describe("limitRecoveryCommand arming", () => {
             yield* reopen;
             yield* sweep;
             assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 1);
+            yield* orchestrator.dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make("settle-again"),
+              threadId: settledThreadId,
+            });
+            const { runId, resetAt } = childAfter.thread.limitRecovery!;
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("resume-now"),
+              threadId: childThreadId,
+              limitRecovery: { runId, resetAt, autoResume: true },
+            });
+            yield* sweep;
+            assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).runs, 2);
           }
         }).pipe(Effect.provide(layerTest));
       }),

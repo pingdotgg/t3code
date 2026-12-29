@@ -30,6 +30,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type ThreadGroup,
   type OrchestrationV2InternalCommand,
+  type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
@@ -2564,6 +2565,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parent = yield* findDelegatingThread(parent);
     }
     return false;
+  });
+
+  /** "Resume now" arms a recovery whose reset has passed; a scheduled resume is armed before it. */
+  const wasArmedAfterReset = Effect.fn("Orchestrator.wasArmedAfterReset")(function* ({
+    requestId,
+    resetAt,
+  }: OrchestrationV2LimitRecovery) {
+    if (requestId === undefined) return false;
+    const receipt = yield* commandReceipts.getByCommandId(requestId);
+    return (
+      Option.isSome(receipt) &&
+      receipt.value.commandType === "thread.metadata.update" &&
+      DateTime.toEpochMillis(receipt.value.acceptedAt) >= Date.parse(resetAt)
+    );
   });
 
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
@@ -9339,8 +9354,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery?.autoResume === true &&
         recovery.requestId === command.usageLimitRecoveryRequestId &&
         recovery.runId === command.usageLimitContinuationOfRunId;
-      // Nobody waits for this work any more, so running it only spends the allowance.
-      const isAbandoned = isArmed && (yield* isAbandonedSubagent(projection.thread));
+      // Nobody waits for this work any more, unless someone asked for it after the reset.
+      const isAbandoned =
+        isArmed &&
+        (yield* isAbandonedSubagent(projection.thread)) &&
+        !(yield* wasArmedAfterReset(recovery).pipe(mapDispatchError(command)));
       if (
         isAbandoned ||
         run?.id !== command.usageLimitContinuationOfRunId ||
