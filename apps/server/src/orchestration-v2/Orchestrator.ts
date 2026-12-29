@@ -1129,11 +1129,6 @@ function metadataUpdateContinuation(
   };
 }
 
-const launcherOnThisMachine = ({
-  launchedFrom,
-}: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>) =>
-  launchedFrom?.environmentId === undefined ? launchedFrom?.threadId : undefined;
-
 // A later command for the first message would leave the new thread committed with no run,
 // and every client would show it idle until that command landed.
 function threadCreateInitialMessage(
@@ -5335,6 +5330,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    launcher: OrchestrationV2AppThread | undefined,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -5356,32 +5352,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const emitEvent = emit(events, command);
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const threadGroupsEnabled =
-      (command.group !== undefined || command.launchedFrom !== undefined) &&
+      (command.group !== undefined || launcher !== undefined) &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
     // A thread an agent launches joins its launcher's group, and an ungrouped launcher joins a new
-    // one with it. The launcher's lock is held here.
-    const launcherId = launcherOnThisMachine(command);
-    const launcher =
-      threadGroupsEnabled && command.group === undefined && launcherId !== undefined
-        ? yield* findThread(launcherId)
-        : null;
-    const groupsLaunch =
-      launcher !== null && launcher.deletedAt === null && canShareGroup(launcher);
-    const madeGroup = groupsLaunch && !launcher.group ? newGroupFor(launcher) : undefined;
-    const group = !threadGroupsEnabled
-      ? undefined
-      : groupsLaunch
-        ? (launcher.group ?? madeGroup)
-        : command.group;
+    // one with it.
+    const madeGroup =
+      threadGroupsEnabled && launcher !== undefined && !launcher.group
+        ? newGroupFor(launcher)
+        : undefined;
+    const group = threadGroupsEnabled ? (command.group ?? launcher?.group ?? madeGroup) : undefined;
     // An awake launcher keeps its group awake, so an ordinary launch reads no other member.
     const launcherIsAwake =
-      launcher !== null &&
+      launcher !== undefined &&
       launcher.archivedAt === null &&
       launcher.settledOverride !== "settled" &&
       launcher.settledAt === null &&
       (launcher.snoozedUntil == null || DateTime.isLessThanOrEqualTo(launcher.snoozedUntil, now));
     const snoozedUntil =
-      groupsLaunch && group !== undefined && !launcherIsAwake
+      launcher !== undefined && group !== undefined && !launcherIsAwake
         ? yield* groupWakeTime(
             command,
             madeGroup === undefined ? { groupId: group.id } : { threadIds: [launcher.id] },
@@ -5450,7 +5438,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
-    if (groupsLaunch && madeGroup !== undefined) {
+    if (launcher !== undefined && madeGroup !== undefined) {
       yield* emitEvent({
         type: "thread.tags-updated",
         threadId: launcher.id,
@@ -19886,6 +19874,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
+    launcher: OrchestrationV2AppThread | undefined,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -19919,7 +19908,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const startsQueuedRun = yield* Ref.make(false);
     switch (command.type) {
       case "thread.create": {
-        yield* dispatchThreadCreate(command, events);
+        yield* dispatchThreadCreate(command, events, launcher);
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(
@@ -20644,13 +20633,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete, side chats for an archive or unarchive.
+   * subagents for a delete, side chats for an archive or unarchive. `launcher` is the thread whose
+   * group a new thread shares; an ungrouped one is read under its lock.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
+    launcher?: OrchestrationV2AppThread,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -20711,7 +20702,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
+    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop, launcher).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -21133,6 +21124,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const launcherToGroupWith = Effect.fnUntraced(function* ({
+    launchedFrom,
+  }: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>) {
+    if (
+      launchedFrom === undefined ||
+      launchedFrom.environmentId !== undefined ||
+      !(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+    )
+      return undefined;
+    const launcher = yield* findThread(launchedFrom.threadId);
+    return launcher !== null && launcher.deletedAt === null && canShareGroup(launcher)
+      ? launcher
+      : undefined;
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -21164,14 +21170,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatch,
       );
     }
-    // A launch can put its launcher in a new group, so it holds the launcher's lock too.
-    const launcherId =
-      command.type === "thread.create" ? launcherOnThisMachine(command) : undefined;
-    if (
-      launcherId !== undefined &&
-      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
-    ) {
-      return yield* threadDispatch.withLock(launcherId, dispatch);
+    // Creation groups only with the launcher passed here. An ungrouped one joins a new group, which
+    // rewrites its row, so it is read again under its lock. Joining its group writes only the child.
+    if (command.type === "thread.create" && command.group === undefined) {
+      const readLauncher = launcherToGroupWith(command);
+      const create = (launcher: OrchestrationV2AppThread | undefined) =>
+        threadDispatch.withLock(
+          command.threadId,
+          dispatchWithReceiptEffect(command, [], undefined, undefined, launcher),
+        );
+      const launcher = yield* readLauncher;
+      return yield* launcher === undefined || launcher.group
+        ? create(launcher)
+        : threadDispatch.withLock(launcher.id, Effect.flatMap(readLauncher, create));
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a

@@ -4149,6 +4149,10 @@ const make = Effect.gen(function* () {
                   launchedFrom: { threadId: scope.thread.threadId },
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 }),
+                (result) =>
+                  result.storedEvents
+                    .map(({ event }) => event)
+                    .find((event) => event.type === "thread.created")?.payload.group,
               ).pipe(
                 Effect.mapError((error) =>
                   failure(

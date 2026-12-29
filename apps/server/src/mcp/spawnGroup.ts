@@ -58,7 +58,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     return Effect.forEach(
       empty,
       (group) =>
-        // A thread created here meanwhile joined the parent's group by itself.
+        // A launch here can save its thread and still fail, so `joined` may miss one.
         threads.getShellSnapshot({ groupId: group.id }).pipe(
           Effect.flatMap(({ threads: members }) =>
             members.some((member) => member.id !== parentId)
@@ -93,13 +93,22 @@ export const besideLinkedLaunches = <A, E, R>(
   threads: Threads,
   parentId: ThreadId,
   launch: Effect.Effect<A, E, R>,
+  joinedGroup: (result: A) => ThreadGroup | null | undefined,
 ) =>
   Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) =>
-      batch.undoing === undefined
+      (batch.undoing === undefined
         ? launch
-        : Deferred.await(batch.undoing).pipe(Effect.andThen(launch)),
+        : Deferred.await(batch.undoing).pipe(Effect.andThen(launch))
+      ).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            const group = joinedGroup(result);
+            if (group) batch.joined.add(group.id);
+          }),
+        ),
+      ),
     (batch) => leaveBatch(threads, parentId, batch),
   );
 

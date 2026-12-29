@@ -632,7 +632,12 @@ const launchesThread = McpToolAccess.startsThreads(
       const result = yield* (
         caller === undefined
           ? launch
-          : SpawnGroup.besideLinkedLaunches(context.threads, caller.id, launch)
+          : SpawnGroup.besideLinkedLaunches(
+              context.threads,
+              caller.id,
+              launch,
+              (launched) => launched.projection.thread.group,
+            )
       ).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {

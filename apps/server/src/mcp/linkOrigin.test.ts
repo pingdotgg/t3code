@@ -682,7 +682,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         "environment:laptop:thread:old-peer",
       );
       assert.equal(yield* groupOf(parent), null);
-      // A launch that joins the new group while the refusal is on its way keeps the parent in it.
+      // A launch that joins the new group while the refusal is on its way keeps the parent in it,
+      // also when the user has taken the new thread out since.
       const asked = yield* Deferred.make<void>();
       const refusal = yield* Deferred.make<void, string>();
       const refused = yield* SpawnGroup.groupSpawnedThread(
@@ -694,10 +695,13 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       ).pipe(Effect.forkChild);
       yield* Deferred.await(asked);
       const beside = yield* launch(agent(true), "Worker beside a refusal");
+      const joinedBeside = yield* groupOf(parent);
+      assert.isNotNull(joinedBeside);
+      assert.deepEqual(yield* groupOf(beside), joinedBeside);
+      yield* setGroup(beside, null);
       yield* Deferred.fail(refusal, "unsupported");
       yield* Fiber.join(refused);
-      assert.isNotNull(yield* groupOf(parent));
-      assert.deepEqual(yield* groupOf(beside), yield* groupOf(parent));
+      assert.deepEqual(yield* groupOf(parent), joinedBeside);
       // So does a linked launch whose claim is still on its way when the refusal lands.
       yield* setGroup(parent, null);
       const askedAgain = yield* Deferred.make<void>();
