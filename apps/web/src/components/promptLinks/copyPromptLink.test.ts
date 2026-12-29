@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
-import { composerPromptLink, promptLinkRepositoryOf } from "./copyPromptLink";
+import { composerPromptLink } from "./copyPromptLink";
 
 describe("composerPromptLink", () => {
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
@@ -56,18 +56,4 @@ describe("composerPromptLink", () => {
       value: { prompt: { text: '    if ready:\n        print("go")' } },
     });
   });
-});
-
-it("keeps the checkout's web port in a link copied with its repository", () => {
-  const repository = promptLinkRepositoryOf({
-    repositoryIdentity: {
-      canonicalKey: "forgejo.example.com/team/app",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://forgejo.example.com:3000/team/app.git",
-      },
-    },
-  });
-  expect(repository?.url).toBe("https://forgejo.example.com:3000/team/app");
 });

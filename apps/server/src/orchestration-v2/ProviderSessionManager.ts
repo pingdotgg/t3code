@@ -21,6 +21,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
@@ -92,6 +93,8 @@ import {
   cancelledTurnItemWork,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
+  rosterTaskOfItem,
+  withRosterTask,
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1830,18 +1833,24 @@ export const layerWithOptions = (
           );
           // Either this release or the run's consumer ended it; a late completion means it finished.
           const lostItemIds = new Set(lostItems.map((item) => item.id));
+          const coveredTasks = new Set<OrchestrationV2PendingBackgroundTask>();
+          const lostItemWork = turnItems.flatMap((item) => {
+            const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
+            const providerThreadId = awaitingProviderThreadId(item, runs);
+            if (work === undefined || providerThreadId == null) return [];
+            const task = rosterTaskOfItem(item, lostTasks);
+            // A subagent's shell also stands for the subagent that waits on it.
+            if (task !== undefined && task.parentTaskId === undefined) coveredTasks.add(task);
+            return [{ providerThreadId, work: withRosterTask(work, task) }];
+          });
           const lost = [
-            ...lostTasks.map((task) => ({
-              providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(task),
-            })),
-            ...turnItems.flatMap((item) => {
-              const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
-              const providerThreadId = awaitingProviderThreadId(item, runs);
-              return work === undefined || providerThreadId == null
-                ? []
-                : [{ providerThreadId, work }];
-            }),
+            ...lostTasks
+              .filter((task) => !coveredTasks.has(task))
+              .map((task) => ({
+                providerThreadId: released.providerThreadId,
+                work: cancelledRosterTaskWork(task),
+              })),
+            ...lostItemWork,
           ];
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {

@@ -21,6 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseUrl } from "@t3tools/shared/url";
 import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -109,7 +110,7 @@ function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
-export const promptLinkSourceControl: PromptLinkSourceControl = {
+const promptLinkSourceControl: PromptLinkSourceControl = {
   repository: (value) => {
     const repository = readRepository(value);
     return repository && withCloneUrl(repository);
@@ -129,6 +130,55 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
     return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
 };
+
+const sshRemoteOf = (identity: RepositoryIdentity): boolean =>
+  isSshRemoteUrl((identity.origin ?? identity.locator).remoteUrl ?? "");
+
+/**
+ * The checkout's own repository on a server that serves its pages and HTTPS clones below a path
+ * (`/git/owner/name`). An SSH remote leaves that path out, and so does the repository key; only
+ * the web URL the server resolved for the primary remote says it. A fork cloned over SSH from the
+ * same server borrows the path in front of its upstream's repository, which is as deep as its own.
+ */
+function mountedRepositoryOf(identity: RepositoryIdentity) {
+  const web = identity.webUrl === undefined ? null : parseUrl(identity.webUrl);
+  if (web === null || (web.protocol !== "https:" && web.protocol !== "http:")) return null;
+  if (!sshRemoteOf(identity)) return null;
+  const [host, ...own] = repositoryGroupingKeyOf(identity).split("/");
+  const [primaryHost, ...primary] = identity.canonicalKey.split("/");
+  const webPath = web.pathname.split("/").filter(Boolean);
+  const mount = webPath.slice(0, -own.length);
+  const upstream = webPath.slice(mount.length);
+  if (
+    host === undefined ||
+    mount.length === 0 ||
+    host !== primaryHost ||
+    host !== web.hostname.toLowerCase() ||
+    canonicalRepositoryPath(upstream.join("/")) !==
+      canonicalRepositoryPath(primary.slice(-own.length).join("/"))
+  ) {
+    return null;
+  }
+  const path = [...mount, ...(identity.origin ? own : upstream)].join("/");
+  return { host, authority: web.host.toLowerCase(), path, url: `${web.origin}/${path}` };
+}
+
+/** The repository a link to work in this checkout names, or null when no link can name it. */
+export function promptLinkRepositoryOf(
+  identity: RepositoryIdentity | null | undefined,
+): PromptLinkRepository | null {
+  if (identity == null) return null;
+  const mounted = mountedRepositoryOf(identity);
+  if (mounted !== null) {
+    const repository = promptLinkSourceControl.repository(mounted.url);
+    if (repository?.path === mounted.path) return repository;
+  }
+  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
+  const port = promptLinkWebPort(identity);
+  return promptLinkSourceControl.repository(
+    `https://${port ? key.replace("/", `:${port}/`) : key}`,
+  );
+}
 
 export function parseNewThreadLink(
   search: string,
@@ -177,18 +227,49 @@ export function findPromptLinkProjects<
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   const linkPort = webPortOf(repository.url);
+  const authority = parseUrl(repository.url)?.host.toLowerCase();
   const matches: P[] = [];
   const onLinkPort: P[] = [];
   for (const project of projects) {
     const identity = project.repositoryIdentity;
     if (project.archivedAt != null || identity == null) continue;
-    if (!keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) continue;
-    matches.push(project);
-    const port = promptLinkWebPort(identity);
-    if (port === null || port === linkPort) onLinkPort.push(project);
+    if (keys.has(repositoryKey(repositoryGroupingKeyOf(identity)))) {
+      matches.push(project);
+      const port = promptLinkWebPort(identity);
+      if (port === null || port === linkPort) onLinkPort.push(project);
+      continue;
+    }
+    const mounted = mountedRepositoryOf(identity);
+    if (
+      mounted !== null &&
+      mounted.authority === authority &&
+      keys.has(repositoryKey(`${mounted.host}/${mounted.path}`))
+    ) {
+      onLinkPort.push(project);
+    }
   }
-  // Links copied from an SSH checkout or by an older client omit a port they could not name.
-  return onLinkPort.length === 0 && linkPort === "" ? matches : onLinkPort;
+  // Links copied from an SSH checkout or by an older client may omit the port.
+  const exact = onLinkPort.length === 0 && linkPort === "" ? matches : onLinkPort;
+  // Only a login on the checkout's machine tells a Forgejo server's path, so without one an SSH
+  // checkout stands for its repository below any path. Elsewhere a longer path is another
+  // repository, as in a GitLab subgroup.
+  if (
+    exact.length > 0 ||
+    sourceControlClients.recognizeRemote(repository.url)?.kind !== "forgejo"
+  ) {
+    return exact;
+  }
+  const linkedPath = `/${canonicalRepositoryPath(repository.path)}`;
+  return projects.filter(({ archivedAt, repositoryIdentity: identity }) => {
+    if (archivedAt != null || identity == null) return false;
+    if (!sshRemoteOf(identity)) return false;
+    const [host, ...path] = repositoryKey(repositoryGroupingKeyOf(identity)).split("/");
+    // The web URL is the primary remote's. On another host it says nothing of this server's path.
+    const pathKnown =
+      identity.webUrl !== undefined &&
+      (identity.origin === undefined || identity.canonicalKey.split("/")[0] === host);
+    return !pathKnown && host === repository.host && linkedPath.endsWith(`/${path.join("/")}`);
+  });
 }
 
 export function findPromptLinkPullRequestThread<
