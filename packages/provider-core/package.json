@@ -43,6 +43,7 @@
     "./server/snapshot": "./src/server/snapshot.ts",
     "./server/snapshotProbe": "./src/server/snapshotProbe.ts",
     "./server/snapshotSettings": "./src/server/snapshotSettings.ts",
+    "./server/streamingText": "./src/server/streamingText.ts",
     "./server/subagentProjection": "./src/server/subagentProjection.ts",
     "./server/textGeneration": "./src/server/textGeneration.ts",
     "./server/textGenerationOperations": "./src/server/textGenerationOperations.ts",

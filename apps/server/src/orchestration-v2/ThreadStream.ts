@@ -1,3 +1,4 @@
+import { streamingTextOf } from "@t3tools/provider-core/server/streamingText";
 import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessage,
@@ -299,6 +300,24 @@ function sameTurnItemExceptStreamingFields(
   );
 }
 
+function appendedText(previous: object, next: object, prefix: string, text: string) {
+  const snapshot = streamingTextOf(next);
+  const before = streamingTextOf(previous);
+  if (
+    snapshot &&
+    before &&
+    snapshot.source === before.source &&
+    snapshot.text === text &&
+    before.text === prefix &&
+    text.length >= prefix.length
+  ) {
+    return text.length - prefix.length === snapshot.delta.length
+      ? snapshot.delta
+      : text.slice(prefix.length);
+  }
+  return extendsPrefix(text, prefix) ? text.slice(prefix.length) : null;
+}
+
 function matchMessageDelta(
   previous: OrchestrationV2ConversationMessage | undefined,
   item: ThreadEventStreamItem & {
@@ -311,14 +330,15 @@ function matchMessageDelta(
     !previous.streaming ||
     previous.id !== next.id ||
     previous.role !== next.role ||
-    !extendsPrefix(next.text, previous.text) ||
     !sameRecordExcept(previous, next, "text", "updatedAt", "streaming")
   ) {
     return null;
   }
+  const chunk = appendedText(previous, next, previous.text, next.text);
+  if (chunk === null) return null;
   return {
     offset: previous.text.length,
-    chunk: next.text.slice(previous.text.length),
+    chunk,
     done: !next.streaming,
     occurredAt: item.event.occurredAt,
     updatedAt: next.updatedAt,
@@ -360,15 +380,13 @@ function matchTurnItemDelta(
   }
   const previousText = turnItemText(previous);
   const nextText = turnItemText(next);
-  if (
-    !extendsPrefix(nextText, previousText) ||
-    !sameTurnItemExceptStreamingFields(previous, next)
-  ) {
+  const chunk = appendedText(previous, next, previousText, nextText);
+  if (chunk === null || !sameTurnItemExceptStreamingFields(previous, next)) {
     return null;
   }
   return {
     offset: previousText.length,
-    chunk: nextText.slice(previousText.length),
+    chunk,
     done,
     occurredAt: item.event.occurredAt,
     updatedAt: next.updatedAt,
@@ -387,14 +405,15 @@ function matchPlanDelta(
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
     previous.status !== next.status ||
-    !extendsPrefix(next.markdown, previous.markdown) ||
     !sameRecordExcept(previous, next, "markdown")
   ) {
     return null;
   }
+  const chunk = appendedText(previous, next, previous.markdown, next.markdown);
+  if (chunk === null) return null;
   return {
     offset: previous.markdown.length,
-    chunk: next.markdown.slice(previous.markdown.length),
+    chunk,
     occurredAt: item.event.occurredAt,
     next,
   } as const;

@@ -1,3 +1,4 @@
+import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
@@ -149,7 +150,13 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             item.type === "error")
             ? { placement: "newest_run" as const }
             : {}),
-        }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
+        }).pipe(
+          Effect.map((ordinal) =>
+            item.ordinal === ordinal
+              ? item
+              : trackStreamingText({ ...item, ordinal }, streamingTextOf(item)),
+          ),
+        );
       }),
     });
   }),

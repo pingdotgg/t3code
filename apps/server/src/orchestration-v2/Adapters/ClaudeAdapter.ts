@@ -1,3 +1,8 @@
+import {
+  streamingTextOf,
+  trackStreamingText,
+  type StreamingTextSnapshot,
+} from "@t3tools/provider-core/server/streamingText";
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -12006,36 +12011,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CLAUDE_PROVIDER,
-                    nativeItemId: update.itemId,
-                  }),
-                  threadId: context.input.threadId,
-                  runId: context.input.runId,
-                  nodeId: context.input.rootNodeId,
-                  providerThreadId: context.input.providerThread.id,
-                  providerTurnId: context.providerTurnId,
-                  nativeItemRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: update.itemId,
-                    strength: "strong",
+                turnItem: trackStreamingText(
+                  {
+                    id: idAllocator.derive.turnItemFromProviderItem({
+                      driver: CLAUDE_PROVIDER,
+                      nativeItemId: update.itemId,
+                    }),
+                    threadId: context.input.threadId,
+                    runId: context.input.runId,
+                    nodeId: context.input.rootNodeId,
+                    providerThreadId: context.input.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    nativeItemRef: {
+                      driver: CLAUDE_PROVIDER,
+                      nativeId: update.itemId,
+                      strength: "strong",
+                    },
+                    parentItemId: null,
+                    ordinal: block.ordinal,
+                    type: "reasoning",
+                    title: "Thinking",
+                    text: update.text,
+                    streaming: !update.completed,
+                    status: !update.completed
+                      ? "running"
+                      : context.reasoning.cutOff === true
+                        ? "interrupted"
+                        : "completed",
+                    startedAt: block.startedAt,
+                    completedAt: update.completed ? now : null,
+                    updatedAt: now,
                   },
-                  parentItemId: null,
-                  ordinal: block.ordinal,
-                  type: "reasoning",
-                  title: "Thinking",
-                  text: update.text,
-                  streaming: !update.completed,
-                  status: !update.completed
-                    ? "running"
-                    : context.reasoning.cutOff === true
-                      ? "interrupted"
-                      : "completed",
-                  startedAt: block.startedAt,
-                  completedAt: update.completed ? now : null,
-                  updatedAt: now,
-                },
+                  streamingTextOf(update),
+                ),
               });
             }),
         });
@@ -12044,6 +12052,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly context: ActiveClaudeTurnContext;
           readonly nativeItemId: string;
           readonly text: string;
+          readonly snapshot?: StreamingTextSnapshot | undefined;
           readonly status: "running" | "completed" | "interrupted" | "cancelled";
           readonly startedAt: DateTime.Utc;
           readonly completedAt: DateTime.Utc;
@@ -12074,12 +12083,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               emitProviderEvent({
                 type: "message.updated",
                 driver: CLAUDE_PROVIDER,
-                message: artifacts.message,
+                message: trackStreamingText(artifacts.message, input.snapshot),
               }),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
-                turnItem: artifacts.turnItem,
+                turnItem: trackStreamingText(artifacts.turnItem, input.snapshot),
               }),
             ],
             { concurrency: 1 },
@@ -12100,6 +12109,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 context,
                 nativeItemId: update.itemId,
                 text: update.text,
+                snapshot: streamingTextOf(update),
                 status: update.completed ? item.status : "running",
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,

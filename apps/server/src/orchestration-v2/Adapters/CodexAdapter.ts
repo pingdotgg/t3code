@@ -1,3 +1,4 @@
+import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
@@ -5302,12 +5303,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: {
-                  ...item,
-                  type: "reasoning",
-                  nativeItemRef,
-                  ...(interrupted ? { status: "interrupted" as const } : {}),
-                },
+                turnItem: trackStreamingText(
+                  {
+                    ...item,
+                    type: "reasoning",
+                    nativeItemRef,
+                    ...(interrupted ? { status: "interrupted" as const } : {}),
+                  },
+                  streamingTextOf(update),
+                ),
               });
             }),
         });
@@ -5406,7 +5410,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
+                turnItem: trackStreamingText(artifacts.turnItem, streamingTextOf(update)),
               });
               if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
                 imageTurn(update.turnId).answer = message;
@@ -6099,12 +6103,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "plan.updated",
                 driver: CODEX_PROVIDER,
-                plan: artifacts.plan,
+                plan: trackStreamingText(artifacts.plan, streamingTextOf(update)),
               });
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
+                turnItem: trackStreamingText(artifacts.turnItem, streamingTextOf(update)),
               });
             }, Effect.orDie),
         });

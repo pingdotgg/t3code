@@ -1,3 +1,4 @@
+import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import {
   CheckpointId,
   CheckpointRef,
@@ -732,13 +733,18 @@ describe("withLiveTextDeltas", () => {
         const t3 = atMs(150);
         const t4 = atMs(200);
         const t5 = atMs(250);
+        const original = makeStreamingText("Hello").snapshot();
+        const replacement = makeStreamingText("Hi there");
+        const corrected = replacement.snapshot();
+        replacement.append("!");
+        const appended = replacement.snapshot();
         const batches: Array<ReadonlyArray<OrchestrationV2ThreadStreamItem>> = [
           // Initial chunk.
           [
             eventItem(1, {
               type: "message.updated",
               occurredAt: NOW,
-              payload: messagePayload("Hello"),
+              payload: trackStreamingText(messagePayload("Hello"), original),
             }),
             eventItem(2, {
               type: "turn-item.updated",
@@ -751,7 +757,7 @@ describe("withLiveTextDeltas", () => {
             eventItem(3, {
               type: "message.updated",
               occurredAt: t1,
-              payload: messagePayload("Hi there", { updatedAt: t1 }),
+              payload: trackStreamingText(messagePayload("Hi there", { updatedAt: t1 }), corrected),
             }),
             eventItem(4, {
               type: "turn-item.updated",
@@ -764,7 +770,7 @@ describe("withLiveTextDeltas", () => {
             eventItem(5, {
               type: "message.updated",
               occurredAt: t2,
-              payload: messagePayload("Hi there!", { updatedAt: t1 }),
+              payload: trackStreamingText(messagePayload("Hi there!", { updatedAt: t1 }), appended),
             }),
             eventItem(6, {
               type: "turn-item.updated",

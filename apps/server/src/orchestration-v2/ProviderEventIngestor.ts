@@ -1,3 +1,4 @@
+import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import {
   NodeId,
   CommandId,
@@ -356,6 +357,7 @@ export const layer: Layer.Layer<
             payload: payloadInput.payload,
           }),
         );
+        trackStreamingText(event.payload, streamingTextOf(payloadInput.payload));
         decodedEvents.add(event);
         return event;
       });

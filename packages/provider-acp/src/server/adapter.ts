@@ -1,3 +1,4 @@
+import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
@@ -2013,6 +2014,7 @@ interface ActiveTextSegment {
   readonly startedAt: DateTime.Utc;
   sourceMessageId: string | null;
   text: string;
+  buffer?: ReturnType<typeof makeStreamingText>;
   // The running node and first text have been emitted.
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
@@ -4510,7 +4512,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // Read the text in the same step that clears `dirty`. Chunks keep
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
-          const text = segment.text;
+          const snapshot = segment.buffer?.snapshot();
+          const text = snapshot?.text ?? segment.text;
           const now = yield* DateTime.now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
@@ -4560,7 +4563,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               createdAt: segment.startedAt,
               updatedAt: now,
             };
-            yield* emitProviderEvent({ type: "message.updated", driver, message });
+            yield* emitProviderEvent({
+              type: "message.updated",
+              driver,
+              message: trackStreamingText(message, snapshot),
+            });
             yield* emitProviderEvent(
               kind === "user"
                 ? {
@@ -4593,27 +4600,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : {
                     type: "turn_item.updated",
                     driver,
-                    turnItem: {
-                      id: turnItemId,
-                      threadId: context.input.threadId,
-                      runId: context.input.runId,
-                      nodeId,
-                      providerThreadId: context.input.providerThread.id,
-                      providerTurnId: context.providerTurnId,
-                      nativeItemRef,
-                      parentItemId: null,
-                      ordinal,
-                      status: completed ? "completed" : "running",
-                      title: null,
-                      startedAt: segment.startedAt,
-                      completedAt: completed ? now : null,
-                      updatedAt: now,
-                      type: "assistant_message",
-                      ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
-                      messageId,
-                      text,
-                      streaming: !completed,
-                    },
+                    turnItem: trackStreamingText(
+                      {
+                        id: turnItemId,
+                        threadId: context.input.threadId,
+                        runId: context.input.runId,
+                        nodeId,
+                        providerThreadId: context.input.providerThread.id,
+                        providerTurnId: context.providerTurnId,
+                        nativeItemRef,
+                        parentItemId: null,
+                        ordinal,
+                        status: completed ? "completed" : "running",
+                        title: null,
+                        startedAt: segment.startedAt,
+                        completedAt: completed ? now : null,
+                        updatedAt: now,
+                        type: "assistant_message",
+                        ...(segment.finalAnswer === true ? { phase: "final_answer" as const } : {}),
+                        messageId,
+                        text,
+                        streaming: !completed,
+                      },
+                      snapshot,
+                    ),
                   },
             );
             if (completed) yield* rememberSnapshotMessage(message);
@@ -4622,25 +4632,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
-            turnItem: {
-              id: turnItemId,
-              threadId: context.input.threadId,
-              runId: context.input.runId,
-              nodeId,
-              providerThreadId: context.input.providerThread.id,
-              providerTurnId: context.providerTurnId,
-              nativeItemRef,
-              parentItemId: null,
-              ordinal,
-              status: completed ? "completed" : "running",
-              title: null,
-              startedAt: segment.startedAt,
-              completedAt: completed ? now : null,
-              updatedAt: now,
-              type: "reasoning",
-              text,
-              streaming: !completed,
-            },
+            turnItem: trackStreamingText(
+              {
+                id: turnItemId,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef,
+                parentItemId: null,
+                ordinal,
+                status: completed ? "completed" : "running",
+                title: null,
+                startedAt: segment.startedAt,
+                completedAt: completed ? now : null,
+                updatedAt: now,
+                type: "reasoning",
+                text,
+                streaming: !completed,
+              },
+              snapshot,
+            ),
           });
         });
 
@@ -4950,7 +4963,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Agents may omit the first messageId; retain projected identity until the first later id.
             segment.sourceMessageId = sourceMessageId;
           }
-          segment.text += text;
+          segment.buffer ??= makeStreamingText(segment.text);
+          segment.buffer.append(text);
+          segment.text = segment.buffer.text;
           yield* publishTextSegment(context, kind);
         });
 
@@ -4968,6 +4983,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* closeTextStream(context, kind);
             segment = yield* openTextSegment(context, kind, messageId);
           }
+          delete segment.buffer;
           segment.text = text;
           yield* publishTextSegment(context, kind);
         });

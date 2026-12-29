@@ -1,3 +1,4 @@
+import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
@@ -32,7 +33,7 @@ export interface ProviderTextDeltaCoalescer {
 interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
-  text: string;
+  readonly buffer: ReturnType<typeof makeStreamingText>;
   dirty: boolean;
 }
 
@@ -69,14 +70,20 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             if (action === "skip") continue;
             matchedKeys.push(key);
             const discarded = action === "discard";
-            updates.push({
-              turnId: message.turnId,
-              itemId: message.itemId,
-              text: discarded ? "" : message.text,
-              completed: options.completed,
-              ...(discarded ? { discarded: true as const } : {}),
-              ...(action === "interrupt" ? { interrupted: true as const } : {}),
-            });
+            const snapshot = discarded ? undefined : message.buffer.snapshot();
+            updates.push(
+              trackStreamingText(
+                {
+                  turnId: message.turnId,
+                  itemId: message.itemId,
+                  text: snapshot?.text ?? "",
+                  completed: options.completed,
+                  ...(discarded ? { discarded: true as const } : {}),
+                  ...(action === "interrupt" ? { interrupted: true as const } : {}),
+                },
+                snapshot,
+              ),
+            );
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
@@ -117,13 +124,15 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                     const key = providerTextBufferKey(turnId, itemId);
                     const existing = buffered.get(key);
                     if (existing !== undefined) {
-                      existing.text += delta;
+                      existing.buffer.append(delta);
                       existing.dirty = true;
                     } else {
+                      const buffer = makeStreamingText();
+                      buffer.append(delta);
                       buffered.set(key, {
                         turnId,
                         itemId,
-                        text: delta,
+                        buffer,
                         dirty: true,
                       });
                     }
@@ -146,7 +155,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           Effect.gen(function* () {
             const key = providerTextBufferKey(turnId, itemId);
             const existing = buffered.get(key);
-            const text = finalText !== undefined ? finalText : (existing?.text ?? "");
+            const text = finalText !== undefined ? finalText : (existing?.buffer.text ?? "");
             if (emitEmpty || text.length > 0) {
               yield* input.emit({ turnId, itemId, text, completed: true });
             }
