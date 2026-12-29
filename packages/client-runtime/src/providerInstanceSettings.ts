@@ -17,6 +17,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceMutation,
 } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -28,6 +29,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import type { ProviderSignInKey } from "@t3tools/provider-core/client";
 import { mSource, msg, type M } from "gt-i18n";
 
 import {
@@ -39,8 +41,8 @@ import {
 import { thrownErrorMessage } from "./errors/index.ts";
 import { providerClients } from "./providerClients.ts";
 import { providerEnvironmentWithoutNames } from "./providerEnvironmentVariables.ts";
-import { deriveProviderSettingsFields } from "./providerSettingsForm.ts";
-import { getProviderInstanceSummary, getProviderVersionLabel } from "./providerStatus.ts";
+import { deriveProviderSettingsFields, packageFieldText } from "./providerSettingsForm.ts";
+import { getProviderInstanceSummary, installedProviderVersion } from "./providerStatus.ts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -368,7 +370,7 @@ export function deriveProviderInstanceRows(
   return [...rows, ...[...byDriver.values()].flat()];
 }
 
-function providerInstanceName(instance: ProviderInstanceConfig): string {
+export function providerInstanceName(instance: ProviderInstanceConfig): string {
   return (
     instance.displayName?.trim() ||
     providerClients.get(instance.driver)?.label ||
@@ -487,6 +489,24 @@ export function resolveTextGenerationProvider(
   return usable.find((provider) => provider.instanceId === instanceId) ?? usable[0];
 }
 
+/**
+ * The model a "use a separate model" switch starts from: the first of `candidates`, which come in
+ * order of preference, that every target has, else the first the shown target has.
+ */
+export function chooseSeparateModel<Target>(input: {
+  readonly candidates: readonly [ModelSelection, ...ModelSelection[]];
+  readonly shownTarget: Target;
+  readonly targetsLacking: (selection: ModelSelection) => readonly Target[];
+}): ModelSelection {
+  const { candidates, shownTarget, targetsLacking } = input;
+  const usable = candidates.filter((selection) => selection.model !== "");
+  return (
+    usable.find((selection) => targetsLacking(selection).length === 0) ??
+    usable.find((selection) => !targetsLacking(selection).includes(shownTarget)) ??
+    candidates[0]
+  );
+}
+
 type ProviderInstanceUpsert = Extract<ProviderInstanceMutation, { readonly operation: "upsert" }>;
 
 /** The write that saves `next`. Turning off the text generation provider also resets that choice. */
@@ -559,10 +579,10 @@ export function providerInstanceRemovalPrompt(
 ): { readonly question: string; readonly consequence: string } {
   const instance = explicitInstance ?? { driver };
   const provider = providerInstanceName(instance);
-  const removed = msg("Its saved settings, including any custom binary path, will be removed.");
+  const removed = msg("Its saved settings, including any custom command, will be removed.");
   if (!isDefault) {
     return {
-      question: resolve(msg`Remove the ${{ provider }} provider instance?`),
+      question: resolve(msg`Remove the ${{ provider }} provider?`),
       consequence: resolve(removed),
     };
   }
@@ -573,7 +593,7 @@ export function providerInstanceRemovalPrompt(
     consequence: resolve(
       turnsOff
         ? msg(
-            "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
+            "Its saved settings, including any custom command, will be removed. It will also be turned off.",
           )
         : removed,
     ),
@@ -591,7 +611,49 @@ export function removedInstanceManagedAgent(instance: ProviderInstanceConfig): s
   return readProviderConfigText(instance.config, "agentId");
 }
 
-/** Everything an instance's settings page shows, from the environment's config. */
+/**
+ * Why a provider's program didn't start, said next to the field that sets it. Null when that field
+ * can't be the reason, where the environment's own message has to do.
+ */
+export function missingProviderProgram(
+  provider: ServerProvider | undefined,
+  config: unknown,
+  resolve: M = mSource,
+) {
+  if (provider === undefined || provider.installed || provider.driver === "antigravity")
+    return null;
+  if (provider.driver === "codex" && readCodexSetupMode(config) === "managed") return null;
+  if (readProviderConfigText(config, "serverUrl") !== null) return null;
+  const definition = providerClients.get(provider.driver);
+  if (definition === undefined) return null;
+  const usual = deriveProviderSettingsFields(definition, config ?? {}, resolve).find(
+    ({ key }) => key === "binaryPath",
+  )?.placeholder;
+  if (usual === undefined) return null;
+  const configured = readProviderConfigText(config, "binaryPath") ?? usual;
+  const isUsual = configured === usual;
+  const command = `\`${configured}\``;
+  const usualCommand = `\`${usual}\``;
+  return {
+    title: resolve(msg`Can't start ${{ command }}`),
+    detail: isUsual
+      ? resolve(msg`Install ${{ provider: definition.label }}, or enter the full path to it.`)
+      : resolve(msg`Change the command, or clear it to use ${{ command: usualCommand }}.`),
+    installCommand: isUsual ? definition.installCommand : undefined,
+  };
+}
+
+export const signInKeyText = (key: ProviderSignInKey, resolve: M): ProviderSignInKey => ({
+  ...key,
+  label: packageFieldText(key.label, resolve),
+  action: packageFieldText(key.action, resolve),
+  choice: packageFieldText(key.choice, resolve),
+  placeholder: packageFieldText(key.placeholder, resolve),
+  ...(key.description === undefined
+    ? {}
+    : { description: packageFieldText(key.description, resolve) }),
+});
+
 export function describeProviderInstance(
   input: {
     readonly config: Pick<ServerConfig, "environment" | "managedPolicy" | "settings">;
@@ -614,8 +676,8 @@ export function describeProviderInstance(
     projectIds,
     config.environment.capabilities.projectProviderInstanceOverrides === true,
   );
-  const environmentFields = definition?.environmentFields ?? [];
-  const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
+  const key = definition?.signInKey;
+  const environmentFieldNames = new Set(key === undefined ? [] : [key.name]);
   return {
     row,
     instance,
@@ -638,7 +700,7 @@ export function describeProviderInstance(
               ? resolve(msg("Overridden for this project"))
               : undefined,
     summary: getProviderInstanceSummary(provider, enablement.enabled || enablement.mixed, resolve),
-    versionLabel: getProviderVersionLabel(provider?.version),
+    versionLabel: installedProviderVersion(provider),
     enableDenial: managedProviderEnableDenial(managedPolicy, driver),
     locks: managedInstanceLocks(managedPolicy, driver, resolve),
     /** Set when the policy pins this very instance, so it can be neither deleted nor reset. */
@@ -656,7 +718,8 @@ export function describeProviderInstance(
     hasCommandArguments:
       driver === ACP_REGISTRY_DRIVER &&
       readProviderConfigText(instance.config, "source") === "local",
-    environmentFields,
+    /** Used in place of a sign-in. */
+    signInKey: key && signInKeyText(key, resolve),
     /** Variables without a dedicated field above. */
     environment: providerEnvironmentWithoutNames(instance.environment, environmentFieldNames),
     environmentFieldNames,
