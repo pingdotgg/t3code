@@ -28,6 +28,7 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  activeDraftEnvironmentId: null as string | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -47,6 +48,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.activeDraftEnvironmentId = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -89,7 +91,10 @@ vi.mock("../hooks/useScratchProject", () => ({
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
-    activeDraftThread: null,
+    activeDraftThread:
+      scopes.activeDraftEnvironmentId === null
+        ? null
+        : { environmentId: scopes.activeDraftEnvironmentId, projectId: null },
     activeThread: null,
     defaultProjectRef: null,
     handleNewThread: scopes.openDraft,
@@ -381,4 +386,63 @@ it("keeps the other machine reachable when a path is typed in New thread in...",
   await expect
     .element(page.getByRole("dialog").getByText("Build machine").first())
     .toBeInTheDocument();
+});
+
+it("sends a path typed in New thread in... to the machine of the row shown highlighted", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.projects = [
+    {
+      id: ProjectId.make("demo-remote"),
+      environmentId: EnvironmentId.make("remote"),
+      title: "demo",
+      workspaceRoot: "/remote/demo",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await expect.element(page.getByRole("option", { name: /demo/ })).toBeVisible();
+  await page.getByRole("combobox").fill("/remote/");
+  await expect.element(page.getByRole("option", { name: "app" })).toBeVisible();
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: "remote",
+    input: { workspaceRoot: "/remote/app" },
+  });
+});
+
+it("switches the machine a typed path is browsed on from the folder list", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/remote/");
+  await expect.element(page.getByRole("option", { name: "app" })).not.toBeInTheDocument();
+  await page.getByRole("option", { name: /Build machine/ }).click();
+  await expect.element(page.getByRole("option", { name: "app" })).toBeVisible();
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
+});
+
+it("sends a typed path to the open draft's machine when no row names one", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.activeDraftEnvironmentId = "remote";
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
 });
