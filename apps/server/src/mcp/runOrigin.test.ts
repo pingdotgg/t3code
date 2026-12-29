@@ -198,6 +198,33 @@ it.effect.each([
     },
     expected: false,
   },
+  // The row a live answer leaves, as linkOrigin.test.ts reads it back from the store.
+  ...[
+    { by: "the user's own agent", parent: chat, answer: [{ at: 3, answerFrom: "parent" }] },
+    { by: "a scheduled run", parent: nightly, answer: [{ at: 3, answerFrom: "parent" }] },
+    { by: "an outside client", parent: chat, answer: [] },
+  ].map(({ by, parent, answer }) => ({
+    turn: `the user's, whose waiting question ${by} answered`,
+    parent,
+    child: {
+      runs: [
+        {
+          start: 2,
+          said: [
+            { at: 2 },
+            {
+              at: 3,
+              id: "async-answer:question-1",
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+            },
+            ...answer,
+          ],
+        },
+      ],
+    },
+    expected: by === "the user's own agent",
+  })),
   {
     turn: "a notification after a scheduled run",
     child: { runs: [...nightly.runs, { start: 5, said: [{ at: 5, ...notice }] }] },
