@@ -50,7 +50,7 @@ for (let step = 0; step < 6; step++) {
       const clickable = [...document.querySelectorAll("button, a, [role=button]")];
       const navShown = ["Threads", "Ping", "Bots"].every((label) => clickable.some((el) => text(el) === label));
       if (navShown) return "navigation shown";
-      const next = clickable.find((el) => /^continue without signing in$/i.test(text(el))) ??
+      const next = clickable.find((el) => /^(continue without signing in|start without an agent)$/i.test(text(el))) ??
         clickable.find((el) => /^(continue|get started|skip|done|next)$/i.test(text(el)));
       if (!next) return "no onboarding button";
       next.click();
