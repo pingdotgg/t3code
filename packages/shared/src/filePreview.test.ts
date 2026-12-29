@@ -387,9 +387,13 @@ describe("attachment preview classification", () => {
     // Every byte pair here is also a Hangul syllable in CP949.
     const hello = [0xc4, 0xe3, 0xba, 0xc3];
     expect(decodeFilePreviewText(new Uint8Array(hello)).text).toBe("你好");
-    // Traditional Chinese, where every character here ends in an ASCII byte.
-    const labels = Buffer.from("6572726f723de565d5600a636c6f73653dea50e95d0a", "hex");
-    expect(decodeFilePreviewText(labels).text).toBe("error=錯誤\nclose=關閉\n");
+    // Here characters end in an ASCII byte, as accented Windows-1252 text does.
+    for (const [hex, text] of [
+      ["6572726f723de565d5600a636c6f73653dea50e95d0a", "error=錯誤\nclose=關閉\n"],
+      ["8844310a8844320a", "圖1\n圖2\n"],
+      ["c3e6bbfd0a3530a94f0a3531a94f0a3532a94f0a", "面积\n50㎡\n51㎡\n52㎡\n"],
+    ] as const)
+      expect(decodeFilePreviewText(Buffer.from(hex, "hex")).text).toBe(text);
     expect(
       decodeFilePreviewText(new Uint8Array([...hello, ...hello, ...hello, ...hello])).text,
     ).toBe("你好你好你好你好");

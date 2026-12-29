@@ -15,13 +15,23 @@ const DECIDED_BALANCE = 256;
 
 const isLowercase = (byte: number) => byte >= 0x61 && byte <= 0x7a;
 const isUppercase = (byte: number) => byte >= 0x41 && byte <= 0x5a;
-const isLetterOrDigit = (byte: number) =>
-  isLowercase(byte) || isUppercase(byte) || (byte >= 0x30 && byte <= 0x39);
 
 // In Windows-1252 text an accented letter and the ASCII letter after it form a valid GB18030 pair.
-// From 0xE0 up the accented letter is lowercase, which a capital rarely follows.
-const isWesternPair = (lead: number, trail: number) =>
-  isLowercase(trail) || (isUppercase(trail) && lead < 0xe0);
+// It reads as Western only as part of a word: "Straße", "Über", "MÜLLER", "it’s". GBK text puts
+// characters with the same bytes next to digits, capitals and units ("圖1", "18歲", "50㎡").
+const isWesternPair = (before: number, lead: number, trail: number, after: number) => {
+  // "°C" and "°F"; as GB18030 these are characters hardly any text uses.
+  if (lead === 0xb0) return trail === 0x43 || trail === 0x46;
+  const lowercaseLead =
+    lead >= 0xdf || lead === 0x92 || lead === 0x9a || lead === 0x9c || lead === 0x9e;
+  const uppercaseLead = lead >= 0xc0 && lead < 0xdf;
+  if (isLowercase(trail))
+    return (
+      (lowercaseLead && (isLowercase(before) || isLowercase(after))) ||
+      (uppercaseLead && isLowercase(after))
+    );
+  return uppercaseLead && isUppercase(before) && isUppercase(after);
+};
 
 // Nearly every CP949 (the `euc-kr` label) byte pair is also valid GB18030, so a decode that succeeds
 // says nothing. The bytes are Korean only when they read as more ordinary Korean than Chinese;
@@ -43,13 +53,15 @@ export function createLegacyTextEncodingDetector() {
   let balance = 0;
   let lead = 0;
   let runPairs = 0;
-  let runIsWestern = true;
+  let runHasOnlyLetters = true;
+  let runLead = 0;
+  let runTrail = 0;
   let beforeRun = 0;
-  // Pairs that follow each other directly are scored together. Several pairs that could all be
-  // Western ("été") also occur in Chinese, as does a pair standing alone, so those count for neither.
+  // Pairs that follow each other directly are scored together. Several pairs that all end in a
+  // letter ("été") occur in Chinese too, so they count for neither.
   const runScore = (afterRun: number) => {
-    if (!runIsWestern) return runPairs;
-    return runPairs === 1 && (isLetterOrDigit(beforeRun) || isLetterOrDigit(afterRun)) ? -1 : 0;
+    if (!runHasOnlyLetters) return runPairs;
+    return runPairs === 1 && isWesternPair(beforeRun, runLead, runTrail, afterRun) ? -1 : 0;
   };
   return {
     push(bytes: Uint8Array) {
@@ -59,7 +71,9 @@ export function createLegacyTextEncodingDetector() {
           // A digit here belongs to a four-byte character, which counts for neither.
           if (byte >= 0x40) {
             runPairs++;
-            runIsWestern &&= isWesternPair(lead, byte);
+            runHasOnlyLetters &&= isLowercase(byte) || isUppercase(byte);
+            runLead = lead;
+            runTrail = byte;
           }
           lead = 0;
         } else if (byte >= 0x80) {
@@ -67,7 +81,7 @@ export function createLegacyTextEncodingDetector() {
         } else {
           balance += runScore(byte);
           runPairs = 0;
-          runIsWestern = true;
+          runHasOnlyLetters = true;
           beforeRun = byte;
         }
       }
