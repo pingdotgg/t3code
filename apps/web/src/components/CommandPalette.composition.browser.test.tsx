@@ -485,3 +485,37 @@ it("keeps a relative path in the open project when another machine is highlighte
     input: { workspaceRoot: "/workspace/demo/child" },
   });
 });
+
+it("keeps the folder rows first under the arrow keys when machines are listed", async () => {
+  setup();
+  scopes.hasRemote = true;
+  scopes.activeDraftEnvironmentId = "remote";
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+  await page.getByRole("combobox").fill("/remote/");
+  await expect.element(page.getByRole("option", { name: /Build machine/ })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+
+  await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+  await expect.element(page.getByRole("option").first()).toHaveTextContent("..");
+});
+
+it("follows the highlighted machine after going back from another machine's sources", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await expect.element(page.getByRole("option", { name: /Build machine/ })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Local folder", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Backspace}");
+  const remote = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remote).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(remote).toHaveAttribute("data-highlighted");
+  await page.getByRole("combobox").fill("/remote/app");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(scopes.addProject).toHaveBeenCalledOnce());
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({ environmentId: "remote" });
+});

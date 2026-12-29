@@ -1206,7 +1206,8 @@ function OpenCommandPaletteDialog(props: {
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
-    if (viewStack.length <= 1) {
+    // Only a machine's sources view keeps that machine chosen; a stale one would take typed paths.
+    if (!viewStack.at(-2)?.view.groups[0]?.value.startsWith("sources:")) {
       setAddProjectEnvironmentId(null);
     } else if (newProjectFlow?.sourcesEnvironmentId) {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
@@ -3150,7 +3151,7 @@ function OpenCommandPaletteDialog(props: {
   } else if (isBrowsing || workspaceFolder !== null) {
     displayedGroups =
       isBrowsing && !relativePathNeedsActiveProject
-        ? [...browseEnvironmentGroups, ...browseGroups]
+        ? [...browseGroups, ...browseEnvironmentGroups]
         : [];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
