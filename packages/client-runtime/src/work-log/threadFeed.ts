@@ -2134,7 +2134,7 @@ interface ThreadFeedPresentationBuild {
   readonly display: ThreadFeedDisplay;
   readonly locale: string | undefined;
   readonly segments: ReadonlyArray<ThreadFeedSegment>;
-  readonly segmentByKey: Map<string, number>;
+  readonly segmentByKey: ReadonlyMap<string, number>;
   readonly failedRunIds: ReadonlySet<RunId>;
 }
 
@@ -2221,9 +2221,10 @@ function segmentFeed(
   previous: ThreadFeedPresentationBuild | null,
   feed: ReadonlyArray<ThreadFeedEntry>,
 ): Pick<ThreadFeedPresentationBuild, "segments" | "segmentByKey"> {
+  if (previous?.feed === feed) return previous;
   let kept = 0;
   if (previous !== null) {
-    const unchanged = Math.min(firstChangedIndex(previous.feed, feed), feed.length);
+    const unchanged = firstChangedIndex(previous.feed, feed);
     kept = previous.segments.length;
     while (kept > 0 && previous.segments[kept - 1]!.end > unchanged) kept -= 1;
     const next = feed[previous.segments[kept - 1]?.end ?? 0];
