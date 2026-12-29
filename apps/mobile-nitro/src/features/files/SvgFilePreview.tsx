@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -18,6 +19,7 @@ export function SvgFilePreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const bottomInset = useUnadjustedBottomInset();
   const [failed, setFailed] = useState(false);
 
   const source = useMemo(() => {
@@ -45,7 +47,7 @@ export function SvgFilePreview(props: {
   }
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.card }}>
+    <View layout={{ flex: 1, paddingBottom: bottomInset }} style={{ background: theme.card }}>
       <WebView
         source={source}
         allowedURLs={["about:blank", ...(props.url ? [props.url] : [])]}

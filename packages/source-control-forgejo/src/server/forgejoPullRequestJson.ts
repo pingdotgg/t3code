@@ -110,6 +110,8 @@ export const ForgejoReviewComment = Schema.Struct({
   path: Schema.String,
   position: Schema.Int,
   original_position: Schema.Int,
+  /** Lines after the first one in a range. Gitea has no ranges. */
+  extra_lines_count: Schema.optional(Schema.Int),
   commit_id: Schema.String,
   original_commit_id: Schema.String,
   resolver: Schema.NullOr(ForgejoUser),

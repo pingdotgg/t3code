@@ -66,63 +66,53 @@ function createSession(
 describe("global voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
-  it.each(["complete"])(
-    "protects recording from inline playback and releases its session after %s",
-    async (outcome) => {
-      const pause = vi.fn();
-      const playback = acquireAudioSession("playback", pause);
-      await activateAudioSession(playback);
-      let recording!: ReturnType<typeof acquireAudioSession>;
-      const { session, recorder } = createSession({
-        configureRecording: async () => {
-          recording = acquireAudioSession("recording");
-          try {
-            await activateAudioSession(recording, { allowBluetoothRecording: false });
-          } catch (error) {
-            await releaseAudioSession(recording);
-            throw error;
-          }
-        },
-        releaseRecording: () => releaseAudioSession(recording),
-      });
-      if (outcome === "activation failure") {
-        audio.setActive.mockRejectedValueOnce(new Error("Audio activation failed"));
-      }
-      await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
-      expect(audio.setMode).toHaveBeenCalledWith(
-        expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
-      );
-      expect(pause).toHaveBeenCalledOnce();
-      expect(isAudioSessionOwner(playback)).toBe(false);
-      if (outcome === "complete") {
-        expect(recorder.record).toHaveBeenCalledOnce();
-        expect(session.controller.currentState.phase).toBe("recording");
-        audio.setMode.mockClear();
-        audio.setActive.mockClear();
-        await releaseAudioSession(playback);
-        const blockedPlayback = acquireAudioSession("playback");
-        expect(await activateAudioSession(blockedPlayback)).toBe(false);
-        await releaseAudioSession(blockedPlayback);
-        expect(audio.setMode).not.toHaveBeenCalled();
-        expect(audio.setActive).not.toHaveBeenCalled();
-        expect(isAudioSessionOwner(recording)).toBe(true);
-        await session.controller.stop();
-      } else {
-        expect(recorder.record).not.toHaveBeenCalled();
-        expect(session.controller.currentState.phase).toBe("error");
-      }
-      expect(audio.setActive).toHaveBeenLastCalledWith(false);
-      expect(isAudioSessionOwner(recording)).toBe(false);
-      const replay = acquireAudioSession("playback");
-      expect(await activateAudioSession(replay)).toBe(true);
-      expect(audio.setMode).toHaveBeenLastCalledWith(
-        expect.not.objectContaining({ allowBluetoothRecording: false }),
-      );
-      expect(audio.setActive).toHaveBeenLastCalledWith(true);
-      await releaseAudioSession(replay);
-      vi.clearAllMocks();
-    },
-  );
+  it("protects recording from inline playback and releases its session after complete", async () => {
+    const pause = vi.fn();
+    const playback = acquireAudioSession("playback", pause);
+    await activateAudioSession(playback);
+    let recording!: ReturnType<typeof acquireAudioSession>;
+    const { session, recorder } = createSession({
+      configureRecording: async () => {
+        recording = acquireAudioSession("recording");
+        try {
+          await activateAudioSession(recording, { allowBluetoothRecording: false });
+        } catch (error) {
+          await releaseAudioSession(recording);
+          throw error;
+        }
+      },
+      releaseRecording: () => releaseAudioSession(recording),
+    });
+
+    await session.start(createVoiceInputTarget("first", () => "", vi.fn(), { start: 0, end: 0 }));
+    expect(audio.setMode).toHaveBeenCalledWith(
+      expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
+    );
+    expect(pause).toHaveBeenCalledOnce();
+    expect(isAudioSessionOwner(playback)).toBe(false);
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(session.controller.currentState.phase).toBe("recording");
+    audio.setMode.mockClear();
+    audio.setActive.mockClear();
+    await releaseAudioSession(playback);
+    const blockedPlayback = acquireAudioSession("playback");
+    expect(await activateAudioSession(blockedPlayback)).toBe(false);
+    await releaseAudioSession(blockedPlayback);
+    expect(audio.setMode).not.toHaveBeenCalled();
+    expect(audio.setActive).not.toHaveBeenCalled();
+    expect(isAudioSessionOwner(recording)).toBe(true);
+    await session.controller.stop();
+    expect(audio.setActive).toHaveBeenLastCalledWith(false);
+    expect(isAudioSessionOwner(recording)).toBe(false);
+    const replay = acquireAudioSession("playback");
+    expect(await activateAudioSession(replay)).toBe(true);
+    expect(audio.setMode).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ allowBluetoothRecording: false }),
+    );
+    expect(audio.setActive).toHaveBeenLastCalledWith(true);
+    await releaseAudioSession(replay);
+    vi.clearAllMocks();
+  });
 
   it.each([{ selection: { start: 6, end: 6 }, expected: "hello spoken text world", cursor: 18 }])(
     "keeps the starting selection $selection after navigation",

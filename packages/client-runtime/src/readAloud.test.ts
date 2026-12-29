@@ -181,6 +181,52 @@ it("keeps a pause and a speed change across chunk boundaries", async () => {
   await run;
 });
 
+it("starts a buffered reply before its next file is ready and discards that file on stop", async () => {
+  const first = deferred<void>();
+  const second = deferred<SpeechPlayback>();
+  const requested = deferred<void>();
+  const discarded = deferred<void>();
+  const heard: string[] = [];
+  const controller = createReadAloudController(
+    async (text) => {
+      if (heard.length) {
+        requested.resolve();
+        return second.promise;
+      }
+      return {
+        play: async () => {
+          heard.push(text);
+        },
+        pause: () => {},
+        stop: () => first.resolve(),
+        finished: first.promise,
+      };
+    },
+    undefined,
+    undefined,
+    { bufferedChunkSize: async () => 18 },
+  );
+  const run = controller.start("1", "First sentence. Second sentence. Third sentence.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "local",
+    speed: 1.25,
+  });
+  await requested.promise;
+  expect(heard).toEqual(["First sentence."]);
+  controller.stop();
+  second.resolve({
+    play: async () => {
+      heard.push("obsolete");
+    },
+    pause: () => {},
+    stop: () => discarded.resolve(),
+    finished: Promise.resolve(),
+  });
+  await discarded.promise;
+  await run;
+  expect(heard).toEqual(["First sentence."]);
+});
+
 it("does not treat chunk disposal as a pause", async () => {
   const started = deferred<void>();
   const finished = deferred<void>();
