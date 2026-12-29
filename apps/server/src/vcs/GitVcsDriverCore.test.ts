@@ -10948,6 +10948,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
         assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged");
 
+        // A missing path makes add fail after reset has cleared the conflict stages.
+        const markers = yield* (yield* FileSystem.FileSystem).readFileString(
+          (yield* Path.Path).join(cwd, "README.md"),
+        );
+        yield* writeTextFile(cwd, "README.md", "resolved\n");
+        yield* writeTextFile(cwd, "same.txt", "staged again\n");
+        const failed = yield* committing
+          .commit(cwd, "Missing", "", { stage: { filePaths: ["README.md", "missing.txt"] } })
+          .pipe(Effect.flip);
+        assert.equal(failed.operation, "GitVcsDriver.commit.addSelected");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged again");
+        yield* writeTextFile(cwd, "README.md", markers);
+
         // A selected file staged and then reverted has nothing to commit despite the conflict.
         yield* git(cwd, ["restore", "--source=HEAD", "--worktree", "--", "same.txt"]);
         const empty = yield* driver

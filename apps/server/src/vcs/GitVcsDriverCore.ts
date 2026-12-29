@@ -708,6 +708,17 @@ function* gitPathParents(file: string) {
   }
 }
 
+// Resetting a directory can replace its children. Resetting a child can also remove a staged
+// file that took the directory's place.
+function pathsAffectedByReset(filePaths: readonly string[]) {
+  const selected = new Set(filePaths.map((file) => file.replace(/\/$/, "")));
+  const parents = new Set([...selected].flatMap((file) => [...gitPathParents(file)]));
+  return (file: string) =>
+    selected.has(file) ||
+    parents.has(file) ||
+    [...gitPathParents(file)].some((parent) => selected.has(parent));
+}
+
 export function splitNullSeparatedGitStdoutPaths(
   result: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
 ): string[] {
@@ -6293,7 +6304,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // A failed git commit rolls back its index lock. Staging into the real index beforehand needs
   // the same rollback, or a rejected commit replaces what the user had staged.
   const snapshotCommitIndex = Effect.fn("GitVcsDriver.commit.snapshotIndex")(
-    function* (cwd: string) {
+    function* (cwd: string, filePaths?: readonly string[]) {
       const indexLocation = yield* runGitStdout("GitVcsDriver.commit.snapshotIndex", cwd, [
         "rev-parse",
         "--git-path",
@@ -6353,16 +6364,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.gen(function* () {
             // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
             if ((yield* readHead) !== head) return;
-            if (readStaged !== undefined) {
+            // If add failed after reset, we have no staged copy. Changes outside the selection
+            // still belong to other clients and must survive rollback.
+            const affected =
+              !readStaged && filePaths?.length ? pathsAffectedByReset(filePaths) : undefined;
+            if (readStaged || affected) {
               const root = yield* readRoot;
-              const staged = yield* readStaged(root);
+              const staged = yield* readStaged
+                ? readStaged(root)
+                : listEntries(root, { GIT_INDEX_FILE: backup });
               // Git unlocks the index while pre-commit runs. Keep entries others staged meanwhile.
               const current = yield* listEntries(root);
               const records: string[] = [];
               for (const file of new Set([...staged.keys(), ...current.keys()])) {
                 const entries = current.get(file);
                 const stagedEntries = staged.get(file);
-                if (entries === stagedEntries) continue;
+                if (entries === stagedEntries || affected?.(file)) continue;
                 // Mode 0 removes the path; any full-length object id is accepted with it.
                 const objectId = (entries ?? stagedEntries ?? "").split(" ")[1];
                 records.push(`0 ${objectId}\t${file}\0`, entries ?? "");
@@ -6398,7 +6415,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         restore,
       };
     },
-    (effect, cwd) =>
+    (effect, cwd, _filePaths?) =>
       effect.pipe(
         Effect.catchTags({
           PlatformError: (cause) =>
@@ -6497,7 +6514,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const { selection, result } = yield* Effect.scoped(
       Effect.gen(function* () {
-        const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
+        const snapshot =
+          options?.stage !== undefined
+            ? yield* snapshotCommitIndex(cwd, options.stage.filePaths)
+            : undefined;
         // A failed inspection hasn't touched the index. Restoring it would undo concurrent staging.
         let rollback = Effect.void;
         const beforeIndexWrite = () => {
