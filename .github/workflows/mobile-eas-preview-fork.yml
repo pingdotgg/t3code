@@ -212,8 +212,7 @@ jobs:
       - name: Expose pnpm
         if: steps.expo-token.outputs.present == 'true'
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
           echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
           "$vp_pnpm_bin/pnpm" --version
 
