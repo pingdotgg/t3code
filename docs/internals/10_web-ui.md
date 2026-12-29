@@ -143,6 +143,11 @@ The code runs in one window and the nodes live in another, so:
   `Suspense`. React can delay committing a suspended tree, and
   Tiptap destroys an editor that is not committed right after its first render. A lazy chat
   crashed the composer on the first pop-out of each launch.
+- The window that took a press holds the pointer until the release, so a drag that starts in one
+  window is silent in the others. The system then tells the window under the pointer, and that
+  first event is the only proof of which window is in front. Window positions cannot say it, and
+  Wayland reports none. `dropOnThreadPopout` decides a drop by that event; positions only draw
+  the preview.
 - A desktop-hosted browser page is a webview in the main document, and Electron destroys a
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.

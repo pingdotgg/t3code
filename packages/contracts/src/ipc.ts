@@ -531,6 +531,31 @@ export const PickedThemeFileSchema = Schema.Struct({
   text: Schema.String,
 });
 
+/** Where a window's page starts on the screen, in units that compare across displays. */
+export interface DesktopWindowPlacement {
+  x: number;
+  y: number;
+  /** Screen units per CSS pixel of the page: the display's scale times the page zoom. */
+  scale: number;
+}
+
+export const DesktopWindowPlacementSchema = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  scale: Schema.Number,
+});
+
+export interface DesktopThreadPopoutPlacements {
+  main: DesktopWindowPlacement;
+  /** By window name. A pop-out that is hidden or minimized is left out. */
+  popouts: Record<string, DesktopWindowPlacement>;
+}
+
+export const DesktopThreadPopoutPlacementsSchema = Schema.Struct({
+  main: DesktopWindowPlacementSchema,
+  popouts: Schema.Record(Schema.String, DesktopWindowPlacementSchema),
+});
+
 export interface DesktopWslDistro {
   name: string;
   isDefault: boolean;
@@ -1149,6 +1174,14 @@ export interface DesktopBridge {
    */
   allowThreadPopout: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  /**
+   * Where the calling window and the named pop-outs are on the screen. Null where the system
+   * tells no window its place, as on Wayland. A page cannot compare its own screen coordinates
+   * across displays with different scales.
+   */
+  getThreadPopoutPlacements?: (
+    names: ReadonlyArray<string>,
+  ) => Promise<DesktopThreadPopoutPlacements | null>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

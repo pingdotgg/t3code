@@ -4,7 +4,16 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { act, render } from "../../../test/render";
-import { THREAD_CONTEXT_DROP_EVENT, useThreadContextDrop } from "./threadContextDrag";
+import { type ThreadPopout, useThreadPopoutStore } from "~/threadPopoutStore";
+
+import {
+  beginThreadContextDrag,
+  dropOnThreadPopout,
+  endThreadContextDrag,
+  THREAD_CONTEXT_DROP_EVENT,
+  threadContextDropTargetProps,
+  useThreadContextDrop,
+} from "./threadContextDrag";
 
 const ENVIRONMENT_ID = "environment-local" as EnvironmentId;
 
@@ -47,5 +56,90 @@ describe("useThreadContextDrop", () => {
 
     expect(drafts.get("thread-b")).toEqual(["thread-dropped"]);
     expect(drafts.get("thread-a")).toEqual([]);
+  });
+});
+
+describe("dropOnThreadPopout", () => {
+  const dragged: ScopedThreadRef = {
+    environmentId: ENVIRONMENT_ID,
+    threadId: "thread-dragged" as ThreadId,
+  };
+
+  // A frame has its own document and clock, like a pop-out window.
+  function openPopout() {
+    const stack = new DisposableStack();
+    stack.defer(() => {
+      endThreadContextDrag();
+      useThreadPopoutStore.setState({ popouts: [] });
+      frame.remove();
+    });
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const view = frame.contentWindow as Window & typeof globalThis;
+    const composer = view.document.createElement("div");
+    Object.assign(composer.style, { position: "fixed", inset: "0" });
+    for (const [name, value] of Object.entries(threadContextDropTargetProps())) {
+      composer.setAttribute(name, value);
+    }
+    view.document.body.append(composer);
+    const drops: Array<unknown> = [];
+    composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, (event) =>
+      drops.push((event as CustomEvent).detail),
+    );
+    useThreadPopoutStore.setState({
+      popouts: [
+        {
+          key: "popout",
+          name: "t3-thread-popout:1",
+          threadRef: dragged,
+          window: view,
+          chat: view.document.body,
+          popups: view.document.body,
+          ChatView: (() => null) as unknown as ThreadPopout["ChatView"],
+          stopMirroringStyles: () => {},
+        },
+      ],
+    });
+    const hearPointer = () =>
+      view.document.dispatchEvent(
+        new view.PointerEvent("pointermove", { clientX: 5, clientY: 5, bubbles: true }),
+      );
+    return { drops, hearPointer, [Symbol.dispose]: () => stack.dispose() };
+  }
+
+  const releasedAgo = (ms: number) => ({
+    timeStamp: new PointerEvent("pointerup").timeStamp - ms,
+    clientX: 0,
+    clientY: 0,
+    view: window,
+  });
+
+  it("gives the threads to the pop-out that hears the pointer at the release", async () => {
+    using popout = openPopout();
+    beginThreadContextDrag();
+
+    const claimed = dropOnThreadPopout([dragged], releasedAgo(0));
+    popout.hearPointer();
+
+    expect(await claimed).toBe(true);
+    expect(popout.drops).toEqual([[dragged]]);
+  });
+
+  it("leaves a pop-out alone that the pointer reaches after the release", async () => {
+    using popout = openPopout();
+    beginThreadContextDrag();
+
+    const claimed = dropOnThreadPopout([dragged], releasedAgo(100));
+    popout.hearPointer();
+
+    expect(await claimed).toBe(false);
+    expect(popout.drops).toEqual([]);
+  });
+
+  it("does not hold a release while no pop-out is open", () => {
+    using _drag = { [Symbol.dispose]: endThreadContextDrag };
+    beginThreadContextDrag();
+
+    expect(dropOnThreadPopout([dragged], releasedAgo(0))).toBe(false);
   });
 });

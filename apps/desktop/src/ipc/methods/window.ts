@@ -4,6 +4,8 @@ import {
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
+  DesktopThreadPopoutPlacementsSchema,
+  type DesktopWindowPlacement,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -634,6 +636,42 @@ export const revealThreadPopout = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name) {
     yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name);
+  }),
+});
+
+const windowPlacement = (
+  window: Electron.BrowserWindow,
+  platform: NodeJS.Platform,
+): DesktopWindowPlacement => {
+  const bounds = window.getContentBounds();
+  const zoom = window.webContents.getZoomFactor();
+  // Windows gives each display its own scale, so only physical pixels compare across them.
+  if (platform !== "win32") return { x: bounds.x, y: bounds.y, scale: zoom };
+  const { x, y } = Electron.screen.dipToScreenRect(window, bounds);
+  return { x, y, scale: Electron.screen.getDisplayMatching(bounds).scaleFactor * zoom };
+};
+
+export const getThreadPopoutPlacements = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_THREAD_POPOUT_PLACEMENTS_CHANNEL,
+  payload: Schema.Array(Schema.String),
+  result: Schema.NullOr(DesktopThreadPopoutPlacementsSchema),
+  handler: Effect.fn("desktop.ipc.window.getThreadPopoutPlacements")(function* (names, event) {
+    // A Wayland compositor tells no window where it is: each one reports the screen's corner.
+    if (Electron.app.commandLine.getSwitchValue("ozone-platform") === "wayland") return null;
+    const sender = event === undefined ? undefined : Electron.webContents.fromId(event.sender.id);
+    const main = sender ? Electron.BrowserWindow.fromWebContents(sender) : null;
+    if (!main) return null;
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    const platform = yield* HostProcess.Platform;
+    const popouts: Record<string, DesktopWindowPlacement> = {};
+    for (const name of names) {
+      const popout = yield* desktopWindow.threadPopout(name);
+      if (Option.isNone(popout) || !popout.value.isVisible() || popout.value.isMinimized()) {
+        continue;
+      }
+      popouts[name] = windowPlacement(popout.value, platform);
+    }
+    return { main: windowPlacement(main, platform), popouts };
   }),
 });
 

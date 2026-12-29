@@ -67,10 +67,28 @@ describe("sidebar pointer lifecycle", () => {
     document.dispatchEvent(pointer("pointerup", { buttons: 0, clientX: 94, clientY: 32 }));
     document.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 100, clientY: 40 }));
 
-    expect(onDrop).toHaveBeenCalledExactlyOnceWith({ x: 94, y: 32 });
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith({ x: 94, y: 32 }, expect.any(PointerEvent));
     expect(drag.onCancel).toHaveBeenCalledOnce();
     expect(drag.onEnd).not.toHaveBeenCalled();
     expect(drag.onFinish).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("holds the release until another window has answered for it", async () => {
+    using _environment = setup();
+    const answer = Promise.withResolvers<boolean>();
+    const drag = gesture({ commitReleasePosition: true, onDrop: () => answer.promise });
+    document.dispatchEvent(pointer("pointermove", { clientY: 20 }));
+    document.dispatchEvent(pointer("pointermove", { clientY: 40 }));
+    document.dispatchEvent(pointer("pointerup", { buttons: 0, clientY: 40 }));
+    document.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 90 }));
+
+    expect(drag.onEnd).not.toHaveBeenCalled();
+    answer.resolve(false);
+    await answer.promise;
+
+    expect(drag.onMove).toHaveBeenLastCalledWith({ x: 10, y: 40 });
+    expect(drag.onEnd).toHaveBeenCalledOnce();
+    expect(drag.onCancel).not.toHaveBeenCalled();
   });
 
   // regression: #59336 WSLg's X11 reports the press as mouse id 1 but each move as pen id 2

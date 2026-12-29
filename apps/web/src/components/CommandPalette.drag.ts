@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { dispatchCommandPalette } from "../commandPaletteStore";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import {
+  beginThreadContextDrag,
   dropThreadContext,
   endThreadContextDrag,
   moveThreadContextDrag,
@@ -22,9 +23,10 @@ export function startPaletteThreadDrag(
       distance: 6,
       onAttach: () => {},
       onFinish: endThreadContextDrag,
-      onDrop: (point) => dropThreadContext(point, [{ ...thread, title }]),
+      onDrop: (point, release) => dropThreadContext(point, [{ ...thread, title }], release),
     },
     onStart: () => {
+      beginThreadContextDrag();
       flushSync(() => dispatchCommandPalette({ _tag: "SetOpen", open: false }));
     },
     onMove: (point) => moveThreadContextDrag(point, { title, count: 1 }),

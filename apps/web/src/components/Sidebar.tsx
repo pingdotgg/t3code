@@ -8,8 +8,11 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/envir
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
+  beginThreadContextDrag,
+  dropOnThreadPopout,
   dropThreadContext,
   endThreadContextDrag,
+  isThreadContextDragOverPopout,
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
@@ -2220,7 +2223,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const moveThreadContextDrag = (point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
-    const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
+    const contextDrag =
+      searchResultsListRef.current !== null ||
+      pointerOutsideThreadList(point) ||
+      isThreadContextDragOverPopout(point);
     const folderMove = contextDrag ? null : resolveFolderMove(point);
     const overFolder = folderMove !== null;
     const scroll = dragScrollRef.current;
@@ -2261,7 +2267,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
   };
-  const dropThreadContextDrag = (point: { x: number; y: number }) => {
+  const dropThreadContextDrag = (point: { x: number; y: number }, release: PointerEvent) => {
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;
@@ -2272,9 +2278,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       return true;
     }
-    if (!pointerOutsideThreadList(point)) return false;
+    if (!pointerOutsideThreadList(point) && !isThreadContextDragOverPopout(point)) {
+      // A pop-out in line with the list can be under the pointer. Only it can say so, after the
+      // release; until then this is a sort.
+      return dropOnThreadPopout(contextDragThreads(), release);
+    }
     restoreDragScroll();
-    dropThreadContext(point, contextDragThreads());
+    dropThreadContext(point, contextDragThreads(), release);
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
@@ -2423,6 +2433,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
     contextDragKeyRef.current = activeKey;
+    beginThreadContextDrag();
     // A group moves within its section only, so its drag shows no section labels.
     const draggedGroup = groupOutlines.has(activeKey);
     const activeSection =
@@ -3968,6 +3979,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 autoScroll={false}
                 onDragStart={(event) => {
                   contextDragKeyRef.current = String(event.active.id);
+                  beginThreadContextDrag();
                 }}
               >
                 <SidebarThreadSearchResults

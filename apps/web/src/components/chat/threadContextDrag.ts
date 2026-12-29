@@ -1,5 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopThreadPopoutPlacements } from "@t3tools/contracts/ipc";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
+
+import { type ThreadPopout, useThreadPopoutStore } from "~/threadPopoutStore";
 
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
@@ -34,12 +37,21 @@ export function useThreadContextDrop(
 
 const DROP_TARGET_ATTRIBUTE = "data-thread-context-drop";
 const DROP_OVER_ATTRIBUTE = "data-thread-context-over";
+// A window that was under the pointer at the release hears of it at once. The stamps are the
+// system's, so a busy page does not stretch them: it only delays when this page reads them.
+const POPOUT_ENTRY_MS = 50;
+const POPOUT_CLAIM_WAIT_MS = 100;
+
+type Point = { readonly x: number; readonly y: number };
+type Release = Pick<PointerEvent, "clientX" | "clientY" | "timeStamp" | "view">;
 
 export interface ThreadContextDragGhost {
   readonly x: number;
   readonly y: number;
   readonly title: string;
   readonly count: number;
+  /** In the window the pointer is over. */
+  readonly container: HTMLElement;
 }
 
 let ghost: ThreadContextDragGhost | null = null;
@@ -64,40 +76,182 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 
 let overTarget: HTMLElement | null = null;
 
-function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
+function findDropTarget(view: Document, point: Point): HTMLElement | null {
   return (
-    document
-      .elementFromPoint(point.x, point.y)
-      ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ?? null
+    view.elementFromPoint(point.x, point.y)?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ??
+    null
   );
 }
 
-export function moveThreadContextDrag(
-  point: { x: number; y: number },
-  label: { title: string; count: number },
-) {
-  const target = findDropTarget(point);
+interface PopoutPoint extends Point {
+  readonly popout: ThreadPopout;
+}
+
+/**
+ * The pop-outs of one drag. The main window holds the pointer while the button is down, so a
+ * pop-out hears nothing until the release. The first thing it hears then is the system telling it
+ * that the pointer is over it, which is the only proof of which window is in front.
+ */
+interface PopoutWatch {
+  readonly popouts: ReadonlyArray<ThreadPopout>;
+  /** Null until the desktop app answers, and where the system tells no window its place. */
+  placements: DesktopThreadPopoutPlacements | null;
+  heard: (PopoutPoint & { readonly at: number }) | null;
+  onHeard: (() => void) | null;
+  readonly stop: () => void;
+}
+
+let popoutWatch: PopoutWatch | null = null;
+
+/** Starts a drag that pop-outs can take. Costs nothing while no pop-out is open. */
+export function beginThreadContextDrag() {
+  popoutWatch?.stop();
+  const popouts = useThreadPopoutStore.getState().popouts;
+  if (popouts.length === 0) return;
+  const listening = new AbortController();
+  const watch: PopoutWatch = {
+    popouts,
+    placements: null,
+    heard: null,
+    onHeard: null,
+    stop: () => {
+      listening.abort();
+      if (popoutWatch === watch) popoutWatch = null;
+    },
+  };
+  for (const popout of popouts) {
+    const view = popout.window;
+    const hear = (event: Event) => {
+      const { clientX, clientY } = event as PointerEvent;
+      watch.heard = {
+        popout,
+        x: clientX,
+        y: clientY,
+        at: view.performance.timeOrigin + event.timeStamp,
+      };
+      watch.onHeard?.();
+    };
+    const options = { capture: true, signal: listening.signal };
+    view.document.addEventListener("pointerover", hear, options);
+    view.document.addEventListener("pointermove", hear, options);
+  }
+  popoutWatch = watch;
+  void window.desktopBridge?.getThreadPopoutPlacements?.(popouts.map((popout) => popout.name)).then(
+    (placements) => {
+      watch.placements = placements;
+    },
+    () => {},
+  );
+}
+
+function isInside(view: Window, point: Point): boolean {
+  return point.x >= 0 && point.y >= 0 && point.x < view.innerWidth && point.y < view.innerHeight;
+}
+
+/**
+ * The pop-out whose window lies at this point of the main window, by the windows' places on the
+ * screen. Those do not say which window is in front, so this may draw a preview and must never
+ * decide a drop.
+ */
+function popoutAt(point: Point): PopoutPoint | null {
+  const placements = popoutWatch?.placements;
+  if (!popoutWatch || !placements) return null;
+  const { main } = placements;
+  for (const popout of popoutWatch.popouts) {
+    const placement = placements.popouts[popout.name];
+    if (!placement || popout.window.closed) continue;
+    const at = {
+      x: (main.x + point.x * main.scale - placement.x) / placement.scale,
+      y: (main.y + point.y * main.scale - placement.y) / placement.scale,
+    };
+    if (isInside(popout.window, at)) return { popout, ...at };
+  }
+  return null;
+}
+
+/** Whether the pointer has left the main window for a pop-out's. */
+export function isThreadContextDragOverPopout(point: Point): boolean {
+  return !isInside(window, point) && popoutAt(point) !== null;
+}
+
+export function moveThreadContextDrag(point: Point, label: { title: string; count: number }) {
+  const inPopout = popoutAt(point);
+  const target =
+    findDropTarget(document, point) ??
+    (inPopout && findDropTarget(inPopout.popout.window.document, inPopout));
   if (target !== overTarget) {
     overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
     target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
   }
-  setGhost({ x: point.x, y: point.y, ...label });
+  // Inside the main window a pop-out at this point may be behind it, where a label is lost.
+  setGhost(
+    inPopout && !isInside(window, point)
+      ? { x: inPopout.x, y: inPopout.y, ...label, container: inPopout.popout.popups }
+      : { x: point.x, y: point.y, ...label, container: document.body },
+  );
 }
 
 export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
   setGhost(null);
+  // A release that a pop-out may still take keeps listening until that is settled.
+  if (popoutWatch?.onHeard === null) popoutWatch.stop();
 }
 
-export function dropThreadContext(
-  point: { x: number; y: number },
-  threads: ReadonlyArray<ThreadContextDropRef>,
-): boolean {
-  const target = findDropTarget(point);
-  if (!target || threads.length === 0) return false;
+function dispatchDrop(target: HTMLElement, threads: ReadonlyArray<ThreadContextDropRef>) {
   target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+}
+
+/**
+ * Gives the threads to the pop-out that hears the pointer right after `release`, and resolves to
+ * whether one did. False at once when none can: no pop-out is open, or the windows' places show
+ * that none lies at the release.
+ */
+export function dropOnThreadPopout(
+  threads: ReadonlyArray<ThreadContextDropRef>,
+  release: Release,
+): false | Promise<boolean> {
+  const watch = popoutWatch;
+  if (!watch || watch.onHeard !== null || threads.length === 0) return false;
+  if (watch.placements && popoutAt({ x: release.clientX, y: release.clientY }) === null) {
+    return false;
+  }
+  const releasedAt = (release.view ?? window).performance.timeOrigin + release.timeStamp;
+  return new Promise((resolve) => {
+    const settle = (claimed: boolean) => {
+      clearTimeout(timeout);
+      watch.stop();
+      resolve(claimed);
+    };
+    const timeout = setTimeout(settle, POPOUT_CLAIM_WAIT_MS, false);
+    watch.onHeard = () => {
+      const heard = watch.heard;
+      // X11 can tell the pop-out before this window hears the release, so an earlier stamp counts.
+      if (heard === null || heard.at < releasedAt - POPOUT_ENTRY_MS) return;
+      // Later, the pointer moved there from somewhere else: the release was on another window.
+      if (heard.at > releasedAt + POPOUT_ENTRY_MS) return settle(false);
+      const target = findDropTarget(heard.popout.window.document, heard);
+      if (target) dispatchDrop(target, threads);
+      settle(true);
+    };
+    watch.onHeard();
+  });
+}
+
+/** Drops on the composer at `point` of the main window, or else on the pop-out the pointer is over. */
+export function dropThreadContext(
+  point: Point,
+  threads: ReadonlyArray<ThreadContextDropRef>,
+  release: Release,
+): boolean {
+  const target = findDropTarget(document, point);
+  if (!target || threads.length === 0) {
+    void dropOnThreadPopout(threads, release);
+    return false;
+  }
+  dispatchDrop(target, threads);
   return true;
 }
 
