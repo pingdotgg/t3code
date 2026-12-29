@@ -3762,6 +3762,20 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("fails a prompt that streams only whitespace past the inactivity timeout", () =>
+    Effect.gen(function* () {
+      const acp = yield* openInactivityHarness();
+      const t1 = yield* acp.thread.startTurn("turn 1");
+      yield* acp.controller().emitSessionUpdate(u.msg("Done."));
+      for (let minute = 0; minute < 20; minute += 1) {
+        yield* acp.controller().emitSessionUpdate(u.msg(" \n".repeat(500)));
+        yield* TestClock.adjust("1 minute");
+      }
+      assert.isFalse(yield* acp.nextTurnRejected());
+      assert.equal((yield* t1.awaitTerminal()).status, "failed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "extends the prompt inactivity deadline while background activity progresses or holds the deadline, and retires once it stops or defects",
     () =>
