@@ -16,14 +16,10 @@ import { resizeSnapShotSource } from "./snapShotSource";
 
 const mocks = vi.hoisted(() => ({
   heicTo: vi.fn(),
-  beforeDecoder: undefined as (() => Promise<void>) | undefined,
 }));
 
 vi.mock("./heicDecoder", () => ({
-  loadHeicDecoder: async () => {
-    await mocks.beforeDecoder?.();
-    return { heicTo: mocks.heicTo };
-  },
+  loadHeicDecoder: async () => ({ heicTo: mocks.heicTo }),
 }));
 
 const originalCreateImageBitmap = globalThis.createImageBitmap;
@@ -144,7 +140,6 @@ function stubCanvasPipeline(
 
 afterEach(() => {
   mocks.heicTo.mockReset();
-  mocks.beforeDecoder = undefined;
   vi.unstubAllGlobals();
   globalThis.createImageBitmap = originalCreateImageBitmap;
   globalThis.OffscreenCanvas = originalOffscreenCanvas;
@@ -553,169 +548,57 @@ describe("readImageColorSpace", () => {
   });
 });
 
-describe("attachment preparation timeout", () => {
-  let mod: typeof import("./imageCompression");
-
-  beforeEach(async () => {
-    vi.resetModules();
-    mod = await import("./imageCompression");
+describe("prepareImageForAttachment with a slow file", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
   });
-
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("lets a readable HEIC convert after an earlier stalled HEIC times out", async () => {
-    vi.useFakeTimers();
-    const { close } = stubCanvasPipeline(() => 4);
+  it("fails images whose bytes never arrive and still converts a later HEIC", async () => {
+    stubCanvasPipeline(() => 4);
+    const never = new Promise<never>(() => {});
+    const stall = (file: File) =>
+      Object.assign(file, {
+        slice: () => ({ arrayBuffer: () => never }),
+        stream: () => new ReadableStream({ pull: () => never }),
+      });
+    const png = stall(makeFile(64));
+    const heic = stall(makeHeicFile());
+    vi.mocked(createImageBitmap).mockImplementation(async (source) =>
+      source === png ? never : { width: 4000, height: 3000, close: vi.fn() },
+    );
+
+    const stalled = [png, heic].map((file) => prepareImageForAttachment(file, 1024));
+    const readable = prepareImageForAttachment(makeHeicFile({ name: "readable.heic" }), 1024);
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(Promise.all(stalled)).resolves.toEqual([
+      { ok: false, reason: "unreadable" },
+      { ok: false, reason: "unreadable" },
+    ]);
+    await expect(readable).resolves.toMatchObject({ ok: true, file: { name: "readable.jpg" } });
+  });
+
+  it("keeps waiting for a slow decode of a file that can be read", async () => {
+    stubCanvasPipeline(() => 4);
     vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    mocks.heicTo.mockResolvedValue({ width: 4000, height: 3000, close });
-
-    const stalled = makeHeicFile({ name: "stalled.heic" });
-    Object.defineProperty(stalled, "slice", {
-      value: () => ({ arrayBuffer: () => new Promise(() => {}) }),
+    const decoding = Promise.withResolvers<void>();
+    const decoded = Promise.withResolvers<{ width: number; height: number; close(): void }>();
+    mocks.heicTo.mockImplementation(() => {
+      decoding.resolve();
+      return decoded.promise;
     });
-    const readable = makeHeicFile({ name: "readable.heic" });
-
-    const first = mod.prepareImageForAttachment(stalled, 1024);
-    const second = mod.prepareImageForAttachment(readable, 1024);
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-
-    await expect(first).resolves.toEqual({ ok: false, reason: "unreadable" });
-    await vi.advanceTimersByTimeAsync(0);
-    const result = await second;
-    expect(result.ok && result.file.name).toBe("readable.jpg");
-  });
-
-  it("does not evict a newer cached HEIC preparation when an older one times out", async () => {
-    vi.useFakeTimers();
-    let sliceCalls = 0;
-    const file = makeHeicFile({ name: "shared.heic" });
-    Object.defineProperty(file, "slice", {
-      value: () => {
-        sliceCalls += 1;
-        return { arrayBuffer: () => new Promise(() => {}) };
-      },
+    const file = Object.assign(makeHeicFile(), {
+      stream: () => new ReadableStream({ start: (controller) => controller.close() }),
     });
 
-    const first = mod.prepareImageForAttachment(file, 1024);
-    const second = mod.prepareImageForAttachment(file, 1024, { resize: false });
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-    await expect(first).resolves.toEqual({ ok: false, reason: "unreadable" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(sliceCalls).toBe(2);
+    const prepared = prepareImageForAttachment(file, 1024);
+    await decoding.promise;
+    await vi.advanceTimersByTimeAsync(60_000);
+    decoded.resolve({ width: 4000, height: 3000, close: vi.fn() });
 
-    const retry = mod.prepareImageForAttachment(file, 1024, { resize: false });
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-    await expect(second).resolves.toEqual({ ok: false, reason: "unreadable" });
-    await expect(retry).resolves.toEqual({ ok: false, reason: "unreadable" });
-    expect(sliceCalls).toBe(2);
-  });
-
-  it("does not decode a HEIC whose conversion expired while its read was pending", async () => {
-    vi.useFakeTimers();
-    const readable = makeHeicFile({ name: "source.heic" });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const stalled = makeHeicFile({ name: "late.heic" });
-    Object.defineProperty(stalled, "slice", {
-      value: (start: number, end: number) => ({
-        arrayBuffer: async () => {
-          await gate;
-          return readable.slice(start, end).arrayBuffer();
-        },
-      }),
-    });
-
-    mocks.heicTo.mockClear();
-    const pending = mod.prepareImageForAttachment(stalled, 1024);
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
-
-    release();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.heicTo).not.toHaveBeenCalled();
-  });
-
-  it("does not call the decoder when a HEIC expires while the decoder loads", async () => {
-    vi.useFakeTimers();
-    const { close } = stubCanvasPipeline(() => 4);
-    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    mocks.beforeDecoder = () => gate;
-    mocks.heicTo.mockClear();
-
-    const pending = mod.prepareImageForAttachment(makeHeicFile({ name: "late.heic" }), 1024);
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
-
-    release();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.heicTo).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();
-  });
-
-  it("keeps reporting an oversized HEIC as too-large", async () => {
-    const result = await mod.prepareImageForAttachment(
-      makeHeicFile({ width: 9000, height: 8000 }),
-      1024,
-    );
-    expect(result).toEqual({ ok: false, reason: "too-large" });
-  });
-
-  it("times out a worker task without starting a fallback decode", async () => {
-    vi.useFakeTimers();
-    let posted = 0;
-    vi.stubGlobal(
-      "Worker",
-      class {
-        addEventListener() {}
-        postMessage() {
-          posted += 1;
-        }
-        terminate() {}
-      },
-    );
-    vi.stubGlobal(
-      "createImageBitmap",
-      vi.fn(async () => ({ width: 10, height: 10, close() {} })),
-    );
-    vi.stubGlobal("OffscreenCanvas", vi.fn());
-
-    const pending = mod.compressImageToByteLimit(makeFile(64, "image/jpeg"), 10 * 1024 * 1024);
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-
-    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
-    expect(posted).toBe(1);
-  });
-
-  it("reports an unreadable image when the worker never answers a pending read", async () => {
-    vi.useFakeTimers();
-    // A dataless file leaves the worker's read pending forever, so no response is ever posted.
-    vi.stubGlobal(
-      "Worker",
-      class {
-        addEventListener() {}
-        postMessage() {}
-        terminate() {}
-      },
-    );
-    vi.stubGlobal(
-      "createImageBitmap",
-      vi.fn(async () => ({ width: 10, height: 10, close() {} })),
-    );
-    vi.stubGlobal("OffscreenCanvas", vi.fn());
-
-    const pending = mod.prepareImageForAttachment(makeFile(64, "image/jpeg"), 10 * 1024 * 1024);
-    await vi.advanceTimersByTimeAsync(mod.IMAGE_PREPARATION_TIMEOUT_MS);
-
-    await expect(pending).resolves.toEqual({ ok: false, reason: "unreadable" });
+    await expect(prepared).resolves.toMatchObject({ ok: true });
   });
 });

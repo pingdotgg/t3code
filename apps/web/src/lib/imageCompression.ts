@@ -37,19 +37,6 @@ const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
-/** A dataless file (for example one iCloud has not downloaded) can leave a read pending forever. */
-export const IMAGE_PREPARATION_TIMEOUT_MS = 30_000;
-
-const IMAGE_WORKER_TIMEOUT_ERROR = "ImageWorkerTimeoutError";
-
-function imageWorkerTimeoutError() {
-  const error = new Error("The image worker timed out.");
-  error.name = IMAGE_WORKER_TIMEOUT_ERROR;
-  return error;
-}
-
-const isImageWorkerTimeoutError = (error: unknown): boolean =>
-  error instanceof Error && error.name === IMAGE_WORKER_TIMEOUT_ERROR;
 
 export interface CompressedStashImage {
   imageSize?: ImageSize;
@@ -268,22 +255,9 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   const worker = startImageWorker();
   if (!worker) return null;
   const id = nextImageWorkerId++;
-  const response = await new Promise<ImageWorkerResponse | null>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingImageWorkerTasks.delete(id);
-      reject(imageWorkerTimeoutError());
-    }, IMAGE_PREPARATION_TIMEOUT_MS);
-    pendingImageWorkerTasks.set(id, (response) => {
-      clearTimeout(timer);
-      resolve(response);
-    });
-    try {
-      worker.postMessage({ id, task }, transfer);
-    } catch (error) {
-      clearTimeout(timer);
-      pendingImageWorkerTasks.delete(id);
-      reject(error);
-    }
+  const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
+    pendingImageWorkerTasks.set(id, resolve);
+    worker.postMessage({ id, task }, transfer);
   });
   return response && "value" in response
     ? { value: response.value as ImageWorkerResults[Task["kind"]] }
@@ -298,15 +272,10 @@ export const encodeCanvas: EncodeCanvas = async (canvas, colorSpace, quality, mi
   ) {
     const bitmap = await createImageBitmap(canvas);
     // The worker may have failed during the snapshot; then this falls back below.
-    let encoded: { value: ImageWorkerResults["encode"] } | null = null;
-    try {
-      encoded = await runInImageWorker({ kind: "encode", bitmap, colorSpace, mimeType, quality }, [
-        bitmap,
-      ]);
-    } catch (error) {
-      bitmap.close();
-      throw error;
-    }
+    const encoded = await runInImageWorker(
+      { kind: "encode", bitmap, colorSpace, mimeType, quality },
+      [bitmap],
+    );
     if (encoded) return encoded.value;
     bitmap.close();
   }
@@ -428,7 +397,6 @@ async function reencodeWithinBudget(
   budgetChars: number,
   preferredMimeType?: "image/jpeg",
   resize = true,
-  isExpired: () => boolean = () => false,
 ): Promise<ReencodeResult> {
   if (!canRecompress()) {
     return { ok: false, reason: "too-large" };
@@ -438,12 +406,7 @@ async function reencodeWithinBudget(
   let colorSpace: PredefinedColorSpace;
   try {
     colorSpace = await readImageColorSpace(file);
-    if (isExpired()) return { ok: false, reason: "unreadable" };
     bitmap = await createImageBitmap(file);
-    if (isExpired()) {
-      bitmap.close();
-      return { ok: false, reason: "unreadable" };
-    }
   } catch {
     return { ok: false, reason: "unreadable" };
   }
@@ -465,7 +428,6 @@ async function reencodeWithinBudget(
     }
     let encodeFailed = false;
     for (const targetDimension of targetDimensions) {
-      if (isExpired()) return { ok: false, reason: "unreadable" };
       let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
       try {
         encoded = await encodeWithinBudget(
@@ -475,8 +437,7 @@ async function reencodeWithinBudget(
           budgetChars,
           preferredMimeType,
         );
-      } catch (error) {
-        if (isImageWorkerTimeoutError(error)) return { ok: false, reason: "unreadable" };
+      } catch {
         encodeFailed = true;
         continue;
       }
@@ -539,20 +500,12 @@ export async function compressImageForStash(
 
 async function fitImageFileToMaxEdge(
   file: File,
-  isExpired: () => boolean = () => false,
 ): Promise<{ file: File; imageSize: ImageSize } | null> {
   const mimeType = downscalableImageMimeType(file.type);
   if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
   try {
-    const inWorker = await runInImageWorker({
-      kind: "fit",
-      file,
-      mimeType,
-      quality: QUALITY_STEPS[0],
-    });
-    if (isExpired()) return null;
     const fitted =
-      inWorker ??
+      (await runInImageWorker({ kind: "fit", file, mimeType, quality: QUALITY_STEPS[0] })) ??
       ({ value: await fitImageToMaxEdge(file, mimeType, QUALITY_STEPS[0], encodeCanvas) } as const);
     if (!fitted.value) return null;
     return {
@@ -562,22 +515,17 @@ async function fitImageFileToMaxEdge(
       }),
       imageSize: fitted.value.imageSize,
     };
-  } catch (error) {
-    if (isImageWorkerTimeoutError(error)) throw error;
+  } catch {
     return null;
   }
 }
 
 /** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
-async function isDecodableImage(
-  file: File,
-  isExpired: () => boolean = () => false,
-): Promise<boolean> {
+async function isDecodableImage(file: File): Promise<boolean> {
   if (typeof createImageBitmap !== "function") return true;
   try {
     const inWorker = await runInImageWorker({ kind: "decode", file });
     if (inWorker) return inWorker.value;
-    if (isExpired()) return false;
     (await createImageBitmap(file)).close();
     return true;
   } catch {
@@ -588,31 +536,16 @@ async function isDecodableImage(
 export async function compressImageToByteLimit(
   file: File,
   maxBytes: number,
-  options?: {
-    preferredMimeType?: "image/jpeg";
-    sourceSizeBytes?: number;
-    resize?: boolean;
-    isExpired?: () => boolean;
-  },
+  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number; resize?: boolean },
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
   const resize = options?.resize ?? true;
-  const isExpired = options?.isExpired ?? (() => false);
-  let fitted: { file: File; imageSize: ImageSize } | null = null;
-  if (resize) {
-    try {
-      fitted = await fitImageFileToMaxEdge(file, isExpired);
-    } catch (error) {
-      if (isImageWorkerTimeoutError(error)) return { ok: false, reason: "unreadable" };
-      throw error;
-    }
-  }
-  if (isExpired()) return { ok: false, reason: "unreadable" };
+  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
   if (!fitted && file.size <= maxBytes) {
-    return (await isDecodableImage(file, isExpired))
+    return (await isDecodableImage(file))
       ? { ok: true, file, recompressed: false }
       : { ok: false, reason: "unreadable" };
   }
@@ -625,7 +558,6 @@ export async function compressImageToByteLimit(
     budgetChars,
     options?.preferredMimeType,
     resize,
-    isExpired,
   );
   if (!reencoded.ok) {
     return reencoded;
@@ -640,6 +572,37 @@ export async function compressImageToByteLimit(
     recompressed: true,
     imageSize: reencoded.imageSize,
   };
+}
+
+const STALLED_READ_CHECK_AFTER_MS = 20_000;
+const STALLED_READ_LIMIT_MS = 10_000;
+
+/**
+ * Reading a file whose bytes are not on disk (evicted by iCloud, on a stalled mount) can stay
+ * pending forever. Work that takes long is checked by reading the file again, so only a stalled
+ * read fails and a slow decode still finishes.
+ */
+function failIfReadStalls(
+  file: File,
+  prepare: (stalled: AbortSignal) => Promise<CompressImageFileResult>,
+): Promise<CompressImageFileResult> {
+  return new Promise((resolve, reject) => {
+    const stalled = new AbortController();
+    const fail = () => {
+      stalled.abort();
+      resolve({ ok: false, reason: "unreadable" });
+    };
+    let timer = setTimeout(() => {
+      timer = setTimeout(fail, STALLED_READ_LIMIT_MS);
+      file
+        .stream()
+        .pipeTo(new WritableStream())
+        .then(() => clearTimeout(timer), fail);
+    }, STALLED_READ_CHECK_AFTER_MS);
+    void prepare(stalled.signal)
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
+  });
 }
 
 const heicPreparations = new WeakMap<
@@ -660,30 +623,13 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  let preparation!: {
-    resize: boolean;
-    image: Promise<CompressImageFileResult>;
-    thumbnail: Promise<string | null>;
-  };
-  let expired = false;
-  const image = heicPreparationQueue
-    .then(() =>
-      withPreparationTimeout(
-        convertHeicImage(file, resolveThumbnail, resize, () => expired),
-        () => {
-          // A stalled conversion must not hold the queue or its cached entry for a retry.
-          expired = true;
-          if (heicPreparations.get(file) === preparation) heicPreparations.delete(file);
-          return { ok: false, reason: "unreadable" } as const;
-        },
-      ),
-    )
-    .finally(() => resolveThumbnail(null));
-  heicPreparationQueue = image.then(
-    () => undefined,
-    () => undefined,
-  );
-  preparation = { resize, image, thumbnail };
+  const queued = heicPreparationQueue;
+  const image = failIfReadStalls(file, (stalled) =>
+    queued.then(() => convertHeicImage(file, resolveThumbnail, resize, stalled)),
+  ).finally(() => resolveThumbnail(null));
+  // A stalled file can fail while an earlier one still converts, so the next waits for both.
+  heicPreparationQueue = Promise.allSettled([queued, image]).then(() => undefined);
+  const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
 }
@@ -702,8 +648,8 @@ async function readPixelsAsDisplayP3(
 async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
-  resize = true,
-  isExpired: () => boolean = () => false,
+  resize: boolean,
+  stalled: AbortSignal,
 ): Promise<CompressImageFileResult> {
   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -713,18 +659,16 @@ async function convertHeicImage(
   try {
     const metadata = await readHeicMetadata(file);
     if (!metadata.ok) return metadata;
-    if (isExpired()) return { ok: false, reason: "unreadable" };
+    // The queue has moved on, so decoding now would hold a second full-size bitmap.
+    if (stalled.aborted) return { ok: false, reason: "unreadable" };
     bitmap =
       typeof createImageBitmap === "function"
         ? await createImageBitmap(file).catch(() => undefined)
         : undefined;
-    if (isExpired()) return { ok: false, reason: "unreadable" };
     const decodedNatively = bitmap !== undefined;
     if (!bitmap) {
       const { heicTo } = await loadHeicDecoder();
-      if (isExpired()) return { ok: false, reason: "unreadable" };
       bitmap = await heicTo({ blob: file, type: "bitmap" });
-      if (isExpired()) return { ok: false, reason: "unreadable" };
     }
     const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
       width: bitmap.width,
@@ -733,24 +677,17 @@ async function convertHeicImage(
     // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
     if (!decodedNatively && metadata.displayP3) {
       const source = bitmap;
-      const converted = readPixelsAsDisplayP3(source, imageSize);
+      bitmap = await readPixelsAsDisplayP3(source, imageSize);
       source.close();
-      bitmap = undefined;
-      bitmap = await converted;
-      if (!bitmap || isExpired()) return { ok: false, reason: "unreadable" };
+      if (!bitmap) return { ok: false, reason: "unreadable" };
     }
     const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
-    if (isExpired()) return { ok: false, reason: "unreadable" };
     const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!surface) return { ok: false, reason: "unreadable" };
     surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
-    const thumbnail = renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail);
-    // Both canvases hold their own pixels, so the source bitmap can close before encoding waits.
-    bitmap.close();
-    bitmap = undefined;
     const [converted] = await Promise.all([
       encodeCanvas(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),
-      thumbnail,
+      renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail),
     ]);
     if (!converted) return { ok: false, reason: "unreadable" };
     return {
@@ -769,61 +706,22 @@ async function convertHeicImage(
   }
 }
 
-/** Bounds a read that a dataless file can leave pending forever. */
-async function withPreparationTimeout<T>(work: Promise<T>, onTimeout: () => T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(onTimeout()), IMAGE_PREPARATION_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-async function prepareImageFileForAttachment(
+export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
   options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
   const resize = options?.resize ?? true;
   if (!isHeicImageFile(file)) {
-    let expired = false;
-    return withPreparationTimeout(
-      compressImageToByteLimit(file, maxBytes, { resize, isExpired: () => expired }),
-      () => {
-        expired = true;
-        return { ok: false, reason: "unreadable" };
-      },
-    );
+    return failIfReadStalls(file, () => compressImageToByteLimit(file, maxBytes, { resize }));
   }
-  // The HEIC queue bounds each conversion itself, so waiting behind another file is not counted.
   const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
-  let expired = false;
-  const result = await withPreparationTimeout(
-    compressImageToByteLimit(prepared.file, maxBytes, {
-      preferredMimeType: "image/jpeg",
-      sourceSizeBytes: file.size,
-      resize,
-      isExpired: () => expired,
-    }),
-    () => {
-      expired = true;
-      return { ok: false, reason: "unreadable" } as const;
-    },
-  );
+  const result = await compressImageToByteLimit(prepared.file, maxBytes, {
+    preferredMimeType: "image/jpeg",
+    sourceSizeBytes: file.size,
+    resize,
+  });
 
   return result.ok ? { ...result, recompressed: true } : result;
-}
-
-export async function prepareImageForAttachment(
-  file: File,
-  maxBytes: number,
-  options?: { resize?: boolean },
-): Promise<CompressImageFileResult> {
-  return prepareImageFileForAttachment(file, maxBytes, options);
 }
