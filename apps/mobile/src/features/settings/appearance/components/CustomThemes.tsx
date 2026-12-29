@@ -276,8 +276,9 @@ export function ThemeEditorSheet(props: {
         </View>
         {themeDraftSections(draft, appearance).map((section, index) => (
           <ListSection
-            key={section.id}
-            title={section.title === null ? undefined : m(section.title)}
+            key={index === 0 ? "colors" : section.id}
+            // Always titled, so the first rows stay in place as the other colors come and go.
+            title={section.title === null ? gt`Colors` : m(section.title)}
             separated
             problem={
               index === 0 && problem?.appearance === appearance ? m(problem.message) : undefined
