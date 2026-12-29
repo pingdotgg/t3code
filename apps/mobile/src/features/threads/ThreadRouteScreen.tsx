@@ -28,7 +28,6 @@ import {
   use,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -163,6 +162,7 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -188,6 +188,17 @@ const selectRetryablePreparation = (structure: ThreadStructure | null) =>
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
   return first === undefined || first.trim().length === 0 ? null : first;
+}
+
+/** The thread the top thread page belongs to. A thread's own sheets and files name that thread. */
+function shownThreadIdentity(): string | null {
+  const route = rootNavigationRef
+    .getRootState()
+    ?.routes.findLast(({ params }) => params !== undefined && "threadId" in params);
+  const params = route?.params as ThreadRouteScreenRouteProps["route"]["params"];
+  const environmentId = firstRouteParam(params?.environmentId);
+  const threadId = firstRouteParam(params?.threadId);
+  return environmentId !== null && threadId !== null ? `${environmentId}:${threadId}` : null;
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
@@ -907,11 +918,6 @@ function ThreadRouteContent(
   const threadId = firstRouteParam(params.threadId);
   const routeThreadIdentity =
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
-  const routeThreadIdentityRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a delayed resume failure see that this screen now shows another thread
-  useLayoutEffect(() => {
-    routeThreadIdentityRef.current = routeThreadIdentity;
-  }, [routeThreadIdentity]);
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
@@ -1156,6 +1162,7 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
+    const shownAtResume = shownThreadIdentity();
     const result = await resumeThread({
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
@@ -1171,18 +1178,20 @@ function ThreadRouteContent(
       resumeQueue: resumeThreadQueue,
     });
     if (result._tag === "Failure") {
-      // This screen can switch threads in place while the command runs.
-      if (
-        isAtomCommandInterrupted(result) ||
-        routeThreadIdentityRef.current !== routeThreadIdentity
-      ) {
-        return;
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        if (isBackgroundWorkRefusal(error)) {
+          setActivity({ thread: routeThreadIdentity, kind: "background" });
+        }
+        // An inspector shows this thread under its parent's route, so the route at the tap counts too.
+        const shown = shownThreadIdentity();
+        if (shown === null || shown === shownAtResume || shown === routeThreadIdentity) {
+          Dialog.alert(
+            gt`Could not resume thread`,
+            errorDisplayMessage(error, m) ?? gt`Try again.`,
+          );
+        }
       }
-      const error = squashAtomCommandFailure(result);
-      if (isBackgroundWorkRefusal(error)) {
-        setActivity({ thread: routeThreadIdentity, kind: "background" });
-      }
-      Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       return;
     }
     armAgentAwarenessLiveActivityForLocalWork({
