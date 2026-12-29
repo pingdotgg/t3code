@@ -1433,6 +1433,7 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capture-index-count-" });
     const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     yield* fs.writeFileString(path.join(cwd, "untracked.txt"), "untracked\n");
+    for (const file of ["file.txt", "untracked.txt"]) yield* fs.utimes(path.join(cwd, file), 1, 1);
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
     const rebuilt = commands;
     commands = [];
@@ -1443,16 +1444,10 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       ["commit-tree", "update-ref"],
     ];
     assert.deepStrictEqual(rebuilt, [...start, "read-tree", "add", "write-tree", ...end]);
-    // HEAD lacks untracked.txt, so check-ignore runs; unchanged tree skips the .gitattributes diff-tree.
-    assert.deepStrictEqual(commands, [
-      ...start,
-      "diff-tree",
-      "check-ignore",
-      "cat-file",
-      "add",
-      "write-tree",
-      ...end,
-    ]);
+    // HEAD lacks untracked.txt, so check-ignore runs. The files predate the index's second, so
+    // add leaves the index as it was and the saved tree replaces write-tree.
+    const reused = ["diff-tree", "check-ignore", "cat-file", "add"];
+    assert.deepStrictEqual(commands, [...start, ...reused, ...end]);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
