@@ -1474,6 +1474,9 @@ const decodeLateInterrupt = Schema.decodeUnknownOption(
   ),
 );
 
+const localAudioPaths = (content: ReadonlyArray<CodexSchema.V2UserInput>) =>
+  content.flatMap((part) => (part.type === "localAudio" ? [part.path] : []));
+
 function codexErrorInfoCode(value: unknown): string | null {
   if (typeof value === "string") {
     return value;
@@ -2892,6 +2895,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        let trimsRetainedAudio = true;
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2901,7 +2905,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config)),
+            Effect.map(({ config }) => {
+              trimsRetainedAudio = codexTrimsRetainedAudio(config);
+              return codexMcpServerNames(config);
+            }),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -3104,6 +3111,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           },
         });
+        /**
+         * Paths of the clips Codex resends with every turn of a native thread. No entry means the
+         * thread's history is unknown, like after a restart.
+         */
+        const retainedClips = new Map<string, Array<string>>();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -5120,48 +5132,54 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
-        const trimsRetainedAudio = yield* Effect.cached(
-          client.request("config/read", { includeLayers: false }).pipe(
-            Effect.map(({ config }) => codexTrimsRetainedAudio(config)),
-            Effect.timeout("5 seconds"),
-            Effect.orElseSucceed(() => true),
-          ),
-        );
+        const readRetainedClips = Effect.fn("CodexAdapter.readRetainedClips")(function* (
+          threadId: string,
+        ) {
+          const clips: Array<string> = [];
+          let cursor: string | null = null;
+          do {
+            const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+              "thread/turns/list",
+              // The summary view leaves out compactions and steered messages.
+              { threadId, cursor, limit: 20, sortDirection: "desc", itemsView: "full" },
+            );
+            for (const item of page.data.flatMap((turn) => turn.items.toReversed())) {
+              // Compaction drops the audio before it.
+              if (item.type === "contextCompaction") return clips;
+              if (item.type === "userMessage") clips.push(...localAudioPaths(item.content));
+            }
+            cursor = page.nextCursor ?? null;
+          } while (cursor !== null);
+          return clips;
+        }, Effect.timeout("5 seconds"));
 
-        /** Decoded size of the clips Codex resends with every turn; stops once over `budget`. */
-        const retainedAudioBytes = Effect.fn("CodexAdapter.retainedAudioBytes")(
-          function* (threadId: string, budget: number) {
-            if (yield* trimsRetainedAudio) return 0;
-            let retained = 0;
-            let cursor: string | null = null;
-            do {
-              const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
-                "thread/turns/list",
-                // The summary view leaves out compactions and steered messages.
-                { threadId, cursor, limit: 20, sortDirection: "desc", itemsView: "full" },
-              );
-              for (const item of page.data.flatMap((turn) => turn.items.toReversed())) {
-                // Compaction drops the audio before it.
-                if (item.type === "contextCompaction") return retained;
-                if (item.type !== "userMessage") continue;
-                for (const part of item.content) {
-                  if (part.type !== "localAudio") continue;
-                  const audio = yield* nativeAudioBytes(
-                    part.path,
-                    attachmentFileExtension(part.path),
-                    codexEncodedAudioBudget,
-                  );
-                  retained += audio?.decoded ?? 0;
-                  if (retained > budget) return retained;
-                }
-              }
-              cursor = page.nextCursor ?? null;
-            } while (cursor !== null);
-            return retained;
+        const decodedAudioBytesByPath = new Map<string, number>();
+        /** Whether the clips Codex resends leave less than `needed` of its decoded budget. */
+        const retainedAudioExceeds = Effect.fn("CodexAdapter.retainedAudioExceeds")(
+          function* (threadId: string, needed: number) {
+            if (trimsRetainedAudio) return false;
+            let clips = retainedClips.get(threadId);
+            if (clips === undefined) {
+              clips = yield* readRetainedClips(threadId);
+              retainedClips.set(threadId, clips);
+            }
+            let total = needed;
+            for (const path of clips) {
+              const decoded =
+                decodedAudioBytesByPath.get(path) ??
+                (yield* nativeAudioBytes(
+                  path,
+                  attachmentFileExtension(path),
+                  codexEncodedAudioBudget,
+                ))?.decoded ??
+                0;
+              decodedAudioBytesByPath.set(path, decoded);
+              total += decoded;
+            }
+            return total > codexDecodedAudioBudget;
           },
           // Unknown history still sends the clip; a rejection recovers on the next turn.
-          Effect.timeout("5 seconds"),
-          Effect.orElseSucceed(() => 0),
+          Effect.orElseSucceed(() => false),
         );
 
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
@@ -5227,18 +5245,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
             decodedAudioBytes += audio.decoded;
+            decodedAudioBytesByPath.set(path, audio.decoded);
             inputItems.push({ type: "localAudio", path });
           }
-          const remainingAudioBytes = codexDecodedAudioBudget - decodedAudioBytes;
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
           if (
             oversizedAudio ||
             audioBytes > codexEncodedAudioBudget ||
-            remainingAudioBytes < 0 ||
+            decodedAudioBytes > codexDecodedAudioBudget ||
             (decodedAudioBytes > 0 &&
               nativeThreadId != null &&
-              (yield* retainedAudioBytes(nativeThreadId, remainingAudioBytes)) >
-                remainingAudioBytes)
+              (yield* retainedAudioExceeds(nativeThreadId, decodedAudioBytes)))
           ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
@@ -7275,10 +7292,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
+            if (payload.item.type === "contextCompaction") {
+              retainedClips.set(payload.threadId, []);
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
+            }
+            if (payload.item.type === "userMessage") {
+              retainedClips.get(payload.threadId)?.push(...localAudioPaths(payload.item.content));
+            }
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -10430,6 +10452,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() => {
+                        retainedClips.set(response.thread.id, []);
                         recordLoad(
                           response.thread.id,
                           mcpServerNames,
@@ -10877,6 +10900,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              retainedClips.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
@@ -11905,6 +11929,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
               turnTokenUsageByThread.delete(threadId);
+              retainedClips.delete(threadId);
               return {
                 providerThread: {
                   ...threadInput.providerThread,

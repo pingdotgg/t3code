@@ -3501,41 +3501,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #68019 only a provider named "OpenAI" drops retained audio to fit Codex's budget
+  // regression: #68019 Codex resends earlier clips, and only "OpenAI" drops old ones to fit
   it.effect.each([
-    { name: "custom provider", provider: "Gateway", compacted: false, native: 0 },
-    { name: "after a compaction", provider: "Gateway", compacted: true, native: 1 },
-    { name: "OpenAI provider", provider: "OpenAI", compacted: false, native: 1 },
+    { name: "custom provider", provider: "Gateway", between: "nothing", native: [1, 0] },
+    { name: "after an unload", provider: "Gateway", between: "unload", native: [1, 0] },
+    { name: "after a compaction", provider: "Gateway", between: "compaction", native: [1, 1] },
+    { name: "OpenAI provider", provider: "OpenAI", between: "nothing", native: [1, 1] },
   ])(
     "counts audio from earlier turns toward the decoded budget ($name)",
-    ({ provider, compacted, native }) =>
+    ({ provider, between, native }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
-        const voiceClip = Effect.fnUntraced(function* (id: string, seconds: number) {
-          const dataBytes = seconds * 16_000 * 2;
+        // A phone recording is far smaller on disk than decoded, so its duration must count.
+        const recording = Effect.fnUntraced(function* (id: string, seconds: number) {
+          const mvhd = Buffer.alloc(100);
+          mvhd.writeUInt32BE(1_000, 12);
+          mvhd.writeUInt32BE(seconds * 1_000, 16);
+          const bytes = Buffer.from(
+            box("ftyp", "M4A \0\0\0\0") +
+              box("mdat") +
+              // `box` writes one-byte lengths, so size this one by hand.
+              "\0\0\0" +
+              String.fromCharCode(8 + 108 + track("soun").length) +
+              "moov" +
+              box("mvhd", mvhd.toString("latin1")) +
+              track("soun"),
+            "latin1",
+          );
           const clip = {
             type: "file" as const,
             id,
-            name: `${id}.wav`,
-            mimeType: "audio/wav",
-            sizeBytes: dataBytes + 44,
+            name: `${id}.m4a`,
+            mimeType: "audio/mp4",
+            sizeBytes: bytes.length,
           };
-          const header = Buffer.from(
-            "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
-            "hex",
-          );
-          header.writeUInt32LE(dataBytes + 36, 4);
-          header.writeUInt32LE(dataBytes, 40);
-          const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
-          yield* fs.writeFile(path, header);
-          yield* fs.truncate(path, dataBytes + 44);
-          return { clip, path };
+          yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
+          return clip;
         });
-        const earlier = yield* voiceClip("voice-earlier", 1_080);
-        const later = yield* voiceClip("voice-later", 402);
-        const { thread, controller } = yield* openCodexHarness({
-          scenario: `codex-retained-audio-${provider}-${compacted}`,
+        const turns: Array<Record<string, unknown>> = [];
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `codex-retained-audio-${provider}-${between}`,
           attachmentsDir,
           models: Effect.succeed([
             {
@@ -3547,40 +3553,52 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             },
           ]),
           client: {
-            onRequest: (method, _params, _controller, fallback) => {
-              if (method === "config/read") {
-                return Effect.succeed({
-                  config: { model_provider: "hub", model_providers: { hub: { name: provider } } },
-                  origins: {},
-                });
-              }
-              if (method !== "thread/turns/list") return fallback();
-              return Effect.succeed({
-                data: [
-                  {
-                    id: "earlier-turn",
-                    status: "completed",
-                    items: [
-                      {
-                        type: "userMessage",
-                        id: "earlier-message",
-                        content: [{ type: "localAudio", path: earlier.path }],
-                      },
-                      ...(compacted ? [{ type: "contextCompaction", id: "compaction" }] : []),
-                    ],
-                  },
-                ],
-                nextCursor: null,
-              });
-            },
+            onRequest: (method, _params, _controller, fallback) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: { model_provider: "hub", model_providers: { hub: { name: provider } } },
+                    origins: {},
+                  })
+                : method === "thread/turns/list"
+                  ? Effect.succeed({ data: turns.toReversed(), nextCursor: null })
+                  : fallback(),
+            onTurnStart: ({ threadId, turnId, params, controller }) =>
+              Effect.gen(function* () {
+                const { input } = params as { readonly input: ReadonlyArray<unknown> };
+                const items = [
+                  { type: "userMessage", id: `user-${turnId}`, content: input },
+                  ...(between === "compaction"
+                    ? [{ type: "contextCompaction", id: `compaction-${turnId}` }]
+                    : []),
+                ];
+                turns.push({ id: turnId, status: "completed", items });
+                for (const item of items) {
+                  yield* controller.emitItem({ phase: "completed", threadId, turnId, item });
+                }
+                yield* controller.completeTurn({ threadId, turnId });
+              }),
           },
         });
-        yield* thread.turn("", { attachments: [later.clip] });
-        const turnStart = controller.requests().find((request) => request.method === "turn/start")
-          ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
-        assert.lengthOf(
-          (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        yield* thread.turn("", { attachments: [yield* recording("voice-earlier", 1_080)] });
+        if (between === "unload") {
+          yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        }
+        yield* thread.turn("", { attachments: [yield* recording("voice-later", 402)] });
+        assert.deepEqual(
+          controller
+            .requests()
+            .filter((request) => request.method === "turn/start")
+            .map((request) => {
+              const { input } = request.params as {
+                readonly input: ReadonlyArray<{ readonly type: string }>;
+              };
+              return input.filter((item) => item.type === "localAudio").length;
+            }),
           native,
+        );
+        assert.lengthOf(
+          controller.requests().filter((request) => request.method === "thread/turns/list"),
+          between === "unload" ? 1 : 0,
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

@@ -31,20 +31,22 @@ function isOggAudio(bytes: Buffer) {
 }
 
 // Phone recordings can use the same ftyp brand as video. Follow box sizes past
-// the media payload to the track handlers, even when moov comes last.
-const isAudioMp4 = Effect.fn("CodexAudio.isAudioMp4")(function* (
+// the media payload to the track handlers, even when moov comes last. Returns the movie's
+// duration, 0 when it has none, or undefined when it is not audio only.
+const audioMp4Seconds = Effect.fn("CodexAudio.audioMp4Seconds")(function* (
   file: FileSystem.File,
   size: number,
 ) {
   let at = 0;
   let audio = false;
+  let seconds = 0;
   let movieEnd: number | undefined;
   let windowStart = 0;
   let chunk = Buffer.alloc(0);
   for (let boxes = 0; at < (movieEnd ?? size) && boxes < 48; boxes++) {
-    if (at + 28 > windowStart + chunk.length) {
+    if (at + 48 > windowStart + chunk.length) {
       const header = yield* file.readAlloc(4096, { position: BigInt(at) });
-      if (Option.isNone(header) || header.value.length < 8) return false;
+      if (Option.isNone(header) || header.value.length < 8) return undefined;
       chunk = Buffer.from(header.value);
       windowStart = at;
     }
@@ -53,28 +55,38 @@ const isAudioMp4 = Effect.fn("CodexAudio.isAudioMp4")(function* (
     const type = bytes.toString("latin1", 4, 8);
     const headerLength = size32 === 1 ? 16 : 8;
     const end = movieEnd ?? size;
-    if (headerLength === 16 && bytes.length < 16) return false;
+    if (headerLength === 16 && bytes.length < 16) return undefined;
     // ISO BMFF size 0 means a top-level box extends to the end of the file.
     const bigLength =
       headerLength === 16
         ? bytes.readBigUInt64BE(8)
         : BigInt(size32 === 0 && movieEnd === undefined ? end - at : size32);
-    if (bigLength < BigInt(headerLength) || bigLength > BigInt(end - at)) return false;
+    if (bigLength < BigInt(headerLength) || bigLength > BigInt(end - at)) return undefined;
     const length = Number(bigLength);
-    if (at === 0 && type !== "ftyp") return false;
+    if (at === 0 && type !== "ftyp") return undefined;
     if (type === "moov") {
-      if (movieEnd !== undefined) return false;
+      if (movieEnd !== undefined) return undefined;
       movieEnd = at + length;
     }
+    if (movieEnd !== undefined && type === "mvhd") {
+      const field = headerLength + (bytes[headerLength] === 1 ? 20 : 12);
+      const durationBytes = bytes[headerLength] === 1 ? 8 : 4;
+      if (bytes.length < field + 4 + durationBytes) return undefined;
+      const duration =
+        durationBytes === 8
+          ? Number(bytes.readBigUInt64BE(field + 4))
+          : bytes.readUInt32BE(field + 4);
+      seconds = duration / (bytes.readUInt32BE(field) || Infinity);
+    }
     if (movieEnd !== undefined && type === "hdlr") {
-      if (length < headerLength + 12 || bytes.length < headerLength + 12) return false;
+      if (length < headerLength + 12 || bytes.length < headerLength + 12) return undefined;
       const handler = bytes.toString("latin1", headerLength + 8, headerLength + 12);
-      if (handler === "vide") return false;
+      if (handler === "vide") return undefined;
       if (handler === "soun") audio = true;
     }
     at += type === "moov" || type === "trak" || type === "mdia" ? headerLength : length;
   }
-  return at === movieEnd && audio;
+  return at === movieEnd && audio ? seconds : undefined;
 });
 
 // Walk EBML elements by size. Searching the prefix for codec names also finds them in
@@ -170,7 +182,7 @@ const mp3DecodedAudioBytes = Effect.fn("CodexAudio.mp3DecodedAudioBytes")(functi
   return duration.seconds > 0 ? decodedPcm16Bytes(duration.seconds) : size;
 });
 
-// Estimates a WAV or MP3's decoded 24 kHz PCM16 size. Other formats count their size on
+// Estimates a WAV, MP3 or M4A's decoded 24 kHz PCM16 size. Other formats count their size on
 // disk, which underestimates compressed audio.
 export const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioBytes")(function* (
   file: FileSystem.File,
@@ -178,6 +190,10 @@ export const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioByt
   size: number,
 ) {
   if (extension === ".mp3") return yield* mp3DecodedAudioBytes(file, size);
+  if (extension === ".m4a") {
+    const seconds = yield* audioMp4Seconds(file, size);
+    return seconds ? decodedPcm16Bytes(seconds) : size;
+  }
   if (extension !== ".wav") return size;
   let byteRate = 0;
   for (let at = 12, chunks = 0; at + 8 <= size && chunks < 64; chunks++) {
@@ -204,7 +220,7 @@ export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
   extension: string,
   size: number,
 ) {
-  if (extension === ".m4a") return yield* isAudioMp4(file, size);
+  if (extension === ".m4a") return (yield* audioMp4Seconds(file, size)) !== undefined;
   const header = yield* file.readAlloc(extension === ".webm" ? 64 * 1024 : 2048);
   if (Option.isNone(header) || header.value.length < 12) return false;
   const bytes = Buffer.from(header.value);
