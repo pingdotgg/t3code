@@ -224,6 +224,9 @@ describe("server browser element refs", () => {
     await page.setContent(`<!doctype html>
       <input type="checkbox" role="button" style="opacity:0;position:fixed;right:0;width:44px;height:44px" aria-label="Main menu">
       <div role="textbox"><span style="-webkit-text-security:disc">private pin</span></div>
+      <input id="pin" style="-webkit-text-security:disc" value="private pin">
+      <button aria-labelledby="pin">Reveal</button>
+      <a href="#pin" aria-labelledby="pin"><h4>Reset</h4></a>
       <div id="slot-host"><a href="#">Slotted link</a></div>
       <script>document.querySelector("#slot-host").attachShadow({mode:"open"}).innerHTML="<slot></slot>"</script>
       <h2><a href="#heading">Linked title</a></h2>
@@ -291,6 +294,10 @@ describe("server browser element refs", () => {
     const frame = (await page.locator("#scaled").boundingBox())!;
     const [left, top, width, height] = named("Scaled")[0]!.lines[0]!;
     expect([left, top, width, height]).toEqual([frame.x + 50, frame.y + 20, 40, 15]);
+    // A long article above must not use up the reader's budget.
+    await page.evaluate(
+      `document.querySelector("#below").insertAdjacentHTML("beforebegin", "<p>One <b>two</b></p> ".repeat(24000))`,
+    );
     await page.locator("#below").scrollIntoViewIfNeeded();
     expect(JSON.stringify(await readPreviewAccessibility(cdp))).toContain("Below the fold");
   });
@@ -299,7 +306,9 @@ describe("server browser element refs", () => {
     await page.setContent('<button aria-label="First">Icon</button>');
     const initial = Promise.withResolvers<void>();
     const changed = Promise.withResolvers<void>();
-    const reader = watchPreviewAccessibility(page, cdp, (value) => {
+    const cleared = vi.fn();
+    const reader = watchPreviewAccessibility(cdp, (value) => {
+      if (value === null) cleared();
       const name = value && value !== "moving" ? value.nodes[0]?.name : undefined;
       if (name === "First") initial.resolve();
       if (name === "Second") changed.resolve();
@@ -310,8 +319,11 @@ describe("server browser element refs", () => {
       reader.frame();
       reader.setBlocked(false);
       await initial.promise;
+      // A docs site rewrites its hash while the reader scrolls. That is still the same page.
+      await page.evaluate("history.replaceState(null, '', '#section')");
       await page.locator("button").evaluate((el) => el.setAttribute("aria-label", "Second"));
       await changed.promise;
+      expect(cleared).not.toHaveBeenCalled();
     } finally {
       reader.stop();
     }

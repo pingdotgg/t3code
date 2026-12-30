@@ -189,6 +189,21 @@ describe("ServerBrowserSurface accessibility", () => {
     await userEvent.keyboard("{Control>}c{/Control}");
     expect(keys().map((k) => k.key)).toEqual(["Control", "c", "c", "Control"]);
     // Screen readers can activate the link via the accessibility API without a pointer.
+    // Chromium presses the middle of the link's own box, which must be on its text.
+    const wrapped = {
+      ...snapshot.nodes[0],
+      lines: [
+        [300, 80, 60, 20, "Go"],
+        [10, 100, 40, 20, "on"],
+      ],
+    } as const;
+    handlers.onAccessibility?.({ ...snapshot, nodes: [wrapped] });
+    const pressed = link.getBoundingClientRect();
+    expect(
+      document.elementFromPoint(pressed.left + pressed.width / 2, pressed.top + pressed.height / 2)
+        ?.textContent,
+    ).toBe("Go");
+    handlers.onAccessibility?.(snapshot);
     link.click();
     expect(clicks().slice(2)).toMatchObject([
       { action: "down", button: "left", x: 200, y: 100 },

@@ -4242,7 +4242,7 @@ const make = Effect.gen(function* () {
       requestedSize: null,
     };
     if (input.accessibility && input.canOperate) {
-      reader = watchPreviewAccessibility(tab.page, session, (page) =>
+      reader = watchPreviewAccessibility(session, (page) =>
         viewer.push({ _tag: "accessibility", page }),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => reader?.stop()));

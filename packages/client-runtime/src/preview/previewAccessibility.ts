@@ -93,10 +93,9 @@ function renderNode(
   node: PreviewAccessibleNode,
   measure: CanvasRenderingContext2D,
 ) {
-  const x = Math.min(...node.lines.map((line) => line[0]));
-  const y = Math.min(...node.lines.map((line) => line[1]));
-  const width = Math.max(...node.lines.map((line) => line[0] + line[2])) - x;
-  const height = Math.max(...node.lines.map((line) => line[1] + line[3])) - y;
+  // Chromium turns a screen reader's press into pointer events at the center of this box. Around
+  // every line of a wrapped link, that center can be other text, so the box is the first line.
+  const [x, y, width, height] = node.lines[0]!;
   Object.assign(group.style, {
     position: "absolute",
     left: x + "px",

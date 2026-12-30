@@ -8,7 +8,7 @@ import {
   type PreviewAccessibilityUpdate,
 } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
-import type { CDPSession, Frame, Page } from "playwright-core";
+import type { CDPSession } from "playwright-core";
 import { rawAsset } from "../rawAsset.ts";
 
 const visibleText = rawAsset("preview/visibleText.raw.js");
@@ -175,7 +175,6 @@ export async function readPreviewAccessibility(
 // A frame can change the geometry without changing the AX tree (scrolling), and a
 // label can change without painting a frame. Coalesce both, independently of JPEG acks.
 export function watchPreviewAccessibility(
-  page: Page,
   session: CDPSession,
   publish: (page: PreviewAccessibilityUpdate) => void,
 ) {
@@ -232,8 +231,10 @@ export function watchPreviewAccessibility(
     dirty = false;
     last = undefined;
   }
-  function navigate(frame: Frame) {
-    if (frame !== page.mainFrame() || !active) return;
+  // Only a new document. Sites rewrite the URL's hash while scrolling, and clearing the text for
+  // that would lose a screen reader's place.
+  function navigate({ frame }: { frame: { parentId?: string } }) {
+    if (frame.parentId || !active) return;
     invalidate();
     offset = undefined;
     moving = false;
@@ -247,7 +248,8 @@ export function watchPreviewAccessibility(
       if (!active) {
         active = true;
         session.on("Accessibility.nodesUpdated", schedule);
-        page.on("framenavigated", navigate);
+        session.on("Page.frameNavigated", navigate);
+        void session.send("Page.enable").catch(() => undefined);
         if (!blocked) void session.send("Accessibility.enable").catch(() => undefined);
       }
       schedule();
@@ -276,7 +278,7 @@ export function watchPreviewAccessibility(
       active = false;
       invalidate();
       session.off("Accessibility.nodesUpdated", schedule);
-      page.off("framenavigated", navigate);
+      session.off("Page.frameNavigated", navigate);
       // The per-viewer CDP session is detached by the viewer scope.
     },
   };

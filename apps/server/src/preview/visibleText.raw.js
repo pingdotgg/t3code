@@ -6,6 +6,8 @@ function visibleText(maxNodes, roles) {
   const elements = [];
   let remaining = 32_000;
   let visited = 0;
+  // On a huge page the parts out of view would use up the budget before the view is reached.
+  const prune = document.getElementsByTagName("*").length > 20_000;
   const semantic = "a[href],button,input,textarea,select,summary,img,h1,h2,h3,h4,h5,h6";
   const visible = (r, clip) =>
     Math.max(r.left, clip.left) < Math.min(r.right, clip.right) &&
@@ -32,6 +34,24 @@ function visibleText(maxNodes, roles) {
       (right - left) * clip.scaleX,
       (bottom - top) * clip.scaleY,
     ];
+  }
+
+  function isMasked(style) {
+    return (
+      (style.webkitTextSecurity && style.webkitTextSecurity !== "none") ||
+      /text-security/i.test(style.fontFamily)
+    );
+  }
+
+  // A label elsewhere on the page can lend a control its masked text as a name.
+  function namedByMasked(element) {
+    const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+    const root = element.getRootNode();
+    return [...ids.map((id) => root.getElementById(id)), ...(element.labels ?? [])].some(
+      (label) =>
+        label &&
+        [label, ...label.querySelectorAll("*")].some((el) => isMasked(getComputedStyle(el))),
+    );
   }
 
   function add(element, box, clip) {
@@ -123,10 +143,7 @@ function visibleText(maxNodes, roles) {
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     if (node.matches("script,style,noscript,template,head,[aria-hidden=true],[inert]")) return;
     const style = getComputedStyle(node);
-    if (
-      node.matches("input[type=password]") ||
-      (style.webkitTextSecurity && style.webkitTextSecurity !== "none")
-    ) {
+    if (node.matches("input[type=password]") || isMasked(style)) {
       // A control can inherit its accessible name or value from a masked descendant.
       if (owner) owner.masked = true;
       return;
@@ -134,6 +151,19 @@ function visibleText(maxNodes, roles) {
     if (style.display === "none" || style.contentVisibility === "hidden") return;
     // A descendant can turn visibility back on, so only this element's own content is skipped.
     const hidden = style.visibility !== "visible";
+    if (prune && (style.position === "static" || style.position === "relative")) {
+      const rect = node.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        !visible(rect, clip) &&
+        node.scrollHeight <= node.clientHeight &&
+        node.scrollWidth <= node.clientWidth
+      ) {
+        visited -= 0.8;
+        return;
+      }
+    }
     // Some sites place transparent, accessible checkboxes over visible menu icons.
     if (
       style.opacity === "0" &&
@@ -205,9 +235,9 @@ function visibleText(maxNodes, roles) {
         if (items.length >= maxNodes) return;
         owner = add(node, box, clip);
         owner.button = node.matches("button,[role=button]");
-        owner.labelledLink = !!node
-          .closest("a[href],[role=link]")
-          ?.matches("[aria-label],[aria-labelledby]");
+        const link = node.closest("a[href],[role=link]");
+        owner.labelledLink = !!link?.matches("[aria-label],[aria-labelledby]");
+        if (namedByMasked(node) || (link && namedByMasked(link))) owner.masked = true;
       }
       // A textarea's DOM children hold the default value, not the user's current text.
       if (node.matches("input,select,textarea,img")) return;
