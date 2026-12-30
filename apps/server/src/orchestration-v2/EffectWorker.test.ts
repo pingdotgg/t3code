@@ -858,17 +858,24 @@ it.effect("a hub refill releases a held model before the reset it reported", () 
             accounts: [
               {
                 id: "pooled",
-                driver,
+                // A Codex-compatible hub can route this model to a Claude account.
+                driver: ProviderDriverKind.make("claudeAgent"),
                 models: [model],
                 usageLimits: {
                   checkedAt,
                   windows: [
                     {
-                      id: "weekly",
+                      id: "seven_day",
                       kind: "weekly",
                       label: "Weekly",
                       usedPercent,
                       resetsAt: DateTime.formatIso(resetsAt),
+                    },
+                    {
+                      id: "monthly_spend",
+                      kind: "monthly",
+                      label: "Extra usage",
+                      usedPercent: 100,
                     },
                   ],
                 },

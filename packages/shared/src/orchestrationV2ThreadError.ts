@@ -115,7 +115,7 @@ export function usageLimitBlockedRun(
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 
-const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
+export const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
 /** A usage-limit failure's reset when it is after the run ended; null when not limited. */
 function laterUsageLimitReset(

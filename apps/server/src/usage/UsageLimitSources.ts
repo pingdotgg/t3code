@@ -462,11 +462,11 @@ export function hubRouteOpen(
   return sources
     .flatMap((source) => source.accounts)
     .filter(routes)
-    .some(({ usageLimits }) => {
+    .some(({ driver: accountDriver, usageLimits }) => {
       if (usageLimits.unavailable || !(Date.parse(usageLimits.checkedAt) > since)) return false;
-      const windows = planUsageWindows(driver, usageLimits.windows);
+      const windows = planUsageWindows(accountDriver, usageLimits.windows);
       const hasPlan =
-        driver === "claudeAgent" &&
+        accountDriver === "claudeAgent" &&
         windows.some((w) => w.id === "five_hour" || w.id === "seven_day");
       const applicable = windows.filter(
         (w) =>

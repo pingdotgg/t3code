@@ -7306,6 +7306,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         } else {
           const recovery = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
           assert.equal(recovery?.explicitResume, !row.autoResume);
+          if (scenario === "workflow" && minutes === 2) {
+            yield* writeLegacyRecovery(threadId);
+            assert.equal(yield* projections.getLimitRecoveryWakeAt(yield* DateTime.now), retryAt);
+          }
           const legacy = scenario !== "workflow" && !row.autoResume && minutes === 2;
           const parentThreadId = ThreadId.make(`refused-resume:parent:${scenario}`);
           if (legacy) {
@@ -7335,6 +7339,19 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             });
           }
           refused = yield* continuesAt(refused.id, retryAt);
+          if (scenario === "workflow" && minutes === 2) {
+            // The legacy explicit retry is still unsent when the server restarts.
+            const runtime = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+            yield* runtime.reconcile("startup");
+            yield* sweep();
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              after.runs.at(-1)?.usageLimitContinuationOfRunId,
+              refused.usageLimitContinuationOfRunId,
+            );
+            assert.notEqual(after.runs.at(-1)?.id, refused.id);
+            refused = after.runs.at(-1)!;
+          }
           if (legacy) {
             yield* orchestrator.dispatch({
               type: "thread.unsettle",

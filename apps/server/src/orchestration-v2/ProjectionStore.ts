@@ -100,6 +100,7 @@ import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity
 import {
   latestRootProviderFailure,
   latestUnheldRun,
+  REFUSED_CONTINUATION_BACKOFF_MINUTES,
   refusedContinuationRetryAt,
   runRanAfter,
   threadErrorSummary,
@@ -7674,14 +7675,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // Legacy retries used worker IDs even when the user requested the original resume.
+    // Match isRefusedContinuationRetry only when the explicit flag is absent.
     const resumeWasExplicit = sql`COALESCE(
-          json_extract(t.payload_json, '$.limitRecovery.explicitResume') = 1,
-          json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
-            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX + "%"}
-            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
-            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"},
-          1
-        )`;
+      json_extract(t.payload_json, '$.limitRecovery.explicitResume') = 1,
+      (json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
+        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX + "%"}
+        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
+        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"})
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs prior
+        WHERE prior.thread_id = t.thread_id
+          AND prior.run_id = json_extract(t.payload_json, '$.limitRecovery.runId')
+          AND CASE WHEN json_valid(prior.payload_json) THEN json_extract(prior.payload_json, '$.usageLimitContinuationOfRunId') END IS NOT NULL
+          AND ROUND((julianday(CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END)
+            - julianday(COALESCE(prior.completed_at, prior.requested_at))) * 86400000)
+            IN ${sql.in(REFUSED_CONTINUATION_BACKOFF_MINUTES.map((minutes) => minutes * 60_000))}
+      ),
+      1
+    )`;
     const workflowLimitRecoveryCanResume = sql`(
       json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${resumeWasExplicit}
     )`;

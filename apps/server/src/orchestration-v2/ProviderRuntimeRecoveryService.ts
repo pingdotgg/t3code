@@ -838,7 +838,9 @@ export const make = Effect.gen(function* () {
               ...limitRecovery,
               autoResume: !resumeGivenUp,
               crashedResumes,
-              explicitResume: explicitlyRequested(limitRecovery),
+              // A legacy worker ID can also represent a refused explicit retry. Keep its
+              // missing flag so the failed run can disambiguate it at dispatch.
+              ...(explicitlyRequested(limitRecovery) && { explicitResume: true }),
               requestId: commandId,
             },
             updatedAt: now,

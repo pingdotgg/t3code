@@ -325,7 +325,6 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { explicitlyRequested } from "./LimitRecoveryRequest.ts";
 import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -22507,11 +22506,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          if (
-            thread.lineage.workflowStep &&
-            !(thread.limitRecovery?.autoResume && explicitlyRequested(thread.limitRecovery))
-          )
-            return;
+          // The metadata handler checks a carried choice against the previous failed run.
+          if (thread.lineage.workflowStep && !thread.limitRecovery?.autoResume) return;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
