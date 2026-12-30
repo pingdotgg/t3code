@@ -4077,10 +4077,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                           return CommandPaletteMessage.PressedShortcut({ command });
                         const modified = press.ctrl || press.shift || press.alt || press.meta;
                         // apps/web: modified arrows, Home and End move the caret or the text
-                        // selection.
+                        // selection, and Project Content Search leaves a modified Enter alone.
                         if (
                           modified &&
-                          ["ArrowDown", "ArrowUp", "Home", "End"].includes(press.key)
+                          (["ArrowDown", "ArrowUp", "Home", "End"].includes(press.key) ||
+                            (contentSearch && press.key === "Enter"))
                         ) {
                           return undefined;
                         }
