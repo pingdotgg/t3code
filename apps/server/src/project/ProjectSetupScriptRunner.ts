@@ -10,6 +10,8 @@ import {
   setupProjectScript,
 } from "@t3tools/shared/projectScripts";
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one short script.
+import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -144,7 +146,7 @@ export class ProjectSetupScriptRunner extends Context.Service<
 /** @public */
 // Random per-run tokens prevent script output from spoofing completion.
 const COMPLETION_SENTINEL_PREFIX = "__T3_SETUP_DONE__";
-// Windows PowerShell 5.1 reads at most 254 characters per console line.
+// Windows PowerShell 5.1 reads at most 254 characters per console line, the waiting line below too.
 const POWERSHELL_INPUT_LINE = /.{1,200}/g;
 const OUTPUT_LINE_MAX_LENGTH = 400;
 const PARTIAL_LINE_MAX_LENGTH = 4_096;
@@ -703,7 +705,7 @@ export const make = Effect.gen(function* () {
             const sentinel = completionSentinel(completionToken);
             const request =
               completionShell === "powershell"
-                ? `Write-Host ('${sentinel}' + 'ask'); $__t3s = ''; while ($__t3l = [Console]::ReadLine()) { $__t3s += $__t3l }; if (!$__t3s) { exit }; Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($__t3s)))`
+                ? `$__d='${sentinel}';Write-Host($__d+'ask');$__s='';while($__l=[Console]::ReadLine()){$__s+=$__l};if(!$__s){exit};try{iex $__s}catch{'Not run: incomplete';$__d+1}`
                 : completionShell === "posix" && shell === "quiet"
                   ? `command printf '%s\\n' '${sentinel}''ask'`
                   : null;
@@ -714,8 +716,12 @@ export const make = Effect.gen(function* () {
               });
               if (!(yield* observed.asked)) return false;
               if (completionShell === "powershell") {
-                const script = Buffer.from(commandLine.replaceAll("\r", "\n")).toString("base64");
-                writeInput.data = `${script.replace(POWERSHELL_INPUT_LINE, "$&\r")}\r`;
+                // Losing any of these lines must not run the rest: only the block that checked the
+                // hash runs the script, and without all of that block the answer does not parse.
+                const script = Buffer.from(commandLine.replaceAll("\r", "\n"));
+                const hash = NodeCrypto.createHash("sha256").update(script).digest("base64");
+                const answer = `$__t3b = [Convert]::FromBase64String('${script.toString("base64")}'); if ([Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($__t3b)) -ceq '${hash}') { iex ([Text.Encoding]::UTF8.GetString($__t3b)) } else { throw }`;
+                writeInput.data = `${answer.replace(POWERSHELL_INPUT_LINE, "$&\r")}\r`;
               }
             }
           }
