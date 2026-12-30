@@ -27,8 +27,8 @@ export function openImagePreview(
     "items" in params
       ? params.items
       : "url" in params
-        ? [{ title: params.title, url: params.url }]
-        : [{ title: params.title, resource: params.resource }];
+        ? [{ title: params.title, originalUrl: params.originalUrl, url: params.url }]
+        : [{ title: params.title, originalUrl: params.originalUrl, resource: params.resource }];
   if (items.length === 0) return;
   const selectedIndex = "items" in params ? (params.initialIndex ?? 0) : 0;
   const token = ++presentation;
@@ -39,6 +39,7 @@ export function openImagePreview(
       return {
         url: "url" in item ? item.url : "",
         title: item.title,
+        ...(item.originalUrl === undefined ? {} : { originalUrl: item.originalUrl }),
         ...(source === undefined ? {} : { source }),
       };
     }),

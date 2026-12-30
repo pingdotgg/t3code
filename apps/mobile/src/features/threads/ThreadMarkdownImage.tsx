@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -20,7 +21,8 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
-import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import { mediaOriginalUrl, type MediaActionsSource } from "../../lib/mediaActionsSource";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
@@ -123,6 +125,8 @@ export function ThreadMarkdownImageView(props: {
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
   readonly actionsSource?: MediaActionsSource;
+  /** Where a failed image sends the user; defaults to the web address in `actionsSource`. */
+  readonly originalUrl?: string;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
@@ -160,6 +164,9 @@ export function ThreadMarkdownImageView(props: {
     props.unavailable ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
+  const originalUrl = failed
+    ? (mediaWebUrl(props.originalUrl) ?? mediaOriginalUrl(props.actionsSource))
+    : undefined;
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
   const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
@@ -177,15 +184,23 @@ export function ThreadMarkdownImageView(props: {
             accessibilityHint={
               mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
-            className="items-center justify-center rounded-[10px] bg-md-code-bg"
+            onPress={
+              originalUrl ? () => void tryOpenWebLink(originalUrl, "markdown-link") : undefined
+            }
+            className="items-center justify-center gap-2 rounded-[10px] bg-md-code-bg"
             style={frameStyle}
           >
             {failed ? (
-              <Text className="px-3 text-center text-xs text-foreground-muted">
-                {props.unavailableDetail
-                  ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
-                  : gt`Image unavailable`}
-              </Text>
+              <>
+                <Text className="px-3 text-center text-xs text-foreground-muted">
+                  {props.unavailableDetail
+                    ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
+                    : gt`Image unavailable`}
+                </Text>
+                {originalUrl ? (
+                  <Text className="text-xs text-primary-text">{gt`Open original`}</Text>
+                ) : null}
+              </>
             ) : (
               <AppActivityIndicator />
             )}

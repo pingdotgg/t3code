@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/markdown-images";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -233,10 +234,11 @@ export function buildMessageImageGallery(
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
       indexByUrl.set(image.url, items.length);
+      const page = { title: resolved.title, originalUrl: mediaWebUrl(resolved.uri) };
       items.push(
         resolved.forgeResource
-          ? { title: resolved.title, resource: resolved.forgeResource }
-          : { title: resolved.title, url: resolved.uri },
+          ? { ...page, resource: resolved.forgeResource }
+          : { ...page, url: resolved.uri },
       );
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);

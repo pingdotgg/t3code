@@ -217,6 +217,11 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     )
   }
 
+  nonisolated static func isWebLinkMismatch(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == "T3NativePresentation" && error.code == 4
+  }
+
   /// Servers also label real documents text/html, so the bytes have to look like markup too.
   nonisolated private static func startsLikeMarkup(_ file: URL) throws -> Bool {
     let handle = try FileHandle(forReadingFrom: file)

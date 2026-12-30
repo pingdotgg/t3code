@@ -77,3 +77,9 @@ export function resolveRelativeArtifactLink(href: string, artifactUrl: string | 
 export function withHttpsScheme(url: string): string {
   return /^\/\/(?![/\\])/u.test(url) ? `https:${url}` : url;
 }
+
+/** The address a browser can open for media written as `url`: none for data URIs and relative paths. */
+export function mediaWebUrl(url: string | undefined): string | undefined {
+  const webUrl = url === undefined ? undefined : withHttpsScheme(url);
+  return webUrl !== undefined && /^https?:\/\//i.test(webUrl) ? webUrl : undefined;
+}

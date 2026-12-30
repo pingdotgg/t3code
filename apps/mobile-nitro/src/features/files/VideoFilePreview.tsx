@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -301,13 +303,13 @@ function MaybeMediaMenu(props: {
 }
 
 export function VideoPreviewScreen() {
-  const { url, name, mimeType } = useRoute().params as DetailRoutes["VideoPreview"];
+  const { url, name, mimeType, originalUrl } = useRoute().params as DetailRoutes["VideoPreview"];
   const { top } = useSafeArea("top");
   const theme = useTheme();
   return (
     <View layout={{ flex: 1, paddingTop: top }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: name }} />
-      <VideoFilePreview url={url} media={{ name, mimeType }} autoplay />
+      <VideoFilePreview url={url} originalUrl={originalUrl} media={{ name, mimeType }} autoplay />
     </View>
   );
 }
@@ -315,6 +317,8 @@ export function VideoPreviewScreen() {
 interface VideoFilePreviewProps {
   readonly playerRef?: (player: NativeVideoPlayerView | null) => void;
   readonly url: string | null;
+  /** A web video's own address, offered when it cannot play: it may be a page about the video. */
+  readonly originalUrl?: string | undefined;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
@@ -339,6 +343,7 @@ function VideoFile(
 ) {
   const theme = useTheme();
   const m = useMessages();
+  const originalUrl = mediaWebUrl(props.originalUrl);
   const insets = useSafeArea("left", "right");
   const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
@@ -406,6 +411,14 @@ function VideoFile(
                   setAttempt((value) => value + 1);
                 }}
               />
+              {originalUrl === undefined ? null : (
+                <Button
+                  label={m(msg("Open original"))}
+                  tone="secondary"
+                  compact
+                  onPress={() => openUrl(originalUrl)}
+                />
+              )}
             </View>
           ) : (
             <View
@@ -475,6 +488,13 @@ function VideoFile(
               setAttempt((value) => value + 1);
             }}
           />
+          {originalUrl === undefined ? null : (
+            <Button
+              label={m(msg("Open original"))}
+              tone="secondary"
+              onPress={() => openUrl(originalUrl)}
+            />
+          )}
         </View>
       ) : (
         <MaybeMediaMenu url={props.url} media={props.media} player={player} fill>

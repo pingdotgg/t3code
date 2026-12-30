@@ -6,7 +6,8 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
-import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
+import type { downloadAndShareAttachment, servesWebPage } from "../../lib/attachmentDownload";
+import type { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
@@ -15,6 +16,9 @@ const harness = vi.hoisted(() => ({
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
+  servesWebPage: vi.fn<typeof servesWebPage>(),
+  openExternalUrl: vi.fn<typeof tryOpenExternalUrl>(),
+  imageFails: false,
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
@@ -26,12 +30,20 @@ vi.mock("../../state/assets", () => ({
     harness.refreshAssetUrl(environmentId, resource),
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-vi.mock("../../lib/attachmentDownload", () => ({
-  downloadAndShareAttachment: harness.share,
-  downloadAttachmentForPreview: harness.download,
-  nativeViewerErrorMessage: () => "",
-  shareLocalAttachment: vi.fn(),
-}));
+vi.mock("../../lib/attachmentDownload", () => {
+  class FileResponseMismatchError {
+    readonly mismatch = true;
+  }
+  return {
+    FileResponseMismatchError,
+    isFileResponseMismatch: (error: unknown) => error instanceof FileResponseMismatchError,
+    downloadAndShareAttachment: harness.share,
+    downloadAttachmentForPreview: harness.download,
+    nativeViewerErrorMessage: () => "",
+    servesWebPage: harness.servesWebPage,
+    shareLocalAttachment: vi.fn(),
+  };
+});
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
@@ -48,7 +60,7 @@ vi.mock("./ControlPill", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: harness.openExternalUrl }));
 vi.mock("react-native-pdf-jsi", () => ({
   default: () => <p>Project manual</p>,
 }));
@@ -99,8 +111,12 @@ vi.mock("react-native-image-viewing", () => ({
   default: function ImageViewing(props: {
     images: readonly { uri?: string }[];
     imageIndex: number;
+    onImageError?: () => void;
     HeaderComponent?: ComponentType<{ imageIndex: number }>;
   }) {
+    useEffect(() => {
+      if (harness.imageFails) props.onImageError?.();
+    }, []);
     useState(() => harness.mounts++);
     harness.previews.push({
       kind: "image",
@@ -256,6 +272,42 @@ it("closes the preview when the selected image cannot be resolved", async () => 
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+it.each([
+  // A second request beside the viewer's own could use up a link that works once.
+  { name: "an image the viewer shows", fails: false, page: true, asked: 0, opened: 0 },
+  { name: "a page", fails: true, page: true, asked: 1, opened: 1 },
+  { name: "an image that cannot load", fails: true, page: false, asked: 1, opened: 0 },
+])("leaves a failed image link for the browser: $name", async ({ fails, page, asked, opened }) => {
+  const uri = "https://github.com/o/r/blob/main/shot.png";
+  harness.imageFails = fails;
+  harness.servesWebPage.mockReset().mockResolvedValue(page);
+  harness.openExternalUrl.mockReset().mockResolvedValue(true);
+  await using preview = await openGallery({ kind: "image", uri, webLink: true }, [], false);
+
+  expect(harness.servesWebPage).toHaveBeenCalledTimes(asked);
+  expect(harness.openExternalUrl.mock.calls.map(([url]) => url)).toEqual(opened ? [uri] : []);
+  expect(preview.onRequestClose).toHaveBeenCalledTimes(opened);
+});
+
+it("keeps a gallery open when the image link it opened from serves a page", async () => {
+  const selected = {
+    kind: "image",
+    uri: "https://github.com/o/r/blob/main/shot.png",
+    webLink: true,
+  } as const;
+  harness.imageFails = true;
+  harness.servesWebPage.mockReset().mockResolvedValue(true);
+  harness.openExternalUrl.mockReset().mockResolvedValue(true);
+  await using preview = await openGallery(
+    selected,
+    [selected, { kind: "image", uri: "https://example.com/other.png" }],
+    false,
+  );
+
+  expect(harness.openExternalUrl).not.toHaveBeenCalled();
+  expect(preview.onRequestClose).not.toHaveBeenCalled();
 });
 
 it("loads a workspace PDF when retried after reconnecting through a new address", async () => {

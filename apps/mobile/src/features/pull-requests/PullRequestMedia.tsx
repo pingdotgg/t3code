@@ -106,6 +106,7 @@ export function PullRequestMedia(props: {
           cacheKey={media.cacheKey}
           unavailable={media.unavailable}
           alt={name}
+          originalUrl={props.url}
           onPressPreview={(source) =>
             setImage(
               withGallery({

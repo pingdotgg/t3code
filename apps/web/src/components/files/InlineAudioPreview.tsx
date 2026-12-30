@@ -5,6 +5,7 @@ import { use, useEffect, useRef, useState } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
+import { OpenMediaLink } from "../media/OpenMediaLink";
 
 import { AudioPreview } from "./AudioPreview";
 import { useVoiceSource } from "./voiceWaveform";
@@ -17,6 +18,8 @@ export function InlineAudioPreview(props: {
   readonly file?: File | null;
   readonly onRemove?: (() => void) | undefined;
   readonly src?: string;
+  /** The web address the audio was written with, which may be a page about it. */
+  readonly originalUrl?: string | undefined;
   readonly copyMarkdown?: string;
   readonly onOpen?: (() => void) | undefined;
   readonly variant?: "chip" | "bubble";
@@ -93,6 +96,7 @@ export function InlineAudioPreview(props: {
         onRetry={() => setFailedSrc(null)}
         onError={() => setFailedSrc(source.url ?? null)}
       />
+      {failed && props.originalUrl ? <OpenMediaLink originalUrl={props.originalUrl} /> : null}
     </span>
   );
 }

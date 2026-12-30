@@ -79,3 +79,23 @@ export function imageMimeTypeFromBytes(bytes: Uint8Array): string | null {
     return "image/webp";
   return null;
 }
+
+/** Whether the bytes are a common image with its end in place. Any other file may still be an image. */
+export function isWholeImage(bytes: Uint8Array): boolean {
+  const endsWith = (signature: readonly number[]) =>
+    signature.every((byte, index) => bytes[bytes.length - signature.length + index] === byte);
+  switch (imageMimeTypeFromBytes(bytes)) {
+    case "image/png":
+      return endsWith([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+    case "image/jpeg":
+      return endsWith([0xff, 0xd9]);
+    case "image/gif":
+      return endsWith([0x3b]);
+    case "image/webp": {
+      const size = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+      return bytes.length >= size + 8;
+    }
+    default:
+      return false;
+  }
+}

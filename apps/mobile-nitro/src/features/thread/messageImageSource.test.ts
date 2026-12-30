@@ -213,7 +213,11 @@ describe("buildMessageImageGallery", () => {
           path: "/Users/julius/before.png",
         },
       },
-      { title: "After", url: "https://example.com/after.png" },
+      {
+        title: "After",
+        originalUrl: "https://example.com/after.png",
+        url: "https://example.com/after.png",
+      },
     ]);
     expect(gallery.indexByUrl.get("/Users/julius/before.png")).toBe(0);
     expect(gallery.indexByUrl.get("https://example.com/after.png")).toBe(1);

@@ -13,6 +13,7 @@ import {
   mediaUrlReference,
   mediaReferenceFileName,
 } from "@t3tools/client-runtime/media-reference";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl, resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { resolveMobileMarkdownMediaSource } from "./markdownMediaSource";
@@ -162,7 +163,16 @@ export function resolveMarkdownMediaPreview(
         };
   return kind === "video"
     ? { kind, source: { type: "media", name, mimeType, ...target, actionsSource } }
-    : { kind, source: { kind, name, ...target, actionsSource } };
+    : {
+        kind,
+        source: {
+          kind,
+          name,
+          ...target,
+          ...(media.access === "direct" && mediaWebUrl(media.uri) ? { webLink: true } : {}),
+          actionsSource,
+        },
+      };
 }
 
 type MarkdownMediaPreview = NonNullable<ReturnType<typeof resolveMarkdownMediaPreview>>;

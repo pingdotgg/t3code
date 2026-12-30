@@ -10,6 +10,9 @@ final class T3NativeImageViewer: NSObject {
   private let onFinish: () -> Void
   private weak var sources: T3PresentationSources?
   private let sourceIdentifiers: [String]
+  /// The only image is a web link, so a page or an HTTP error in its place closes the viewer for the browser.
+  private let webLink: Bool
+  private var openError: Error?
   private var titles: [String] = []
   private var urls: [URL?] = []
   /// The original bytes on disk, kept for sharing.
@@ -25,11 +28,12 @@ final class T3NativeImageViewer: NSObject {
   private var controller: T3ImageViewerController?
   private var finished = false
 
-  init(identifier: String, sources: T3PresentationSources, sourceIdentifiers: [String],
+  init(identifier: String, sources: T3PresentationSources, sourceIdentifiers: [String], webLink: Bool,
        onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
     self.identifier = identifier
     self.sources = sources
     self.sourceIdentifiers = sourceIdentifiers
+    self.webLink = webLink
     self.onFinish = onFinish
     self.completion = completion
     super.init()
@@ -96,7 +100,7 @@ final class T3NativeImageViewer: NSObject {
     loads[index] = Task { @MainActor [self] in
       defer { loads[index] = nil }
       do {
-        let file = try await T3NativeFilePresentation.prepareFile(url: url, title: title)
+        let file = try await T3NativeFilePresentation.prepareFile(url: url, title: title, webLink: webLink)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
@@ -104,6 +108,13 @@ final class T3NativeImageViewer: NSObject {
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
+        if T3NativeFilePresentation.isWebLinkMismatch(error) {
+          // Someone who is already closing the image did not ask for the browser.
+          guard controller?.closeRequested == false else { return }
+          openError = error
+          dismiss()
+          return
+        }
         controller?.setFailed(at: index, retryable: true)
       }
     }
@@ -175,7 +186,7 @@ final class T3NativeImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
     controller = nil
-    DispatchQueue.main.async { [completion] in completion(nil) }
+    DispatchQueue.main.async { [completion, openError] in completion(openError) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }
@@ -490,7 +501,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   private var chromeHiddenBeforeDrag = false
   private var dragAnchor = CGPoint.zero
   private var transitioning = true
-  private var closeRequested = false
+  private(set) var closeRequested = false
   private var closing = false
   private var revealed = false
   private var revealWaiters: [CheckedContinuation<Void, Never>] = []

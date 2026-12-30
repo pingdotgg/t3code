@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { imageMimeType, isSvgAttachment } from "./image.ts";
+import { imageMimeType, isSvgAttachment, isWholeImage } from "./image.ts";
 
 describe("isSvgAttachment", () => {
   it("recognizes SVG previews without promoting them to provider images", () => {
@@ -16,6 +16,20 @@ describe("isSvgAttachment", () => {
     }
     expect(isSvgAttachment({ name: "diagram.svg", mimeType: "application/pdf" })).toBe(false);
     expect(isSvgAttachment({ name: "photo.png", mimeType: "image/png" })).toBe(false);
+  });
+});
+
+describe("isWholeImage", () => {
+  it("rejects a cut-off image and a page in its place", () => {
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      ),
+      (char) => char.charCodeAt(0),
+    );
+    expect(isWholeImage(png)).toBe(true);
+    expect(isWholeImage(png.subarray(0, -20))).toBe(false);
+    expect(isWholeImage(new TextEncoder().encode("Access denied"))).toBe(false);
   });
 });
 

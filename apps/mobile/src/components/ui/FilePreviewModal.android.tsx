@@ -2,12 +2,16 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import {
+  FileResponseMismatchError,
+  openAttachmentInViewer,
+  servesWebPage,
+} from "../../lib/attachmentDownload";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
@@ -17,7 +21,7 @@ import type {
   FilePreviewViewerProps,
   ResolvedFilePreviewDocument,
 } from "./FilePreviewModal.types";
-import { FilePreviewSession } from "./FilePreviewSession";
+import { FilePreviewSession, isLoneWebLink } from "./FilePreviewSession";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
 
 export type {
@@ -175,6 +179,7 @@ function DocumentPreview(props: {
 type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
+  readonly onImageError: () => void;
 };
 
 const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
@@ -223,6 +228,7 @@ function ImagePreview(props: ImagePreviewProps) {
         visible
         presentationStyle="fullScreen"
         onRequestClose={props.onRequestClose}
+        onImageError={props.onImageError}
         swipeToCloseEnabled={false}
         doubleTapToZoomEnabled
         HeaderComponent={ImagePreviewHeader}
@@ -235,6 +241,34 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const { source } = props;
   if (source.kind === "pdf") return <PdfDocumentPreview {...props} source={source} />;
   if (source.kind !== "image") return <DocumentPreview {...props} source={source} />;
+  return <ImageFilePreview {...props} source={source} />;
+}
+
+function ImageFilePreview(props: FilePreviewViewerProps & { readonly source: FilePreviewImages }) {
+  const { source } = props;
+  const [failed, setFailed] = useState(false);
+  const onImageError = () => setFailed(true);
+  const failedLink = failed && isLoneWebLink(source) ? source.images[0]!.uri : undefined;
+  const onWebPage = useEffectEvent(() => {
+    props.onOpenError?.(
+      new FileResponseMismatchError({ message: "The link did not serve the file." }),
+    );
+    props.onRequestClose();
+  });
+  // Only once the viewer cannot show the image: a second request beside its own could use up a
+  // link that works once.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server what a failed image link serves and aborts the request when the viewer closes
+  useEffect(() => {
+    if (!failedLink) return;
+    const controller = new AbortController();
+    void servesWebPage(failedLink, controller.signal).then(
+      (webPage) => {
+        if (webPage && !controller.signal.aborted) onWebPage();
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [failedLink]);
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
@@ -243,6 +277,7 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
       <ImagePreview
         source={gallery}
         onRequestClose={props.onRequestClose}
+        onImageError={onImageError}
         onAttachFile={props.onAttachFile}
       />
     );
@@ -251,6 +286,7 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
       {...imageViewingProps(gallery)}
       visible
       onRequestClose={props.onRequestClose}
+      onImageError={onImageError}
       swipeToCloseEnabled={false}
       doubleTapToZoomEnabled
     />

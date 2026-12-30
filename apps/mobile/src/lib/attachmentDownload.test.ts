@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   shareFromSource: vi.fn(),
   available: vi.fn(),
   open: vi.fn(),
+  fetch: vi.fn<() => Promise<Response>>(),
   uuid: vi.fn(),
 }));
 
@@ -61,6 +62,7 @@ vi.mock("expo-file-system", () => {
   return { Directory, File, Paths: { cache: "file:///cache" } };
 });
 
+vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
@@ -73,6 +75,7 @@ vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
+  servesWebPage,
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
   shareLocalAttachment,
@@ -177,4 +180,19 @@ describe("attachment preview files", () => {
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ["a forge's file page", "<!DOCTYPE html>", "text/html; charset=utf-8", 200, true],
+  ["a host that refuses the app", "Forbidden", "text/plain", 403, true],
+  ["an image labelled as a page", "\u0089PNG", "text/html", 200, false],
+])("tells a web page from the image its link names: %s", async (_, body, type, status, page) => {
+  mocks.fetch.mockResolvedValue(
+    new Response(
+      Uint8Array.from(body, (char) => char.charCodeAt(0)),
+      { status, headers: { "content-type": type } },
+    ),
+  );
+  const signal = new AbortController().signal;
+  expect(await servesWebPage("https://example.test/a.png", signal)).toBe(page);
 });
