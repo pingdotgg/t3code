@@ -657,10 +657,71 @@ describe("RunExecutionService provider event routing", () => {
     const otherRun = RunId.make("run:inherited:other");
     assert.isFalse(accepts(nodeCompleted(`node:${itemId}`, otherRun), identity, afterRunning));
 
+    const inheritedChild = ThreadId.make("thread:inherited:child");
+    const inheritedSubagentCompleted = subagentUpdated({
+      ...subagent({ threadId: identity.threadId, runId: prior, childThreadId: inheritedChild }),
+      id: NodeId.make(`node:${itemId}`),
+      status: "completed",
+    });
+    const childRootCompleted: Event = {
+      type: "node.updated",
+      driver,
+      node: {
+        id: NodeId.make(`node:${itemId}:child-root`),
+        threadId: inheritedChild,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: NodeId.make(`node:${itemId}:child-root`),
+        kind: "root_turn",
+        status: "completed",
+        countsForRun: true,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: at,
+        completedAt: at,
+      },
+    };
+    assert.isFalse(
+      accepts(
+        subagentUpdated({
+          ...subagent({
+            threadId: identity.threadId,
+            runId: otherRun,
+            childThreadId: inheritedChild,
+          }),
+          id: NodeId.make(`node:${itemId}`),
+          status: "completed",
+        }),
+        identity,
+        afterNode,
+      ),
+    );
+    const [subagentAccepted, afterSubagent] = route(
+      inheritedSubagentCompleted,
+      identity,
+      afterNode,
+    );
+    assert.isTrue(subagentAccepted);
+    assert.isTrue(accepts(childRootCompleted, identity, afterSubagent));
+    // Replaying an already-owned inherited coordinator must not evict its child thread.
+    const [replayedAccepted, afterReplay] = route(
+      inheritedSubagentCompleted,
+      identity,
+      afterSubagent,
+    );
+    assert.isTrue(replayedAccepted);
+    assert.isTrue(accepts(childRootCompleted, identity, afterReplay));
+    const forward = makeProviderSnapshotFilter(identity);
+    assert.isTrue(forward(inheritedSubagentCompleted));
+    assert.isTrue(forward(childRootCompleted));
+
     const [terminalAccepted, afterTerminal] = route(
       itemUpdated(subagentItem({ ...inherited, status: "completed" })),
       identity,
-      afterNode,
+      afterReplay,
     );
     assert.isTrue(terminalAccepted);
     assert.isFalse(

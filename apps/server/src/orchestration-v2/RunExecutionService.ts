@@ -500,7 +500,10 @@ export function makeProviderSnapshotFilter(
         break;
       }
       case "subagent.updated":
-        if (event.subagent.runId === identity.runId && event.subagent.childThreadId !== null)
+        if (
+          event.subagent.childThreadId !== null &&
+          (event.subagent.runId === identity.runId || event.subagent.threadId === identity.threadId)
+        )
           threads.add(event.subagent.childThreadId);
         break;
       case "provider_turn.updated":
@@ -616,31 +619,38 @@ export function routeProviderEvent(
       return [true, addProviderThread(event.node.providerThreadId)];
     }
     case "subagent.updated": {
-      const moved = event.subagent;
+      const coordinator = event.subagent;
+      const isInheritedSubagent =
+        coordinator.threadId === input.threadId &&
+        coordinator.runId !== null &&
+        state.inheritedBackgroundTurnItems
+          .values()
+          .some((item) => item.nodeId === coordinator.id && item.runId === coordinator.runId);
       if (
-        moved.origin === "provider_native" &&
-        moved.threadId === input.threadId &&
-        moved.runId !== null &&
-        !ownsRun(moved.runId) &&
-        moved.childThreadId !== null &&
-        ownsChildThread(moved.childThreadId)
+        !isInheritedSubagent &&
+        coordinator.origin === "provider_native" &&
+        coordinator.threadId === input.threadId &&
+        coordinator.runId !== null &&
+        !ownsRun(coordinator.runId) &&
+        coordinator.childThreadId !== null &&
+        ownsChildThread(coordinator.childThreadId)
       ) {
         const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(moved.childThreadId);
+        ownedThreadIds.delete(coordinator.childThreadId);
         const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
+        if (coordinator.providerThreadId !== null)
+          ownedProviderThreadIds.delete(coordinator.providerThreadId);
         const ownedProviderTurns = new Map(state.ownedProviderTurns);
         for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
+          if (threadId === coordinator.providerThreadId) ownedProviderTurns.delete(turnId);
         }
         return [false, { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns }];
       }
-      const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
-      const coordinator = event.subagent;
+      const belongs =
+        ownsRun(coordinator.runId) || ownsChildThread(coordinator.threadId) || isInheritedSubagent;
       // Resumes and carried-over completions reattribute child threads to the live run.
       const adopted =
-        ownsRun(coordinator.runId) &&
-        !state.rootTurnEnded &&
+        ((ownsRun(coordinator.runId) && !state.rootTurnEnded) || isInheritedSubagent) &&
         coordinator.origin === "provider_native" &&
         coordinator.childThreadId !== null &&
         !ownsThread(coordinator.childThreadId)
