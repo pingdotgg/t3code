@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -165,6 +166,7 @@ const STATUS_LOAD_LIMIT = 1000;
 const LEAVE_RENEWAL_SECONDS = 10;
 
 const LIVE_KINDS = [
+  KIND.profile,
   KIND.chat,
   KIND.reaction,
   KIND.messageEdit,
@@ -334,6 +336,7 @@ interface Session {
   sameAs: ReadonlyMap<string, string>;
   /** The org's people with their keys, as the last overview read them. */
   directory: ReadonlyArray<DirectoryPerson>;
+  readonly knownKeys: Set<string>;
   /** Live statuses by key, until each one's `expiresAt` (this server's clock, seconds). */
   readonly presence: Map<string, Presence>;
   /** Each key's newest custom status (kind 30315), `null` once cleared. */
@@ -389,6 +392,7 @@ const confidentialView = (s: Session, entry: ConfidentialEntry) => {
 interface LiveUpdate {
   readonly connection: RelayConnection;
   readonly event?: NostrEvent;
+  readonly peopleChanged?: boolean;
   readonly messages?: ReadonlyArray<TeamRelayChatMessage>;
   readonly ping?: boolean;
   /** A confidential DM opened once on arrival, so every subscription agrees it is new. */
@@ -490,6 +494,13 @@ const make = Effect.gen(function* () {
         const wire = yield* sockets.open(credentials.url);
         const connection = yield* openRelayConnection(wire, credentials.url, credentials.secretKey);
         const messages = makeChatMessages(connection, credentials.secretKey);
+        // A sign-in can publish both a profile and a first heartbeat. Invalidate once per burst.
+        const peopleChanges = yield* Queue.sliding<void>(1);
+        yield* Stream.fromQueue(peopleChanges).pipe(
+          Stream.debounce("500 millis"),
+          Stream.runForEach(() => PubSub.publish(live, { connection, peopleChanged: true })),
+          Effect.forkScoped,
+        );
         const cursorChanges = yield* Queue.sliding<void>(1);
         yield* Stream.fromQueue(cursorChanges).pipe(
           Stream.debounce("500 millis"),
@@ -520,6 +531,7 @@ const make = Effect.gen(function* () {
           confidentialLoaded: false,
           sameAs: new Map(),
           directory: [],
+          knownKeys: new Set([connection.pubkey]),
           presence: new Map(),
           statuses: new Map(),
           unsupported: new Set(),
@@ -546,6 +558,11 @@ const make = Effect.gen(function* () {
             { kinds: [KIND.userStatus], "#d": ["general"], limit: STATUS_LOAD_LIMIT },
           ],
           (event) => {
+            if (event.kind === KIND.profile) {
+              if (event.pubkey === created.me) return Effect.void;
+              created.knownKeys.add(event.pubkey);
+              return Queue.offer(peopleChanges, undefined).pipe(Effect.asVoid);
+            }
             if (event.kind === KIND.userStatus)
               return nowSeconds.pipe(
                 Effect.flatMap((receivedAt) => {
@@ -567,7 +584,14 @@ const make = Effect.gen(function* () {
                   const update = parsePresence(event, receivedAt);
                   if (update === null) return Effect.void;
                   if (update.status === "offline") created.presence.delete(update.pubkey);
-                  else created.presence.set(update.pubkey, update);
+                  else {
+                    created.presence.set(update.pubkey, update);
+                    // Profile publication is best effort. A new key can still be in listcontacts.
+                    if (!created.knownKeys.has(update.pubkey)) {
+                      created.knownKeys.add(update.pubkey);
+                      Queue.offerUnsafe(peopleChanges, undefined);
+                    }
+                  }
                   return PubSub.publish(live, { connection, event, presence: update });
                 }),
                 Effect.asVoid,
@@ -908,6 +932,7 @@ const make = Effect.gen(function* () {
     for (const person of directory)
       for (const pubkey of person.pubkeys)
         if (!people.has(pubkey)) people.set(pubkey, person.displayName);
+    for (const key of people.keys()) s.knownKeys.add(key);
     return {
       me: s.me,
       confidentialMode: permissions.confidentialMode,
@@ -1035,10 +1060,23 @@ const make = Effect.gen(function* () {
   const toEvents = (
     input: TeamRelayChatSubscribeInput,
     s: Session,
-    { event, ping, messages, confidential, presence, status, receivedAt }: LiveUpdate,
+    {
+      event,
+      ping,
+      messages,
+      confidential,
+      presence,
+      status,
+      receivedAt,
+      peopleChanged,
+    }: LiveUpdate,
     now: number,
     receiptsOn: boolean,
   ): ReadonlyArray<TeamRelayChatEvent> => {
+    if (peopleChanged)
+      return input.conversation === null && !input.incoming
+        ? [{ _tag: "overviewChanged", people: true }]
+        : [];
     if (!event) return [{ _tag: "overviewChanged" }];
     if (status) return [{ _tag: "status", ...status }];
     if (presence)
@@ -1187,9 +1225,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const clientJoined = Effect.fn("TeamRelayChat.clientJoined")(function* (s: Session) {
+  const clientJoined = Effect.fn("TeamRelayChat.clientJoined")(function* (
+    s: Session,
+    reconnecting: boolean,
+  ) {
     present++;
-    lastActiveAt = yield* nowSeconds;
+    if (!reconnecting || lastActiveAt === null) lastActiveAt = yield* nowSeconds;
     yield* sendPresence(s, false).pipe(Effect.forkIn(layerScope));
   });
 
@@ -1202,15 +1243,20 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const subscribe = (
+  const subscribeOnce = (
     input: TeamRelayChatSubscribeInput,
-    options?: { readonly present?: boolean },
+    mode: "agent" | "join" | "reconnect",
   ) =>
     Stream.unwrap(
       session.pipe(
         Effect.map((s) =>
           Stream.concat(
-            Stream.concat(presenceSnapshot(s), statusSnapshot(s)),
+            Stream.concat(
+              mode === "reconnect" && input.conversation === null && !input.incoming
+                ? Stream.succeed<TeamRelayChatEvent>({ _tag: "overviewChanged", people: true })
+                : Stream.empty,
+              Stream.concat(presenceSnapshot(s), statusSnapshot(s)),
+            ),
             Stream.fromPubSub(live).pipe(
               Stream.filter((item) => item.connection === s.connection),
               Stream.mapEffect((item) =>
@@ -1224,11 +1270,13 @@ const make = Effect.gen(function* () {
               Stream.flattenIterable,
             ),
           ).pipe(
-            options?.present === true
+            mode !== "agent"
               ? (stream) =>
-                  stream.pipe(Stream.onStart(clientJoined(s)), Stream.ensuring(clientLeft(s)))
+                  stream.pipe(
+                    Stream.onStart(clientJoined(s, mode === "reconnect")),
+                    Stream.ensuring(clientLeft(s)),
+                  )
               : (stream) => stream,
-            // The relay connection closing ends the stream; the client resubscribes.
             Stream.interruptWhen(s.connection.closed),
             Stream.concat(
               Stream.fail(
@@ -1242,6 +1290,29 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+
+  // A dropped relay socket leaves the client RPC session healthy. Only retry the live
+  // subscription, and refresh the directory once to cover events missed during the gap.
+  const subscribe = (
+    input: TeamRelayChatSubscribeInput,
+    options?: { readonly present?: boolean },
+  ) => {
+    if (!options?.present) return subscribeOnce(input, "agent");
+    return Stream.suspend(() => {
+      let reconnecting = false;
+      return Stream.suspend(() => {
+        const attempt = subscribeOnce(input, reconnecting ? "reconnect" : "join");
+        reconnecting = true;
+        return attempt;
+      }).pipe(
+        Stream.retry(($) =>
+          $(Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("30 seconds")])).pipe(
+            Schedule.while(({ input }) => input.reason === "unreachable"),
+          ),
+        ),
+      );
+    });
+  };
 
   const publishAs = Effect.fn("TeamRelayChat.publish")(function* (
     s: Session,

@@ -455,8 +455,8 @@ export const TeamRelayChatEvent = Schema.Union([
     message: TeamRelayChatMessage,
     inThread: Schema.Boolean,
   }),
-  /** Channels, members or grants changed: refetch the overview. */
-  Schema.TaggedStruct("overviewChanged", {}),
+  /** Refetch the overview. A directory change also invalidates other open people pickers. */
+  Schema.TaggedStruct("overviewChanged", { people: Schema.optionalKey(Schema.Literal(true)) }),
   /**
    * A key's presence, sent to every subscription (current statuses first, on subscribe). It
    * lapses `expiresIn` seconds after arrival unless renewed; `offline` ends it at once.
