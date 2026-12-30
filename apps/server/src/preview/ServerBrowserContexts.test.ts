@@ -158,10 +158,23 @@ describe("ServerBrowserContexts", () => {
     const pool = new ServerBrowserContexts({ ...options(), browserType });
     await pool.contextFor("default", "agent");
     const { args, ignoreDefaultArgs } = launches.launch.mock.calls[0]![0]!;
+    expect(args!.filter((arg) => /prox|cache|address-space/.test(arg))).toEqual([]);
     const isFeatures = (arg: string) => arg.startsWith("--disable-features=");
     const replaced = (ignoreDefaultArgs as string[]).filter(isFeatures);
     expect(replaced).toEqual([expect.stringContaining("Translate")]);
     expect(args!.filter(isFeatures)).toEqual([`${replaced[0]},WebAssemblyTrapHandler`]);
+    await pool.close();
+  });
+
+  it("does not launch Chrome when the relay cannot start", async () => {
+    const pool = new ServerBrowserContexts({
+      ...options(),
+      egressRelay: () => Promise.reject(new Error("no relay")),
+    });
+    await expect(pool.contextFor("default")).rejects.toThrow("no relay");
+    await expect(pool.contextFor("default", "agent")).rejects.toThrow("no relay");
+    expect(launches.persistent).not.toHaveBeenCalled();
+    expect(launches.launch).not.toHaveBeenCalled();
     await pool.close();
   });
 
@@ -171,13 +184,42 @@ describe("ServerBrowserContexts", () => {
     launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
     launches.launch.mockResolvedValue(browser as unknown as Browser);
     const { configuration, release } = withLauncher();
-    const pool = new ServerBrowserContexts(configuration);
+    const pool = new ServerBrowserContexts({
+      ...configuration,
+      env: { NO_PROXY: "dev.example,.lan.example" },
+      egressRelay: async () => ({ port: 4321 }),
+    });
     const persistent = await pool.contextFor("work/team");
     expect(await pool.contextFor("work/team")).toBe(persistent);
     expect(await pool.contextFor("work/team", "agent")).not.toBe(persistent);
     expect(launches.persistent).toHaveBeenCalledExactlyOnceWith(
       "/test/profiles/work%2Fteam",
       expect.objectContaining({ chromiumSandbox: true, executablePath: "/test/chromium-launcher" }),
+    );
+    for (const launch of [
+      launches.persistent.mock.calls[0]![1],
+      launches.launch.mock.calls[0]![0],
+    ]) {
+      expect(launch?.args).toEqual(
+        expect.arrayContaining([
+          "--proxy-server=socks5://127.0.0.1:4321",
+          expect.stringMatching(
+            /^--proxy-bypass-list=<-loopback>,localhost,.*,fc00::\/7,dev\.example,\.lan\.example$/,
+          ),
+          // Relayed pages must not count as loopback, or they could read the local network.
+          "--ip-address-space-overrides=127.0.0.1:4321=public",
+          "--disable-quic",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]),
+      );
+    }
+    const relayedCache = "/test/profiles/work%2Fteam/relayed-cache";
+    expect(launches.persistent.mock.calls[0]![1]?.args).toContain(
+      `--disk-cache-dir=${relayedCache}`,
+    );
+    expect(launches.rm).toHaveBeenCalledWith(relayedCache, { recursive: true, force: true });
+    expect(launches.rm.mock.invocationCallOrder[0]).toBeLessThan(
+      launches.persistent.mock.invocationCallOrder[0]!,
     );
     expect(release).toHaveBeenCalledTimes(2);
     expect(launches.mkdir).toHaveBeenCalledWith("/test/profiles/work%2Fteam", { recursive: true });

@@ -242,7 +242,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       (cause) =>
         new HtmlRenderBrowserError({
           stage: "proxy_start",
-          reason: "the preview proxy could not start",
+          reason: cause instanceof TypeError ? cause.message : "the preview proxy could not start",
           cause,
         }),
     ),

@@ -14,6 +14,21 @@ const ROOT_SANDBOX_SIGNATURE = "Running as root without --no-sandbox";
 export const sandboxDisabled = (env: Readonly<Record<string, string | undefined>>) =>
   env.T3CODE_SERVER_BROWSER_SANDBOX === "0";
 
+export const previewEgressProxy = (env: Readonly<Record<string, string | undefined>>) => {
+  const value = env.T3CODE_PREVIEW_EGRESS_PROXY;
+  if (value === undefined) return undefined;
+  const url = URL.parse(value);
+  // Both Node and Chrome must see one HTTP endpoint, without credentials or bypass rules.
+  if (
+    !url ||
+    url.port === "0" ||
+    !/^http:\/\/(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?\/?$/i.test(value)
+  ) {
+    return new TypeError("T3CODE_PREVIEW_EGRESS_PROXY must be an http://host:port URL");
+  }
+  return url;
+};
+
 /** Set on Ubuntu 23.10+: unprivileged user namespaces need an AppArmor profile. */
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 export const APPARMOR_PROFILE_PATH = "/etc/apparmor.d/t3-chrome-headless-shell";

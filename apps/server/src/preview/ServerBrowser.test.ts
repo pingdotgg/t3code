@@ -40,6 +40,7 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
@@ -570,6 +571,33 @@ beforeEach(() => {
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
+});
+
+it.effect("shares one egress relay between browsers, only while a proxy is configured", () => {
+  let egressRelay: ConstructorParameters<typeof ServerBrowserContexts>[0]["egressRelay"];
+  const capturing = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
+    grantPreviewPermissions: async () => {},
+    presentAsChrome: async () => {},
+    create: (options) => {
+      egressRelay = options.egressRelay;
+      return new ServerBrowserContexts(options);
+    },
+  });
+  const relays = (env: Record<string, string>) =>
+    Effect.promise(() => Promise.all([egressRelay!(), egressRelay!()])).pipe(
+      Effect.provide(
+        ServerBrowser.layer.pipe(Layer.provide(capturing), Layer.provideMerge(dependencies)),
+      ),
+      Effect.provideService(HostProcess.Environment, env),
+    );
+  return Effect.gen(function* () {
+    expect(yield* relays({})).toEqual([undefined, undefined]);
+    const [first, second] = yield* relays({ T3CODE_PREVIEW_EGRESS_PROXY: "http://proxy:3128" });
+    expect(first!.port).toBeGreaterThan(0);
+    expect(second).toBe(first);
+    const invalid = yield* relays({ T3CODE_PREVIEW_EGRESS_PROXY: "" }).pipe(Effect.exit);
+    expect(Exit.isFailure(invalid)).toBe(true);
+  });
 });
 
 it.effect("preview_open reports its navigation timeout instead of the request budget", () =>

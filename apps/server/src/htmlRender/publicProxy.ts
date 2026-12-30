@@ -1,9 +1,13 @@
-import * as NodeDnsPromises from "node:dns/promises";
+import * as NodeDns from "node:dns";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- CONNECT hands the relay a raw socket, not a response body.
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+
+import { previewEgressProxy } from "../preview/PreviewBrowserHost.ts";
 
 const LOCAL_ADDRESSES = new NodeNet.BlockList();
 for (const [network, prefix] of [
@@ -98,7 +102,7 @@ const publicAddresses = async (
 ) => {
   const addresses = NodeNet.isIP(host)
     ? [{ address: host, family: NodeNet.isIP(host) }]
-    : await NodeDnsPromises.lookup(host, { all: true, verbatim: true }).catch(() => []);
+    : await NodeDns.promises.lookup(host, { all: true, verbatim: true }).catch(() => []);
   if (addresses.length === 0) return undefined;
   const local = addresses.some(({ address, family }) =>
     isLocal(address, family, networkInterfaces),
@@ -142,6 +146,8 @@ const readRequest = (data: Buffer) => {
 
 /** Covers requests Chrome's Local Network Access misses, including speculation prefetches. */
 export const publicProxy = Effect.gen(function* () {
+  const proxy = previewEgressProxy(yield* HostProcess.Environment);
+  if (proxy instanceof Error) return yield* Effect.fail(proxy);
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   return yield* Effect.acquireRelease(
     Effect.callback<
@@ -191,8 +197,48 @@ export const publicProxy = Effect.gen(function* () {
           client.on("data", holdEarly);
           void publicAddresses(request.host, fakeIpHosts, networkInterfaces).then((addresses) => {
             if (client.destroyed) return;
-            client.off("data", holdEarly);
             if (addresses === undefined) return refuse(client, 2);
+            const relay = (upstream: NodeNet.Socket) => {
+              client.write(reply(0));
+              for (const chunk of early) upstream.write(chunk);
+              upstream.pipe(client);
+              client.pipe(upstream);
+            };
+            if (proxy) {
+              // CONNECT to a checked IP so the proxy cannot resolve the name a second time.
+              // A proxy may have no IPv6 route even when the server does.
+              const { address, family } =
+                addresses.find((entry) => entry.family === 4) ?? addresses[0]!;
+              const target = `${family === 6 ? `[${address}]` : address}:${request.port}`;
+              const tunnel = NodeHttp.request(proxy, {
+                method: "CONNECT",
+                path: target,
+                headers: { host: target },
+                agent: false,
+                // Bound the handshake below HTML measurement's six-second budget.
+                signal: AbortSignal.timeout(5_000),
+              });
+              client.once("close", () => tunnel.destroy());
+              tunnel.once("error", () => {
+                if (!client.destroyed) refuse(client, 5);
+              });
+              tunnel.once("connect", (response, socket, head) => {
+                if (client.destroyed) return void socket.destroy();
+                const status = response.statusCode ?? 0;
+                if (status < 200 || status >= 300) {
+                  socket.destroy();
+                  return refuse(client, 5);
+                }
+                if (head.length) socket.unshift(head);
+                client.off("data", holdEarly);
+                socket.once("close", () => client.destroy());
+                client.once("close", () => socket.destroy());
+                relay(track(socket));
+              });
+              tunnel.end();
+              return;
+            }
+            client.off("data", holdEarly);
             client.pause();
             // Try all checked addresses so broken IPv6 routes do not block IPv4 access.
             const upstream = track(
@@ -206,12 +252,7 @@ export const publicProxy = Effect.gen(function* () {
                     : callback(null, addresses[0]!.address, addresses[0]!.family),
               }),
             );
-            upstream.once("connect", () => {
-              client.write(reply(0));
-              for (const chunk of early) upstream.write(chunk);
-              upstream.pipe(client);
-              client.pipe(upstream);
-            });
+            upstream.once("connect", () => relay(upstream));
             upstream.on("close", () => client.destroy());
             client.on("close", () => upstream.destroy());
           });

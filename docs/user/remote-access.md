@@ -100,6 +100,12 @@ sudo t3 browser setup
 
 This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the T3 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
 
+To use an HTTP proxy for server browser tabs and the headless browser that checks and measures HTML visuals, set `T3CODE_PREVIEW_EGRESS_PROXY=http://host:port` in the server environment and restart T3. Leave it unset for the default behavior. Invalid settings prevent both browsers from starting. When you view a visual in chat, your device loads its resources separately.
+
+The server resolves names itself, sends a checked public IP to the proxy, preferring IPv4, and won't retry a refused connection directly. Use a proxy that accepts HTTP `CONNECT` to IP addresses without credentials, including on port 80 for HTTP.
+
+Server browser tabs still open loopback and private network addresses directly, such as `http://192.168.1.20:3000`. To open a private site by name, add the name to `NO_PROXY` (for example `NO_PROXY=dev.example.com,.lan`). Tabs load every host in `NO_PROXY` directly. HTML checks never load local addresses.
+
 ## Link another environment
 
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
