@@ -151,10 +151,10 @@ const focusedIn = (area: FocusArea, layer: "run" | "viewer" | null = null) =>
 /** The keys the run or the linked item takes while it has focus; the rest go to the page. */
 const layerKeys =
   (layer: "run" | "viewer") =>
-  ({ key, editable, composing, meta, ctrl, alt }: Html.KeyPayload) =>
+  ({ key, editable, composing, meta, ctrl, alt, repeat }: Html.KeyPayload) =>
     editable || composing || meta || ctrl || alt || !["Escape", "j", "k", "l"].includes(key)
       ? undefined
-      : WorkflowsMessage.PressedLayerKey({ layer, key });
+      : WorkflowsMessage.PressedLayerKey({ layer, key, repeat });
 
 /**
  * What the address keeps of the page: the open run and the linked item over it (apps/web's `pane`
@@ -374,7 +374,11 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   RequestedSideChatOf: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   PressedOpenLinkedPage: {},
   /** A key pressed while the run or the linked item has focus, which it closes or moves on from. */
-  PressedLayerKey: { layer: Schema.Literals(["run", "viewer"]), key: Schema.String },
+  PressedLayerKey: {
+    layer: Schema.Literals(["run", "viewer"]),
+    key: Schema.String,
+    repeat: Schema.Boolean,
+  },
   ReadiedFocus: {},
   SelectedEnvironment: { environmentId: EnvironmentId },
   PressedPoppedOutThread: { thread: ScopedThreadRef, action: PoppedOutThreadAction },
@@ -1308,7 +1312,8 @@ const WorkflowsViewBase = Html.component({
             : toggleLinked(r, links(), inLayer && layer === "run");
         }
         if (key === "Escape") {
-          if (area === "page") return stay(r);
+          // A held Escape goes back one step, not on to disarm or close what is under it.
+          if (area === "page" || repeat) return stay(r);
           if (area === "viewer" || area === "viewer-control") {
             return layer === "viewer"
               ? closeLinked(r)
@@ -1600,7 +1605,7 @@ const WorkflowsViewBase = Html.component({
         reference === null ? null : workflowReferencePage($.props.environmentId, reference);
       return route === null ? $ : $.emit(WorkflowsEvents.RequestedOpenRoute({ route }));
     },
-    PressedLayerKey: ($, { layer, key }) => {
+    PressedLayerKey: ($, { layer, key, repeat }) => {
       const r = resolve($.model, $.props, $.queries);
       const plan = ((): Plan => {
         switch (key) {
@@ -1621,6 +1626,8 @@ const WorkflowsViewBase = Html.component({
                   true,
                 );
           case "Escape":
+            // A held Escape closes one layer, not each layer under it.
+            if (repeat) return stay(r);
             // The linked item, then the run over the question, then back to the list.
             return layer === "viewer"
               ? closeLinked(r)

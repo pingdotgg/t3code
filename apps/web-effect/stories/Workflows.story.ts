@@ -182,6 +182,12 @@ it.effect(
       yield* play.press("1");
       yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
       yield* play.expect(questions).toBeFocused();
+      // Escape leaves the filter for the list; holding it must not disarm the choice.
+      yield* play.press("/");
+      yield* play.press("Escape");
+      yield* play.expect(questions).toBeFocused();
+      yield* play.press("Escape", { repeat: true });
+      yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
       // Enter leaves the filter for the list; holding it must not answer the armed question.
       yield* play.press("/");
       yield* play.expect(HtmlLocator.role("searchbox", { name: "Filter questions" })).toBeFocused();
