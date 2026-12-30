@@ -275,9 +275,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       nativeMarkdown(props.markdown, {
         fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
         math: mathEnabled,
+        lineDirections: props.userMessage === true,
         fileEmbedLabel,
       }),
-    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
+    [
+      props.markdown,
+      props.userMessage,
+      fileEmbedLabel,
+      mathEnabled,
+      windowsDrivePaths,
+      localFileLinks,
+    ],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {

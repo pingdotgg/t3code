@@ -21,6 +21,13 @@ describe("markdownWithTextDirection", () => {
     );
   });
 
+  it("gives each line of a sent message its own direction", () => {
+    const markdown = "مرحبا بك\nHello there\n\nReact مكتبة جميلة";
+    expect(markdownWithTextDirection(markdown, false, true)).toBe(
+      `${RLM}مرحبا بك\n\u200eHello there\n\n${RLM}React مكتبة جميلة`,
+    );
+  });
+
   it("skips code and keeps task list checkboxes intact", () => {
     const markdown = "```\nconst a = 'مرحبا';\n```\n\n- [ ] npm تشغيل الأوامر من المجلد الرئيسي";
     expect(markdownWithTextDirection(markdown)).toBe(

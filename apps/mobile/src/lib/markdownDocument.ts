@@ -19,6 +19,7 @@ import {
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { lineDirectionEdits } from "@t3tools/client-runtime/markdown-line-direction";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -890,12 +891,11 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
 }
 
 /**
- * The native renderer gives each paragraph the direction of its first letter, so an Arabic
- * line that opens with an English name renders left to right. Like the web's
- * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
- * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
+ * The native renderer reads a paragraph's direction from its first letter. Like web, each top-level
+ * block follows most of its words, so a paragraph whose first letter disagrees gets a direction mark.
+ * With `byLine`, each line of a top-level paragraph has its own direction, as in the composer.
  */
-export function markdownWithTextDirection(markdown: string, math = false): string {
+export function markdownWithTextDirection(markdown: string, math = false, byLine = false): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
   if (
     !hasRightToLeftLetter(markdown) &&
@@ -905,8 +905,15 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
   }
   const edits: MarkdownEdit[] = [];
   const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
+  const source = byLine ? splitLeadingBom(markdown)[1] : markdown;
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
+    const lineEdits =
+      byLine && block.type === "paragraph" ? lineDirectionEdits(block, source) : null;
+    if (lineEdits) {
+      edits.push(...lineEdits);
+      continue;
+    }
     const direction =
       textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;

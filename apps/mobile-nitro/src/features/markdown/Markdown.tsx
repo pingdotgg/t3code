@@ -1,4 +1,5 @@
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { markdownWithLineDirections } from "@t3tools/client-runtime/markdown-line-direction";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -90,10 +91,11 @@ function preparedForRenderer(
   // A user bubble shows its math as written.
   const text =
     Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
-  const preparedText =
+  const prepared =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  const preparedText = variant === "userBubble" ? markdownWithLineDirections(prepared) : prepared;
   return {
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),

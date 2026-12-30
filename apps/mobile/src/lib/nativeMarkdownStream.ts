@@ -16,6 +16,8 @@ import {
 export interface NativeMarkdownOptions {
   readonly fileLink: RegExp | undefined;
   readonly math: boolean;
+  /** A sent message: each of its lines has its own direction. */
+  readonly lineDirections?: boolean | undefined;
   readonly fileEmbedLabel?: ((href: string, standalone: boolean) => string | null) | undefined;
 }
 
@@ -32,13 +34,16 @@ const NO_FILE_HREFS: ReadonlySet<string> = new Set();
  */
 export function wholeNativeMarkdown(
   source: string,
-  { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
+  { fileLink, math, fileEmbedLabel, lineDirections }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
   const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
-    return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
+    return {
+      markdown: markdownWithTextDirection(rendered, math, lineDirections),
+      fileHrefs: NO_FILE_HREFS,
+    };
   }
   const content = markdownWithInlineFileLinks(
     markdownForNativeParsing(markdown),
@@ -47,7 +52,11 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(
+      markdownWithTableBreaks(files.markdown),
+      math,
+      lineDirections,
+    ),
     fileHrefs: files.fileHrefs,
   };
 }
@@ -153,6 +162,7 @@ export function nativeMarkdown(markdown: string, options: NativeMarkdownOptions)
     (known) =>
       known.options.fileLink === options.fileLink &&
       known.options.math === options.math &&
+      known.options.lineDirections === options.lineDirections &&
       known.options.fileEmbedLabel === options.fileEmbedLabel,
   );
   if (preparer === undefined) {

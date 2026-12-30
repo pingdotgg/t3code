@@ -1,3 +1,4 @@
+import { hasMixedLineDirections } from "@t3tools/client-runtime/markdown-line-direction";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
@@ -78,7 +79,10 @@ const cache = new Map<string, string>();
  * breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
  */
 export function userMessageMarkdown(source: string, shown: string): string | null {
-  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
+  // A plain text node has one side for all of its lines.
+  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown) && !hasMixedLineDirections(shown)) {
+    return null;
+  }
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);

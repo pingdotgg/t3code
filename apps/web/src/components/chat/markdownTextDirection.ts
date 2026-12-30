@@ -56,14 +56,14 @@ function isolateInlineCode(node: HastNode): void {
 }
 
 /**
- * Gives each top-level block the direction of its own words, so an Arabic or
- * Hebrew reply reads right to left beside English ones. Lines inside a list or
- * quote follow it, keeping markers and rules on one side. Inline code and math
- * stay out of the count and isolated left to right, so their punctuation stays put.
+ * Each top-level block follows its own words; lines in a list or quote follow it, so markers stay on
+ * one side. Inline code and math are not counted and stay left to right, so their punctuation stays put.
+ * `byLine` gives each line of a top-level paragraph its own direction, as in the composer.
  */
 export function rehypeTextDirection() {
-  return (tree: HastNode) => {
+  return (tree: HastNode, options?: { readonly byLine: boolean }) => {
     blockTextDirections(tree);
+    if (options?.byLine) tree.children?.forEach(lineTextDirections);
     isolateInlineCode(tree);
   };
 }
@@ -78,6 +78,43 @@ function blockTextDirections(tree: HastNode) {
     const dir = directionOf(block, true) ?? directionOf(block, false);
     if (dir) block.properties = { ...block.properties, dir };
   }
+}
+
+/**
+ * One block per line where lines differ in direction; a line without letters continues the one above.
+ * Each `<br>` ends its line's block, where it adds no height, so copied text keeps its line breaks.
+ */
+function lineTextDirections(block: HastNode) {
+  if (block.tagName !== "p" || scriptOf(block, false) !== "rtl") return;
+  const lines: HastNode[][] = [[]];
+  for (const child of block.children ?? []) {
+    const line = lines.at(-1)!;
+    // The line ending after a `<br>` stays beside it: a copy leaves it out only there.
+    if (lines.length > 1 && line.length === 0 && child.value?.startsWith("\n")) {
+      lines.at(-2)!.push({ type: "text", value: "\n" });
+      line.push({ ...child, value: child.value.slice(1) });
+    } else line.push(child);
+    if (child.tagName === "br") lines.push([]);
+  }
+  let previous: "rtl" | "ltr" | undefined;
+  const directions = lines.map((children) => {
+    const line = { children };
+    previous = directionOf(line, true) ?? directionOf(line, false) ?? previous;
+    return previous;
+  });
+  if (new Set(directions.filter(Boolean)).size < 2) return;
+  block.children = lines.flatMap((children, index) =>
+    children.length === 0
+      ? []
+      : [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["block"], dir: directions[index] },
+            children,
+          },
+        ],
+  );
 }
 
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */

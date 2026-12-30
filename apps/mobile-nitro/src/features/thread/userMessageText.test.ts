@@ -20,6 +20,11 @@ const citation = (text: string, comment?: string) =>
     ...(comment === undefined ? {} : { comment }),
   })})`;
 
+it("renders plain text as markdown when its lines read in different directions", () => {
+  expect(markdown("مرحبا\nHello")).toBe("مرحبا\nHello");
+  expect(markdown("مرحبا\nشكرا")).toBeNull();
+});
+
 describe("withoutAssistantCitations", () => {
   it("keeps only the typed text, because the bubble shows each citation as a chip", () => {
     expect(withoutAssistantCitations(`${citation("fixture")} next`)).toBe("next");

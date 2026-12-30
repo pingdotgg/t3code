@@ -127,12 +127,14 @@ internal class TextSegment(
         .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         .build()
       var widest = 0f
+      var hasRtlLine = false
       for (i in 0 until built.lineCount) {
         widest = max(widest, built.getLineWidth(i))
+        if (built.getParagraphDirection(i) < 0) hasRtlLine = true
       }
       val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
-      // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
-      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
+      // For narrow text with an RTL line, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
+      if (!exact && measuredW in 1 until layoutWidth && hasRtlLine) {
         built = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, measuredW)
           .setIncludePad(false)
           .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
