@@ -17,10 +17,12 @@ function noticeTitle(
   phase: EnvironmentConnectionPhase,
   environmentLabel: string,
   awaitingApproval: boolean,
+  expectedOffline: boolean,
   resolve: MessageResolver,
 ): string {
   const environment = environmentLabel;
   if (awaitingApproval) return resolve(msg`Waiting for ${{ environment }} to approve this device`);
+  if (expectedOffline) return resolve(msg`${{ environment }} is offline`);
   switch (phase) {
     case "offline":
       return resolve(msg("You are offline"));
@@ -68,9 +70,11 @@ function noticeDetail(
   resource: ConnectionNoticeResource,
   error: string | null,
   awaitingApproval: boolean,
+  expectedOffline: boolean,
   resolve: MessageResolver,
 ): string {
   if (error && awaitingApproval) return error;
+  if (expectedOffline) return resolve(CONNECTING_DETAIL[resource]);
   if (error) {
     return phase === "reconnecting"
       ? resolve(msg`The app will keep retrying automatically. ${{ error }}`)
@@ -103,15 +107,20 @@ export function EnvironmentConnectionNotice(props: {
   const m = useMessages();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
+  const expectedOffline = props.connection.expectedOffline === true;
 
   return (
     <View className="flex-1 items-center justify-center px-8">
       <View className="max-w-[320px] items-center gap-3">
-        {isRetrying ? (
+        {isRetrying && !expectedOffline ? (
           <AppActivityIndicator size="small" colorClassName={"accent-icon-muted"} />
         ) : (
           <SymbolView
-            name={props.connection.phase === "offline" ? "wifi.slash" : "bolt.horizontal.circle"}
+            name={
+              expectedOffline || props.connection.phase === "offline"
+                ? "wifi.slash"
+                : "bolt.horizontal.circle"
+            }
             size={24}
             tintColorClassName={"accent-icon-muted"}
             type="monochrome"
@@ -123,6 +132,7 @@ export function EnvironmentConnectionNotice(props: {
             props.connection.phase,
             props.environmentLabel,
             props.connection.awaitingApproval === true,
+            expectedOffline,
             m,
           )}
         </Text>
@@ -132,9 +142,10 @@ export function EnvironmentConnectionNotice(props: {
             props.resource,
             connectionErrorText(props.connection, m),
             props.connection.awaitingApproval === true,
+            expectedOffline,
             m,
           )}
-          {props.connection.traceId ? (
+          {props.connection.traceId && !expectedOffline ? (
             <ConnectionTraceId traceId={props.connection.traceId} />
           ) : null}
         </Text>

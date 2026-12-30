@@ -269,12 +269,19 @@ function ProblemBlock() {
     rows.push(
       <GroupedRow
         key="diagnosis"
-        icon="exclamationmark.triangle"
-        title={m(msg("What went wrong"))}
+        icon={connection.expectedOffline ? "info.circle" : "exclamationmark.triangle"}
+        title={
+          connection.expectedOffline ? m(msg("Connection details")) : m(msg("What went wrong"))
+        }
         subtitle={diagnosis.headline}
         subtitleLines={1}
         chevron
-        onPress={() => navigation.push("EnvironmentDiagnosis", { environmentId })}
+        onPress={() =>
+          navigation.push("EnvironmentDiagnosis", {
+            environmentId,
+            expectedOffline: connection.expectedOffline === true,
+          })
+        }
       />,
     );
   } else if (error !== null && entry.enabled && !connected && !outdated) {

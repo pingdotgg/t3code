@@ -314,7 +314,8 @@ function useFleetGraph() {
       environmentId: environment.environmentId,
       label: environment.label,
       machine: machineById.get(environment.environmentId)?.machine ?? null,
-      phase: environment.connection.phase,
+      phase:
+        environment.connection.expectedOffline === true ? "offline" : environment.connection.phase,
       enabled: environment.entry.enabled,
       routes: connectionRoutes(environment.entry).map((route) => ({
         id: connectionRouteId(route.target),

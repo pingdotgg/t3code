@@ -19,9 +19,11 @@ function noticeTitle(
   phase: EnvironmentConnectionPhase,
   environment: string,
   awaitingApproval: boolean,
+  expectedOffline: boolean,
   resolve: MessageResolver,
 ): string {
   if (awaitingApproval) return resolve(msg`Waiting for ${{ environment }} to approve this device`);
+  if (expectedOffline) return resolve(msg`${{ environment }} is offline`);
   switch (phase) {
     case "offline":
       return resolve(msg("You are offline"));
@@ -67,9 +69,11 @@ function noticeDetail(
   resource: ConnectionNoticeResource,
   error: string | null,
   awaitingApproval: boolean,
+  expectedOffline: boolean,
   resolve: MessageResolver,
 ): string {
   if (error !== null && awaitingApproval) return error;
+  if (expectedOffline) return resolve(CONNECTING_DETAIL[resource]);
   if (error !== null) {
     return phase === "reconnecting"
       ? resolve(msg`The app will keep retrying automatically. ${{ error }}`)
@@ -107,8 +111,10 @@ export function EnvironmentConnectionNotice(props: {
   const insets = useSafeArea("left", "right");
   const { connection } = props;
   const awaitingApproval = connection.awaitingApproval === true;
-  const retrying = connection.phase === "connecting" || connection.phase === "reconnecting";
-  const traceId = connection.traceId;
+  const expectedOffline = connection.expectedOffline === true;
+  const retrying =
+    !expectedOffline && (connection.phase === "connecting" || connection.phase === "reconnecting");
+  const traceId = expectedOffline ? null : connection.traceId;
   return (
     <View
       layout={{
@@ -124,7 +130,7 @@ export function EnvironmentConnectionNotice(props: {
           name={
             retrying
               ? "arrow.triangle.2.circlepath"
-              : connection.phase === "offline"
+              : expectedOffline || connection.phase === "offline"
                 ? "wifi.slash"
                 : "bolt.horizontal.circle"
           }
@@ -132,7 +138,13 @@ export function EnvironmentConnectionNotice(props: {
           color={theme.iconMuted}
         />
         <Text fontSize={18} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
-          {noticeTitle(connection.phase, props.environmentLabel, awaitingApproval, m)}
+          {noticeTitle(
+            connection.phase,
+            props.environmentLabel,
+            awaitingApproval,
+            expectedOffline,
+            m,
+          )}
         </Text>
         <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
           {noticeDetail(
@@ -140,6 +152,7 @@ export function EnvironmentConnectionNotice(props: {
             props.resource,
             connectionErrorText(connection, m),
             awaitingApproval,
+            expectedOffline,
             m,
           )}
         </Text>

@@ -171,7 +171,13 @@ export function EnvironmentListRow(props: {
             tile={
               <MachineTile
                 kind={resolveEnvironmentMachineKind(serverConfig)}
-                phase={off ? null : phase}
+                phase={
+                  off
+                    ? null
+                    : presentation?.connection.expectedOffline === true
+                      ? "available"
+                      : phase
+                }
               />
             }
             label={label}

@@ -1,4 +1,5 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
+import { connectionDotPhase } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
@@ -46,7 +47,7 @@ function EnvironmentRow(props: {
   const diagnosis = connectionDiagnosis(presentation, state, m);
   const connection = presentation?.connection;
   const status =
-    diagnosis?.headline ??
+    (connection?.expectedOffline ? null : diagnosis?.headline) ??
     (connection === undefined
       ? m(msg("Offline"))
       : // An unsupported client's error is its explanation; other errors show in the details.
@@ -92,7 +93,10 @@ function EnvironmentRow(props: {
               <View
                 layout={{ width: 6, height: 6 }}
                 style={{
-                  background: phaseColor(theme, connection?.phase ?? "offline"),
+                  background: phaseColor(
+                    theme,
+                    connection ? connectionDotPhase(connection) : "offline",
+                  ),
                   cornerRadius: 3,
                 }}
               />

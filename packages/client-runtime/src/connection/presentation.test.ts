@@ -13,6 +13,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionDotPhase,
   connectionListStatus,
   connectionStatusText,
   connectionStatusTitle,
@@ -75,15 +76,16 @@ describe("connection presentation", () => {
         }),
         alwaysOn,
       );
-      return connectionListStatus(connection, true);
+      return [connectionListStatus(connection, true), connectionDotPhase(connection)];
     };
-    const failing = "Can't connect · trying again";
-    expect(presented("tunnel_down", 1, false)).toBe("Offline");
-    expect(presented("tunnel_down", 15, true)).toBe("Offline");
-    expect(presented("tunnel_down", 14, true)).toBe(failing);
-    expect(presented("tunnel_down", 1)).toBe(failing);
+    const offline = ["Offline", "available"];
+    const failing = ["Can't connect · trying again", "reconnecting"];
+    expect(presented("tunnel_down", 1, false)).toEqual(offline);
+    expect(presented("tunnel_down", 15, true)).toEqual(offline);
+    expect(presented("tunnel_down", 14, true)).toEqual(failing);
+    expect(presented("tunnel_down", 1)).toEqual(failing);
     // The machine is on, so something on it needs attention.
-    expect(presented("origin_unreachable", 15, false)).toBe(failing);
+    expect(presented("origin_unreachable", 15, false)).toEqual(failing);
   });
 
   it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {

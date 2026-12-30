@@ -7,6 +7,7 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
+import { connectionDotPhase } from "@t3tools/client-runtime/connection";
 import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -72,7 +73,7 @@ function EnvironmentPickerRow(props: {
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
   const status =
-    diagnosis?.headline ??
+    (connection?.expectedOffline ? null : diagnosis?.headline) ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
@@ -95,7 +96,11 @@ function EnvironmentPickerRow(props: {
               {props.title}
             </Text>
             <View className="flex-row items-center gap-1.5">
-              <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
+              <ConnectionStatusDot
+                state={connection ? connectionDotPhase(connection) : "offline"}
+                pulse={false}
+                size={6}
+              />
               <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
                 {status}
               </Text>

@@ -205,8 +205,8 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
     problemRows.push(
       <ListRow
         key="diagnosis"
-        icon="exclamationmark.triangle"
-        label={gt`What went wrong`}
+        icon={connection.expectedOffline ? "info.circle" : "exclamationmark.triangle"}
+        label={connection.expectedOffline ? gt`Connection details` : gt`What went wrong`}
         description={diagnosis.headline}
         oneLine
         onPress={() => navigation.navigate("SettingsEnvironmentDiagnosis", { environmentId })}

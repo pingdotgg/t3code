@@ -220,7 +220,11 @@ function ConnectedCloudEnvironmentRow(props: {
       connectionErrorTraceId={
         enabled && !expectedOffline ? props.environment.connectionErrorTraceId : null
       }
-      connectionState={enabled || unsupported ? props.environment.connectionState : "available"}
+      connectionState={
+        (enabled || unsupported) && !expectedOffline
+          ? props.environment.connectionState
+          : "available"
+      }
       awaitingApproval={enabled && presentation?.connection.awaitingApproval === true}
       errorExpanded={props.errorExpanded}
       label={props.environment.environmentLabel}

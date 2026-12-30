@@ -90,6 +90,7 @@ export function ConnectionEnvironmentRow(props: {
     : null;
   const isRetrying =
     enabled &&
+    !expectedOffline &&
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
   const handleSave = async () => {
@@ -127,7 +128,11 @@ export function ConnectionEnvironmentRow(props: {
         >
           <View className="flex-row items-center gap-1.5">
             <ConnectionStatusDot
-              state={enabled || unsupported ? props.environment.connectionState : "available"}
+              state={
+                (enabled || unsupported) && !expectedOffline
+                  ? props.environment.connectionState
+                  : "available"
+              }
               pulse={isRetrying}
               size={8}
             />

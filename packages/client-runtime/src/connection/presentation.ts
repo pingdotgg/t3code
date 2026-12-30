@@ -174,6 +174,13 @@ export function connectionStatusTitle(
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
+/** The phase a status dot shows. A machine that is most likely switched off gets the neutral one. */
+export function connectionDotPhase(
+  connection: Pick<EnvironmentConnectionPresentation, "phase" | "expectedOffline">,
+): EnvironmentConnectionPhase {
+  return connection.expectedOffline === true ? "available" : connection.phase;
+}
+
 /** An environment's status in a list: one short line. Its own page says what went wrong. */
 export function connectionListStatus(
   connection: Pick<EnvironmentConnectionPresentation, "phase"> & {

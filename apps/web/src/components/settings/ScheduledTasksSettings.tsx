@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { connectionDotPhase, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -694,7 +694,9 @@ function ScheduledTaskEnvironmentList({
                 }
               >
                 <ConnectionStatusDot
-                  dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
+                  dotClassName={connectionPhaseDotClassName(
+                    connectionDotPhase(environment.connection),
+                  )}
                   tooltipText={connectionStatusTitle(environment.connection, messages)}
                 />
                 <span className="text-xs text-muted-foreground">

@@ -2,6 +2,7 @@ import { availableCloudEnvironmentPresentation } from "@t3tools/client-runtime/c
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectionDotPhase,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
   hasSavedBearerRoute,
@@ -199,7 +200,7 @@ function ConnectedCloudRow({ presentation }: { readonly presentation: Environmen
     <CloudRowShell
       label={presentation.entry.target.label}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
-      phase={live ? connection.phase : "available"}
+      phase={live ? connectionDotPhase(connection) : "available"}
       statusText={statusText}
       failed={
         live &&
