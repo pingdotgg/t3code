@@ -79,11 +79,10 @@ export interface HandoffExtra {
 
 /** A repository inside a No project folder, which a move leaves behind. */
 export interface NestedRepository {
-  /** Without credentials: the moved conversation shows it. */
-  readonly remoteUrl: string | null;
-  readonly commit: string | null;
-  /** Why a fresh clone would lack some of its work, or null when nothing would be missing. */
+  /** Why the move must stop, or null when a fresh clone would have the same work. */
   readonly unsaved: string | null;
+  /** Where to clone it from, only when that is certain and holds no credentials. */
+  readonly source: string | null;
 }
 
 /** Branches a move makes there for work that came from a subagent's own checkout. */
@@ -344,17 +343,10 @@ const resolveRelativeSubmoduleUrl = (
   return pathService.resolve(resolvedBase, rawUrl);
 };
 
-const withoutCredentials = (remoteUrl: string): string => {
-  try {
-    const url = new URL(remoteUrl);
-    if (url.protocol !== "ssh:") url.username = "";
-    url.password = "";
-    url.search = "";
-    return url.toString();
-  } catch {
-    return remoteUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
-  }
-};
+const UNREADABLE: NestedRepository = { unsaved: "could not be checked by Git", source: null };
+
+/** Just a host and a path. Anything else, such as a user, a query or a helper, could hold a secret. */
+const PLAIN_REMOTE = /^(?:https:\/\/|ssh:\/\/git@|git@)[\w.-]{1,200}[:/][\w.~/-]{1,200}$/;
 
 const gitSubcommand = (args: ReadonlyArray<string>): string => {
   for (let index = 0; index < args.length; index++) {
@@ -1706,12 +1698,22 @@ const make = Effect.gen(function* () {
   )(
     function* (cwd: string) {
       // With broken metadata Git would answer for a repository around this folder.
-      if ((yield* outPath(cwd, ["rev-parse", "--show-prefix"])) !== "") return null;
-      const commit = (yield* canPack(cwd)) ? yield* out(cwd, ["rev-parse", "HEAD"]) : null;
-      const remote = yield* readFirstRemote(cwd, [
-        "origin",
-        ...(yield* out(cwd, ["remote"])).split("\n").filter(Boolean),
-      ]);
+      if ((yield* outPath(cwd, ["rev-parse", "--show-prefix"])) !== "") return UNREADABLE;
+      const gitPath = (name: string) =>
+        outPath(cwd, ["rev-parse", "--path-format=absolute", "--git-path", name]);
+      const commit = yield* out(cwd, ["rev-parse", "--verify", "HEAD"]);
+      const index = yield* listIndexGitlinks(cwd, {});
+      if (index.flagged) {
+        return { unsaved: "has files whose changes Git is told to skip", source: null };
+      }
+      for (const submodule of [
+        yield* gitPath("modules"),
+        ...[...index.staged.keys()].map((name) => path.join(cwd, name, ".git")),
+      ]) {
+        if (yield* fileSystem.exists(submodule)) {
+          return { unsaved: "has submodules", source: null };
+        }
+      }
       const status = yield* git(
         cwd,
         [
@@ -1722,49 +1724,39 @@ const make = Effect.gen(function* () {
           "status.showStash=false",
           "status",
           "--porcelain=v2",
-          "--ignore-submodules=none",
           "--untracked-files=normal",
         ],
         { outputMode: "truncate" },
       );
+      if (status.stdout !== "" || status.stdoutTruncated) {
+        return { unsaved: "has uncommitted changes", source: null };
+      }
       // A shallow clone of a tag has no remote branch. Its boundary commits came from the remote.
-      const boundary = yield* fileSystem
-        .readFileString(
-          yield* outPath(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "shallow"]),
-        )
-        .pipe(Effect.orElseSucceed(() => ""));
+      const shallow = yield* gitPath("shallow");
+      const boundary = (yield* fileSystem.exists(shallow))
+        ? yield* fileSystem.readFileString(shallow)
+        : "";
       // Older Git also negates what --stdin reads after --not, so --stdin comes first.
       const unpushed = yield* git(
         cwd,
-        [
-          "rev-list",
-          "-n",
-          "1",
-          "--stdin",
-          ...(commit === null ? [] : ["HEAD"]),
-          "--branches",
-          "--not",
-          "--remotes",
-        ],
+        ["rev-list", "-n", "1", "--stdin", commit, "HEAD", "--branches", "--not", "--remotes"],
         { stdin: boundary.replace(/^(?=[0-9a-f])/gm, "^") },
       );
+      if (unpushed.stdout.trim() !== "") {
+        return { unsaved: "has commits that are not on a remote branch", source: null };
+      }
+      if (yield* ok(cwd, ["rev-parse", "--verify", "--quiet", "refs/stash"])) {
+        return { unsaved: "has stashed changes", source: null };
+      }
+      // With several remotes, the commit may be on another one than the one named.
+      const remotes = (yield* out(cwd, ["remote"])).split("\n");
+      const url = remotes.length === 1 && remotes[0] ? yield* readRemoteUrl(cwd, remotes[0]) : null;
       return {
-        remoteUrl: remote === null ? null : withoutCredentials(remote.url),
-        commit,
-        unsaved:
-          status.stdout !== "" || status.stdoutTruncated
-            ? "has uncommitted changes"
-            : unpushed.stdout.trim() !== ""
-              ? "has commits that are not on a remote"
-              : (yield* ok(cwd, ["rev-parse", "--verify", "--quiet", "refs/stash"]))
-                ? "has stashed changes"
-                : null,
+        unsaved: null,
+        source: url !== null && PLAIN_REMOTE.test(url) ? `${url} at commit ${commit}` : null,
       };
     },
-    Effect.orElseSucceed(() => null),
-    Effect.map(
-      (found) => found ?? { remoteUrl: null, commit: null, unsaved: "cannot be read by Git" },
-    ),
+    Effect.orElseSucceed(() => UNREADABLE),
   );
 
   const resolveDestinationSubmoduleMode = Effect.fn("HandoffGit.resolveDestinationSubmoduleMode")(

@@ -618,11 +618,11 @@ const make = Effect.gen(function* () {
   const conversation = (
     threadId: ThreadId,
     destination: MoveDestination,
-    reports: ReadonlyArray<string>,
+    reports: () => ReadonlyArray<string>,
   ) =>
     shownMessages(threadId, destination).pipe(
       Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
-        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports().map((text) => ({
           role: "assistant",
           text,
           createdAt: DateTime.formatIso(now),
@@ -766,6 +766,8 @@ const make = Effect.gen(function* () {
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
+    /** Found while packing. The clones can change afterwards, so a retry reports these. */
+    repositories?: ReadonlyArray<string>;
   }
   const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
@@ -868,14 +870,15 @@ const make = Effect.gen(function* () {
           });
         }
         const archive = yield* HandoffScratch.pack(
-          tempDir,
           project.workspaceRoot,
           thread.worktreePath,
+          tempDir,
           git.inspectNested,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+        recovery.repositories = archive.repositories;
         // Remember a replacement before POST. Shutdown can lose the reply to a stored archive.
         return yield* upload(
           scope,
@@ -960,19 +963,8 @@ const make = Effect.gen(function* () {
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
       // Clients hide the continuation prompt, so what stayed here is told in the conversation.
-      const leftBehind =
-        scratch === undefined
-          ? null
-          : yield* HandoffScratch.leftBehind(
-              project?.workspaceRoot ?? "",
-              thread.worktreePath,
-              git.inspectNested,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
-      const messagesToMove = yield* conversation(threadId, handoff, [
-        ...(leftBehind === null ? [] : [leftBehind]),
+      const messagesToMove = yield* conversation(threadId, handoff, () => [
+        ...(scratch === undefined ? [] : HandoffScratch.leftBehind(recovery.repositories)),
         ...subagentReports(subagents, extras),
       ]);
       const importArgs = {
@@ -1004,7 +996,10 @@ const make = Effect.gen(function* () {
             scope,
             ProjectToolkit.tools.t3_thread_import,
             handoff.environmentId,
-            scratch === undefined ? args : { ...args, scratch },
+            // A replaced archive brings its own list of what stayed here.
+            scratch === undefined
+              ? args
+              : { ...args, scratch, messages: messagesToMove(args.messageContext === true) },
           ),
         );
       const sendImport = importWith({ ...importArgs, ...optional }).pipe(
@@ -1431,7 +1426,7 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
         if (project !== undefined) {
-          yield* HandoffScratch.check(
+          yield* HandoffScratch.scan(
             project.workspaceRoot,
             thread.worktreePath,
             git.inspectNested,
