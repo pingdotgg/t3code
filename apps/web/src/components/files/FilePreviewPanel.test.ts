@@ -532,16 +532,19 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
       [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b\'a0ABC}`, "日本\u00a0ABC"],
-      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset79 K;}}\f0 \'c7\'d1\'b1\'db}`, "한글"],
       [
-        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset80 S;}}\f0 \'d6\'d0\'ce\'c4\'a0OK}`,
-        "中文\u00a0OK",
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset79 K;}}\f0 \'c7\'d1\'b1\'db\'a1\'a9\'80\'81A}`,
+        "한글–\u00a0₩A",
       ],
       [
-        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset81 T;}}\f0 \'a4\'a4\'a4\'e5\'a0OK}`,
-        "中文\u00a0OK",
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset80 S;}}\f0 \'d6\'d0\'a1\'ab\'ce\'c4\'a0\'b0\'fd\'fdOK}`,
+        "中\u301c文\u00a0褒©OK",
       ],
-      [String.raw`{\rtf1\mac\ansicpg10002 \'a4\'a4\'a4\'e5\'a0OK}`, "中文\u00a0OK"],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset81 T;}}\f0 \'a4\'a4\'a1\'45\'a4\'e5\'a0\'fdOK}`,
+        "中\u00b7文\u00a0©OK",
+      ],
+      [String.raw`{\rtf1\mac\ansicpg10002 \'a4\'a4\'a1\'45\'a4\'e5\'a0OK}`, "中\u00b7文\u00a0OK"],
       [
         String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset83 H;}}\f0 \'f9\'ec\'e5\'ed \'81\'c0}`,
         "שלום \u05f2\u05b7\u05dc\u05b9",

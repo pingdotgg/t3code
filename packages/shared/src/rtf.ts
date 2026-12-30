@@ -115,11 +115,7 @@ const RTF_CODE_PAGES = new Map([
   [949, "euc-kr"],
   [950, "big5"],
   [10000, "macintosh"],
-  [10001, "shift_jis"],
-  [10002, "big5"],
-  [10003, "euc-kr"],
   [10007, MAC_CYRILLIC],
-  [10008, "gbk"],
   [20866, "koi8-r"],
   [21866, "koi8-u"],
   [28591, "iso-8859-1"],
@@ -256,24 +252,163 @@ function rtfDecoder(label: string): RtfDecoder {
   };
 }
 
-// Mac Japanese, Simplified Chinese, and Traditional Chinese use a lone A0 as a no-break space.
-// TextDecoder has no Mac variant of any of them: it rejects A0 or pairs it with the next letter.
-function macAsianRtfDecoder(label: string): RtfDecoder {
-  const decoder = rtfDecoder(label);
-  const startsPair = (byte: number) =>
-    label === "shift_jis"
-      ? byte > 0x80 && byte < 0xfd && (byte < 0xa0 || byte > 0xdf)
-      : byte > 0x80 && byte < 0xff;
+interface MacAsianSpec {
+  readonly label: string;
+  readonly isLead: (byte: number) => boolean;
+  readonly isTrail: (byte: number) => boolean;
+  readonly single: Readonly<Record<number, string>>;
+  readonly pairs?: Readonly<Record<number, string>>;
+}
+
+const isEucLead = (byte: number) => byte >= 0xa1 && byte <= 0xfc;
+const isEucTrail = (byte: number) => byte >= 0xa1 && byte <= 0xfe;
+
+// Apple's Mac CJK code pages add Mac single-byte characters and differ from WHATWG Big5/EUC-KR/GBK
+// on a small set of standard two-byte punctuation and symbol mappings
+// (unicode.org/Public/MAPPINGS/VENDORS/APPLE/{CHINTRAD,KOREAN,CHINSIMP}.TXT, hints stripped).
+const MAC_CHINESE_SINGLE: Readonly<Record<number, string>> = {
+  0xa0: "\u00a0",
+  0xfd: "\u00a9",
+  0xfe: "\u2122",
+  0xff: "\u2026",
+};
+
+const MAC_ASIAN_CODE_PAGES: ReadonlyMap<number, MacAsianSpec> = new Map<number, MacAsianSpec>([
+  [
+    10001,
+    {
+      label: "shift_jis",
+      isLead: (byte) => byte > 0x80 && byte < 0xfd && (byte < 0xa0 || byte > 0xdf),
+      isTrail: (byte) => byte >= 0x40 && byte <= 0xfc && byte !== 0x7f,
+      single: { 0xa0: "\u00a0" },
+    },
+  ],
+  [
+    10002,
+    {
+      label: "big5",
+      isLead: isEucLead,
+      isTrail: (byte) => (byte >= 0x40 && byte <= 0x7e) || isEucTrail(byte),
+      single: { 0x80: "\\", ...MAC_CHINESE_SINGLE },
+      pairs: {
+        0xa145: "\u00b7",
+        0xa14b: "\u22ef",
+        0xa14d: "\uff0c",
+        0xa14e: "\u3001",
+        0xa14f: "\uff0e",
+        0xa150: "\uff0e",
+        0xa151: "\uff1b",
+        0xa152: "\uff1a",
+        0xa153: "\uff1f",
+        0xa154: "\uff01",
+        0xa15a: "\uff3f",
+        0xa17d: "\uff08",
+        0xa17e: "\uff09",
+        0xa1a1: "\uff5b",
+        0xa1a2: "\uff5d",
+        0xa1a3: "\u3014",
+        0xa1a4: "\u3015",
+        0xa1c2: "\u203e",
+        0xa1c3: "\u203e",
+        0xa1c5: "\uff3f",
+        0xa1cb: "\ufe4b",
+        0xa1e3: "\u223c",
+        0xa1f3: "\u2609",
+        0xa241: "\uff0f",
+        0xa242: "\uff3c",
+        0xa244: "\u00a5",
+        0xa246: "\u00a2",
+        0xa247: "\u00a3",
+        0xa279: "\u2502",
+      },
+    },
+  ],
+  [
+    10003,
+    {
+      label: "euc-kr",
+      isLead: (byte) => byte >= 0xa1 && byte <= 0xfe,
+      isTrail: isEucTrail,
+      single: {
+        0x80: "\u00a0",
+        0x81: "\u20a9",
+        0x82: "\u2013",
+        0x83: "\u00a9",
+        0x84: "\uff3f",
+        0xff: "\u2026",
+      },
+      pairs: {
+        0xa1a9: "\u2013",
+        // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+        0xa1aa: "\u2014",
+        0xa1ab: "\u2016",
+        0xa1ad: "\u301c",
+        0xa1cb: "\u00a2",
+        0xa1cc: "\u00a3",
+        0xa1cd: "\u00a5",
+        0xa1fe: "\u00ac",
+        0xa2a6: "\u02dc",
+        0xa2c1: "\u25c9",
+        0xa3fe: "\u203e",
+      },
+    },
+  ],
+  [
+    10008,
+    {
+      label: "gbk",
+      isLead: isEucLead,
+      isTrail: isEucTrail,
+      single: { 0x80: "\u00fc", ...MAC_CHINESE_SINGLE },
+      pairs: {
+        0xa1ab: "\u301c",
+        0xa1ad: "\u22ef",
+        0xa1e9: "\u00a2",
+        0xa1ea: "\u00a3",
+        0xa3a4: "\u00a5",
+        0xa3fe: "\u203e",
+        0xa6d9: "\uff0c",
+        0xa6da: "\u3002",
+        0xa6db: "\u3001",
+        0xa6dc: "\uff1a",
+        0xa6dd: "\uff1b",
+        0xa6de: "\uff01",
+        0xa6df: "\uff1f",
+        0xa6ec: "\u3016",
+        0xa6ed: "\u3017",
+        0xa6f3: "\u22ef",
+      },
+    },
+  ],
+]);
+
+// TextDecoder has no Mac CJK variants, so intercept Mac single-byte additions and two-byte
+// differences before delegating the surrounding runs to the base encoding.
+function macAsianRtfDecoder(spec: MacAsianSpec): RtfDecoder {
+  const decoder = rtfDecoder(spec.label);
   return {
     decode: (bytes) => {
       let text = "";
       let start = 0;
       for (let i = 0; i < bytes.length; i++) {
         const byte = bytes[i]!;
-        if (byte === 0xa0) {
-          text += `${decoder.decode(bytes.subarray(start, i))}\u00a0`;
+        const single = spec.single[byte];
+        if (single !== undefined) {
+          text += `${decoder.decode(bytes.subarray(start, i))}${single}`;
           start = i + 1;
-        } else if (startsPair(byte)) i++;
+          continue;
+        }
+        if (spec.isLead(byte) && i + 1 < bytes.length) {
+          const next = bytes[i + 1]!;
+          if (spec.isTrail(next)) {
+            const pair = spec.pairs?.[(byte << 8) | next];
+            if (pair !== undefined) {
+              text += `${decoder.decode(bytes.subarray(start, i))}${pair}`;
+              start = i + 2;
+            }
+            i++;
+          }
+        }
       }
       return text + decoder.decode(bytes.subarray(start));
     },
@@ -288,12 +423,11 @@ export function rtfFontDecoder(charset: number): RtfDecoder | undefined {
 export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
   const singleByte = SINGLE_BYTE_CODE_PAGES.get(value);
   if (singleByte) return singleByte;
+  const macAsian = MAC_ASIAN_CODE_PAGES.get(value);
+  if (macAsian) return macAsianRtfDecoder(macAsian);
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  if (!label) return;
-  return value === 10001 || value === 10002 || value === 10008
-    ? macAsianRtfDecoder(label)
-    : rtfDecoder(label);
+  return label ? rtfDecoder(label) : undefined;
 }
 
 export interface RtfCharacterStyle {
