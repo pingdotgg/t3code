@@ -5644,7 +5644,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.handoff?.state === "departed" ||
         isProviderNativeSubagentThread(thread);
       // An idle thread dispatches immediately, bypassing queued-wake validation.
-      const outdated = entries.map(
+      const outdated = entries.some(
         ({ entry, link }) =>
           wake?.notification.source.kind === "monitor" &&
           entry.watch !== null &&
@@ -5665,22 +5665,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             link?.watch?.startedAt !== entry.startedAt ||
             (entry.watch !== null && entry.pushedAtBefore !== link.watch.pushedAt),
         ) ||
-        (wake && (inactive || raced)) ||
-        // One wake cannot drop the news of just some of its pull requests; the sender splits it.
-        (entries.length > 1 && outdated.some(Boolean))
+        // Dropping only the wake would record its news as told.
+        (wake && (inactive || raced || outdated))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause:
-            "The pull request watch ended, its thread was archived or a push replaced its head while it was read.",
+            "The pull request watch ended, its thread was archived, the pull request closed or a push replaced its head while it was read.",
         });
       }
       for (const { entry } of entries) {
         const { includesRemarks: _, ...mutation } = entry;
         yield* dispatchThreadMutation(mutation, events, effects);
       }
-      if (wake === undefined || outdated[0]) return;
+      if (wake === undefined) return;
       const { sections, ...wakeMessage } = wake;
       const stamps = entries.map(({ entry, key }, index) => ({
         ...key,
@@ -6215,14 +6214,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
       // The watch already counts this news as told, so cancelling its wake would lose it for good.
-      const watchNewsQueued = queuedMessages.values().some((message) =>
-        monitorPullRequestStamps(message.notification?.source).some(
-          (stamp) =>
-            stamp.watchEnded !== true &&
-            // Without the messages, news of a watch that already ended counts as stale.
-            !isStalePullRequestWatchStamp({ thread, messages: [] }, stamp),
-        ),
-      );
+      const watchNewsQueued = queuedMessages
+        .values()
+        .some((message) =>
+          monitorPullRequestStamps(message.notification?.source).some(
+            (stamp) =>
+              stamp.watchEnded !== true &&
+              !isStalePullRequestWatchStamp(
+                { thread, messages: [...queuedMessages.values()] },
+                stamp,
+              ),
+          ),
+        );
       const runningRunExists = projection.runs.some((run) =>
         ["preparing", "starting", "running", "waiting"].includes(run.status),
       );
@@ -6257,7 +6260,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : queuedMessageExists
             ? "has a queued message. Send it or remove it from the queue before settling."
             : watchNewsQueued
-              ? "has a pull request update its agent has not read yet. Let the agent read it, or stop watching the pull request, before settling."
+              ? "has a pull request update its agent has not read yet. Let the agent read it, or remove it from the queue, before settling."
               : awaitedSessionWorkExists
                 ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
                 : null;

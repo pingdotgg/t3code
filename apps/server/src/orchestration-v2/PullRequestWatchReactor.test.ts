@@ -2016,7 +2016,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           stack: null,
         });
         const wakeMessageId = MessageId.make(`${threadId}-wake`);
-        yield* orchestrator.dispatch({
+        const deliverable = mode === "open" || mode === "closed notice" || mode === "reopened";
+        const wake = orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
           commandId: CommandId.make(`${threadId}-wake`),
           threadId,
@@ -2034,8 +2035,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             },
           },
         });
+        // A refused wake must leave its news untold, so the next read can report it.
+        yield* deliverable ? wake : Effect.flip(wake);
         const after = yield* orchestrator.getThreadProjection(threadId);
-        const deliverable = mode === "open" || mode === "closed notice" || mode === "reopened";
+        if (!deliverable) assert.equal(after.thread.pullRequests?.[0]?.watch?.wakes, watch.wakes);
         assert.deepEqual(
           after.runs.map((run) => [run.userMessageId, run.status]),
           deliverable ? [[wakeMessageId, "starting"]] : [],
@@ -2045,6 +2048,179 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           deliverable ? [wakeMessageId] : [],
         );
       }),
+  );
+
+  it.effect("settling keeps an unread review and the notice that ended its watch", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, key, watch } = yield* createWatchedThread("ended-unread");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-work`),
+        threadId,
+        messageId: MessageId.make(`${threadId}-work`),
+        text: "work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const read = (name: string, next: typeof watch | null) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`${threadId}-${name}`),
+          threadId,
+          ...key,
+          startedAt: watch.startedAt,
+          watch: next,
+          wake: {
+            messageId: MessageId.make(`${threadId}-${name}`),
+            text: name,
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary: name },
+            includesRemarks: true,
+          },
+        });
+      yield* read("review", { ...watch, wakes: 1 });
+      yield* read("merged", null);
+      // A turn the provider failed leaves the queue held.
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make(`${threadId}-work-failed`),
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: runs.map((run) => ({
+          id: EventId.make(`${run.id}-work-failed`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload:
+            run.status === "queued"
+              ? { ...run, queueHeld: true }
+              : { ...run, status: "failed", completedAt: now },
+        })),
+        effects: [],
+      });
+      const queued = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+        runs.filter((run) => run.status === "queued"),
+      );
+      const settle = (name: string) =>
+        orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`${threadId}-${name}`),
+          threadId,
+        });
+      assert.lengthOf(yield* queued, 2);
+      const refused = yield* Effect.flip(settle("settle-unread"));
+      assert.include(String(refused.cause), "pull request update");
+      assert.lengthOf(yield* queued, 2);
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${threadId}-remove-review`),
+        threadId,
+        runId: (yield* queued)[0]!.id,
+      });
+      yield* settle("settle-after-removal");
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.settledOverride, "settled");
+    }),
+  );
+
+  it.effect("wakes a settled thread whose closed pull request reopened with a new review", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, watch } = yield* createWatchedThread("reopened-while-settled");
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(`${threadId}-settle`),
+        threadId,
+      });
+      const at = DateTime.formatIso(yield* DateTime.now);
+      const closed = orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make(`${threadId}-closed`),
+        threadId,
+        ...key,
+        snapshot: {
+          state: "closed",
+          title: "Watched pull request",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          closedAt: at,
+          syncedAt: at,
+        },
+        stack: null,
+      });
+      const approval: PullRequestComment = {
+        id: "approval",
+        kind: "review",
+        author: { login: "reviewer", name: null, avatarUrl: null },
+        body: "Looks good.",
+        createdAt: DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse(watch.remarksThrough) + 1_000),
+        ),
+        url: null,
+        path: null,
+        reviewState: "approved",
+      };
+      let reads = 0;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              // The closed status lands while the host is being read.
+              detail: () =>
+                Effect.suspend(() => (reads++ === 0 ? Effect.orDie(closed) : Effect.void)).pipe(
+                  Effect.as({
+                    ...watchedPullRequestDetail({
+                      projectId: ProjectId.make(`${threadId}-project`),
+                      number: key.number,
+                      at,
+                    }),
+                    checks: [],
+                  }),
+                ),
+              activity: () =>
+                Effect.succeed({
+                  comments: [approval],
+                  commentCount: 1,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      const link = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0],
+      );
+      yield* reactor.sweep;
+      assert.deepEqual((yield* link)?.watch?.remarkIds, []);
+
+      yield* reactor.sweep;
+      const { messages, runs } = yield* orchestrator.getThreadRecords(threadId, [
+        "messages",
+        "runs",
+      ]);
+      assert.lengthOf(messages, 1);
+      assert.include(messages[0]!.text, "Looks good.");
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        ["starting"],
+      );
+      assert.equal((yield* link)?.snapshot?.state, "open");
+      assert.isNull((yield* orchestrator.getThreadShell(threadId))?.settledOverride);
+    }),
   );
 
   it.effect("keeps an agent's own merge known until the read that ends its watch silently", () =>
