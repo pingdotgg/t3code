@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -82,6 +82,38 @@ describe("liveThoughtLine", () => {
     ["**First**\n\n```inline```\n\n**Second**\n", "Second"],
   ])("follows the latest completed heading outside fenced code in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it("tracks completed headings across streamed fences and corrections to earlier lines", () => {
+    const start = "**First**\n" + "Still working.\n".repeat(700);
+    const fenced = start + "```md\n**Example**\n";
+    expect(liveThoughtLine(fenced)).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**")).toBe("First");
+    expect(liveThoughtLine(fenced + "```\n**Next**\n")).toBe("Next");
+    expect(liveThoughtLine(start + "Intro\n**Example**\n```\n**Next**\nMore")).toBe("Example");
+  });
+
+  it("extends a long unfinished sentence and drops it when an earlier line is rewritten", () => {
+    const lines = "still working\n".repeat(700);
+    const text = "still working ".repeat(700);
+    expect(liveThoughtLine(lines + "on it")).toBe(text + "on it");
+    expect(liveThoughtLine(lines + "on it\n- now. Later")).toBe(text + "on it now.");
+    expect(liveThoughtLine("Now " + lines + "on it")).toBe("Now " + text + "on it");
+  });
+
+  it.each([
+    ["an early one with an identifier", "I checked user_id.\n"],
+    ["a late one", "still working\n".repeat(200) + "I checked user_id.\n"],
+  ])("does not rescan a growing thought after its first sentence: %s", (_name, start) => {
+    const thought = start + "Checking [field] references\n".repeat(2000);
+    const expected = start.trim().replaceAll("\n", " ");
+    using replace = vi.spyOn(String.prototype, "replace");
+    for (let end = 200; end < thought.length; end += 200) {
+      const line = liveThoughtLine(thought.slice(0, end));
+      if (end >= start.length) expect(line).toBe(expected);
+    }
+    const scanned = replace.mock.contexts.map((text) => String(text).length);
+    expect(Math.max(...scanned)).toBeLessThanOrEqual(4096);
   });
 
   it.each([
@@ -291,6 +323,37 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+});
+
+describe("summarizeToolGroup steps that did not happen", () => {
+  type Status = NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>;
+  const step = (
+    itemType: "file_change" | "command_execution",
+    toolLifecycleStatus: Status | undefined,
+    extra: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: "step",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    label: "Step",
+    tone: "tool",
+    itemType,
+    ...(toolLifecycleStatus && { toolLifecycleStatus }),
+    ...extra,
+  });
+  const edit = (file: string, status?: Status) =>
+    step("file_change", status, { changedFiles: [file] });
+  const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
+    step("command_execution", status, { structuredPayload: commandItem(fields) });
+
+  it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
+    ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
+    ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
+    ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
+    ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
+    ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
+  ])("says %s", (summary, entries) => {
+    expect(summarizeToolGroup(entries).summary).toBe(summary);
   });
 });
 

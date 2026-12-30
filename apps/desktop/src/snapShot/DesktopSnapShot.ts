@@ -825,6 +825,16 @@ export const make = Effect.gen(function* () {
     dataHome: path.dirname(environment.linuxApplicationsDir),
   };
   const shiftShortcutWorkerPath = path.join(__dirname, "snapShot", "GlobalShiftShortcutWorker.cjs");
+  const macModifierPairHelperPath = environment.isPackaged
+    ? path.join(environment.resourcesPath, "mac-modifier-pair", "t3-mac-modifier-pair")
+    : path.join(
+        environment.rootDir,
+        "native",
+        "mac-modifier-pair",
+        "build",
+        environment.processArch,
+        "t3-mac-modifier-pair",
+      );
   const shortcutConfig = new CaptureShortcutConfig(home);
   const accessibilityWorkerPath = path.join(
     __dirname,
@@ -871,7 +881,12 @@ export const make = Effect.gen(function* () {
     onFailure: (error: Error) => void,
   ) =>
     environment.platform === "darwin"
-      ? startMacModifierPairShortcutProcess(modifier, onTrigger, onFailure)
+      ? startMacModifierPairShortcutProcess(
+          modifier,
+          onTrigger,
+          onFailure,
+          macModifierPairHelperPath,
+        )
       : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
 
   const releaseShortcut = () => {
