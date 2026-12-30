@@ -1720,6 +1720,7 @@ const WorkRow = memo(function WorkRow(props: {
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
+  const glyphColor = tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle);
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
@@ -1788,16 +1789,10 @@ const WorkRow = memo(function WorkRow(props: {
                 environmentId={threadRef.environmentId}
                 icon={toolImage}
                 fallback={icon}
-                color={theme.iconSubtle}
+                color={glyphColor}
               />
             ) : (
-              <Icon
-                name={icon}
-                size={14}
-                color={
-                  tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)
-                }
-              />
+              <Icon name={icon} size={14} color={glyphColor} />
             )}
           </View>
           {commandNotice ? (
