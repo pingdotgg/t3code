@@ -56,6 +56,7 @@ import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
+import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -1481,6 +1482,66 @@ describe("DesktopWindow", () => {
         }).pipe(
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps background throttling off across first reveal while another hold is active and until first reveal completes",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: frame-capture hold acquired during setMainWindow outlives first reveal.
+        const revealedWhileHeld = Promise.withResolvers<void>();
+        const firstFake = makeFakeBrowserWindow();
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.ensureMain;
+          firstFake.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => revealedWhileHeld.promise);
+          assert.equal(firstFake.setBackgroundThrottling.mock.lastCall?.[0], false);
+
+          holdBackgroundThrottlingOff(firstFake.window.webContents, "frame-capture", false);
+          assert.equal(firstFake.setBackgroundThrottling.mock.lastCall?.[0], true);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: firstFake.window,
+              createCount: yield* Ref.make(0),
+              mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+              setPreviewMainWindow: (window) =>
+                Effect.sync(() => {
+                  holdBackgroundThrottlingOff(window.webContents, "frame-capture", true);
+                }),
+              onReveal: () => revealedWhileHeld.resolve(),
+            }),
+          ),
+        );
+
+        // Case 2: frame-capture hold ends before first reveal completes.
+        const revealedAfterRelease = Promise.withResolvers<void>();
+        const secondFake = makeFakeBrowserWindow();
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.ensureMain;
+          holdBackgroundThrottlingOff(secondFake.window.webContents, "frame-capture", false);
+          assert.equal(secondFake.setBackgroundThrottling.mock.lastCall?.[0], false);
+
+          secondFake.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => revealedAfterRelease.promise);
+          assert.equal(secondFake.setBackgroundThrottling.mock.lastCall?.[0], true);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: secondFake.window,
+              createCount: yield* Ref.make(0),
+              mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+              setPreviewMainWindow: (window) =>
+                Effect.sync(() => {
+                  holdBackgroundThrottlingOff(window.webContents, "frame-capture", true);
+                }),
+              onReveal: () => revealedAfterRelease.resolve(),
+            }),
+          ),
         );
       }),
   );

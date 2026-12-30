@@ -698,6 +698,7 @@ export const make = Effect.gen(function* () {
     }
 
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
+    holdBackgroundThrottlingOff(window.webContents, "first-reveal", true);
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
@@ -1428,7 +1429,7 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
+      holdBackgroundThrottlingOff(window.webContents, "first-reveal", false);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
