@@ -1356,7 +1356,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       });
       kept = yield* store.mailForSignal(options.id, address);
       // Only the sender that stored the copy can treat immediate expiry as a successful first send.
-      if (inserted && kept === "expired" && (yield* store.waitAt(address)) === undefined) {
+      // The sweep may have removed that copy already; one that is gone may also have been delivered.
+      if (
+        inserted &&
+        (kept === undefined || kept === "expired") &&
+        !(yield* store.signalSeen(options.id)) &&
+        (yield* store.waitAt(address)) === undefined
+      ) {
         return "buffered" as const;
       }
     }

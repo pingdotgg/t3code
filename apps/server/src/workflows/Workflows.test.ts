@@ -1366,7 +1366,20 @@ it.effect("a wait survives a restart, checks what it is signalled with, and step
 
 it.effect("a buffered signal stays on its original channel when retried on another", () =>
   Effect.gen(function* () {
-    const { boot } = yield* harness();
+    // The sweep can remove a copy that has run out before its sender reads it back.
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          mailPut: (mail) =>
+            Effect.tap(real.mailPut(mail), () =>
+              mail.signalId === "swept" ? real.mailExpire : Effect.void,
+            ),
+        }),
+      ),
+    );
+    const { boot } = yield* harness(store);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -1386,6 +1399,14 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         yield* workflows.waitFor(other.runId, atVerdict);
         const address = { workflow: "review", channel: "other" };
         assert.equal(yield* workflows.signal(address, { merge: false }, { id: "s2" }), "buffered");
+        assert.equal(
+          yield* workflows.signal(
+            { workflow: "review", channel: "nobody" },
+            { merge: true },
+            { id: "swept", ttl: 0 },
+          ),
+          "buffered",
+        );
         assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
         const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
         assert.equal(otherDone.result, "2 checks, merge: true");
