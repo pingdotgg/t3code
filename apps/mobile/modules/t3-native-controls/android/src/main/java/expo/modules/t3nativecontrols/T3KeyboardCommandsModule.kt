@@ -81,23 +81,34 @@ class T3KeyboardCommandsView(
     if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
       return null
     }
+    val shift = event.isShiftPressed
+    val alt = event.isAltPressed
     return when {
-      event.isAltPressed -> null
-      event.isShiftPressed -> SHIFT_COMMANDS[event.keyCode]
-      event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
-        "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
+      shift && !alt -> shiftCommandFor(event.keyCode)
+      alt && !shift -> altCommandFor(event.keyCode)
+      !shift && !alt -> plainCommandFor(event.keyCode)
       else -> null
     }
   }
 
-  private companion object {
-    val SHIFT_COMMANDS = mapOf(
-      KeyEvent.KEYCODE_C to "copyThreadReference",
-      KeyEvent.KEYCODE_H to "cycleHost",
-      KeyEvent.KEYCODE_PERIOD to "increaseEffort",
-      KeyEvent.KEYCODE_COMMA to "decreaseEffort"
-    )
-  }
+  private fun shiftCommandFor(keyCode: Int): String? =
+    when (keyCode) {
+      KeyEvent.KEYCODE_C -> "copyThreadReference"
+      KeyEvent.KEYCODE_H -> "cycleHost"
+      KeyEvent.KEYCODE_PERIOD -> "increaseEffort"
+      KeyEvent.KEYCODE_COMMA -> "decreaseEffort"
+      else -> null
+    }
+
+  private fun altCommandFor(keyCode: Int): String? =
+    if (keyCode == KeyEvent.KEYCODE_O) "arrangeThreads" else null
+
+  private fun plainCommandFor(keyCode: Int): String? =
+    if (keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) {
+      "thread.jump.${keyCode - KeyEvent.KEYCODE_1 + 1}"
+    } else {
+      null
+    }
 }
 
 /**

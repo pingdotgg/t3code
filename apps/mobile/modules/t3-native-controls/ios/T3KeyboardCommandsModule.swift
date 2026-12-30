@@ -61,6 +61,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
       enabledCommand("increaseEffort", input: ".", modifiers: [.control, .shift], action: #selector(increaseEffort), title: "Increase Effort"),
       enabledCommand("decreaseEffort", input: ",", modifiers: [.control, .shift], action: #selector(decreaseEffort), title: "Decrease Effort"),
+      enabledCommand("arrangeThreads", input: "o", modifiers: [.command, .alternate], action: #selector(arrangeThreads), title: "Arrange Threads"),
     ].compactMap { $0 }
     if isPad {
       commands += (1...9).compactMap { index in
@@ -169,6 +170,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func cycleHost() { emit("cycleHost") }
   @objc private func increaseEffort() { emit("increaseEffort") }
   @objc private func decreaseEffort() { emit("decreaseEffort") }
+  @objc private func arrangeThreads() { emit("arrangeThreads") }
 
   private func jumpModifierChanged(_ held: Bool) {
     if held, !enabledCommands.contains("thread.jump.1") { return }
