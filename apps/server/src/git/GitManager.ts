@@ -484,6 +484,7 @@ const featureBranchNameFromSubject = (subject: string) =>
 function resolvePullRequestWorktreeLocalBranchName(
   pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
   localBranches: ReadonlySet<string> | null,
+  occupied: ReadonlySet<string>,
 ): string {
   if (localBranches === null) {
     return pullRequest.headBranch;
@@ -493,6 +494,7 @@ function resolvePullRequestWorktreeLocalBranchName(
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
   // Git cannot create a ref whose path is a parent or child of an existing one (`t3code` blocks `t3code/...`).
   const isCreatable = (name: string) =>
+    !occupied.has(name) &&
     !name
       .split("/")
       .slice(0, -1)
@@ -4590,10 +4592,32 @@ export const make = Effect.gen(function* () {
               .filter((name) => name.length > 0),
           )
         : null;
-      const localPullRequestBranch = resolvePullRequestWorktreeLocalBranchName(
-        pullRequestWithRemoteInfo,
-        localBranches,
-      );
+      const occupied = new Set<string>();
+      let previousBranch: string | undefined;
+      for (const branch of localBranches ?? []) {
+        if (
+          !branch.startsWith(`t3code/pr-${pullRequest.number}/`) &&
+          !branch.startsWith(`t3code-pr-${pullRequest.number}-`)
+        )
+          continue;
+        const recorded = yield* gitCore.readConfigValue(
+          input.cwd,
+          checkedOutPullRequestKey(branch),
+        );
+        if (recorded === pullRequest.url) {
+          previousBranch = branch;
+          break;
+        }
+        // Older fork worktrees predate the PR marker.
+        if (recorded !== null || !pullRequestWithRemoteInfo.isCrossRepository) occupied.add(branch);
+      }
+      const localPullRequestBranch =
+        previousBranch ??
+        resolvePullRequestWorktreeLocalBranchName(
+          pullRequestWithRemoteInfo,
+          localBranches,
+          occupied,
+        );
 
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (

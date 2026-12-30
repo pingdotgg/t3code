@@ -5725,6 +5725,20 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
         }
         if (localBranch === "fork") {
+          const occupied = "t3code/pr-88/feature/pr-existing";
+          yield* runGit(repoDir, [
+            "worktree",
+            "add",
+            "-b",
+            occupied,
+            yield* makeTempDir("other-pr-"),
+            "main",
+          ]);
+          yield* runGit(repoDir, [
+            "config",
+            `branch.${occupied}.t3-pull-request`,
+            "https://github.com/contributor/codething-mvp/pull/88",
+          ]);
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
           yield* runGit(repoDir, ["push", "upstream", `${pullHead}:refs/pull/88/head`]);
           yield* runGit(repoDir, ["push", "upstream", "--delete", "feature/pr-existing"]);
@@ -5797,6 +5811,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               "feature/pr-existing@{upstream}",
             ])).stdout.trim(),
           ).toBe("origin/feature/pr-existing");
+          yield* runGit(repoDir, ["branch", "-m", "t3code/pr-88/feature/pr-existing", "other-pr"]);
+          expect((yield* prepare).worktreePath).toBe(result.worktreePath);
         }
         expect((yield* runGit(repoDir, ["rev-parse", "feature/pr-existing"])).stdout.trim()).toBe(
           localBranch === "fork" ? localHead : head,
@@ -5806,7 +5822,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ).toBe(head);
         expect(result).toMatchObject({
           branch:
-            localBranch === "fork" ? "t3code/pr-88/feature/pr-existing" : "feature/pr-existing",
+            localBranch === "fork" ? "t3code-pr-88-feature-pr-existing" : "feature/pr-existing",
           isOnPullRequestHead,
         });
         if (localBranch === "deleted-worktree") {
