@@ -44,6 +44,7 @@ const makeLink = (link: Link) => {
     }
   };
   return {
+    slow: () => window.slow(),
     // `replyBacklog` is the most images a reply written at any moment would have waited
     // behind; one frame at a time, as before pipelining, makes it 1.
     stream: (ms: number) => {
@@ -83,6 +84,7 @@ it("a fast link with a long round trip carries every frame instead of one per ro
   link.stream(1_000);
   // One frame per 202 ms round trip would be 50 frames; the page offers 303.
   expect(link.stream(10_000).sent).toBeGreaterThan(290);
+  expect(link.slow()).toBe(false);
 });
 
 it("a slow link carries one frame per round trip, as it did before", () => {
@@ -92,6 +94,7 @@ it("a slow link carries one frame per round trip, as it did before", () => {
   expect(streamed.replyBacklog).toBe(1);
   // One every 330 ms round trip from the first millisecond.
   expect(streamed.sent).toBe(546);
+  expect(link.slow()).toBe(true);
   link.idle(10_000);
   expect(link.stream(60_000).mostInFlight).toBe(1);
 });

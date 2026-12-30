@@ -1440,7 +1440,7 @@ it.effect("refuses a press aimed at a picture of another page size until a new o
       const receiveFrame = Stream.fromQueue(viewer.output).pipe(
         Stream.filter((item) => item._tag === "frame"),
         Stream.runHead,
-        Effect.map((frame) => Option.getOrThrow(frame).onReceived?.()),
+        Effect.map((frame) => Option.getOrThrow(frame).onReceived?.(false)),
       );
       const resize = (width: number, height: number) =>
         viewer.input({ type: "viewport", setting: { _tag: "freeform", width, height } });
@@ -1540,14 +1540,14 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
 );
 
 it.effect(
-  "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
+  "downscales sustained motion only on a slow link and restores crisp quality on settle",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, tabId } = yield* ready;
         const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
         const session = contexts[0]!.sessions.at(-1)!;
-        yield* Stream.fromQueue(viewer.output).pipe(
+        const first = yield* Stream.fromQueue(viewer.output).pipe(
           Stream.filter((item) => item._tag === "frame"),
           Stream.runHead,
         );
@@ -1555,19 +1555,26 @@ it.effect(
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
-        for (const sessionId of [1, 2, 3, 4]) {
-          session.emit("Page.screencastFrame", {
-            data: Buffer.from(`anim-${sessionId}`).toString("base64"),
-            sessionId,
-            metadata: {},
+        const animate = (sessionIds: ReadonlyArray<number>) =>
+          Effect.promise(async () => {
+            for (const sessionId of sessionIds) {
+              session.emit("Page.screencastFrame", {
+                data: Buffer.from(`anim-${sessionId}`).toString("base64"),
+                sessionId,
+                metadata: {},
+              });
+              await vi.advanceTimersByTimeAsync(33);
+            }
           });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
-        }
-
         const screencastCalls = () =>
           session.send.mock.calls
             .filter(([method]) => method === "Page.startScreencast")
             .map(([, params]) => params);
+        yield* animate([1, 2, 3, 4, 5, 6]);
+        expect(screencastCalls()).toEqual([]);
+
+        Option.getOrThrow(first).onReceived?.(true);
+        yield* animate([7]);
         expect(screencastCalls()).toContainEqual({
           format: "jpeg",
           quality: 50,
@@ -1596,10 +1603,11 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
       const { browser, tabId } = yield* ready;
       const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
       const session = contexts[0]!.sessions.at(-1)!;
-      yield* Stream.fromQueue(viewer.output).pipe(
+      const first = yield* Stream.fromQueue(viewer.output).pipe(
         Stream.filter((item) => item._tag === "frame"),
         Stream.runHead,
       );
+      Option.getOrThrow(first).onReceived?.(true);
       yield* Queue.clear(viewer.output);
       session.send.mockClear();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -2294,10 +2302,11 @@ it.effect.each(["before-settle", "after-settle"] as const)(
           maxHeight: 800,
           quality: 70,
         });
-        yield* Stream.fromQueue(viewer.output).pipe(
+        const first = yield* Stream.fromQueue(viewer.output).pipe(
           Stream.filter((item) => item._tag === "frame"),
           Stream.runHead,
         );
+        Option.getOrThrow(first).onReceived?.(true);
         yield* Queue.clear(viewer.output);
         interceptSettle = true;
 

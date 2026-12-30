@@ -279,7 +279,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
         const received = window.acked(now) === "frame" ? held.shift() : undefined;
-        received?.frame.onReceived?.();
+        received?.frame.onReceived?.(window.slow());
         const next = !streamPaused && window.canSend(now) ? pending : null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
