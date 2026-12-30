@@ -64,3 +64,5 @@ jobs:
           if (( ${#shared[@]} + ${#server[@]} == 0 )); then
             echo "The fork touches no server or shared tests."
           fi
+      - name: Test Windows and WSL backend addresses
+        run: vp test run apps/desktop/src/backend/DesktopBackendConfiguration.test.ts

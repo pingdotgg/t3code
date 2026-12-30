@@ -288,3 +288,9 @@ paths = [
   "apps/server/src/orchestration-v2/RunExecutionService.ts",
 ]
 tests = ["apps/server/src/provider/AgentContextBudget.test.ts"]
+
+[[patch]]
+id = "wsl-loopback"
+summary = "Use localhost forwarding for Windows desktops with local-only WSL policies"
+paths = ["apps/desktop/src/backend/DesktopBackendConfiguration*.ts"]
+tests = ["apps/desktop/src/backend/DesktopBackendConfiguration.test.ts"]
