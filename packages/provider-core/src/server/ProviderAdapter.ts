@@ -83,9 +83,10 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
   /**
-   * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
-   * login Settings chose for its repository. Secret until the adapter hands them to a process.
-   * A `Redacted` label names the account, so a renewed token is not taken for another login.
+   * Variables the workspace adds to the agent's processes, such as the chosen login's `GH_TOKEN`.
+   * Secret until handed to a process. A `Redacted` label names the account, so a renewed token is
+   * not taken for another login. An empty value names the account alone, its token not read in
+   * time: a process running as that account is kept, and a new one starts without the variable.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
@@ -96,8 +97,17 @@ export function runtimePolicyEnvironment(
   policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(policy?.environment ?? {}).map(([name, value]) => [name, Redacted.value(value)]),
+    Object.entries(policy?.environment ?? {})
+      .map(([name, value]) => [name, Redacted.value(value)] as const)
+      .filter(([, value]) => value !== ""),
   );
+}
+
+/** Whether a process started now would lack a variable whose value could not be read in time. */
+export function runtimePolicyEnvironmentIsPartial(
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+): boolean {
+  return Object.values(policy?.environment ?? {}).some((value) => Redacted.value(value) === "");
 }
 
 const secretDigest = (value: Redacted.Redacted<string>) =>

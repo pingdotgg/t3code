@@ -17657,7 +17657,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
-            backgroundWorkPolicyKey,
+            // Started without an account's token, this process is not that account's: a later
+            // turn that has the token must not take it for one to keep.
+            backgroundWorkPolicyKey: ProviderAdapter.runtimePolicyEnvironmentIsPartial(
+              turnInput.runtimePolicy,
+            )
+              ? openedQueryPolicyKey
+              : backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,
             pendingSelection: undefined,

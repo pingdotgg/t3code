@@ -5626,6 +5626,48 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69097 a GH_TOKEN that could not be read in time must not fail as a setting change
+  it.effect("keeps background shell work when the GitHub token could not be read in time", () =>
+    Effect.gen(function* () {
+      const withToken = (token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", withToken("work-token"));
+      const originalOpts = h.claude.latestOptions();
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", withToken(""));
+      yield* h.finishTurn("Understood.");
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 2);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not keep a process started without the GitHub token as that login's", () =>
+    Effect.gen(function* () {
+      const withToken = (token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", withToken(""));
+      assert.notProperty(h.claude.latestOptions()?.env ?? {}, "GH_TOKEN");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      const refused = yield* h.startTurn("Request 2", withToken("work-token")).pipe(Effect.flip);
+      assert.instanceOf(
+        refused.cause,
+        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("reverting a refused message during background work", () => {
     const reply = "00000000-0000-4000-8000-00000000a001";
     const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>

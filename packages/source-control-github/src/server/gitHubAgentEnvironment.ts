@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -17,6 +18,8 @@ import {
 } from "./gitHubRepositoryResolution.ts";
 
 const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
+const UNANSWERED = "unanswered";
+const REMEMBERED_CHECKOUTS = 512;
 
 const choosesLogin = ({ account, owners = {}, repositories = {} }: HostAccountChoice) =>
   account !== undefined || Object.keys(owners).length > 0 || Object.keys(repositories).length > 0;
@@ -44,7 +47,7 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
-        Effect.orElseSucceed(() => ""),
+        Effect.orElseSucceed(() => undefined),
       );
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
@@ -60,8 +63,13 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
+    if (remotes === undefined || resolved === undefined) return UNANSWERED;
     return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
   });
+
+  // A git or gh that did not answer says nothing about the login, so the checkout's last one is
+  // named again with an empty value: its running agents are kept, and no token is remembered.
+  const lastLogin = new Map<string, { host: string; repository: string; account: string }>();
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
@@ -74,22 +82,40 @@ export const make = Effect.gen(function* () {
     const mayApply = Object.entries(hosts).some(
       ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
     );
-    if (!mayApply) return NONE;
+    const last = lastLogin.get(cwd);
+    const forget = () => {
+      lastLogin.delete(cwd);
+      return NONE;
+    };
+    const unanswered = (host: string, repository: string) =>
+      last?.host === host &&
+      last.repository === repository &&
+      hostAccountsFor(hosts[host], repository).includes(last.account)
+        ? { GH_TOKEN: Redacted.make("", { label: `${host}/${last.account}` }) }
+        : forget();
+    if (!mayApply) return forget();
     const locator = yield* repositoryOf(cwd);
-    if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
+    if (locator === UNANSWERED) {
+      return last === undefined ? NONE : unanswered(last.host, last.repository);
+    }
+    if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return forget();
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);
-    if (chosen.length === 0) return NONE;
-    const credential = yield* credentials.get(locator.host, repository).pipe(Effect.option);
-    return Option.isSome(credential) &&
-      credential.value.source === "gh" &&
-      credential.value.account !== undefined &&
-      chosen.includes(credential.value.account)
-      ? {
-          GH_TOKEN: Redacted.make(Redacted.value(credential.value.token), {
-            label: `${locator.host}/${credential.value.account}`,
-          }),
-        }
-      : NONE;
+    if (chosen.length === 0) return forget();
+    const credential = yield* credentials.get(locator.host, repository).pipe(Effect.result);
+    if (Result.isFailure(credential)) {
+      const { _tag } = credential.failure;
+      return _tag === "GitHubCliTimeoutError" || _tag === "GitHubCliFailedError"
+        ? unanswered(locator.host, repository)
+        : forget();
+    }
+    const { account, source, token } = credential.success;
+    if (source !== "gh" || account === undefined || !chosen.includes(account)) return forget();
+    lastLogin.delete(cwd);
+    lastLogin.set(cwd, { host: locator.host, repository, account });
+    if (lastLogin.size > REMEMBERED_CHECKOUTS) lastLogin.delete(lastLogin.keys().next().value!);
+    return {
+      GH_TOKEN: Redacted.make(Redacted.value(token), { label: `${locator.host}/${account}` }),
+    };
   });
 });

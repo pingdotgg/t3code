@@ -193,4 +193,92 @@ describe("GitHubAgentEnvironment", () => {
       Effect.provideService(HostProcess.Environment, {}),
     );
   });
+
+  it.effect("hands over no remembered token, and forgets a login that no longer applies", () => {
+    let remote = "acme/web";
+    let git: "answers" | "times out" = "answers";
+    let gh: "answers" | "times out" | "signed out" = "answers";
+    return Effect.gen(function* () {
+      const environmentFor = yield* GitHubAgentEnvironment.make;
+      const read = Effect.map(environmentFor("/repo"), ({ GH_TOKEN }) =>
+        GH_TOKEN === undefined ? null : `${GH_TOKEN.label}=${Redacted.value(GH_TOKEN)}`,
+      );
+      expect(yield* read).toBe("github.com/work=work-token");
+      gh = "times out";
+      expect(yield* read).toBe("github.com/work=");
+      // Another repository in the same folder is not the one the login was read for.
+      remote = "personal/web";
+      expect(yield* read).toBeNull();
+      remote = "acme/web";
+      expect(yield* read).toBeNull();
+
+      gh = "answers";
+      expect(yield* read).toBe("github.com/work=work-token");
+      gh = "signed out";
+      expect(yield* read).toBeNull();
+      git = "times out";
+      expect(yield* read).toBeNull();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+              sourceControlHosts: {
+                github: { hosts: { "github.com": { enabled: true, account: "work" } } },
+              },
+            }),
+            process: {
+              run: (run) =>
+                git === "times out"
+                  ? Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: run.operation,
+                        command: run.command,
+                        cwd: run.cwd,
+                        timeoutMs: 5_000,
+                      }),
+                    )
+                  : Effect.succeed({
+                      exitCode: ChildProcessSpawner.ExitCode(0),
+                      stdout:
+                        run.args[0] === "remote"
+                          ? `origin\thttps://github.com/${remote}.git (fetch)\n`
+                          : "",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    }),
+            },
+          }),
+          Layer.succeed(
+            GitHubCredentials.GitHubCredentials,
+            GitHubCredentials.GitHubCredentials.of({
+              get: (host) =>
+                gh === "answers"
+                  ? Effect.succeed({
+                      host,
+                      fingerprint: "fp",
+                      token: Redacted.make("work-token"),
+                      source: "gh",
+                      account: "work",
+                    })
+                  : Effect.fail(
+                      gh === "times out"
+                        ? new GitHubCredentials.GitHubCliTimeoutError({
+                            host,
+                            timeoutMs: 10_000,
+                            cause: "timed out",
+                          })
+                        : new GitHubCredentials.GitHubNotSignedInError({ host, account: "work" }),
+                    ),
+              saved: () => Effect.succeedNone,
+              fingerprint: () => Effect.succeed("fp"),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
 });

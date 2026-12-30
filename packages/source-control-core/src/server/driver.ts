@@ -79,7 +79,8 @@ export interface SourceControlDriverInstance {
   readonly starRepository?: (host: string, repository: string) => Effect.Effect<boolean>;
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
-   * account Settings chose for the repository there. Empty when nothing was chosen.
+   * account Settings chose for the repository there. Empty when nothing was chosen. When the
+   * lookup did not finish, the last account's variable with its label and an empty value.
    */
   readonly agentEnvironment?: (
     cwd: string,
