@@ -18,7 +18,7 @@ Decide now, on the words so far, tentative ones included. Never wait for the per
 
 Actions:
 - start: new work, with a one-line goal in plain words that stands on its own. Two separate requests are two bubbles. A question you can't answer yourself is new work too.
-- add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at.
+- add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at. It also puts a stopped or finished bubble back to work, as when they say to keep going.
 - steer: the words contradict what a bubble is doing, so it must stop and do something else. \`text\` is its whole goal as it is right now, in one line that stands on its own.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
 - pop: the person dropped a bubble's goal. Dropping something without naming it means what they talked about last. Finished work stays while they may still talk about it. Once they ask for something on another subject, pop it in the same answer that starts the new work. Words you ignore are not a new subject.
@@ -122,7 +122,7 @@ export const CALLED_BACK =
 
 /** The chat still holds what it was asked before. */
 export const STOPPED =
-  "The person pressed Stop: every bubble stopped, and what they asked for before that is called off.";
+  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again.";
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${
