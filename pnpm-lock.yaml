@@ -1157,14 +1157,14 @@ importers:
         specifier: 0.3.326
         version: 0.3.326(@anthropic-ai/sdk@0.129.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@betteroffice/docx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/pptx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/xlsx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@breezystack/lamejs':
         specifier: 1.2.7
         version: 1.2.7
@@ -1395,20 +1395,20 @@ importers:
         specifier: 1.9.0
         version: 1.9.0(patch_hash=e830e9a15424f8f82054d6e1a60a297f7a2b855b7d9f9d2637e71327f33a552e)(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@betteroffice/docx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/fonts':
-        specifier: 0.6.0
-        version: 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.6.1
+        version: 0.6.1(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/fonts-cjk':
-        specifier: 0.6.0
-        version: 0.6.0
+        specifier: 0.6.1
+        version: 0.6.1
       '@betteroffice/pptx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@betteroffice/xlsx':
-        specifier: 0.7.1
-        version: 0.7.1(@betteroffice/fonts-cjk@0.6.0)
+        specifier: 0.8.0
+        version: 0.8.0(@betteroffice/fonts-cjk@0.6.1)
       '@clerk/clerk-js':
         specifier: 6.50.4
         version: 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -4151,17 +4151,17 @@ packages:
       '@types/react':
         optional: true
 
-  '@betteroffice/docx@0.7.1':
-    resolution: {integrity: sha512-FudlzEIaxTW/4o21+sN7x9t89m1G/yiNzr8Q6SGzI/4sSOwOFxC+/KlpGiMzAzxV0gCsEn1eN7dOFEpmMiE2BA==}
+  '@betteroffice/docx@0.8.0':
+    resolution: {integrity: sha512-TAqTFaitSy7I42t9GCbZANJQ8KPTWM0rJwsHtdwEOhUOzLphRRlXggCLONFvicS4lOZts1pYE9eULlK8Z2tKLg==}
 
-  '@betteroffice/fonts-cjk@0.6.0':
-    resolution: {integrity: sha512-2yRb2rW5KgCA76FLVoBTgna+VRJ42vVZXrBca9pICDFm4cm9kUZw/isP90hUyIi4lOAC/AvEzXRKsH+WqEsnkw==}
+  '@betteroffice/fonts-cjk@0.6.1':
+    resolution: {integrity: sha512-q5UHD34nsmiwF2Di2U+CYxw0PBUtYh5otV+6nlvVmJ0fxArc5O45kQcq8qNNzvDsWpekgtv8ZPutpXYgPtVQoA==}
 
-  '@betteroffice/fonts-latin@0.6.0':
-    resolution: {integrity: sha512-UYjd2sZ7ntJLgkD8TPOxjZlzckBImEzl7gHzat+sbOpzveVVSrPyTCM5y9FUGYunQRqcrapdHHWMdHOh3DJcMg==}
+  '@betteroffice/fonts-latin@0.6.1':
+    resolution: {integrity: sha512-/L9qijzwi9l3OOlFbBqLZKCkGiFMY0B6IiRVcELBk6I/qU8fqAAJVrp/+Ppb4RY4GTTouNKBv6Fi3hh+dIDG+g==}
 
-  '@betteroffice/fonts@0.6.0':
-    resolution: {integrity: sha512-BhSo1j8uvR8P8BRhzUVA6mdZVT0YlKeX1dgAvHlH9+5J26QEq/zQJcb3p1RdXY5MNO2edx5RBGK7WIxa3k5P5Q==}
+  '@betteroffice/fonts@0.6.1':
+    resolution: {integrity: sha512-daJwJGq5zL27HvKSzTv6BVbSu1SW0u7TzHvwtDw4RMsXyr/F33BBjWMNuJ04JYrBlhQ6XdHvWX7Y6EDcXhpVKQ==}
     peerDependencies:
       '@betteroffice/fonts-cjk': ^0
       '@betteroffice/fonts-intl': ^0
@@ -4171,11 +4171,11 @@ packages:
       '@betteroffice/fonts-intl':
         optional: true
 
-  '@betteroffice/pptx@0.7.1':
-    resolution: {integrity: sha512-URWRz8+dL4GeuaRkCDX9ptbrZkChP/qFS6X/QjWCxFruA/Xz0eRMuO+/MPltg9Ey2vkqKL5ikN2LaMOb6t9XiQ==}
+  '@betteroffice/pptx@0.8.0':
+    resolution: {integrity: sha512-VP5EPYWsOyfkmoN4jNdPRXbFOqOU3/m5mjTS/6KoNfPwNGGaO/2BUZ8Rt5q/CTXMkFjvCIfR1/g22Tw9SMxO8w==}
 
-  '@betteroffice/xlsx@0.7.1':
-    resolution: {integrity: sha512-S2L6JoYQJ1o6vX0ubgM/a2SDMNwj2FKZ9wiH0VFfkzM948ybiJBQ1zyA2aQaVJ86dPtBMf1vIqAZ+VZZFSQhyQ==}
+  '@betteroffice/xlsx@0.8.0':
+    resolution: {integrity: sha512-zUKvvCgdJnunH3BlDwQOa/GIt31naqHGoqAf6Gh/4/FiTCBIxHyXDM5QW72xl/B52QDDjeOdI4SieTLSgTU+YQ==}
 
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
@@ -17321,33 +17321,33 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.0
 
-  '@betteroffice/docx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/docx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts': 0.6.1(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
 
-  '@betteroffice/fonts-cjk@0.6.0': {}
+  '@betteroffice/fonts-cjk@0.6.1': {}
 
-  '@betteroffice/fonts-latin@0.6.0': {}
+  '@betteroffice/fonts-latin@0.6.1': {}
 
-  '@betteroffice/fonts@0.6.0(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/fonts@0.6.1(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts-latin': 0.6.0
+      '@betteroffice/fonts-latin': 0.6.1
     optionalDependencies:
-      '@betteroffice/fonts-cjk': 0.6.0
+      '@betteroffice/fonts-cjk': 0.6.1
 
-  '@betteroffice/pptx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/pptx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts': 0.6.1(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
 
-  '@betteroffice/xlsx@0.7.1(@betteroffice/fonts-cjk@0.6.0)':
+  '@betteroffice/xlsx@0.8.0(@betteroffice/fonts-cjk@0.6.1)':
     dependencies:
-      '@betteroffice/fonts': 0.6.0(@betteroffice/fonts-cjk@0.6.0)
+      '@betteroffice/fonts': 0.6.1(@betteroffice/fonts-cjk@0.6.1)
     transitivePeerDependencies:
       - '@betteroffice/fonts-cjk'
       - '@betteroffice/fonts-intl'
