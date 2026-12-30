@@ -177,7 +177,12 @@ function reopenPanelTab(
       break;
     case "widget":
       if (threadWidgets.isUnpinned(ref, surface.pinId)) return false;
-      panels.openWidget(ref, { pinId: surface.pinId, title: surface.title, cover: false });
+      panels.openWidget(ref, {
+        pinId: surface.pinId,
+        // It may have been renamed since.
+        title: threadWidgets.readPin(ref, surface.pinId)?.name ?? surface.title,
+        cover: false,
+      });
       break;
     case "workflow-run":
       return false;

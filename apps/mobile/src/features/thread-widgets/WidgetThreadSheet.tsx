@@ -11,7 +11,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Alert, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -60,7 +60,9 @@ function WidgetThreadChoices(props: {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [changing, setChanging] = useState(false);
+  /** The thread the widget had when another was saved for it. */
+  const [replaced, setReplaced] = useState<ThreadId | null>(null);
   const owner = useQuietThreadShell(threadRef);
   const shells = useDestinationThreadShells();
   const projectId = owner?.projectId ?? null;
@@ -83,8 +85,23 @@ function WidgetThreadChoices(props: {
   const close = () => {
     if (navigation.isFocused()) navigation.goBack();
   };
-  const fail = (title: string) => (error: unknown) =>
-    Alert.alert(title, error instanceof Error ? error.message : undefined);
+  const leave = useEffectEvent(close);
+  // The message box behind this follows the pin, so this closes once the pin has the new thread.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server pushes the changed pin
+  useEffect(() => {
+    if (replaced !== null && replaced !== currentId) leave();
+  }, [replaced, currentId]);
+  const change = (save: () => Promise<void>, failed: string) => {
+    if (changing) return;
+    setChanging(true);
+    save().then(
+      () => setReplaced(currentId),
+      (error: unknown) => {
+        setChanging(false);
+        Alert.alert(failed, error instanceof Error ? error.message : undefined);
+      },
+    );
+  };
 
   return (
     <LegendList
@@ -105,14 +122,10 @@ function WidgetThreadChoices(props: {
           <Button
             icon="plus"
             label={gt`New thread`}
-            loading={creating}
-            onPress={() => {
-              setCreating(true);
-              void threadWidgets
-                .linkNew(threadRef, pin, m)
-                .then(close, fail(gt`No thread created`))
-                .finally(() => setCreating(false));
-            }}
+            loading={changing}
+            onPress={() =>
+              change(() => threadWidgets.linkNew(threadRef, pin, m), gt`No thread created`)
+            }
           />
           <TextInput
             value={query}
@@ -137,12 +150,10 @@ function WidgetThreadChoices(props: {
           isLast={index === rows.length - 1}
           onPress={() => {
             void Haptics.selectionAsync();
-            if (item.id !== currentId) {
-              void threadWidgets
-                .link(threadRef, pin, item.id, m)
-                .catch(fail(gt`Thread not changed`));
+            if (item.id === currentId) close();
+            else {
+              change(() => threadWidgets.link(threadRef, pin, item.id, m), gt`Thread not changed`);
             }
-            close();
           }}
         />
       )}

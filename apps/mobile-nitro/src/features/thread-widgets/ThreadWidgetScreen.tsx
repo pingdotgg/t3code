@@ -8,15 +8,14 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
-import { useEffect, useSyncExternalStore } from "react";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
-import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -70,8 +69,16 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
   const active = useSyncExternalStore(onAppStateChange, () => currentAppState() === "active");
   const key = widgetKey(threadRef, pin.id);
   const screen = useScreenSize();
-  const insets = useSafeArea("left", "right", "top");
-  const bottomInset = useBottomInset();
+  const pane = useRef<ViewRef>(null);
+  const [paneHeight, setPaneHeight] = useState(0);
+  // Nitro views report no layout events, so read the frame after each commit that can change it.
+  const measure = useCallback(() => {
+    const frame = requestAnimationFrame(() => {
+      if (pane.current) setPaneHeight(pane.current.getFrame().height);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => measure());
   // Stops the copy that runs behind the thread while this page runs the app.
   useEffect(() => {
     setWidgetLive(key, "open", true);
@@ -87,7 +94,7 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
   return (
     // The message box, its last child, rides the keyboard.
     <KeyboardInset layout={{ flex: 1 }}>
-      <View layout={{ flex: 1 }}>
+      <View ref={pane} layout={{ flex: 1 }}>
         {screen.width > 0 ? (
           <WidgetApp
             key={pin.app.attachmentId}
@@ -95,7 +102,8 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
             pin={pin}
             view={screen.width >= COVER_WIDTH ? "cover" : "panel"}
             width={screen.width}
-            height={Math.max(0, screen.height - insets.top - bottomInset)}
+            height={paneHeight || screen.height}
+            onScreen={focused}
             onClose={leave}
             onDraft={(text) => {
               const draftKey = scopedThreadKey(threadRef);
@@ -110,7 +118,7 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
           />
         ) : null}
       </View>
-      <WidgetMessageBox threadRef={threadRef} pin={pin} />
+      <WidgetMessageBox threadRef={threadRef} pin={pin} onCommit={measure} />
     </KeyboardInset>
   );
 }

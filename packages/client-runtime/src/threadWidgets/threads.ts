@@ -196,6 +196,13 @@ export function createThreadWidgets<FamilyError>(client: {
     string,
     { readonly threadId: ThreadId; readonly insteadOf: ThreadId | undefined }
   >();
+  /** By widget: the latest choice of a thread, which one still being made must not replace. */
+  const choices = new Map<string, symbol>();
+  const choose = (key: string) => {
+    const choice = Symbol();
+    choices.set(key, choice);
+    return choice;
+  };
   /** Starts a thread for the widget and links it. Throws a message for the user. */
   const linkNew = async (threadRef: ScopedThreadRef, pin: WidgetPin, m: M) => {
     const { environmentId } = threadRef;
@@ -203,6 +210,7 @@ export function createThreadWidgets<FamilyError>(client: {
     if (owner === null) throw new Error(m(WIDGET_COPY.ownerNotLoaded));
     requireOperate(environmentId, m);
     const key = widgetKey(threadRef, pin.id);
+    const choice = choose(key);
     const earlier = unlinked.get(key);
     const retry = earlier?.insteadOf === pin.linkedThreadId ? earlier : undefined;
     const threadId = retry?.threadId ?? ThreadId.make(client.newId());
@@ -229,6 +237,7 @@ export function createThreadWidgets<FamilyError>(client: {
     }
     unlinked.set(key, { threadId, insteadOf: pin.linkedThreadId });
     await client.waitForThreadShell(scopeThreadRef(environmentId, threadId));
+    if (choices.get(key) !== choice) return;
     requireSuccess(
       await change(threadRef, pin.id, { type: "set", linkedThreadId: threadId }),
       WIDGET_COPY.threadNotLinked,
@@ -238,7 +247,8 @@ export function createThreadWidgets<FamilyError>(client: {
   };
 
   /** Sends the widget's messages to another thread. Throws a message for the user. */
-  const link = async (threadRef: ScopedThreadRef, pin: WidgetPin, threadId: ThreadId, m: M) =>
+  const link = async (threadRef: ScopedThreadRef, pin: WidgetPin, threadId: ThreadId, m: M) => {
+    choose(widgetKey(threadRef, pin.id));
     requireSuccess(
       await change(threadRef, pin.id, {
         type: "set",
@@ -247,10 +257,11 @@ export function createThreadWidgets<FamilyError>(client: {
       WIDGET_COPY.threadNotLinked,
       m,
     );
+  };
 
   /**
    * For a phone, where `show` brings up the widget's own screen: its app loads again there and then
-   * gets what it was opened for.
+   * gets what it was opened for. An app already on screen gets that at once.
    */
   const screenOpener = (
     show: (params: ScopedThreadRef & { readonly widgetId: string }) => void,
@@ -269,13 +280,14 @@ export function createThreadWidgets<FamilyError>(client: {
         // The widget may be gone by the time the user opens its news.
         if (isUnpinned(ref, widgetId)) return;
         const opened = { id, ...(data === undefined ? {} : { data }) };
-        emitToWidget(widgetKey(ref, widgetId), "notification", opened, true);
-        open(ref, widgetId);
+        if (!emitToWidget(widgetKey(ref, widgetId), "notification", opened, true)) {
+          open(ref, widgetId);
+        }
       },
       runCommand: (ref: ScopedThreadRef, widgetId: string, command: T3Command) => {
         const opens = command.open !== false;
-        emitToWidget(widgetKey(ref, widgetId), "command", { id: command.id }, opens);
-        if (opens) open(ref, widgetId);
+        const sent = emitToWidget(widgetKey(ref, widgetId), "command", { id: command.id }, opens);
+        if (opens && !sent) open(ref, widgetId);
       },
     };
   };

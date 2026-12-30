@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import {
   makeWidgetNewsReader,
@@ -152,6 +153,7 @@ function BackgroundWidget(props: { readonly threadRef: ScopedThreadRef; readonly
         {...props}
         view="hidden"
         {...HIDDEN_SIZE}
+        onScreen={false}
         onClose={() => undefined}
         onDraft={() => false}
       />
@@ -166,6 +168,14 @@ interface News {
 
 /** Pops up what a widget reports while its thread is on screen. It stays on the icon until opened. */
 export function ThreadWidgetNews(props: { readonly threadRef: ScopedThreadRef | null }) {
+  const { threadRef } = props;
+  // Keyed, as the screen stays mounted when a different thread is picked beside it.
+  return threadRef === null ? null : (
+    <ThreadNews key={scopedThreadKey(threadRef)} threadRef={threadRef} />
+  );
+}
+
+function ThreadNews(props: { readonly threadRef: ScopedThreadRef }) {
   const { threadRef } = props;
   const gt = useGT();
   const pins = useThreadWidgetPins(threadRef);
@@ -183,7 +193,7 @@ export function ThreadWidgetNews(props: { readonly threadRef: ScopedThreadRef | 
       {pins.map((pin) => (
         <WidgetNewsReader key={pin.id} pin={pin} onNews={(entry) => setShown({ pin, entry })} />
       ))}
-      {threadRef === null || shown === null ? null : (
+      {shown === null ? null : (
         <View className="absolute inset-x-3 z-[100]" style={{ top }} pointerEvents="box-none">
           <Toast
             key={`${shown.entry.id}:${shown.entry.at}`}

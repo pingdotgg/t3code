@@ -1,4 +1,5 @@
 import { attachWidgetApp } from "@t3tools/client-runtime/thread-widgets/live";
+import type { WidgetEmit } from "@t3tools/client-runtime/thread-widgets/features";
 import {
   widgetKey,
   type WidgetPin,
@@ -24,6 +25,8 @@ export function WidgetApp(props: {
   readonly view: T3View;
   readonly width: number;
   readonly height: number;
+  /** Its own screen is in front. */
+  readonly onScreen: boolean;
   readonly onClose: () => void;
   readonly onDraft: (text: string) => boolean;
 }) {
@@ -32,7 +35,18 @@ export function WidgetApp(props: {
   const key = widgetKey(threadRef, pin.id);
   const close = useStableCallback(props.onClose);
   const draft = useStableCallback(props.onDraft);
+  const emitter = useRef<WidgetEmit | undefined>(undefined);
   const detach = useRef<(() => void) | undefined>(undefined);
+  const attach = useStableCallback((emit: WidgetEmit, onScreen: boolean) => {
+    emitter.current = emit;
+    detach.current?.();
+    detach.current = attachWidgetApp(key, emit, onScreen);
+  });
+  const ready = useStableCallback((emit: WidgetEmit) => attach(emit, props.onScreen));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the navigator covers the running app and brings it back
+  useEffect(() => {
+    if (emitter.current) attach(emitter.current, props.onScreen);
+  }, [attach, props.onScreen]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page that goes away takes its status, commands and selection along
   useEffect(
     () => () => {
@@ -69,10 +83,7 @@ export function WidgetApp(props: {
             const result = await threadWidgets.change(threadRef, pin.id, change);
             return result._tag === "Success" ? result.value.version : undefined;
           },
-          onReady: (emit) => {
-            detach.current?.();
-            detach.current = attachWidgetApp(key, emit);
-          },
+          onReady: ready,
           send: (text) => threadWidgets.send(threadRef, pin, text, m),
         }}
       />

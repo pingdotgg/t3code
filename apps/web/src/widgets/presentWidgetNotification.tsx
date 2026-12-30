@@ -40,13 +40,14 @@ export async function presentWidgetNotification(
     openWidgetNotification(threadRef, pin, notification);
   };
   if (isWindowWatched(view)) {
-    if (!inAppNotificationsEnabled || useWidgetViewStore.getState().peek !== null) return;
+    const { peek } = useWidgetViewStore.getState();
+    if (!inAppNotificationsEnabled || peek?.anchor.ownerDocument === view.document) return;
     const m = await getMessages();
     const toastId = toastManager.add({
       type: notification.tone,
       title: notification.title,
       description: notification.body ?? title,
-      data: { threadRef, hideCopyButton: true, leadingIcon: <WidgetIcon pin={pin} /> },
+      data: { hideCopyButton: true, leadingIcon: <WidgetIcon pin={pin} /> },
       actionProps: {
         children: m(msg({ context: "verb, opens an app" })`Open`),
         onClick: open,

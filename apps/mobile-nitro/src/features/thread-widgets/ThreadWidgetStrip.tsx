@@ -11,7 +11,7 @@ import type { ThreadWidgetNotification } from "@t3tools/contracts/threadWidget";
 import { msg, plural, part } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -166,6 +166,7 @@ function BackgroundWidget(props: { readonly threadRef: ScopedThreadRef; readonly
         view="hidden"
         width={HIDDEN_WIDTH}
         height={HIDDEN_HEIGHT}
+        onScreen={false}
         onClose={() => undefined}
         onDraft={() => false}
       />
@@ -180,10 +181,13 @@ function useWidgetNews(threadRef: ScopedThreadRef, pin: WidgetPin) {
   const muted = useWidgetPreferences()[pin.id]?.muted === true;
   const { openNotification } = useOpenWidget();
   const [readNews] = useState(makeWidgetNewsReader);
+  const hide = useRef<(() => void) | undefined>(undefined);
+  // The pop-up is T3's one toast, which would stay up over the next thread.
+  useEffect(() => (focused ? () => hide.current?.() : undefined), [focused]);
   const present = useEffectEvent((entry: ThreadWidgetNotification) => {
     if (!focused || muted || currentAppState() !== "active") return;
     if (!takeWidgetPopup(pin.id, Date.now())) return;
-    showToast({
+    hide.current = showToast({
       message: `${pin.name}: ${entry.title}`,
       actionTitle: m(msg({ context: "verb, opens an app" })`Open`),
       onAction: () => openNotification(threadRef, pin.id, entry),

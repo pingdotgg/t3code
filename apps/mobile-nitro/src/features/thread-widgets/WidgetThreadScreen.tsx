@@ -3,11 +3,12 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { type WidgetPin, widgetThreadRef } from "@t3tools/client-runtime/thread-widgets/pins";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -25,9 +26,6 @@ import { threadWidgets, useThreadWidgetPins } from "./threadWidgets.ts";
 
 // Only this screen reads it, so it reseeds from live rows each time the screen opens.
 const threadChoicesAtom = quietThreadShellList(environmentThreadShells.threadShellsAtom);
-
-const fail = (title: string) => (error: unknown) =>
-  alert(title, error instanceof Error ? error.message : "");
 
 /** Picks the thread a widget's messages go to, or starts one for it. */
 export function WidgetThreadScreen() {
@@ -58,7 +56,9 @@ function WidgetThreadChoices(props: {
   const { threadRef, pin, query } = props;
   const m = useMessages();
   const navigation = useNavigation();
-  const [creating, setCreating] = useState(false);
+  const [changing, setChanging] = useState(false);
+  /** The thread the widget had when another was saved for it. */
+  const [replaced, setReplaced] = useState<ThreadId | null>(null);
   const owner = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const shells = useAtomValue(threadChoicesAtom);
   const projectId = owner?.projectId ?? null;
@@ -81,6 +81,22 @@ function WidgetThreadChoices(props: {
   const close = () => {
     if (navigation.isFocused()) navigation.goBack();
   };
+  const leave = useEffectEvent(close);
+  // The message box behind this follows the pin, so this closes once the pin has the new thread.
+  useEffect(() => {
+    if (replaced !== null && replaced !== currentId) leave();
+  }, [replaced, currentId]);
+  const change = (save: () => Promise<void>, failed: string) => {
+    if (changing) return;
+    setChanging(true);
+    save().then(
+      () => setReplaced(currentId),
+      (error: unknown) => {
+        setChanging(false);
+        alert(failed, error instanceof Error ? error.message : "");
+      },
+    );
+  };
   return (
     <ScrollPage paddingTop={16} paddingBottom={28} gap={16} paddingHorizontal={16}>
       <Button
@@ -88,14 +104,10 @@ function WidgetThreadChoices(props: {
         fullWidth
         icon="plus"
         label={m(msg("New thread"))}
-        disabled={creating}
-        onPress={() => {
-          setCreating(true);
-          void threadWidgets
-            .linkNew(threadRef, pin, mNow)
-            .then(close, fail(mNow(msg("No thread created"))))
-            .finally(() => setCreating(false));
-        }}
+        disabled={changing}
+        onPress={() =>
+          change(() => threadWidgets.linkNew(threadRef, pin, mNow), mNow(msg("No thread created")))
+        }
       />
       {rows.length === 0 ? (
         <ListMessage key="empty" icon="bubble.left" title={m(msg("No matching threads"))} />
@@ -109,12 +121,13 @@ function WidgetThreadChoices(props: {
               selected={row.id === currentId}
               onPress={() => {
                 dismissKeyboard();
-                if (row.id !== currentId) {
-                  void threadWidgets
-                    .link(threadRef, pin, row.id, mNow)
-                    .catch(fail(mNow(msg("Thread not changed"))));
+                if (row.id === currentId) close();
+                else {
+                  change(
+                    () => threadWidgets.link(threadRef, pin, row.id, mNow),
+                    mNow(msg("Thread not changed")),
+                  );
                 }
-                close();
               }}
             />
           ))}

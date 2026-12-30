@@ -2,6 +2,7 @@ import { widgetKey } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
+import { isWindowWatched } from "../lib/ownerWindow";
 import { useWidgetViewStore } from "./widgetLiveStore";
 import { isWidgetMuted, threadWidgets } from "./widgetPinsStore";
 
@@ -9,7 +10,10 @@ import { isWidgetMuted, threadWidgets } from "./widgetPinsStore";
 export const isThreadShownByWidget = (threadRef: ScopedThreadRef, threadId: ThreadId) => {
   const { slots } = useWidgetViewStore.getState();
   return threadWidgets.showsThread(threadRef, threadId, {
-    isOpen: (pin) => slots[widgetKey(threadRef, pin.id)] !== undefined,
+    isOpen: (pin) => {
+      const view = slots[widgetKey(threadRef, pin.id)]?.ownerDocument.defaultView;
+      return view != null && isWindowWatched(view);
+    },
     isMuted: isWidgetMuted,
     now: Date.now(),
   });

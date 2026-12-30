@@ -231,6 +231,7 @@ function WidgetThreadMenu(props: {
               .link(threadRef, pin, threadId, m)
               .catch((error: unknown) => showError(error, gt`Thread not changed`));
           }}
+          creating={creating}
           onNew={() => {
             setCreating(true);
             void threadWidgets
@@ -248,6 +249,7 @@ function WidgetThreadChoices(props: {
   readonly threadRef: ScopedThreadRef;
   readonly pin: WidgetPin;
   readonly onPick: (threadId: ThreadId) => void;
+  readonly creating: boolean;
   readonly onNew: () => void;
 }) {
   const { threadRef, pin } = props;
@@ -275,7 +277,7 @@ function WidgetThreadChoices(props: {
           aria-label={gt`Search threads`}
         />
       ) : null}
-      <MenuItem onClick={props.onNew}>
+      <MenuItem disabled={props.creating} onClick={props.onNew}>
         <PlusIcon />
         <T>New thread</T>
       </MenuItem>

@@ -91,6 +91,7 @@ function OpenWidget(props: { readonly threadRef: ScopedThreadRef; readonly pin: 
             pin={pin}
             view={size.width >= COVER_WIDTH ? "cover" : "panel"}
             {...size}
+            onScreen={focused}
             onClose={leave}
             onDraft={(text) => {
               const draftKey = scopedThreadKey(threadRef);

@@ -14,9 +14,10 @@ import type { T3View } from "@t3tools/shared/mcpAppHostApi";
 import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, Maximize2Icon, PanelRightIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { isConfirmDialogActive } from "../confirmDialog";
+import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import { McpAppFrame } from "../components/chat/McpAppFrame";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -105,6 +106,8 @@ function WidgetSurface(props: {
   );
   const shown: T3View = slot ? (maximized ? "cover" : "panel") : anchor ? "peek" : "hidden";
   const inPanel = slot !== undefined;
+  // Settings and Usage cover the thread, open mini included.
+  const inView = !use(HiddenThreadContext) && inPanel;
   // Only the mini page fades out; a closing panel already covers the app's exit.
   const [previous, setPrevious] = useState({ shown, from: shown });
   if (previous.shown !== shown) setPrevious({ shown, from: previous.shown });
@@ -209,17 +212,17 @@ function WidgetSurface(props: {
   useEffect(() => {
     // What was already waiting when the thread opened stays on the icon.
     const news = readNews(pin);
-    if (inPanel && isWindowWatched(view)) {
+    if (inView && isWindowWatched(view)) {
       threadWidgets.markRead(threadRef, pin.id);
       return;
     }
     for (const entry of news) {
       void presentWidgetNotification(threadRef, pin, entry, view, showThread);
     }
-  }, [pin, inPanel, threadRef, view, showThread, readNews]);
+  }, [pin, inView, threadRef, view, showThread, readNews]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open app's news counts as seen once the user is back at the window
   useEffect(() => {
-    if (!inPanel) return;
+    if (!inView) return;
     const onReturn = () => {
       if (isWindowWatched(view)) threadWidgets.markRead(threadRef, pin.id);
     };
@@ -229,7 +232,7 @@ function WidgetSurface(props: {
       view.removeEventListener("focus", onReturn);
       view.document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [inPanel, threadRef, pin.id, view]);
+  }, [inView, threadRef, pin.id, view]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an agent or the app can rename the widget while its tab, which the panel store names, is open
   useEffect(() => {
     useRightPanelStore.getState().renameWidget(threadRef, pin.id, pin.name);

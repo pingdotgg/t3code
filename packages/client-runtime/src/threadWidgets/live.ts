@@ -33,27 +33,36 @@ export const setWidgetLive = <Field extends keyof WidgetLive>(
     return { ...all, [key]: value === undefined ? rest : { ...rest, [field]: value } };
   });
 
-const running = new Map<string, WidgetEmit>();
+const running = new Map<string, { readonly emit: WidgetEmit; readonly onScreen: boolean }>();
 const waiting = new Map<string, Array<(emit: WidgetEmit) => void>>();
 
-/** Called once the app's page answers; it then gets what was meant for it while it loaded. */
-export function attachWidgetApp(key: string, emit: WidgetEmit) {
-  running.set(key, emit);
+/**
+ * Called once the app's page answers; it then gets what was meant for it while it loaded. A phone
+ * calls it again as the app's own screen comes to the front (`onScreen`) or is covered.
+ */
+export function attachWidgetApp(key: string, emit: WidgetEmit, onScreen = false) {
+  const app = { emit, onScreen };
+  running.set(key, app);
   for (const deliver of waiting.get(key) ?? []) deliver(emit);
   waiting.delete(key);
   return () => {
-    if (running.get(key) === emit) running.delete(key);
+    if (running.get(key) === app) running.delete(key);
   };
 }
 
+/** Whether the app got it right away. Otherwise it waits for the next page that loads. */
 export function emitToWidget<Name extends keyof WidgetWireEvents>(
   key: string,
   name: Name,
   value: WidgetWireEvents[Name],
-  /** The app is about to load again, as it does when a phone opens it on its own screen. */
-  reloading = false,
+  /** For what a phone also opens the app for: only the app on screen now will still be running. */
+  onScreenOnly = false,
 ) {
-  const emit = reloading ? undefined : running.get(key);
-  if (emit) emit(name, value);
-  else waiting.set(key, [...(waiting.get(key) ?? []), (later) => later(name, value)]);
+  const app = running.get(key);
+  if (app && (app.onScreen || !onScreenOnly)) {
+    app.emit(name, value);
+    return true;
+  }
+  waiting.set(key, [...(waiting.get(key) ?? []), (later) => later(name, value)]);
+  return false;
 }

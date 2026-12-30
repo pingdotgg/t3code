@@ -1,4 +1,5 @@
 import { attachWidgetApp } from "@t3tools/client-runtime/thread-widgets/live";
+import type { WidgetEmit } from "@t3tools/client-runtime/thread-widgets/features";
 import {
   widgetKey,
   type WidgetPin,
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/thread-widgets/pins";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { T3View } from "@t3tools/shared/mcpAppHostApi";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import { m } from "../../i18n/messages.ts";
 import { McpAppFrame } from "../thread/McpApp.tsx";
@@ -22,6 +23,8 @@ export function WidgetApp(props: {
   readonly view: T3View;
   readonly width: number;
   readonly height: number;
+  /** Its own screen is in front. */
+  readonly onScreen: boolean;
   readonly onClose: () => void;
   readonly onDraft: (text: string) => boolean;
 }) {
@@ -32,7 +35,17 @@ export function WidgetApp(props: {
   useEffect(() => {
     handlers.current = props;
   });
+  const emitter = useRef<WidgetEmit | undefined>(undefined);
   const detach = useRef<(() => void) | undefined>(undefined);
+  const attach = (emit: WidgetEmit, onScreen: boolean) => {
+    emitter.current = emit;
+    detach.current?.();
+    detach.current = attachWidgetApp(key, emit, onScreen);
+  };
+  const cover = useEffectEvent((onScreen: boolean) => {
+    if (emitter.current) attach(emitter.current, onScreen);
+  });
+  useEffect(() => cover(props.onScreen), [props.onScreen]);
   useEffect(
     () => () => {
       detach.current?.();
@@ -67,10 +80,7 @@ export function WidgetApp(props: {
           const result = await threadWidgets.change(threadRef, pin.id, change);
           return result._tag === "Success" ? result.value.version : undefined;
         },
-        onReady: (emit) => {
-          detach.current?.();
-          detach.current = attachWidgetApp(key, emit);
-        },
+        onReady: (emit) => attach(emit, handlers.current.onScreen),
         send: (text) => threadWidgets.send(threadRef, pin, text, m),
       }}
     />

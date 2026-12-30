@@ -11,7 +11,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -29,8 +29,10 @@ import { setWidgetLive, threadWidgets, useWidgetLive } from "./threadWidgets.ts"
 export function WidgetMessageBox(props: {
   readonly threadRef: ScopedThreadRef;
   readonly pin: WidgetPin;
+  /** Runs after each commit here, any of which can change how much room is left for the app. */
+  readonly onCommit: () => () => void;
 }) {
-  const { threadRef, pin } = props;
+  const { threadRef, pin, onCommit } = props;
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -54,6 +56,7 @@ export function WidgetMessageBox(props: {
     input.current?.setText(next);
     if (replacing.current) input.current?.blur();
   });
+  useEffect(() => onCommit());
   // The native input owns its text, so a draft that is sent or comes back is pushed in.
   useLayoutEffect(() => showDraft(draft), [draft]);
 
@@ -78,7 +81,7 @@ export function WidgetMessageBox(props: {
         layout={{ position: "absolute", top: 0, left: 0, right: 0, height: 1 }}
         style={{ background: theme.border }}
       />
-      <WidgetThreadActivity threadRef={threadRef} pin={pin} />
+      <WidgetThreadActivity threadRef={threadRef} pin={pin} onCommit={onCommit} />
       <View
         layout={{ borderWidth: 1 }}
         style={{
@@ -202,7 +205,9 @@ export function WidgetMessageBox(props: {
 function WidgetThreadActivity(props: {
   readonly threadRef: ScopedThreadRef;
   readonly pin: WidgetPin;
+  readonly onCommit: () => () => void;
 }) {
+  const { onCommit } = props;
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -212,6 +217,7 @@ function WidgetThreadActivity(props: {
     environmentThreadDetails.visibleTurnItemsAtom(target),
     widgetThreadReply,
   );
+  useEffect(() => onCommit());
   if (shell === null) return null;
   const { status } = widgetThreadInfo(shell);
   const working = status === "working";
