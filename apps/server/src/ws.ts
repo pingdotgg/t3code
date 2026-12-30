@@ -3263,7 +3263,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       ) {
         const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
           sql,
-          readThreads: threadManagement.readShellSnapshot(options),
+          readThreads: threadManagement.readShellSnapshot({ ...options, omitBubbles: true }),
           listProjects: Effect.succeed([]),
           latestSequence: applicationEvents.latestApplicationSequence,
         }).pipe(

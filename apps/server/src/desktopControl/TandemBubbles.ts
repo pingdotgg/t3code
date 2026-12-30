@@ -12,7 +12,11 @@ import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/desktopControl";
-import { isBubbleThread, type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import {
+  isBubbleThread,
+  type OrchestrationV2RunStatus,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
@@ -70,6 +74,12 @@ export type BubbleEvent =
 
 /** A bubble's title is its goal; the spare has none yet. */
 const SPARE_TITLE = "Tandem bubble";
+
+/** A card in the bubble's transcript that waits for the user. */
+const asksUser = (item: OrchestrationV2TurnItem) =>
+  (item.type === "secret_request" && item.secretStatus === "pending") ||
+  (item.type === "link_request" && item.linkStatus === "pending") ||
+  (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
 const FINISHED =
@@ -381,6 +391,9 @@ const make = Effect.gen(function* () {
           }
           case "turn-item.updated": {
             const { type, threadId } = event.payload;
+            if (asksUser(event.payload)) {
+              return Stream.succeed({ kind: "needs-user", threadId, what: "answer" });
+            }
             if (type === "user_message" || type === "reasoning") return Stream.empty;
             const stepped = { kind: "stepped", threadId } as const;
             return type === "file_change"

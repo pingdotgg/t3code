@@ -83,6 +83,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { promoteIfBubble } from "../orchestration-v2/bubbleThreads.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -2799,6 +2800,11 @@ export const layer = Layer.effect(
         if (thread.projectId !== projectId) {
           return yield* taskError("That thread belongs to a different project.", { taskId });
         }
+        yield* promoteIfBubble(threadManagement, threadId).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not make the bubble a thread to schedule.", { taskId, cause }),
+          ),
+        );
       },
     );
 

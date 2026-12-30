@@ -5,8 +5,10 @@ import {
   isTandemBubbleWorking,
   tandemBubbleLine,
   tandemBubblePopLabel,
+  tandemBubbleThreadLabel,
+  tandemBubbleThreadToKeep,
 } from "@t3tools/client-runtime/tandem-board";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -42,6 +44,7 @@ function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
     connected ? tandemBoard.board({ environmentId, input: {} }) : null,
   );
   const pop = useAtomCommand(tandemBoard.pop);
+  const promote = useAtomCommand(tandemBoard.promote);
   const stop = useAtomCommand(tandemBoard.stop);
   const [open, setOpen] = useState(false);
   const bubbles = data?.bubbles ?? [];
@@ -92,6 +95,7 @@ function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
                   environmentId={environmentId}
                   canWrite={canWrite}
                   onPop={() => void pop({ environmentId, input: { bubbleId: bubble.id } })}
+                  onKeep={(threadId) => void promote({ environmentId, input: { threadId } })}
                   onOpenThread={() => {
                     setOpen(false);
                     if (isMobile) setOpenMobile(false);
@@ -111,15 +115,18 @@ function BubbleRow({
   environmentId,
   canWrite,
   onPop,
+  onKeep,
   onOpenThread,
 }: {
   readonly bubble: TandemBubble;
   readonly environmentId: EnvironmentId;
   readonly canWrite: boolean;
   readonly onPop: () => void;
+  readonly onKeep: (threadId: ThreadId) => void;
   readonly onOpenThread: () => void;
 }) {
   const m = useMessages();
+  const threadToKeep = tandemBubbleThreadToKeep(bubble);
   return (
     <li className="flex items-start gap-2 py-2">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -136,10 +143,20 @@ function BubbleRow({
             className="self-start text-xs text-primary hover:underline"
             onClick={onOpenThread}
           >
-            <T>Open thread</T>
+            {m(tandemBubbleThreadLabel(bubble))}
           </Link>
         )}
       </div>
+      {threadToKeep === null ? null : (
+        <Button
+          variant="ghost"
+          size="compact"
+          disabled={!canWrite}
+          onClick={() => onKeep(threadToKeep)}
+        >
+          <T>Keep as a thread</T>
+        </Button>
+      )}
       <Button variant="ghost" size="compact" disabled={!canWrite} onClick={onPop}>
         {m(tandemBubblePopLabel(bubble))}
       </Button>

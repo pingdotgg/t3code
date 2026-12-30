@@ -136,6 +136,7 @@ const SELECTION: Fields = {
   serviceTier: token,
   runtimeMode: token,
   interactionMode: token,
+  threadKind: token,
   createdBy: token,
   creationSource: token,
   scheduled: bool,
@@ -185,7 +186,7 @@ const RAW_MODELS: Fields = { callerRawModel: token, targetRawModel: token };
 
 const EVENTS: Readonly<Record<string, EventSpec>> = {
   "server.boot.heartbeat": {
-    fields: { threadCount: count, projectCount: count },
+    fields: { threadCount: count, bubbleCount: count, projectCount: count },
     full: {
       providerInstanceCount: count,
       enabledDrivers: list(token, 32),

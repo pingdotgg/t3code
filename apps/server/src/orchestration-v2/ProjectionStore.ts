@@ -15061,7 +15061,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL AND ${notBubble}
       `;
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));

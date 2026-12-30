@@ -1,5 +1,28 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isBubbleThread,
+  type OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
+
+import type { OrchestratorV2Shape } from "./Orchestrator.ts";
+
+/** For what makes a thread lasting without a command of its own, such as a Ping share. */
+export const promoteIfBubble = Effect.fn("bubbleThreads.promoteIfBubble")(function* <E>(
+  threads: Pick<OrchestratorV2Shape, "getThreadShell"> & {
+    readonly dispatch: (command: OrchestrationV2ServerCommand) => Effect.Effect<unknown, E>;
+  },
+  threadId: ThreadId,
+) {
+  const shell = yield* threads.getThreadShell(threadId);
+  if (shell === null || !isBubbleThread(shell)) return;
+  yield* threads.dispatch({
+    type: "thread.promote",
+    // It happens once in a thread's life.
+    commandId: CommandId.make(`promote:${threadId}`),
+    threadId,
+  });
+});
 
 /**
  * The thread this command gives something only a thread has: a share, a link, delegated work,
@@ -28,7 +51,10 @@ export const bubbleToPromote = (command: OrchestrationV2ServerCommand): ThreadId
     case "delegated_task.project.request":
     case "delegated_task.remote.request":
       return command.parentThreadId;
+    case "handoff_request.record":
+      return command.handoffStatus === "pending" ? command.threadId : undefined;
     case "thread.fork":
+    case "thread.merge_back":
       return command.sourceThreadId;
     default:
       return undefined;

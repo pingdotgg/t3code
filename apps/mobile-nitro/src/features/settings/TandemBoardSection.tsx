@@ -4,6 +4,8 @@ import {
   isTandemBubbleWorking,
   tandemBubbleLine,
   tandemBubblePopLabel,
+  tandemBubbleThreadLabel,
+  tandemBubbleThreadToKeep,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
@@ -31,15 +33,28 @@ export function TandemBoardSection(props: {
   const bubbles = board?.bubbles ?? [];
   const act = async (bubble: TandemBubble) => {
     const { threadId } = bubble;
+    const threadToKeep = tandemBubbleThreadToKeep(bubble);
     const choices = [
       ...(threadId === null
         ? []
         : [
             {
-              title: m(msg("Open thread")),
+              title: m(tandemBubbleThreadLabel(bubble)),
               run: () => openAppLink({ kind: "thread", environmentId, threadId }),
             },
           ]),
+      ...(canWrite && threadToKeep !== null
+        ? [
+            {
+              title: m(msg("Keep as a thread")),
+              run: () =>
+                void runAtomCommand(appAtomRegistry, tandemBoard.promote, {
+                  environmentId,
+                  input: { threadId: threadToKeep },
+                }),
+            },
+          ]
+        : []),
       ...(canWrite
         ? [
             {

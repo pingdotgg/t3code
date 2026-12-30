@@ -4,6 +4,8 @@ import {
   isTandemBubbleWorking,
   tandemBubbleLine,
   tandemBubblePopLabel,
+  tandemBubbleThreadLabel,
+  tandemBubbleThreadToKeep,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages } from "gt-react-native";
@@ -29,6 +31,7 @@ export function TandemBoardSection({
   const canWrite = useAtomValue(tandemBoard.pop.permissionAtom(environmentId));
   const { data, error } = useEnvironmentQuery(tandemBoard.board({ environmentId, input: {} }));
   const pop = useAtomCommand(tandemBoard.pop);
+  const promote = useAtomCommand(tandemBoard.promote);
   const stop = useAtomCommand(tandemBoard.stop);
   const bubbles = data?.bubbles ?? [];
   return (
@@ -47,12 +50,20 @@ export function TandemBoardSection({
           label={bubble.goal}
           value={tandemBubbleLine(bubble)}
           actions={[
-            ...(bubble.threadId === null ? [] : [{ id: "open", title: gt`Open thread` }]),
+            ...(bubble.threadId === null
+              ? []
+              : [{ id: "open", title: m(tandemBubbleThreadLabel(bubble)) }]),
+            ...(canWrite && tandemBubbleThreadToKeep(bubble) !== null
+              ? [{ id: "keep", title: gt`Keep as a thread` }]
+              : []),
             ...(canWrite ? [{ id: "pop", title: m(tandemBubblePopLabel(bubble)) }] : []),
           ]}
           onSelect={(id) => {
             if (id === "pop") void pop({ environmentId, input: { bubbleId: bubble.id } });
-            else if (bubble.threadId !== null) {
+            else if (bubble.threadId === null) return;
+            else if (id === "keep") {
+              void promote({ environmentId, input: { threadId: bubble.threadId } });
+            } else {
               navigation.dispatch(
                 StackActions.push("Thread", { environmentId, threadId: bubble.threadId }),
               );

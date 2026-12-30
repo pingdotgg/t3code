@@ -71,6 +71,7 @@ function threadDetailToShell(projection: ThreadStructure | null) {
   const latestRunRecord = projection.runs.at(-1);
   return {
     id: thread.id,
+    ...(thread.kind === undefined ? {} : { kind: thread.kind }),
     projectId: thread.projectId,
     title: thread.title,
     providerInstanceId: thread.providerInstanceId,

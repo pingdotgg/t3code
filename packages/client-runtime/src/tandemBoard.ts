@@ -11,7 +11,7 @@ import {
 } from "./state/runtime.ts";
 import { hasTandemPill, isTandemEnabled } from "./tandemSettings.ts";
 
-/** Tandem's live session on one environment: its board, and the two ways to end work on it. */
+/** Tandem's live session on one environment: its board, and what a user can do to work on it. */
 export function createTandemBoardAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
@@ -23,6 +23,10 @@ export function createTandemBoardAtoms<R, E>(
     pop: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:desktop:tandem-bubble-pop",
       tag: WS_METHODS.desktopTandemBubblePop,
+    }),
+    promote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:desktop:tandem-bubble-promote",
+      tag: WS_METHODS.desktopTandemBubblePromote,
     }),
     stop: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:desktop:tandem-session-stop",
@@ -43,6 +47,14 @@ export const isTandemBubbleWorking = ({ state }: TandemBubble): boolean =>
 /** Its status, then the last thing it found. */
 export const tandemBubbleLine = ({ status, findings }: TandemBubble): string =>
   [status, findings.at(-1)].filter(Boolean).join(" · ");
+
+/** A bubble's thread only shows its transcript until it is promoted. */
+export const tandemBubbleThreadLabel = ({ state }: TandemBubble): string | Msg =>
+  state === "promoted" ? msg("Open thread") : msg("Open transcript");
+
+/** The thread a bubble can be kept as; null once it is one, or before it has any. */
+export const tandemBubbleThreadToKeep = ({ state, threadId }: TandemBubble) =>
+  state === "promoted" ? null : threadId;
 
 /** What taking a bubble off the board means to the user: ending its work, or tidying it away. */
 export const tandemBubblePopLabel = (bubble: TandemBubble): string | Msg =>

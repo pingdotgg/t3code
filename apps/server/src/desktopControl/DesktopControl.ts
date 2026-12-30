@@ -81,6 +81,7 @@ import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { TANDEM_THREAD_GROUP } from "../orchestration-v2/threadGroups.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -831,7 +832,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           runtimeMode: model?.runtimeMode ?? "full-access",
           interactionMode: "default",
           // Kept together in the sidebar, apart from the user's own threads.
-          group: { id: "tandem", name: "Tandem" },
+          group: TANDEM_THREAD_GROUP,
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
