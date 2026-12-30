@@ -863,7 +863,7 @@ function useFileLineReveal(
       ) {
         state.handledRequestId = null;
       }
-      // Switching Markdown views unmounts the source without closing the dialog.
+      // Closing the dialog can reset its scroll before this runs; keep what was saved on the way out.
       if (!state.savedBeforeClose) {
         codeScrollPositions.set(positionKey, {
           position: state.position,
