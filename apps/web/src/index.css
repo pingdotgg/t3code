@@ -2154,6 +2154,12 @@ code {
   background: var(--app-scrollbar-thumb-hover);
 }
 
+/* The native macOS window clips the bottom corner of an edge-aligned timeline. */
+[data-macos-windowed] .messages-timeline-scroll::-webkit-scrollbar-track:vertical,
+[data-popout-window-buttons] .messages-timeline-scroll::-webkit-scrollbar-track:vertical {
+  margin-bottom: 24px;
+}
+
 /* Chat markdown rendering */
 
 .chat-markdown > :first-child {
