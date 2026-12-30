@@ -133,6 +133,7 @@ describe("add project shared logic", () => {
         "https://source.tanstack.com/TanStack/router/settings",
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
+      ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",
