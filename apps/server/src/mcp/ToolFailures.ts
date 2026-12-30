@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 export interface ToolCallFailure {
   code?: string | undefined;
   linked?: boolean;
-  stage?: ThreadStage;
+  stage?: OrchestrationStage;
 }
 export const ToolCallFailure = Context.Reference<ToolCallFailure | undefined>(
   "t3/mcp/ToolCallFailure",
@@ -20,7 +20,7 @@ export const ToolCallFailure = Context.Reference<ToolCallFailure | undefined>(
 
 const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
 
-const ThreadStage = Schema.Literals([
+const OrchestrationStage = Schema.Literals([
   "caller",
   "target",
   "timeline",
@@ -36,27 +36,41 @@ const ThreadStage = Schema.Literals([
   "peer_refusal",
   "peer_response",
   "follow_up",
+  "browser_install_pending",
+  "browser_install_failed",
+  "browser_unsupported",
+  "browser_root",
+  "browser_sandbox",
+  "browser_libraries",
+  "temp_directory",
+  "proxy_start",
+  "browser_spawn",
+  "browser_disconnect",
+  "cdp",
+  "navigation",
+  "screenshot",
+  "timeout",
   "other",
 ]);
-type ThreadStage = typeof ThreadStage.Type;
-const isThreadStage = Schema.is(ThreadStage);
-const stageKey = Symbol("threadFailureStage");
+type OrchestrationStage = typeof OrchestrationStage.Type;
+const isOrchestrationStage = Schema.is(OrchestrationStage);
+const stageKey = Symbol("orchestrationFailureStage");
 
 /** Only annotate the error that escapes. A retried or recovered failure must not taint the call. */
-export function atStage<E extends OrchestratorMcpFailure>(error: E, stage: ThreadStage): E {
+export function atStage<E extends OrchestratorMcpFailure>(error: E, stage: OrchestrationStage): E {
   if (error.code !== "orchestration_error" || stageKey in error) return error;
   return Object.defineProperty(error, stageKey, { value: stage });
 }
 
-export function orchestrationFailure(stage: ThreadStage, message: string) {
+export function orchestrationFailure(stage: OrchestrationStage, message: string) {
   return atStage(new OrchestratorMcpFailure({ code: "orchestration_error", message }), stage);
 }
 
-export function threadStage(error: unknown): ThreadStage {
+export function orchestrationStage(error: unknown): OrchestrationStage {
   return typeof error === "object" &&
     error !== null &&
     stageKey in error &&
-    isThreadStage(error[stageKey])
+    isOrchestrationStage(error[stageKey])
     ? error[stageKey]
     : "other";
 }
