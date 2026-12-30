@@ -5,6 +5,7 @@ import {
   isWindowsDrivePath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  trimTrailingPathSeparators,
 } from "@t3tools/shared/path";
 
 export { normalizeProjectPathForComparison };
@@ -97,6 +98,33 @@ export function isUnsupportedWindowsProjectPath(value: string, platform: string)
   return isWindowsAbsolutePath(value) && !isWindowsPlatform(platform);
 }
 
+export function resolveFolderPickerInitialPath(input: {
+  readonly query: string;
+  readonly browseDirectoryPath: string;
+  readonly browseParentPath?: string | null | undefined;
+  readonly currentProjectCwd?: string | null | undefined;
+  readonly platform: string;
+}): string | undefined {
+  const trimmedQuery = input.query.trim();
+  if (trimmedQuery.length === 0) {
+    return undefined;
+  }
+
+  // The server's `parentPath` is already resolved without a trailing separator;
+  // dispatching it through `.trim()` drops trailing spaces from a folder's name.
+  if (input.browseParentPath && input.browseParentPath.trim().length > 0) {
+    return input.browseParentPath;
+  }
+
+  const initialPath = hasTrailingPathSeparator(input.query)
+    ? input.query
+    : input.browseDirectoryPath || trimmedQuery;
+  const resolvedPath = trimTrailingPathSeparators(
+    resolveProjectPath(initialPath, input.currentProjectCwd, input.platform),
+  );
+  return resolvedPath.length > 0 ? resolvedPath : undefined;
+}
+
 export function resolveProjectPathForDispatch(
   value: string,
   cwd: string | null | undefined,
@@ -120,7 +148,11 @@ function resolveProjectPath(
           separator: "/" as const,
           segments: splitPathSegments(trimmedValue.slice(2), "/"),
         }
-      : splitAbsolutePath(normalizeProjectPathForDispatch(relativeTo || trimmedValue));
+      : splitAbsolutePath(
+          relativeTo
+            ? trimTrailingPathSeparators(relativeTo)
+            : normalizeProjectPathForDispatch(trimmedValue),
+        );
   if (!base) {
     return trimmedValue;
   }

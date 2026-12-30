@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
+  resolveFolderPickerInitialPath,
   resolveProjectPathForDispatch,
 } from "./projects.ts";
 
@@ -40,5 +41,60 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
 
   it("allows a normal folder with a trailing slash and whitespace in a parent folder", () => {
     expect(hasUnrepresentableProjectPathWhitespace("/workspace/demo /child/", "Linux")).toBe(false);
+  });
+});
+
+describe("resolveFolderPickerInitialPath", () => {
+  it("preserves trailing spaces from loaded browse listings and unresolved relative or dot-collapsed paths", () => {
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "/workspace/project /",
+        browseDirectoryPath: "/workspace/project /",
+        browseParentPath: "/workspace/project ",
+        platform: "Linux",
+      }),
+    ).toBe("/workspace/project ");
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "./project /",
+        browseDirectoryPath: "./project /",
+        browseParentPath: null,
+        currentProjectCwd: "/workspace",
+        platform: "Linux",
+      }),
+    ).toBe("/workspace/project ");
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "./",
+        browseDirectoryPath: "./",
+        browseParentPath: null,
+        currentProjectCwd: "/workspace/project ",
+        platform: "Linux",
+      }),
+    ).toBe("/workspace/project ");
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "/workspace/project /child/../",
+        browseDirectoryPath: "/workspace/project /child/../",
+        browseParentPath: null,
+        platform: "Linux",
+      }),
+    ).toBe("/workspace/project ");
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "~/project /",
+        browseDirectoryPath: "~/project /",
+        browseParentPath: null,
+        platform: "Linux",
+      }),
+    ).toBe("~/project ");
+    expect(
+      resolveFolderPickerInitialPath({
+        query: "   ",
+        browseDirectoryPath: "",
+        browseParentPath: null,
+        platform: "Linux",
+      }),
+    ).toBeUndefined();
   });
 });
