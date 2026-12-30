@@ -590,12 +590,19 @@ connection drops, the session runs the earlier design for as long as needed:
   never waits for a pause. Each ask sends one packet: the rules (cached by the provider), the board,
   the last ~30 s of transcript, a one-line screen summary and what changed. It answers with the
   same actions, newer answers replace older actions the same way, and approval works the same.
-- **Model.** A fast hosted model on the user's own subscription: Haiku through Claude, Gemini Flash
-  through Antigravity, or a GPT mini through Codex. One warm, reused provider session, because agent
-  providers cost seconds to start one (doc 20). In today's code a provider session belongs to a
-  thread, so it runs on an internal, hidden thread used only as transport (open question 12). The
-  model answers with one tool call (`tandem_orchestrate`, backed by a `TandemSession` method). Asking
-  about once a second, and only while words change, is the usage control.
+- **Model.** A fast hosted model on the user's own subscription: Haiku through Claude,
+  or a GPT mini through Codex. One warm, reused provider session, because agent providers cost
+  seconds to start one (doc 20). Asking about once a second, and only while words change, is the
+  usage control. Haiku tends to hold back on words still marked tentative, so an utterance that ends
+  on such words gets one more ask.
+- **Nothing said is saved.** Asks carry the transcript, so they never go through a thread: thread
+  messages, the event history and provider session files would all keep it. The provider session has
+  no thread and saves nothing (`ProviderInstance.openUnsavedChat`: Claude with session persistence
+  off, Codex with an ephemeral thread), and a provider that cannot do that does not offer it.
+  Antigravity cannot: its session writes files that can only be deleted afterwards. The chat has no
+  tools, so the model answers in JSON. The user's own provider settings still apply to it, so
+  anything there that would send the conversation to another model, such as Claude Code's advisor, is
+  turned off.
 - **The Decision Engine decides conflicts (decided, both paths); the orchestrator acts.**
   TruSphere's decision engine (Kev's "System One", `apps/server/src/bots/Kev.ts`, `KevBinding.ts`;
   Hub tool in #229) answers whether new words conflict with a bubble (and, on the fallback, can
@@ -793,8 +800,7 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Utterances that fell back to the thread path, and why     | reported, not targeted                                                   |
 
 Unit tests where the logic is pure: decision triggers, action handling, merge and pop, lease order, the ping dedupe.
-Evals for the orchestrator's prompt and `tandem_orchestrate` description, per `evals/README.md`,
-with the hard cases above.
+The orchestrator's rules have their own eval, `evals/tandem-orchestrator`, with the hard cases above.
 
 ## What this reverses
 
@@ -892,8 +898,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal;
    slice length is spike tuning. _Later:_ whether a short task cuts ahead of a long one.
 7. _Closed:_ no cap on bubbles for now (25 if one is ever needed; not built).
-8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
-   someone has several subscriptions?
+8. **Default fallback provider:** Haiku where available, then a small GPT, is what runs now. Is that
+   the right order when someone has several subscriptions?
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
    can see. A provider's shell runs outside it unless the bubble runs in a permission mode that
    asks, and a shell command or a click on Send cannot be classed exactly. How should approval cover
@@ -902,8 +908,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     preference offer?
 11. _Closed:_ the Decision Engine decides conflicts and the orchestrator acts. Still to confirm:
     whether it also judges the other board actions on the fallback.
-12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
-    or build a thread-less provider session first?
+12. _Closed:_ the fallback model's provider session has no thread, because nothing said may be saved.
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
     persist a board snapshot?
 14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To

@@ -39,7 +39,6 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { PullRequestOperationError, PullRequestState } from "@t3tools/contracts/pullRequest";
 import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { TandemBoard } from "@t3tools/contracts/tandemSession";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
@@ -84,8 +83,6 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
-import { askText, firstAskText } from "../../apps/server/src/desktopControl/TandemRules.ts";
-import { TandemSessionToolkit } from "../../apps/server/src/mcp/toolkits/desktop/sessionTools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -454,19 +451,6 @@ export const McpToolUseCase = Schema.Struct({
     /** The linked thread that delegated here, and this environment's name, for T3's sender note. */
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
     context: Schema.optional(Schema.String),
-    /**
-     * The thread is Tandem's hidden orchestrator: the shipped rules and this ask replace `prompt`,
-     * and it is offered `tandem_orchestrate`.
-     */
-    tandemAsk: Schema.optional(
-      Schema.Struct({
-        board: TandemBoard,
-        settled: Schema.String,
-        tentative: Schema.String,
-        screen: Schema.optional(Schema.String),
-        changed: Schema.Array(Schema.String),
-      }),
-    ),
     precedingScheduledResponse: Schema.optional(Schema.String),
     remoteQuestion: Schema.optional(
       Schema.Struct({
@@ -656,7 +640,6 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
   StudioToolkit,
-  TandemSessionToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
@@ -681,10 +664,6 @@ const PREVIEW_TOOLS = new Set(
 // T3 lists these only while the user's Studio Labs setting is on; a case turns it on with `world.studio`.
 const STUDIO_TOOLS = new Set(
   Object.values(StudioToolkit.tools).map((tool: Tool.Any) => `${T3_PREFIX}${tool.name}`),
-);
-// T3 lists these only to Tandem's orchestrator thread; a case is one with `setup.tandemAsk`.
-const TANDEM_TOOLS = new Set(
-  Object.values(TandemSessionToolkit.tools).map((tool: Tool.Any) => `${T3_PREFIX}${tool.name}`),
 );
 // The Studio routing line and the rich-answer sections, swapped into T3's text by their own
 // options as `forArm` swaps PR linking.
@@ -763,12 +742,10 @@ const visibleT3Tools = (options: {
   readonly agentFeedback?: AgentFeedbackMode;
   readonly arm?: Arm;
   readonly studio?: boolean;
-  readonly tandem?: boolean;
 }) =>
   t3Tools.filter(
     (tool) =>
       (options.studio === true || !STUDIO_TOOLS.has(tool.name)) &&
-      (options.tandem === true || !TANDEM_TOOLS.has(tool.name)) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
         !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -919,8 +896,6 @@ export const buildBase = (
     readonly studio?: boolean;
     /** The Rich answers Labs setting is on: T3 adds its rich-answer sections. */
     readonly openUi?: boolean;
-    /** The thread is Tandem's orchestrator, the only one offered its tool. */
-    readonly tandem?: boolean;
   },
 ) => {
   const t3 = visibleT3Tools(options);
@@ -1023,8 +998,6 @@ const buildCodexBase = (
     readonly studio?: boolean;
     /** The Rich answers Labs setting is on: T3 adds its rich-answer sections. */
     readonly openUi?: boolean;
-    /** The thread is Tandem's orchestrator, the only one offered its tool. */
-    readonly tandem?: boolean;
   },
 ): Base => {
   const t3 = visibleT3Tools(options);
@@ -4015,20 +3988,18 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
-      const { remoteQuestion: question, tandemAsk } = testCase.setup;
+      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
         prompt:
-          tandemAsk !== undefined
-            ? firstAskText(askText({ ...tandemAsk, screen: tandemAsk.screen }))
-            : question === undefined
-              ? testCase.prompt
-              : remoteQuestionNotice(
-                  question.taskId,
-                  question.environmentId,
-                  question.threadId,
-                  question.requestId,
-                ),
+          question === undefined
+            ? testCase.prompt
+            : remoteQuestionNotice(
+                question.taskId,
+                question.environmentId,
+                question.threadId,
+                question.requestId,
+              ),
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,
@@ -4055,7 +4026,6 @@ const main = Effect.gen(function* () {
     agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
     studio = false,
     openUi = false,
-    tandem = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -4072,7 +4042,6 @@ const main = Effect.gen(function* () {
               arm: flags.arm,
               studio,
               openUi,
-              tandem,
             }),
           ),
         )
@@ -4090,7 +4059,6 @@ const main = Effect.gen(function* () {
               arm: flags.arm,
               studio,
               openUi,
-              tandem,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
@@ -4101,17 +4069,16 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.world?.studio === true}:${setup.world?.openUi === true}:${setup.tandemAsk !== undefined}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.world?.studio === true}:${setup.world?.openUi === true}`;
   const base = yield* buildFor("top", true, true, true);
   const bases = new Map<string, Base>([
-    [`top:true:true:true:${defaultAgentFeedback}:false:false:false`, base],
+    [`top:true:true:true:${defaultAgentFeedback}:false:false`, base],
   ]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, studio, openUi, tandem] = key.split(":") as [
+    const [role, device, browser, forge, feedback, studio, openUi] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
-      string,
       string,
       string,
       string,
@@ -4129,7 +4096,6 @@ const main = Effect.gen(function* () {
         feedback as AgentFeedbackMode,
         studio === "true",
         openUi === "true",
-        tandem === "true",
       ),
     );
   }

@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -10,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
-import type { SourceEvent } from "./TandemDecisionSource.ts";
+import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
@@ -22,7 +23,9 @@ const said = (text: string, final = false) => ({ id: "u1", text, final, typed: f
 /** A session whose model, bubbles and decision engine are played by the test. */
 const makeSession = (choice?: "conflict" | "addition") =>
   Effect.gen(function* () {
+    const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
     const events = yield* Queue.unbounded<SourceEvent>();
+    const reads = yield* Queue.unbounded<string>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
     const session = yield* TandemSession.make.pipe(
       Effect.provide(
@@ -36,16 +39,22 @@ const makeSession = (choice?: "conflict" | "addition") =>
             events: Stream.never,
           }),
           Layer.succeed(TandemFallbackSource.TandemFallback, {
-            open: () =>
-              Effect.succeed({
-                path: "fallback",
-                warm: Effect.void,
-                changed: () => Effect.void,
-                received: Effect.void,
-                answered: Effect.void,
-                stop: Effect.void,
-                events: Stream.fromQueue(events),
-              }),
+            open: (situation, decide) =>
+              Deferred.succeed(decider, decide).pipe(
+                Effect.as({
+                  path: "fallback" as const,
+                  warm: Effect.void,
+                  changed: () =>
+                    situation.pipe(
+                      Effect.flatMap(({ packet }) =>
+                        Queue.offer(reads, `${packet.settled}|${packet.tentative}`),
+                      ),
+                      Effect.asVoid,
+                    ),
+                  stop: Effect.void,
+                  events: Stream.fromQueue(events),
+                }),
+              ),
           }),
           Layer.succeed(DecisionEngine.DecisionEngine, {
             decide: () =>
@@ -63,12 +72,15 @@ const makeSession = (choice?: "conflict" | "addition") =>
         ),
       ),
     );
-    return { session, events, sent };
+    return { session, decide: yield* Deferred.await(decider), events, sent, reads };
   });
 
-const started = Effect.fnUntraced(function* (session: TandemSession.TandemSession["Service"]) {
+const started = Effect.fnUntraced(function* (
+  session: TandemSession.TandemSession["Service"],
+  decide: (answer: Answer) => Effect.Effect<void>,
+) {
   yield* session.hear(said("open the production dashboard"));
-  yield* session.decide({ actions: [{ kind: "start", goal: "Open the production dashboard" }] });
+  yield* decide({ actions: [{ kind: "start", goal: "Open the production dashboard" }] });
   const board = yield* session.boards.pipe(
     Stream.filter(({ bubbles }) => bubbles[0]?.threadId === THREAD),
     Stream.runHead,
@@ -85,9 +97,9 @@ it.effect.each([
   "restarts a bubble unless the decision engine calls the words an addition: $choice",
   ({ choice, restart }) =>
     Effect.gen(function* () {
-      const { session, sent } = yield* makeSession(choice);
-      const bubbleId = yield* started(session);
-      yield* session.decide({ actions: [{ kind: "steer", bubbleId, text: "The staging one." }] });
+      const { session, decide, sent } = yield* makeSession(choice);
+      const bubbleId = yield* started(session, decide);
+      yield* decide({ actions: [{ kind: "steer", bubbleId, text: "The staging one." }] });
       assert.strictEqual((yield* Queue.take(sent)).restart, restart);
     }).pipe(Effect.scoped),
 );
@@ -111,5 +123,15 @@ it.effect("hands a finished request to the pill's thread when the model fails", 
     assert.isFalse(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
     yield* session.opened;
     assert.isTrue(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks once more when an utterance ends on words the model saw as tentative", () =>
+  Effect.gen(function* () {
+    const { session, reads } = yield* makeSession();
+    yield* session.hear(said("never mind"));
+    yield* session.hear(said("never mind", true));
+    yield* session.hear(said("never mind", true));
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|never mind", "never mind|"]);
   }).pipe(Effect.scoped),
 );

@@ -22,6 +22,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+import { makeCodexUnsavedChat } from "../../textGeneration/CodexUnsavedChat.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { supportsBotToolPolicy } from "../../bots/toolPolicy.ts";
@@ -426,6 +427,7 @@ export const CodexDriver: ProviderDriver<
       processEnv,
       snapshot.getSnapshot,
     );
+    const openUnsavedChat = yield* makeCodexUnsavedChat(effectiveConfig, processEnv);
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
@@ -607,6 +609,7 @@ export const CodexDriver: ProviderDriver<
       beforeUpdate: codexHelper.invalidateAll,
       orchestrationAdapter,
       textGeneration,
+      openUnsavedChat,
       investigatesCheckout: true,
     } satisfies ProviderInstance;
   }),

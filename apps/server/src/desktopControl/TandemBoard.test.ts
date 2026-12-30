@@ -95,6 +95,31 @@ describe("applyDecision", () => {
     expect(after.state.board.bubbles).toMatchObject([{ id: "b1", goal: "Open Shopify" }]);
   });
 
+  it("starts a slip's bubble next to keep, and a second request leaves the first alone", () => {
+    const build = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [{ kind: "keep" }], { action: "Check", target: "the build" }),
+      context(),
+    );
+    expect(kinds(build)).toEqual(["launch"]);
+    const { state } = TandemBoard.launched(build.state, "b1", thread("b1"));
+    const next = TandemBoard.applyDecision(
+      state,
+      decision("d2", [], { action: "Find", target: null }),
+      context(),
+    );
+    const flight = TandemBoard.applyDecision(
+      next.state,
+      decision("d3", [], { action: "Find", target: "a flight" }),
+      context(),
+    );
+    expect([...kinds(next), ...kinds(flight)]).toEqual(["launch"]);
+    expect(flight.state.board.bubbles.map(({ goal }) => goal)).toEqual([
+      "Check the build",
+      "Find a flight",
+    ]);
+  });
+
   it("holds words for a bubble until its thread exists, without those a rewrite replaced", () => {
     const started = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),

@@ -1,4 +1,9 @@
-import type { TandemHeard, TandemSessionPath } from "@t3tools/contracts/tandemSession";
+import type {
+  TandemAction,
+  TandemHeard,
+  TandemIntentSlip,
+  TandemSessionPath,
+} from "@t3tools/contracts/tandemSession";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
@@ -10,6 +15,11 @@ export interface Situation {
   readonly heard: TandemHeard;
 }
 
+export interface Answer {
+  readonly actions: ReadonlyArray<TandemAction>;
+  readonly slip?: TandemIntentSlip | undefined;
+}
+
 export type SourceEvent =
   /** It has read this situation; its next decision rests on it. */
   | { readonly kind: "asked"; readonly heard: TandemHeard }
@@ -18,7 +28,7 @@ export type SourceEvent =
 
 /**
  * Who turns words into decisions: the subscription model now, the cluster call later. A source sets
- * its own pace. Its decisions reach the session through `TandemSession.decide`.
+ * its own pace and hands its decisions to the session it was opened by.
  */
 export interface DecisionSource {
   readonly path: Exclude<TandemSessionPath, "thread">;
@@ -26,10 +36,6 @@ export interface DecisionSource {
   readonly warm: Effect.Effect<void>;
   /** Something changed. `urgent` answers at once, dropping an answer that is on its way. */
   readonly changed: (urgent: boolean) => Effect.Effect<void>;
-  /** A decision arrived; the session may still be asking the decision engine about it. */
-  readonly received: Effect.Effect<void>;
-  /** The session took this source's decision. */
-  readonly answered: Effect.Effect<void>;
   /** Drops whatever it is deciding. */
   readonly stop: Effect.Effect<void>;
   readonly events: Stream.Stream<SourceEvent>;

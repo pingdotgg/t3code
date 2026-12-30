@@ -336,8 +336,14 @@ const applySlip = (
     return { state, effects: [] };
   const action = slip.action?.trim() ?? "";
   const target = slip.target?.trim() ?? "";
+  const said = (now: string, then: string | null) => now !== "" && same(now, then);
+  // With neither part left, this is another request, and the bubble of the last one carries on.
   const current =
-    before === null || before.bubbleId === null ? undefined : bubbleOf(state, before.bubbleId);
+    before !== null &&
+    before.bubbleId !== null &&
+    (said(action, before.slip.action) || said(target, before.slip.target))
+      ? bubbleOf(state, before.bubbleId)
+      : undefined;
   // Nothing left of the request: it was finished, and its bubble carries on.
   if (action === "" && target === "") return { state: { ...state, slip: null }, effects: [] };
   if (action === "" || target === "") {
@@ -392,8 +398,8 @@ export const applyDecision = (
     effects.push(...applied.effects);
   }
   if (decision.slip === undefined) return { state: next, effects };
-  // An action says what the words mean, so the slip only starts a bubble when it stands alone.
-  if (decision.actions.length > 0) {
+  // Any other action already says what the words mean, so the slip starts nothing next to it.
+  if (decision.actions.some(({ kind }) => kind !== "keep")) {
     return {
       state:
         started === undefined

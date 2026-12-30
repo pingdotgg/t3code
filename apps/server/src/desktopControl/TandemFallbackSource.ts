@@ -1,13 +1,14 @@
 /**
- * Decisions from a fast model on the user's own subscription. A provider session belongs to a
- * thread, so it runs on an internal one that no client lists, used only to carry the asks.
+ * Decisions from a fast model on the user's own subscription, in a conversation the provider keeps
+ * in memory: the asks hold what was said, which nothing may save.
  */
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { TandemAction, TandemIntentSlip } from "@t3tools/contracts/tandemSession";
+import type { ProviderInstance, UnsavedChat } from "@t3tools/provider-core/server/driver";
+import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -15,69 +16,43 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
-import type { DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
-import {
-  askText,
-  firstAskText,
-  isOrchestratorThread,
-  ORCHESTRATOR_THREAD_PREFIX,
-} from "./TandemRules.ts";
+import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
+import { askText, FALLBACK_INSTRUCTIONS } from "./TandemRules.ts";
 
-const THREAD_FILE = "tandem-orchestrator-thread";
 /** While words change, the model is asked about this often. */
 const PACE = Duration.seconds(1);
 /** An answer slower than this sends speech to the Tandem thread. */
 const TOO_SLOW = Duration.seconds(10);
 /** The first ask also starts the provider. */
 const TOO_SLOW_TO_START = Duration.seconds(30);
-/** The provider lets an idle session go after about two minutes. */
-const COLD_AFTER_MS = 110_000;
 /** Each ask stays in the conversation, so a quiet moment after this many starts a fresh one. */
 const FRESH_AFTER_ASKS = 60;
 const QUIET = Duration.seconds(15);
+/** A provider process nobody talks to is let go after this. */
+const IDLE = Duration.minutes(5);
 
-const ENDED = new Set<OrchestrationV2RunStatus>([
-  "completed",
-  "interrupted",
-  "failed",
-  "cancelled",
-  "rolled_back",
-]);
-
-const CHOICES: ReadonlyArray<{
-  readonly driver: string;
-  readonly model: RegExp;
-  readonly options?: ModelSelection["options"];
-}> = [
+const CHOICES: ReadonlyArray<{ readonly driver: string; readonly model: RegExp }> = [
   { driver: "claudeAgent", model: /haiku/i },
-  { driver: "antigravity", model: /flash/i },
-  {
-    driver: "codex",
-    model: /mini|luna/i,
-    options: [{ id: "reasoningEffort", value: "low" }],
-  },
+  { driver: "codex", model: /mini|luna/i },
 ];
 
-/** The first fast model a signed-in subscription offers: Haiku, Gemini Flash, then a small GPT. */
-const fastModel = (providers: ReadonlyArray<ServerProvider>): ModelSelection | undefined => {
-  for (const choice of CHOICES) {
-    for (const provider of providers) {
+/** The fast models signed-in subscriptions offer, best first: Haiku, then a small GPT. */
+const fastModels = (providers: ReadonlyArray<ServerProvider>): ReadonlyArray<ModelSelection> =>
+  CHOICES.flatMap((choice) =>
+    providers.flatMap((provider) => {
       if (
         provider.driver !== choice.driver ||
         !provider.enabled ||
@@ -87,27 +62,30 @@ const fastModel = (providers: ReadonlyArray<ServerProvider>): ModelSelection | u
         provider.status === "disabled" ||
         provider.auth.status === "unauthenticated"
       ) {
-        continue;
+        return [];
       }
       const fast = provider.models.filter(
         (model) => choice.model.test(model.slug) || choice.model.test(model.name),
       );
       const model = fast.find((candidate) => candidate.isLegacy !== true) ?? fast[0];
-      if (model !== undefined) {
-        return {
-          instanceId: provider.instanceId,
-          model: model.slug,
-          ...(choice.options === undefined ? {} : { options: choice.options }),
-        };
-      }
-    }
-  }
-  return undefined;
-};
+      return model === undefined ? [] : [{ instanceId: provider.instanceId, model: model.slug }];
+    }),
+  );
+
+const decode = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      actions: Schema.Array(TandemAction),
+      slip: Schema.optionalKey(TandemIntentSlip),
+    }),
+  ),
+);
+
+/** What the model wrote, which may have words around the object. */
+export const decodeAnswer = (text: string) => decode(extractJsonObject(text));
 
 class FallbackError extends Schema.TaggedError<FallbackError>()("TandemFallbackError", {
   reason: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export class TandemFallback extends Context.Service<
@@ -116,286 +94,174 @@ export class TandemFallback extends Context.Service<
     /** Starts deciding on what `situation` reads, until the scope closes. */
     readonly open: (
       situation: Effect.Effect<Situation>,
+      decide: (answer: Answer) => Effect.Effect<void>,
     ) => Effect.Effect<DecisionSource, never, Scope.Scope>;
   }
 >()("t3/desktopControl/TandemFallbackSource/TandemFallback") {}
 
-interface Ask {
-  readonly received: Deferred.Deferred<void>;
-  readonly done: Deferred.Deferred<void>;
-}
+/** Decides with the chat `openChat` gives, opening another when it goes stale. */
+export const make = (
+  openChat: Effect.Effect<UnsavedChat, FallbackError | TextGenerationError, Scope.Scope>,
+) => {
+  const open: TandemFallback["Service"]["open"] = Effect.fn("TandemFallback.open")(
+    function* (situation, decide) {
+      const events = yield* PubSub.unbounded<SourceEvent>();
+      const wake = yield* Queue.sliding<void>(1);
+      const urgent = yield* Ref.make(yield* Deferred.make<void>());
+      const chatting = yield* Ref.make(false);
 
-const make = Effect.gen(function* () {
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const launches = yield* ThreadLaunchService.ThreadLaunchService;
-  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const providers = yield* ProviderRegistry.ProviderRegistry;
-  const settings = yield* ServerSettingsService;
-  const random = yield* SecureRandom.SecureRandom;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const { stateDir } = yield* ServerConfig.ServerConfig;
-  const threadFile = path.join(stateDir, THREAD_FILE);
-  const uuid = random.uuidV4().pipe(Effect.orDie);
-
-  const remember = (threadId: ThreadId) =>
-    writeFileStringAtomically({ filePath: threadFile, contents: threadId }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.ignore,
-    );
-  /** The asks hold what was said, so a thread that is no longer used is deleted, not archived. */
-  const discard = Effect.fn("TandemFallback.discard")(function* (threadId: ThreadId) {
-    yield* threads
-      .dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make(`tandem-orchestrator:delete:${yield* uuid}`),
-        threadId,
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Tandem could not delete its orchestrator thread", { threadId, cause }),
-        ),
-      );
-  });
-
-  const launch = Effect.fn("TandemFallback.launch")(function* (text: string) {
-    const modelSelection = fastModel(yield* providers.getProviders);
-    if (modelSelection === undefined) {
-      return yield* new FallbackError({
-        reason: "No signed-in provider offers a fast model for Tandem.",
-      });
-    }
-    const current = yield* settings.getSettings;
-    const { projectId } = yield* folders.ensureScratchProject;
-    const id = yield* uuid;
-    const threadId = ThreadId.make(`${ORCHESTRATOR_THREAD_PREFIX}${id}`);
-    yield* remember(threadId);
-    yield* launches.launch({
-      commandId: CommandId.make(`tandem-orchestrator:${id}`),
-      threadId,
-      projectId,
-      title: "Tandem orchestrator",
-      titleRenamed: true,
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      internal: true,
-      // It has one tool, so the user's own servers would only slow its start.
-      toolOverrides: {
-        mcpServers: Object.fromEntries(
-          Object.keys(current.mcpServers).map((name) => [name, false] as const),
-        ),
-      },
-      workspaceStrategy: { type: "root" },
-      initialMessage: {
-        messageId: MessageId.make(`tandem-orchestrator:${id}`),
-        text: firstAskText(text),
-        attachments: [],
-      },
-      createdBy: "system",
-      creationSource: "server",
-    });
-    return threadId;
-  });
-
-  const open = Effect.fn("TandemFallback.open")(function* (situation: Effect.Effect<Situation>) {
-    const scope = yield* Effect.scope;
-    const events = yield* PubSub.unbounded<SourceEvent>();
-    const thread = yield* Ref.make<ThreadId | undefined>(undefined);
-    const inFlight = yield* Ref.make<Ask | undefined>(undefined);
-    const asks = yield* Ref.make(0);
-    const lastAskAt = yield* Ref.make(0);
-    const urgent = yield* Ref.make(yield* Deferred.make<void>());
-    const wake = yield* Queue.sliding<void>(1);
-
-    yield* fs.readFileString(threadFile).pipe(
-      Effect.flatMap((left) =>
-        isOrchestratorThread(left.trim()) ? discard(ThreadId.make(left.trim())) : Effect.void,
-      ),
-      Effect.ignore,
-      Effect.forkScoped,
-    );
-
-    const settle = Ref.getAndSet(inFlight, undefined).pipe(
-      Effect.flatMap((ask) =>
-        ask === undefined
-          ? Effect.void
-          : Effect.andThen(
-              Deferred.succeed(ask.received, undefined),
-              Deferred.succeed(ask.done, undefined),
-            ),
-      ),
-      Effect.asVoid,
-    );
-    const drop = Effect.gen(function* () {
-      const threadId = yield* Ref.getAndSet(thread, undefined);
-      yield* Ref.set(asks, 0);
-      if (threadId !== undefined) yield* discard(threadId);
-    });
-    const fail = Effect.fn("TandemFallback.fail")(function* (reason: string) {
-      yield* settle;
-      yield* drop;
-      yield* Effect.logWarning("Tandem's fallback model could not decide", { reason });
-      yield* PubSub.publish(events, { kind: "failed", reason });
-    });
-
-    const interrupt = Effect.fn("TandemFallback.interrupt")(function* (reason: string) {
-      const threadId = yield* Ref.get(thread);
-      if (threadId === undefined) return;
-      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-      if (shell === null || shell.activeRunId === null) return;
-      yield* threads
-        .interruptThread({
-          projectId: shell.projectId,
-          threadId,
-          commandId: CommandId.make(`tandem-orchestrator:stop:${yield* uuid}`),
-          reason,
-        })
-        .pipe(Effect.ignore);
-    });
-
-    const send = Effect.fn("TandemFallback.send")(function* (text: string, restart: boolean) {
-      const threadId = yield* Ref.get(thread);
-      if (threadId === undefined) return yield* Ref.set(thread, yield* launch(text));
-      const shell = yield* threads.getThreadShell(threadId);
-      if (shell === null) return yield* Ref.set(thread, yield* launch(text));
-      const deliver = Effect.fn("TandemFallback.deliver")(function* (mode: "auto" | "restart") {
-        const id = `tandem-orchestrator:${yield* uuid}`;
-        yield* threads.sendToThread({
-          projectId: shell.projectId,
-          commandId: CommandId.make(id),
-          threadId,
-          messageId: MessageId.make(id),
-          text,
-          attachments: [],
-          mode,
-          createdBy: "system",
-          creationSource: "server",
-        });
-      });
-      if (!restart) return yield* deliver("auto");
-      // A provider still starting has no turn to restart, so this ask follows the one it has.
-      yield* deliver("restart").pipe(
-        Effect.catchTags({ ThreadManagementNoSteerableRunError: () => deliver("auto") }),
-      );
-    });
-
-    const ask = Effect.fn("TandemFallback.ask")(function* () {
-      const now = yield* situation;
-      const starts = (yield* Ref.get(thread)) === undefined;
-      const overtaken = (yield* Ref.get(inFlight)) !== undefined;
-      yield* settle;
-      const current: Ask = {
-        received: yield* Deferred.make<void>(),
-        done: yield* Deferred.make<void>(),
-      };
-      const startedAt = yield* Clock.currentTimeMillis;
-      yield* Ref.set(inFlight, current);
-      yield* Ref.set(lastAskAt, startedAt);
-      yield* Ref.update(asks, (count) => count + 1);
-      yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
-      yield* Deferred.await(current.received).pipe(
-        Effect.timeoutOption(starts ? TOO_SLOW_TO_START : TOO_SLOW),
-        Effect.flatMap((answered) =>
-          Effect.gen(function* () {
-            const endedAt = yield* Clock.currentTimeMillis;
-            yield* Effect.logInfo("tandem.voice.ask").pipe(
-              Effect.annotateLogs({
-                rev: now.heard.rev,
-                overtook: overtaken,
-                answeredMs: endedAt - startedAt,
-              }),
-            );
-            if (answered._tag === "None" && (yield* Ref.get(inFlight)) === current) {
-              yield* interrupt("The answer took too long.");
-              yield* fail("slow");
-            }
-          }),
-        ),
-        Effect.forkIn(scope),
-      );
-      yield* send(askText(now.packet), overtaken).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Tandem could not ask its fallback model", { cause }).pipe(
-            Effect.andThen(fail("unavailable")),
+      /** One question; false when newer words or Stop cut it off. */
+      const ask = Effect.fn("TandemFallback.ask")(function* (chat: UnsavedChat, first: boolean) {
+        const now = yield* situation;
+        yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
+        const startedAt = yield* Clock.currentTimeMillis;
+        const text = yield* Effect.raceFirst(
+          chat.ask(askText(now.packet)).pipe(
+            Effect.timeoutOrElse({
+              duration: first ? TOO_SLOW_TO_START : TOO_SLOW,
+              orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
+            }),
+            Effect.asSome,
           ),
-        ),
-      );
-    });
+          Deferred.await(yield* Ref.get(urgent)).pipe(Effect.as(Option.none<string>())),
+        );
+        yield* Effect.logInfo("tandem.voice.ask").pipe(
+          Effect.annotateLogs({
+            rev: now.heard.rev,
+            overtaken: Option.isNone(text),
+            answeredMs: (yield* Clock.currentTimeMillis) - startedAt,
+          }),
+        );
+        if (Option.isNone(text)) return false;
+        // An answer that can't be read decided nothing. Its text may quote what was said.
+        const answer = yield* decodeAnswer(text.value).pipe(Effect.option);
+        if (Option.isNone(answer)) yield* Effect.logWarning("Tandem could not read a decision");
+        else yield* decide(answer.value);
+        return true;
+      });
 
-    const paced = Effect.gen(function* () {
-      const waiting = yield* Ref.get(inFlight);
-      if (waiting !== undefined) yield* Deferred.await(waiting.done);
-      const since = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastAskAt));
-      yield* Effect.sleep(Duration.millis(Math.max(0, Duration.toMillis(PACE) - since)));
-    });
-    yield* Effect.gen(function* () {
-      yield* Queue.take(wake);
-      yield* Effect.raceFirst(paced, Deferred.await(yield* Ref.get(urgent)));
-      yield* Ref.set(urgent, yield* Deferred.make<void>());
-      yield* Queue.clear(wake);
-      yield* ask();
-    }).pipe(Effect.forever, Effect.forkScoped);
-
-    // A turn that ends without the tool call decided nothing, which is `keep`.
-    yield* orchestrator.streamDomainEvents.pipe(
-      Stream.runForEach((event) =>
-        Effect.gen(function* () {
-          if (event.type !== "run.updated" || !ENDED.has(event.payload.status)) return;
-          if (event.payload.threadId !== (yield* Ref.get(thread))) return;
-          if (event.payload.status === "failed") return yield* fail("failed");
-          const shell = yield* threads
-            .getThreadShell(event.payload.threadId)
-            .pipe(Effect.orElseSucceed(() => null));
-          if (shell?.activeRunId == null) yield* settle;
-        }),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Tandem stopped following its fallback model", { cause }),
-      ),
-      Effect.forkScoped,
-    );
-
-    /** A long conversation costs more per ask, so a quiet moment swaps it for a fresh one. */
-    const refresh = Effect.gen(function* () {
-      const asked = yield* Ref.get(lastAskAt);
-      if ((yield* Ref.get(asks)) < FRESH_AFTER_ASKS) return;
-      yield* Effect.sleep(QUIET);
-      if ((yield* Ref.get(lastAskAt)) !== asked) return;
-      yield* drop;
-      yield* Queue.offer(wake, undefined);
-    });
-
-    yield* Effect.addFinalizer(() => drop);
-    return {
-      path: "fallback",
-      warm: Effect.gen(function* () {
-        const idle = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastAskAt));
-        if ((yield* Ref.get(thread)) === undefined || idle > COLD_AFTER_MS) {
-          yield* Queue.offer(wake, undefined);
+      /** Talks to one provider process until it is stale, idle or gone. */
+      const conversation = Effect.gen(function* () {
+        const chat = yield* openChat.pipe(
+          Effect.timeoutOrElse({
+            duration: TOO_SLOW_TO_START,
+            orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
+          }),
+        );
+        yield* Ref.set(chatting, true);
+        let answered = 0;
+        while (true) {
+          // In this order, so an urgent change is either in this question or cuts it off.
+          yield* Queue.clear(wake);
+          yield* Ref.set(urgent, yield* Deferred.make<void>());
+          const askedAt = yield* Clock.currentTimeMillis;
+          const outcome = yield* Effect.result(ask(chat, answered === 0));
+          if (outcome._tag === "Failure") {
+            // A process that worked before gets a fresh start; a new one that fails won't do better.
+            if (answered === 0 || outcome.failure._tag === "TandemFallbackError") {
+              return yield* outcome.failure;
+            }
+            return yield* Queue.offer(wake, undefined);
+          }
+          if (outcome.success) answered += 1;
+          const stale = answered >= FRESH_AFTER_ASKS;
+          const next = yield* Queue.take(wake).pipe(Effect.timeoutOption(stale ? QUIET : IDLE));
+          if (Option.isNone(next)) {
+            if (stale) yield* Queue.offer(wake, undefined);
+            return;
+          }
+          const since = (yield* Clock.currentTimeMillis) - askedAt;
+          yield* Effect.raceFirst(
+            Effect.sleep(Duration.millis(Math.max(0, Duration.toMillis(PACE) - since))),
+            Deferred.await(yield* Ref.get(urgent)),
+          );
         }
-      }),
-      changed: Effect.fnUntraced(function* (now) {
-        if (now) yield* Deferred.succeed(yield* Ref.get(urgent), undefined);
-        yield* Queue.offer(wake, undefined);
-      }),
-      received: Ref.get(inFlight).pipe(
-        Effect.flatMap((ask) =>
-          ask === undefined ? Effect.void : Deferred.succeed(ask.received, undefined),
-        ),
+      }).pipe(Effect.scoped, Effect.ensuring(Ref.set(chatting, false)));
+
+      yield* Queue.take(wake).pipe(
+        Effect.andThen(conversation),
+        Effect.catch((error) => {
+          const reason = error._tag === "TandemFallbackError" ? error.reason : error.detail;
+          return Effect.logWarning("Tandem's fallback model could not decide", { reason }).pipe(
+            Effect.andThen(PubSub.publish(events, { kind: "failed", reason })),
+          );
+        }),
+        Effect.forever,
+        Effect.forkScoped,
+      );
+
+      const cutOff = Ref.get(urgent).pipe(
+        Effect.flatMap((waiting) => Deferred.succeed(waiting, undefined)),
         Effect.asVoid,
-      ),
-      answered: settle.pipe(Effect.andThen(Effect.forkIn(refresh, scope)), Effect.asVoid),
-      stop: interrupt("The user stopped Tandem.").pipe(Effect.andThen(settle)),
-      events: Stream.fromPubSub(events),
-    } satisfies DecisionSource;
-  });
+      );
+      return {
+        path: "fallback",
+        warm: Ref.get(chatting).pipe(
+          Effect.flatMap((ready) => (ready ? Effect.void : Queue.offer(wake, undefined))),
+          Effect.asVoid,
+        ),
+        changed: Effect.fnUntraced(function* (now) {
+          yield* Queue.offer(wake, undefined);
+          if (now) yield* cutOff;
+        }),
+        stop: cutOff,
+        events: Stream.fromPubSub(events),
+      } satisfies DecisionSource;
+    },
+  );
 
   return TandemFallback.of({ open });
+};
+
+const makeLive = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+
+  /** The first version kept its asks in a hidden thread; deleting it also purges its events. */
+  const removeOldThread = Effect.gen(function* () {
+    const file = path.join(stateDir, "tandem-orchestrator-thread");
+    if (!(yield* fs.exists(file))) return;
+    const left = (yield* fs.readFileString(file)).trim();
+    if (left.startsWith("thread:tandem-orchestrator:")) {
+      const threadId = ThreadId.make(left);
+      if ((yield* threads.getThreadShell(threadId)) !== null) {
+        yield* threads.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`tandem-orchestrator:delete:${threadId}`),
+          threadId,
+        });
+      }
+    }
+    yield* fs.remove(file);
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Tandem could not delete its old orchestrator thread", { cause }),
+    ),
+  );
+
+  const openChat = Effect.gen(function* () {
+    for (const modelSelection of fastModels(yield* providers.getProviders)) {
+      const instance: ProviderInstance | undefined = yield* instances.getInstance(
+        modelSelection.instanceId,
+      );
+      if (instance?.openUnsavedChat !== undefined) {
+        return yield* instance.openUnsavedChat({
+          modelSelection,
+          instructions: FALLBACK_INSTRUCTIONS,
+        });
+      }
+    }
+    return yield* new FallbackError({
+      reason: "No signed-in provider offers a fast model that keeps speech unsaved.",
+    });
+  });
+
+  yield* Effect.forkScoped(removeOldThread);
+  return make(openChat);
 });
 
-export const layer = Layer.effect(TandemFallback, make);
+export const layer = Layer.effect(TandemFallback, makeLive);
