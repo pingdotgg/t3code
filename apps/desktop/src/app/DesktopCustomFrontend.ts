@@ -200,13 +200,14 @@ const make = Effect.gen(function* () {
       return yield* settings.setCustomFrontend(null).pipe(Effect.isSuccess, Effect.tap(notify));
     }).pipe(Effect.uninterruptible);
     if (!saved) {
+      // `t3 frontend restore` must report this, not wait for a click.
       yield* dialog
         .showMessageBox({
           type: "warning",
           message: m(msg("Could not save the frontend preference")),
           buttons: [m(msg("OK"))],
         })
-        .pipe(Effect.ignore);
+        .pipe(Effect.ignore, Effect.forkDetach);
     }
   }).pipe(switches.withPermits(1), Effect.withSpan("desktop.customFrontend.restore"));
 
