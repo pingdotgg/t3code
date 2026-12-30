@@ -230,17 +230,32 @@ describe("server browser element refs", () => {
     await expect.poll(() => page.locator("body").getAttribute("data-answer")).toBe("true");
   });
 
-  it("returns from a key press once it opens a dialog", async () => {
-    await page.setContent(
-      `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
-    );
-    await page.locator("button").focus();
+  it("returns from a key press once it opens a dialog and releases modifiers before the next key", async () => {
+    await page.setContent(`
+      <input />
+      <script>
+        window.__keyEvents = [];
+        document.querySelector("input").addEventListener("keydown", (event) => {
+          window.__keyEvents.push({ key: event.key, ctrlKey: event.ctrlKey });
+          if (event.ctrlKey && event.key === "Enter") {
+            document.body.dataset.answer = String(confirm("sure?"));
+          }
+        });
+      </script>
+    `);
+    await page.locator("input").focus();
     const dialog = new Promise<import("playwright-core").Dialog>((resolve) =>
       page.once("dialog", resolve),
     );
-    await ServerBrowserPage.press(page, { key: "Enter" }, 1_000);
+    await ServerBrowserPage.press(page, { modifiers: ["Control"], key: "Enter" }, 1_000);
     await (await dialog).accept();
-    await expect.poll(() => page.locator("body").getAttribute("data-answer")).toBe("true");
+    await ServerBrowserPage.press(page, { key: "a" }, 1_000);
+    expect(await page.locator("body").getAttribute("data-answer")).toBe("true");
+    expect(await page.evaluate("window.__keyEvents")).toEqual([
+      { key: "Control", ctrlKey: true },
+      { key: "Enter", ctrlKey: true },
+      { key: "a", ctrlKey: false },
+    ]);
   });
 
   it("rejects ambiguous CSS controls without clicking any row", async () => {
