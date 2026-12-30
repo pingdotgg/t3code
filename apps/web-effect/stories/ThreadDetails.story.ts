@@ -282,8 +282,9 @@ it.effect(
       yield* play.click(Locator.attr("data-chat-provider-model-picker", "true"));
       yield* play.type(HtmlLocator.label("Search models"), "GPT-5");
       yield* play.keydown(HtmlLocator.label("Search models"), "Enter");
-      yield* play.expect(Locator.text("Context handoff pending", { exact: false })).toExist();
       yield* play.expect(replayContext).toBeAbsent();
+      // The handoff shows once it happens; no row announces it before the message is sent.
+      yield* play.expect(Locator.text("Context handoff", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         threadApp({
