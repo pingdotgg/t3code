@@ -1304,15 +1304,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const throughStart =
       range?.throughStart === true && !jumping && !fromGap && workAnchorId === undefined;
     const reachesTarget = (item: OrchestrationV2TurnItem) =>
-      item.id === throughEntryId ||
-      ("messageId" in item && item.messageId === throughEntryId) ||
-      (item.type === "user_input_request" && item.requestId === throughEntryId);
+      item.id === throughEntryId || ("messageId" in item && item.messageId === throughEntryId);
     if (current.status === "deleted" || Option.isNone(current.data)) return { _tag: "noop" };
     const alreadyLoaded =
       jumping && current.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item));
+    // A late reply asks for its question by request id. Folds never hide questions, and an older
+    // server cannot look one up, so a single page is read instead of the whole history.
+    const findsQuestion =
+      jumping &&
+      current.data.value.visibleTurnItems.some(
+        ({ item }) => "messageId" in item && item.messageId === `async-answer:${throughEntryId}`,
+      );
     const targetRunId = range?.runId ?? null;
     const allDeferredTurnAnchors =
-      jumping && !alreadyLoaded && gapSeamItemId === undefined
+      jumping && !findsQuestion && !alreadyLoaded && gapSeamItemId === undefined
         ? current.data.value.visibleTurnItems
             .filter(
               (row) =>
@@ -1553,7 +1558,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               page.hasMoreHistory &&
               (throughStart ||
                 (jumping
-                  ? !page.items.some(({ item }) => reachesTarget(item))
+                  ? !findsQuestion && !page.items.some(({ item }) => reachesTarget(item))
                   : nextBudget !== null));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(

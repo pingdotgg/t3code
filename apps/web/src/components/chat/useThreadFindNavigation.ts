@@ -277,7 +277,12 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
-  const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
+  const requestedPagesRef = useRef<{
+    key: string | null;
+    pages: Set<string>;
+    /** The first entry when a late reply's question was asked for, until that page arrives. */
+    questionTop?: string | undefined;
+  }>({
     key: null,
     pages: new Set(),
   });
@@ -305,12 +310,16 @@ export function useThreadFindNavigation({
       deferredTurnKey !== null;
     if (!unloaded) return;
     // A failed request is not retried for the same match and page; a new match retries.
-    const target = requestId ?? match.entryId;
-    const cursor = `${target}:${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
+    // A question is asked for once per match, because an older server cannot find it.
+    const cursor = requestId ?? `${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
+    if (requestId !== undefined) requestedPagesRef.current.questionTop = entries[0]?.id;
 
-    historyControls.onLoadEarlier(target, requestId === undefined ? match.runId : undefined);
+    historyControls.onLoadEarlier(
+      requestId ?? match.entryId,
+      requestId === undefined ? match.runId : undefined,
+    );
   }, [
     deferredTurnKey,
     entries,
@@ -343,6 +352,13 @@ export function useThreadFindNavigation({
   // effects so it reuses the range they just resolved.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list to the active match after commit when rows or the loaded page change
   useEffect(() => {
+    const { questionTop } = requestedPagesRef.current;
+    if (questionTop !== undefined && questionTop !== entries[0]?.id) {
+      // The page may lack the question, and it moved the reply that was already revealed.
+      requestedPagesRef.current.questionTop = undefined;
+      stateRef.current.revealedMatch = null;
+      stateRef.current.activeRangeKey = null;
+    }
     const { activeRange, activeRangeKey } = stateRef.current;
     reveal(activeRangeKey === matchKey ? activeRange : null, {
       matchKey,

@@ -1394,7 +1394,6 @@ function WorkRowDetail(props: {
   const m = useMessages();
   const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
-  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 26);
   const answer = row.workEntry.questionAnswer;
   if (answer) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
@@ -1413,7 +1412,11 @@ function WorkRowDetail(props: {
                 {text}
               </Text>
             ) : null}
-            <MessageAttachments attachments={attachments} maxWidth={mediaWidth} />
+            {attachments.map((attachment) => (
+              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
+                {attachment.name}
+              </Text>
+            ))}
           </View>
         ))}
       </View>
@@ -2138,7 +2141,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
       }
-      if (entry.answeredQuestion) {
+      // The question row only names files, so an answer with files stays a message that opens them.
+      if (entry.answeredQuestion && entry.message.attachments.length === 0) {
         return (
           <View>
             <ActivityGroup row={props.row} entry={entry.answeredQuestion} />
@@ -2267,34 +2271,6 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   );
 }
 
-function MessageAttachments(props: {
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly maxWidth: number;
-  readonly alignEnd?: boolean;
-}) {
-  const { threadRef } = useActions();
-  const { attachments, maxWidth } = props;
-  if (attachments.length === 0) return null;
-  const media = attachments.filter(isMediaAttachment);
-  return (
-    <View layout={{ gap: 6, alignItems: props.alignEnd ? "flex-end" : "flex-start" }}>
-      {media.length > 0 ? (
-        <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={maxWidth} />
-      ) : null}
-      {attachments
-        .filter((attachment) => !isMediaAttachment(attachment))
-        .map((attachment) => (
-          <AttachmentFileCard
-            key={attachment.id}
-            threadRef={threadRef}
-            attachment={attachment}
-            maxWidth={maxWidth}
-          />
-        ))}
-    </View>
-  );
-}
-
 /** Pending guest message row rendered at the bottom of the feed with attachments. */
 export function PendingGuestMessageRow(props: {
   readonly guestName: string;
@@ -2308,9 +2284,27 @@ export function PendingGuestMessageRow(props: {
       threadRef={threadRef}
       guestName={props.guestName}
       message={props.message}
-      renderAttachments={(attachments) => (
-        <MessageAttachments attachments={attachments} maxWidth={mediaWidth} alignEnd />
-      )}
+      renderAttachments={(attachments) => {
+        if (attachments.length === 0) return null;
+        const media = attachments.filter(isMediaAttachment);
+        return (
+          <View layout={{ gap: 6, alignItems: "flex-end" }}>
+            {media.length > 0 ? (
+              <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
+            ) : null}
+            {attachments
+              .filter((attachment) => !isMediaAttachment(attachment))
+              .map((attachment) => (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={mediaWidth}
+                />
+              ))}
+          </View>
+        );
+      }}
     />
   );
 }

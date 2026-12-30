@@ -8,9 +8,7 @@ import {
 import {
   buildThreadFeed,
   createThreadFeedCache,
-  type ThreadFeedActivity,
   type ThreadFeedEntry,
-  workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
@@ -28,63 +26,31 @@ import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-function LinkedAnswer({ activity }: { readonly activity: ThreadFeedActivity }) {
-  const theme = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <Pressable
-      onPress={() => setOpen(!open)}
-      layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6 }}
-    >
-      <Text
-        fontSize={14}
-        color={theme.foreground}
-        numberOfLines={open ? 0 : 1}
-        layout={{ flex: 1 }}
-      >
-        {open
-          ? (activity.getFullDetail() ?? activity.summary)
-          : workEntryRowLabel(activity.workEntry)}
-      </Text>
-      <Icon name={open ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
-    </Pressable>
-  );
-}
-
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
   const m = useMessages();
-  const entry =
-    props.entry.type === "message" && props.entry.answeredQuestion
-      ? props.entry.answeredQuestion
-      : props.entry;
+  const { entry } = props;
   if (entry.type === "activity-group") {
     return (
       <View layout={{ gap: 6 }}>
-        {entry.activities.map((activity) =>
-          activity.workEntry.questionAnswer ? (
-            <LinkedAnswer key={activity.id} activity={activity} />
-          ) : (
-            <Text
-              key={activity.id}
-              fontSize={12}
-              color={activity.status === "failure" ? theme.danger : theme.muted}
-              numberOfLines={1}
-              iosRenderer="label"
-            >
-              {activity.summary}
-            </Text>
-          ),
-        )}
+        {entry.activities.map((activity) => (
+          <Text
+            key={activity.id}
+            fontSize={12}
+            color={activity.status === "failure" ? theme.danger : theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
+            {activity.summary}
+          </Text>
+        ))}
       </View>
     );
   }
