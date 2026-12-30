@@ -92,12 +92,14 @@ const {
   previewSession,
   showItemInFolder,
   showMessageBoxSync,
+  watchMacKeyHold,
   webviewSend,
   writeFile,
   writeClipboard,
 } = vi.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
+  watchMacKeyHold: vi.fn<() => () => boolean>(() => () => false),
   browserWindowConstructor: vi.fn(),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
@@ -112,6 +114,10 @@ const {
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
   writeClipboard: vi.fn(async () => undefined),
+}));
+
+vi.mock("../window/MacKeyHold.ts", () => ({
+  watchMacKeyHold,
 }));
 
 vi.mock("electron", () => ({
@@ -582,6 +588,8 @@ describe("PreviewManager", () => {
     writeFile.mockClear();
     showItemInFolder.mockClear();
     showMessageBoxSync.mockClear();
+    watchMacKeyHold.mockReset();
+    watchMacKeyHold.mockReturnValue(() => false);
     clipboardItemConstructor.mockClear();
     writeClipboard.mockClear();
     createFromPath.mockClear();
@@ -653,6 +661,251 @@ describe("PreviewManager", () => {
             expect(preview.reload).toHaveBeenCalledTimes(expected ? 1 : 0);
           }),
         platform,
+      ),
+  );
+
+  effectIt.effect.each([
+    ["darwin", true, false],
+    ["linux", false, true],
+  ] as const)(
+    "ignores refresh shortcuts from unfocused or composing guests and suppresses auto-repeat reloads on %s",
+    ([platform, meta, control]) =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const preview = makeFaviconWebContents();
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_refresh_guards");
+            yield* manager.registerWebview("tab_refresh_guards", 42);
+            const beforeInput = preview.listeners.get("before-input-event")!;
+            const unloadBlocked = preview.listeners.get("will-prevent-unload") as (event: {
+              readonly preventDefault: ReturnType<typeof vi.fn>;
+            }) => void;
+            const chord = {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              meta,
+              control,
+              shift: false,
+              alt: false,
+            };
+
+            // Unfocused guest (no focused frame, e.g. agent/remote CDP key while user is in chat).
+            Object.assign(preview.webContents, { focusedFrame: null });
+            const unfocusedPrevent = vi.fn();
+            beforeInput({ preventDefault: unfocusedPrevent } as never, chord as never);
+            expect(unfocusedPrevent).not.toHaveBeenCalled();
+            expect(preview.reload).not.toHaveBeenCalled();
+            unloadBlocked({ preventDefault: vi.fn() });
+            expect(showMessageBoxSync).not.toHaveBeenCalled();
+
+            // Unfocused webContents (isFocused() === false).
+            Object.assign(preview.webContents, {
+              focusedFrame: {},
+              isFocused: vi.fn(() => false),
+            });
+            const blurredPrevent = vi.fn();
+            beforeInput({ preventDefault: blurredPrevent } as never, chord as never);
+            expect(blurredPrevent).not.toHaveBeenCalled();
+            expect(preview.reload).not.toHaveBeenCalled();
+
+            // Focused guest during IME composition.
+            Object.assign(preview.webContents, { isFocused: vi.fn(() => true) });
+            const composingPrevent = vi.fn();
+            beforeInput(
+              { preventDefault: composingPrevent } as never,
+              { ...chord, isComposing: true } as never,
+            );
+            expect(composingPrevent).not.toHaveBeenCalled();
+            expect(preview.reload).not.toHaveBeenCalled();
+
+            // Auto-repeat in a focused guest swallows the key without reloading again.
+            const repeatPrevent = vi.fn();
+            beforeInput(
+              { preventDefault: repeatPrevent } as never,
+              { ...chord, isAutoRepeat: true } as never,
+            );
+            expect(repeatPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).not.toHaveBeenCalled();
+            unloadBlocked({ preventDefault: vi.fn() });
+            expect(showMessageBoxSync).not.toHaveBeenCalled();
+
+            // Normal focused keyDown reloads once and arms the local beforeunload prompt.
+            const normalPrevent = vi.fn();
+            beforeInput({ preventDefault: normalPrevent } as never, chord as never);
+            expect(normalPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledOnce();
+            unloadBlocked({ preventDefault: vi.fn() });
+            expect(showMessageBoxSync).toHaveBeenCalledOnce();
+
+            if (platform !== "darwin") {
+              expect(watchMacKeyHold).not.toHaveBeenCalled();
+            }
+          }),
+        platform,
+      ),
+  );
+
+  effectIt.effect(
+    "suppresses macOS Cmd+R repeats delivered with isAutoRepeat=false while the key stays held",
+    () =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const { watchMacKeyHold: actualWatchMacKeyHold } = yield* Effect.promise(() =>
+              vi.importActual<typeof import("../window/MacKeyHold.ts")>("../window/MacKeyHold.ts"),
+            );
+            const preview = makeFaviconWebContents();
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_mac_refresh_hold");
+            yield* manager.registerWebview("tab_mac_refresh_hold", 42);
+            const beforeInput = preview.listeners.get("before-input-event")!;
+            const unloadBlocked = preview.listeners.get("will-prevent-unload") as (event: {
+              readonly preventDefault: ReturnType<typeof vi.fn>;
+            }) => void;
+
+            // Virtual key code for ANSI R (kVK_ANSI_R = 0x0f).
+            const KEY_R = 0x0f;
+            const downKeys = new Set<number>([KEY_R]);
+            let releases = 0;
+            const fakeFfi = {
+              DataType: { Boolean: 1, I32: 2, U32: 3 },
+              open: vi.fn(),
+              load: ({
+                funcName,
+                paramsValue,
+              }: {
+                readonly funcName: string;
+                readonly paramsValue: ReadonlyArray<number>;
+              }) =>
+                funcName === "CGEventSourceKeyState"
+                  ? downKeys.has(paramsValue[1] ?? -1)
+                  : releases,
+            } as unknown as Parameters<typeof actualWatchMacKeyHold>[0];
+            watchMacKeyHold.mockImplementation(() => actualWatchMacKeyHold(fakeFfi));
+
+            const chord = {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              meta: true,
+              control: false,
+              shift: false,
+              alt: false,
+              isAutoRepeat: false,
+            };
+
+            // Initial press snapshots held keys synchronously, reloads once, and arms beforeunload.
+            const firstPrevent = vi.fn();
+            beforeInput({ preventDefault: firstPrevent } as never, chord as never);
+            expect(firstPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledTimes(1);
+            unloadBlocked({ preventDefault: vi.fn() });
+            expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
+
+            // Immediate unflagged repeats (no microtask yield) swallow the key without reloading.
+            const repeatPrevent = vi.fn();
+            beforeInput({ preventDefault: repeatPrevent } as never, chord as never);
+            beforeInput({ preventDefault: repeatPrevent } as never, chord as never);
+            expect(repeatPrevent).toHaveBeenCalledTimes(2);
+            expect(preview.reload).toHaveBeenCalledTimes(1);
+            expect(watchMacKeyHold).toHaveBeenCalledTimes(1);
+            unloadBlocked({ preventDefault: vi.fn() });
+            expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
+
+            // Once the system sees the key release (even if macOS drops keyUp), a new press reloads.
+            downKeys.delete(KEY_R);
+            releases += 1;
+            downKeys.add(KEY_R);
+            const secondPressPrevent = vi.fn();
+            beforeInput({ preventDefault: secondPressPrevent } as never, chord as never);
+            expect(secondPressPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledTimes(2);
+            expect(watchMacKeyHold).toHaveBeenCalledTimes(2);
+
+            // An explicit keyUp for Meta or R also clears the hold guard.
+            beforeInput(
+              { preventDefault: vi.fn() } as never,
+              { ...chord, type: "keyUp", key: "Meta", code: "MetaLeft", meta: false } as never,
+            );
+            const afterMetaKeyUpPrevent = vi.fn();
+            beforeInput({ preventDefault: afterMetaKeyUpPrevent } as never, chord as never);
+            expect(afterMetaKeyUpPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledTimes(3);
+
+            beforeInput({ preventDefault: vi.fn() } as never, { ...chord, type: "keyUp" } as never);
+            const afterRKeyUpPrevent = vi.fn();
+            beforeInput({ preventDefault: afterRKeyUpPrevent } as never, chord as never);
+            expect(afterRKeyUpPrevent).toHaveBeenCalledOnce();
+            expect(preview.reload).toHaveBeenCalledTimes(4);
+
+            // Unavailable FFI degrades safely without throwing.
+            const brokenFfi = {
+              ...fakeFfi,
+              open: () => {
+                throw new Error("CoreGraphics unavailable");
+              },
+            } as unknown as Parameters<typeof actualWatchMacKeyHold>[0];
+            expect(actualWatchMacKeyHold(brokenFfi)()).toBe(false);
+          }),
+        "darwin",
+      ),
+  );
+
+  effectIt.effect(
+    "skips keyboard refresh reload if the guest detaches while probing a busy page",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const controlAttached = yield* Deferred.make<void>();
+          const probed = yield* Deferred.make<void>();
+          let finishProbe: (() => void) | undefined;
+          Object.assign(preview.webContents, {
+            debugger: {
+              isAttached: () => false,
+              attach: vi.fn(() => {
+                Deferred.doneUnsafe(controlAttached, Effect.void);
+              }),
+              sendCommand: (method: string) => {
+                if (method === "Runtime.evaluate") {
+                  Deferred.doneUnsafe(probed, Effect.void);
+                  return new Promise<void>((resolve) => {
+                    finishProbe = resolve;
+                  });
+                }
+                return Promise.resolve(undefined);
+              },
+              on: vi.fn(),
+              off: vi.fn(),
+            },
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_detach_during_refresh");
+          yield* manager.registerWebview("tab_detach_during_refresh", 42);
+          yield* Deferred.await(controlAttached);
+          yield* Effect.yieldNow;
+
+          preview.listeners.get("before-input-event")!(
+            { preventDefault: vi.fn() } as never,
+            {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              meta: true,
+              control: false,
+              shift: false,
+              alt: false,
+            } as never,
+          );
+          yield* Deferred.await(probed);
+          yield* manager.closeTab("tab_detach_during_refresh");
+          finishProbe?.();
+          yield* Effect.yieldNow;
+
+          expect(preview.reload).not.toHaveBeenCalled();
+        }),
       ),
   );
 

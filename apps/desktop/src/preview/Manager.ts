@@ -88,6 +88,7 @@ import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import { watchMacKeyHold } from "../window/MacKeyHold.ts";
 import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
 export type PreviewNavStatus =
@@ -488,11 +489,7 @@ export const previewWindowOpenAction = (details: {
     : "navigate";
 };
 
-const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
-  input.type === "keyDown" &&
-  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
-  !input.shift &&
-  !input.alt &&
+const isPreviewRefreshKey = (input: Electron.Input): boolean =>
   /^\p{L}$/u.test(input.key) &&
   resolveEventKeys({
     key: input.key,
@@ -502,6 +499,13 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
     shiftKey: input.shift,
     altKey: input.alt,
   }).has("r");
+
+const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+  input.type === "keyDown" &&
+  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+  !input.shift &&
+  !input.alt &&
+  isPreviewRefreshKey(input);
 
 const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
@@ -1664,8 +1668,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
+    // Some Macs deliver held Cmd+R repeats as ordinary keyDown events with isAutoRepeat=false.
+    let isRefreshHeld = () => false;
+    let detached = false;
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
+      if (input.type === "keyUp") {
+        if (
+          hostPlatform === "darwin" &&
+          (input.key.toLowerCase() === "meta" || isPreviewRefreshKey(input))
+        ) {
+          isRefreshHeld = () => false;
+        }
+        return;
+      }
       const host = wc.hostWebContents;
       const forwarded =
         input.type === "keyDown" &&
@@ -1718,13 +1734,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform)) {
+      if (
+        !input.isComposing &&
+        holdsKeyboardFocus(wc) &&
+        isPreviewRefreshShortcut(input, hostPlatform)
+      ) {
         event.preventDefault();
+        if (input.isAutoRepeat || (hostPlatform === "darwin" && isRefreshHeld())) return;
+        if (hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                if (detached || wc.isDestroyed()) return;
                 leavingGuests.add(wc.id);
+                browserHost.personTookPage(wc);
                 wc.reload();
               }),
             ),
@@ -1746,6 +1770,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* Scope.addFinalizer(
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
+        detached = true;
         cancelFaviconCapture();
         leavingGuests.delete(wc.id);
         wc.off("did-start-navigation", navigationStarted);

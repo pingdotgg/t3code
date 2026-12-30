@@ -49,12 +49,17 @@ function pressEscape(): KeyboardEvent {
   return event;
 }
 
-function pressMod(key: string): KeyboardEvent {
+function pressMod(
+  key: string,
+  options?: { readonly repeat?: boolean; readonly isComposing?: boolean },
+): KeyboardEvent {
   const mac = isMacPlatform(navigator.platform);
   const event = new KeyboardEvent("keydown", {
     key,
     metaKey: mac,
     ctrlKey: !mac,
+    repeat: options?.repeat ?? false,
+    isComposing: options?.isComposing ?? false,
     cancelable: true,
     bubbles: true,
   });
@@ -109,6 +114,37 @@ describe("chat route commands", () => {
     panel.append(browser);
     for (const key of ["r", "l", "=", "+", "-", "0"])
       expect(pressMod(key).defaultPrevented).toBe(true);
+  });
+
+  it("swallows repeated preview refresh shortcuts without dispatching repeated reloads", () => {
+    const { router } = routerAt([
+      ...CHAT,
+      {
+        routeId: "/_chat/$environmentId/$threadId",
+        pathname: "/local/thread-1",
+        params: { environmentId: "local", threadId: "thread-1" },
+      },
+    ]);
+    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const actions: PreviewAction[] = [];
+    stack.defer(subscribePreviewAction((action) => actions.push(action)));
+    const panel = document.createElement("div");
+    panel.setAttribute("data-preview-panel-mode", "inline");
+    const browser = document.createElement("div");
+    browser.setAttribute("data-preview-view", "");
+    browser.tabIndex = 0;
+    panel.append(browser);
+    document.body.append(panel);
+    stack.defer(() => panel.remove());
+    browser.focus();
+
+    expect(pressMod("r").defaultPrevented).toBe(true);
+    expect(pressMod("r", { repeat: true }).defaultPrevented).toBe(true);
+    expect(pressMod("r", { isComposing: true }).defaultPrevented).toBe(false);
+    expect(pressMod("=", { repeat: true }).defaultPrevented).toBe(true);
+    expect(actions).toEqual(["refresh", "zoom-in"]);
   });
 
   it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
