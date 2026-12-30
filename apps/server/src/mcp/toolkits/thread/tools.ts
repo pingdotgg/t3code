@@ -157,6 +157,7 @@ const question = Schema.Struct({
   ),
   multiSelect: Schema.optional(Schema.Boolean),
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -246,6 +247,9 @@ const ThreadSearchTool = Tool.make("t3_thread_search", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
+    includeBubbles: Schema.optional(Schema.Boolean).annotate({
+      description: "Also search the Tandem live session's bubbles.",
+    }),
   }),
   success: Schema.Struct({
     currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),

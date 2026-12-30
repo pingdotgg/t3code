@@ -112,6 +112,7 @@ const SearchRequest = Schema.Struct({
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
   botsOnly: Schema.optionalKey(Schema.Boolean),
+  includeBubbles: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -488,6 +489,7 @@ export const messageHitsQuery = (
     projectIds,
     excludedThreadIds,
     botsOnly,
+    includeBubbles,
   }: typeof SearchRequest.Encoded,
 ) => {
   const index = sql.literal(
@@ -538,7 +540,7 @@ export const messageHitsQuery = (
     FROM orchestration_v2_projection_threads AS threads
     CROSS JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
-    WHERE ${searchableThreadCondition(sql, "threads")}
+    WHERE ${searchableThreadCondition(sql, "threads", includeBubbles)}
       AND projects.deleted_at IS NULL
       ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
       AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
@@ -720,7 +722,11 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        /** Also searches the Tandem live session's bubbles. */
+        readonly includeBubbles?: boolean | undefined;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -937,9 +943,12 @@ export const make = Effect.gen(function* () {
   // One multi-path extract returns the scored fields in decodeTitleCandidateFields order. A
   // payload that is not JSON yields NULL, which fails to decode as the whole payload did.
   const titleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
+    Request: Schema.Struct({
+      projectId: Schema.NullOr(ProjectId),
+      includeBubbles: Schema.Boolean,
+    }),
     Result: TitleCandidateRow,
-    execute: ({ projectId }) => sql`
+    execute: ({ projectId, includeBubbles }) => sql`
       SELECT
         threads.thread_id AS id,
         CASE WHEN json_valid(threads.payload_json) THEN json_extract(
@@ -952,7 +961,7 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
+      WHERE ${searchableThreadCondition(sql, "threads", includeBubbles)}
         AND projects.deleted_at IS NULL
         ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
@@ -1004,6 +1013,7 @@ export const make = Effect.gen(function* () {
     input: OrchestrationSearchThreadsInput & {
       readonly projectIds: ReadonlyArray<ProjectId> | null;
       readonly botsOnly?: boolean;
+      readonly includeBubbles?: boolean | undefined;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
@@ -1039,6 +1049,7 @@ export const make = Effect.gen(function* () {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
           ...(input.botsOnly === true ? { botsOnly: true } : {}),
+          ...(input.includeBubbles === true ? { includeBubbles: true } : {}),
         });
       }),
     );
@@ -1236,7 +1247,12 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const rows = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const rows = yield* read(
+      titleCandidates({
+        projectId: input.projectId ?? null,
+        includeBubbles: input.includeBubbles === true,
+      }),
+    );
     const { subjects: candidates, kept } = yield* reuseSubjects(
       rows,
       titleCandidateSubjects,
@@ -1268,6 +1284,7 @@ export const make = Effect.gen(function* () {
       limit: 50,
       projectIds: input.projectId === undefined ? null : [input.projectId],
       excludedThreadIds: shown,
+      includeBubbles: input.includeBubbles,
       picks: false,
     });
     const messageHits = matches

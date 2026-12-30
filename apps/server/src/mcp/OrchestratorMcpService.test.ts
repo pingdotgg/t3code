@@ -68,6 +68,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -625,7 +626,7 @@ const layerIsolatedMcpEnvironment = (options: {
 };
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
-  it.effect("retries terminal acknowledgement with a fresh command id", () =>
+  it.effect("task_status retries with a fresh id after sending the result", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-ack-parent");
       const childThreadId = ThreadId.make("thread:mcp-ack-child");
@@ -711,15 +712,34 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         assert.isNull(pending.resultContextTransferId);
         assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
         hasNestedWork = false;
-        const error = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
-        assert.equal(error.code, "orchestration_error");
+        const unsent = yield* service.taskStatus(scope, taskId);
+        assert.equal(unsent.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 0);
+
+        // The first dispatch fails after the response has already been written.
+        const sent = yield* service.taskStatus(
+          { ...scope, afterResponseSent: (work) => work },
+          taskId,
+        );
+        assert.equal(sent.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 1);
 
         // Completion lands after task selection, before the remaining parent/child reads.
         hasNestedWork = true;
         settleAfterTaskRead = true;
-        const result = yield* service.taskStatus(scope, taskId);
+        const afterSend = yield* Deferred.make<Effect.Effect<void>>();
+        const result = yield* service.taskStatus(
+          {
+            ...scope,
+            afterResponseSent: (work) => Deferred.succeed(afterSend, work).pipe(Effect.asVoid),
+          },
+          taskId,
+        );
         assert.equal(result.status, "completed");
         assert.equal(result.summary, "terminal result");
+        assert.equal(yield* Ref.get(acknowledgementAttempts), 1);
+        const acknowledge = yield* Deferred.await(afterSend);
+        yield* acknowledge;
         assert.equal(result.latestTerminalRunId, childRunId);
         assert.equal(result.latestTerminalStatus, "completed");
         assert.equal(result.resultContextTransferId, resultTransferId);
@@ -835,6 +855,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       let childRuns: ReadonlyArray<OrchestrationV2Run> = baseChildRuns;
       const scope: McpInvocationScope = {
         environmentId: EnvironmentId.make("environment:mcp-restart"),
+        afterResponseSent: (work) => work,
         requestNamespace: "provider-session:mcp-restart",
         thread: {
           threadId: parentThreadId,
@@ -1430,8 +1451,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
-      const sendAs = (trigger: { readonly id: string; readonly createdBy: "user" | "agent" }) =>
+      const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
+      const sendAs = (
+        trigger: { readonly id: string; readonly createdBy: "user" | "agent" },
+        verdict: TandemApprovals.Verdict = "free",
+        fails?: ThreadManagementService.ThreadManagementError,
+      ) =>
         Effect.gen(function* () {
+          const undone = yield* Ref.make(0);
           const sent = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
           const sender = makeThreadProjection(senderId, {
             runs: [makeRun({ id: runId, threadId: senderId, status: "running" })],
@@ -1447,10 +1474,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               }),
             ],
           });
-          const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-            yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+            yield* (yield* TandemApprovals.TandemApprovals).serve({
+              check: () => Effect.succeed(verdict),
+              undone: () => Ref.update(undone, (count) => count + 1),
+              declined: () => Effect.void,
+            });
+            const sending = service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+            yield* fails === undefined ? sending : Effect.flip(sending);
           }).pipe(
             Effect.provide(
               layerOrchestratorMcp({
@@ -1463,6 +1495,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                     sendToThread: (input) =>
                       Ref.update(sent, (all) => [...all, input]).pipe(
+                        Effect.andThen(fails === undefined ? Effect.void : Effect.fail(fails)),
                         Effect.as({
                           dispatch: emptyDispatchResult,
                           message: makeMessage({
@@ -1476,10 +1509,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                         }),
                       ),
                   }),
-              }),
+              }).pipe(Layer.provideMerge(TandemApprovals.layer)),
             ),
           );
           const [input] = yield* Ref.get(sent);
+          if (fails !== undefined) return { undone: yield* Ref.get(undone) };
           return { createdBy: input?.createdBy, senderThreadId: input?.senderThreadId };
         });
 
@@ -1495,6 +1529,28 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         createdBy: "agent",
         senderThreadId: senderId,
       });
+
+      // For a bubble the approval on record decides, whichever words its run began with.
+      const draft = { id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}b1`, createdBy: "user" } as const;
+      assert.deepEqual(yield* sendAs(draft, "approved"), {
+        createdBy: "user",
+        senderThreadId: senderId,
+      });
+      const typed = { id: `${TANDEM_MESSAGE_ID_PREFIX}3`, createdBy: "user" } as const;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(sendAs(typed, "refused"))));
+
+      // The approval is only given back when the message certainly never went out.
+      const unread = (sent: { readonly afterDispatch?: true }) =>
+        new ThreadManagementService.ThreadManagementProjectionLoadError({
+          projectId: target.thread.projectId,
+          threadId: targetId,
+          ...sent,
+          cause: "unreadable",
+        });
+      assert.deepEqual(yield* sendAs(draft, "approved", unread({ afterDispatch: true })), {
+        undone: 0,
+      });
+      assert.deepEqual(yield* sendAs(draft, "approved", unread({})), { undone: 1 });
 
       const draftExit = yield* Effect.exit(
         sendAs({ id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}u-1:1`, createdBy: "user" }),
@@ -7787,6 +7843,52 @@ describe("OrchestratorMcpService thread stop", () => {
             .pipe(Effect.flip);
           assert.equal(wrongOwner.code, "task_not_found");
           assert.include(wrongOwner.message, parentThreadId);
+
+          // What the outside launch hint relies on: the wait says nothing of a child's question, the
+          // launched thread names the child, and the child's own read shows the request.
+          const outside: McpInvocationScope = {
+            ...owner,
+            thread: undefined,
+            client: { sessionId: "outside", label: "Claude Code", access: "full-access" },
+          };
+          const readOutside = (threadId: ThreadId) =>
+            service.readThread(outside, { threadId, limit: 1 });
+          assert.equal((yield* readOutside(childThreadId)).thread.pendingRequestCount, 0);
+          const childAsks = yield* watch((event) => event.type === "runtime-request.updated");
+          yield* Queue.offer(child.events, {
+            type: "runtime_request.updated",
+            driver,
+            threadId: childThreadId,
+            runtimeRequest: makeRuntimeRequest({
+              id: RuntimeRequestId.make("request:child-asks"),
+              nodeId: child.turn.rootNodeId,
+              providerTurnId: childTurn.id,
+            }),
+          });
+          yield* Fiber.join(childAsks);
+          const blocked = yield* service
+            .waitForThread(outside, {
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              timeoutMs: 1,
+              untilDelegatedWorkSettled: true,
+            })
+            .pipe(TestClock.withLive);
+          assert.deepEqual(blocked, {
+            threadId: parentThreadId,
+            runId: parentRun.id,
+            status: "completed",
+            timedOut: true,
+          });
+          const launched = (yield* readOutside(parentThreadId)).thread;
+          assert.equal(launched.pendingRequestCount, 0);
+          assert.deepEqual(
+            launched.pendingBackgroundTasks?.map((entry) => entry.childThreadId),
+            [childThreadId],
+          );
+          const asking = (yield* readOutside(childThreadId)).thread;
+          assert.equal(asking.pendingRequestCount, 1);
+          assert.equal(asking.status, "running");
 
           // Queue a follow-up in the child via sendToThread, then cancel the delegated task.
           onInterrupt = Effect.forEach(

@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import * as CliError from "effect/cli/CliError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -118,6 +119,10 @@ export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>
 ) {
   override get message(): string {
     return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -950,7 +955,19 @@ export const make = Effect.gen(function* () {
     const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
-    if (projectThreads.length > 0 && input.force !== true) {
+    // Bubbles are deleted with their project, but clients never show them.
+    const bubbleIds = new Set(
+      yield* threadProjections
+        .listBubbleThreadIds()
+        .pipe(
+          Effect.mapError(
+            (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+          ),
+        ),
+    );
+    const isShown = ({ lineage }: (typeof projectThreads)[number]) =>
+      !bubbleIds.has(lineage.rootThreadId);
+    if (projectThreads.some(isShown) && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
     // A thread the client did not list was either counted unloaded at its snapshot or changed since.
@@ -958,7 +975,9 @@ export const make = Effect.gen(function* () {
     if (input.expectedThreadIds !== undefined && input.snapshotSequence !== undefined) {
       const expected = new Set(input.expectedThreadIds);
       for (const thread of snapshot.threads) {
-        if (expected.has(thread.id) || !isListedThreadLineage(thread.lineage)) continue;
+        if (expected.has(thread.id) || !isListedThreadLineage(thread.lineage) || !isShown(thread)) {
+          continue;
+        }
         const sequence = yield* eventSink
           .latestSequence({ threadId: thread.id })
           .pipe(

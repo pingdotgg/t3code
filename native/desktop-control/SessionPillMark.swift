@@ -11,6 +11,9 @@ final class SessionPillMark: NSView {
   /// Screen frames are being sent to the click finder.
   var streaming = false { didSet { if streaming != oldValue { needsDisplay = true } } }
 
+  /// Our cluster hears and decides, not the user's own subscription.
+  var onCall = false { didSet { if onCall != oldValue { needsDisplay = true } } }
+
   private static let logo: NSImage? = {
     let image = NSImage(data: Data(markSVG.utf8))
     image?.size = NSSize(width: 20, height: 20)
@@ -45,6 +48,10 @@ final class SessionPillMark: NSView {
       Self.logo?.draw(
         in: NSRect(x: disc.midX - 10, y: disc.midY - 10, width: 20, height: 20), from: .zero,
         operation: .sourceOver, fraction: faded, respectFlipped: true, hints: nil)
+    }
+    if onCall {
+      srgb(0x34C759).setFill()
+      NSBezierPath(ovalIn: NSRect(x: disc.maxX - 6, y: disc.minY, width: 6, height: 6)).fill()
     }
     if streaming {
       srgb(0x30B0C7).setFill()

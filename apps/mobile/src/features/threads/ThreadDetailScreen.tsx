@@ -44,7 +44,6 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -73,6 +72,7 @@ import type {
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  isBubbleThread,
   isProviderNativeSubagentThread,
   type OrchestrationV2ProviderSession,
 } from "@t3tools/contracts/orchestrationV2";
@@ -235,6 +235,7 @@ import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
+import { TandemBubbleBar } from "./TandemBubbleBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
@@ -312,7 +313,6 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed?: ReadonlyArray<ThreadFeedEntry>;
   readonly pendingCreationMessage?: QueuedThreadMessage | null;
-  readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
@@ -701,6 +701,8 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+  const isBubble = isBubbleThread(props.selectedThread.source);
+  const isReadOnly = isProviderSubagent || isBubble;
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -1240,7 +1242,7 @@ function ThreadDetailBody(
   const composerOverlapHeight =
     composerHeight ??
     COMPOSER_COLLAPSED_CHROME +
-      (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
+      (!isReadOnly && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0) +
       composerBottomInset;
   // The last collapse toggle; it only applies to the request it was made on.
   const [userInputToggle, setUserInputToggle] = useState<{
@@ -1723,7 +1725,7 @@ function ThreadDetailBody(
 
   const canCiteInThread =
     props.composerDraftKey !== null &&
-    !isProviderSubagent &&
+    !isReadOnly &&
     !composerSlotHidden &&
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
@@ -1857,7 +1859,6 @@ function ThreadDetailBody(
           });
         }
       : undefined,
-    pendingHandoff: props.pendingHandoff,
     statusLines,
     footer: props.missingWorkspace ? (
       <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
@@ -1869,10 +1870,9 @@ function ThreadDetailBody(
       !props.worktreeSetup,
     queuedMessages: props.queuedMessages,
     dispatchingMessageId: props.dispatchingMessageId,
-    // A native subagent has no composer to edit a pending message in;
+    // A read-only thread has no composer to edit a pending message in;
     // Cancel on the edit banner would discard it.
-    onEditPendingMessage:
-      isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
+    onEditPendingMessage: isReadOnly || pendingMessageEditBlocked ? null : handleEditPendingMessage,
     contentPresentation: props.contentPresentation,
     syncing: props.syncing,
     threadTitle: props.selectedThread.title,
@@ -1905,7 +1905,7 @@ function ThreadDetailBody(
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
-      !isProviderSubagent &&
+      !isReadOnly &&
       !composerSlotHidden &&
       !props.isSavingQueuedEdit &&
       props.composerDraftKey !== null
@@ -2325,6 +2325,20 @@ function ThreadDetailBody(
                                   threadId: String(props.selectedThread.lineage.parentThreadId),
                                 })
                         }
+                      />
+                    </View>
+                  ) : isBubble ? (
+                    <View
+                      className="self-center px-3 pt-1.5"
+                      style={{
+                        width: "100%",
+                        maxWidth: contentMaxWidth,
+                        paddingBottom: composerBottomInset + 6,
+                      }}
+                    >
+                      <TandemBubbleBar
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
                       />
                     </View>
                   ) : (

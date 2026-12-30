@@ -236,6 +236,18 @@ export const TandemUseThreadResult = Schema.Struct({
 });
 export type TandemUseThreadResult = typeof TandemUseThreadResult.Type;
 
+export const TandemPromoteInput = Schema.Struct({
+  bubbleId: Schema.optional(
+    Schema.String.annotate({
+      description: "A bubble on the Tandem board, such as 'b3'. Defaults to this thread's own.",
+    }),
+  ),
+});
+export type TandemPromoteInput = typeof TandemPromoteInput.Type;
+
+export const TandemPromoteResult = Schema.Struct({ promoted: Schema.Boolean });
+export type TandemPromoteResult = typeof TandemPromoteResult.Type;
+
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
   { reason: Schema.String },

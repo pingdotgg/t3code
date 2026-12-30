@@ -60,6 +60,8 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
+  /** Folders the provider keeps its own settings, memory and sessions in. */
+  readonly homePaths?: ReadonlyArray<string>;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,

@@ -39,6 +39,8 @@
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "macos-after-pack.ts",
+        // desktop-update-path.yml runs these through mac.sh and win.ps1, by path.
+        "desktop-update-path/*.mjs",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
@@ -104,6 +106,9 @@
         "src/preview-pick-preload.ts!",
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
+        "src/tandem-preload.ts!",
+        "scripts/tandem-windows-smoke-app.ts",
+        "scripts/tandem-windows-voice-smoke-app.ts",
         "src/preview/Annotation.css!",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs

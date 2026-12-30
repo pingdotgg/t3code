@@ -54,6 +54,7 @@ const setup = (options: {
   readonly enabled?: boolean;
   /** False while the pill can't be seen, as in Mission Control. */
   readonly pillShows?: boolean;
+  readonly keyHeld?: boolean;
   /** The pill's saved thread; share it between two layers to stand for a server restart. */
   readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
@@ -64,8 +65,16 @@ const setup = (options: {
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
+  /** What the live session does on Stop, for a test with one. */
+  readonly sessionStop?: Effect.Effect<void>;
+  /** The live session with a part of it replaced. */
+  readonly session?: Partial<TandemSession.TandemSession["Service"]>;
+  /** How long ending a thread's turn takes. */
+  readonly interrupting?: Effect.Effect<void>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly exits?: Queue.Queue<void>;
+  readonly lost?: Queue.Queue<void>;
+  readonly liveSession?: boolean;
   readonly runs?: Queue.Queue<{
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
@@ -153,7 +162,7 @@ const setup = (options: {
   const streamedFps: Array<number> = [];
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
-  const shell = { run: RunId.make("run-1"), running: true };
+  const shell = { run: RunId.make("run-1"), running: true, waits: false };
   /** The pill as the helper sees it: its newest request, and whether the agent has yet to read it. */
   const pill = { newest: 0, unread: false };
   const sentTo: Array<{
@@ -161,6 +170,7 @@ const setup = (options: {
     text: string;
     revises?: boolean;
     utterance?: UtteranceRevision;
+    already?: string;
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
@@ -187,6 +197,7 @@ const setup = (options: {
   const replies: Array<string> = [];
   const answered: Array<string> = [];
   const spoken: Array<string> = [];
+  const told: Array<{ text: string; aloud: boolean }> = [];
   const played: Array<{ samples: number; first: boolean }> = [];
   /** The thread's context epoch, which a compaction or a new provider session changes. */
   const context = { epoch: "provider-thread:0" };
@@ -205,6 +216,7 @@ const setup = (options: {
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
+    ...(options.lost === undefined ? {} : { lost: Stream.fromQueue(options.lost) }),
     openLauncher: Effect.void,
     frames:
       options.streamEvents === undefined ? Stream.never : Stream.fromQueue(options.streamEvents),
@@ -237,9 +249,10 @@ const setup = (options: {
       Effect.sync(() => void liveResults.push({ callId, summary })).pipe(
         Effect.andThen(call("live-result")),
       ),
-    listening: (on) =>
+    listening: (on, sleeping) =>
       Effect.sync(() => {
         if (on && options.pillShows === false) return undefined;
+        if (on && sleeping === true && options.keyHeld === true) return (mic.on = false);
         return (mic.on = on);
       }),
     ...(options.sessionCards === undefined
@@ -267,23 +280,25 @@ const setup = (options: {
     dispatchedAt,
   }));
   const turns = DesktopControl.Turns.of({
-    current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
+    current: () => Effect.sync(() => ({ ...shell })),
     interrupt: (threadId, reason) =>
       Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
         Effect.andThen(call("interrupt")),
+        Effect.andThen(options.interrupting ?? Effect.void),
       ),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     ping: (threadId, text) =>
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
     pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
     linkedPullRequests: () => Effect.succeed(options.linked ?? []),
-    send: (threadId, text, revises, utterance) =>
+    send: (threadId, text, revises, utterance, already) =>
       Effect.gen(function* () {
         sentTo.push({
           threadId,
           text,
           ...(revises ? { revises } : {}),
           ...(utterance === undefined ? {} : { utterance }),
+          ...(already === undefined ? {} : { already }),
         });
         return yield* delivery;
       }),
@@ -353,7 +368,13 @@ const setup = (options: {
     Layer.provide(
       options.sessionCards === undefined
         ? Layer.empty
-        : Layer.succeed(TandemSession.TandemSession, idleSession),
+        : Layer.succeed(TandemSession.TandemSession, {
+            ...idleSession,
+            on: Effect.succeed(options.liveSession ?? true),
+            stop: options.sessionStop ?? Effect.void,
+            told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
+            ...options.session,
+          }),
     ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
@@ -373,6 +394,7 @@ const setup = (options: {
     Layer.provideMerge(
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
+        tandemLiveSession: options.liveSession ?? false,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
         desktopControlRealtimeVoice: options.realtimeVoice ?? false,
         tandemTaskLedgerEnabled: options.ledger ?? false,
@@ -403,6 +425,7 @@ const setup = (options: {
     replies,
     answered,
     spoken,
+    told,
     played,
     context,
     mic,
@@ -427,11 +450,13 @@ const idleSession = TandemSession.TandemSession.of({
   opened: Effect.void,
   screen: () => Effect.void,
   reported: () => Effect.void,
+  told: () => Effect.void,
   taskNews: () => Effect.void,
   noted: () => Effect.void,
   pop: () => Effect.void,
   listens: () => Effect.void,
   workingThreads: Effect.succeed([]),
+  promote: () => Effect.succeed(false),
   stop: Effect.void,
   board: Effect.succeed(emptyState("fallback").board),
   boards: Stream.never,
@@ -904,6 +929,27 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect("tells a helper that took the place of a stuck one about the live session", () =>
+    Effect.gen(function* () {
+      for (const liveSession of [true, false]) {
+        const lost = yield* Queue.unbounded<void>();
+        const { voices, layer } = setup({
+          lost,
+          liveSession,
+          sessionCards: yield* Queue.unbounded<string>(),
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Effect.yieldNow;
+          const before = voices.length;
+          yield* Queue.offer(lost, undefined);
+          yield* TestClock.adjust("2 seconds");
+          expect(voices.length - before).toBe(liveSession ? 1 : 0);
+        }).pipe(Effect.provide(layer));
+      }
+    }),
+  );
+
   it.effect("sends a request the pill resent whole as a revision of the session's last one", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1335,6 +1381,129 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("says the helper is gone, and the call it held, when the server ends it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // An answer to a request nobody made.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", () => {
+  console.log(JSON.stringify({ id: -1, ok: true }));
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const gone = yield* mac.gone!.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const lost = yield* mac.lost!.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect((yield* Effect.exit(mac.notice("hello")))._tag).toBe("Failure");
+        yield* Fiber.join(gone);
+        yield* Fiber.join(lost);
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("a cancelled batch stops in the helper before the next one starts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // A batch that waits runs until it is called off; everything else waits its turn behind it.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+const log = [];
+let queued = [], running;
+const answer = (body) => console.log(JSON.stringify(body));
+const next = () => {
+  while (running === undefined && queued.length > 0) {
+    const { id, op, steps } = queued.shift();
+    if (op === "act" && steps[0].kind === "wait") {
+      running = id;
+      log.push("wait");
+      answer({ event: "opened" });
+    } else {
+      if (op === "act") log.push(steps[0].kind);
+      answer({ id, ok: true, results: steps?.map(() => ({ status: "done", detail: log.join() })) });
+    }
+  }
+};
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.op !== "cancel-act") queued.push(request);
+  else if (running !== undefined) {
+    log.push("cancelled");
+    answer({ id: running, ok: true, results: [], stopped: "cancelled" });
+    running = undefined;
+  }
+  next();
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const began = yield* mac.prompts.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const batch = yield* mac
+          .act([{ kind: "wait", seconds: 60 }], 0)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.join(began);
+        const unsent = yield* mac
+          .act([{ kind: "type", text: "unsent" }], 0)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.interrupt(unsent);
+        yield* Fiber.interrupt(batch);
+        const after = yield* mac.act([{ kind: "press", keyCode: 0, flags: 0 }], 0);
+        // The same helper process, or its log would start over.
+        expect(after.results).toEqual([{ status: "done", detail: "wait,cancelled,press" }]);
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ends a stopped turn's batch even when its agent never cancels the call", () =>
+    Effect.gen(function* () {
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const began = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
+      const { sent, layer } = setup({
+        runs,
+        whileActing: () =>
+          Deferred.succeed(began, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(ended, undefined)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const batch = yield* desktop
+          .act({ commands: "click 1 1\nwait 60" }, thread)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(began);
+        yield* Queue.offer(runs, { threadId: other.threadId, status: "interrupted" });
+        yield* Queue.offer(runs, { threadId: thread.threadId, status: "interrupted" });
+        expect((yield* Fiber.join(batch)).message).toContain("turn was stopped");
+        yield* Deferred.await(ended);
+        expect(sent).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.live("names the utterance it acknowledges apart from the request", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1506,6 +1675,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
     [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
     [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+    [{ already: "- Send the notes to Kim: Done" }, "\n- Send the notes to Kim: Done\n"],
   ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
     const text = "tell Sam the build is green";
     const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
@@ -1655,29 +1825,43 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
-  it.effect("on Windows Kokoro speaks a reply with no pill, and silence fails as before", () =>
-    Effect.gen(function* () {
-      const kokoro = setup({ platform: "win32", voice: { engine: "kokoro", installed: true } });
-      yield* Effect.gen(function* () {
-        const desktop = yield* DesktopControl.DesktopControl;
-        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
-          spoken: true,
-          shown: false,
-        });
-        expect(kokoro.answered).toEqual([]);
-        expect(kokoro.played[0]?.first).toBe(true);
-      }).pipe(Effect.provide(kokoro.layer));
+  it.effect(
+    "on Windows Kokoro speaks a reply with no pill, silence fails, and the live session writes it",
+    () =>
+      Effect.gen(function* () {
+        const kokoro = setup({ platform: "win32", voice: { engine: "kokoro", installed: true } });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+            spoken: true,
+            shown: false,
+          });
+          expect(kokoro.answered).toEqual([]);
+          expect(kokoro.played[0]?.first).toBe(true);
+        }).pipe(Effect.provide(kokoro.layer));
 
-      const apple = setup({ platform: "win32" });
-      yield* Effect.gen(function* () {
-        const desktop = yield* DesktopControl.DesktopControl;
-        expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
-          spoken: false,
-          shown: false,
-        });
-        expect(apple.answered).toEqual(["Done."]);
-      }).pipe(Effect.provide(apple.layer));
-    }),
+        const apple = setup({ platform: "win32" });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Done.", aloud: true }, thread)).toEqual({
+            spoken: false,
+            shown: false,
+          });
+          expect(apple.answered).toEqual(["Done."]);
+        }).pipe(Effect.provide(apple.layer));
+
+        // The desktop app draws the live session's cards, so a reply that isn't spoken goes there.
+        const sessionCards = yield* Queue.unbounded<string>();
+        const session = setup({ platform: "win32", sessionCards });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Three are open." }, thread)).toEqual({
+            spoken: false,
+            shown: true,
+          });
+          expect(yield* Queue.take(sessionCards)).toBe("Three are open.");
+        }).pipe(Effect.provide(session.layer));
+      }),
   );
 
   it.effect(
@@ -1797,6 +1981,97 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
+  it.effect("tells the live session when the pill's thread is done and asks nothing", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      let isFree: Effect.Effect<boolean> = Effect.die("The pill has not joined.");
+      const { shell, layer } = setup({
+        prompts,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          // No model can decide, so the words go to the thread.
+          hear: () => Effect.succeed(false),
+          joined: (thread) => Effect.sync(() => void (isFree = thread.isFree)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        // It has no thread yet, whatever the others do.
+        expect(yield* isFree).toBe(true);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        expect(yield* isFree).toBe(false);
+        shell.running = false;
+        shell.waits = true;
+        expect(yield* isFree).toBe(false);
+        shell.waits = false;
+        expect(yield* isFree).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the pill's thread what bubbles did, and the session as its turn ends", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const calls = yield* Queue.unbounded<string>();
+      const already = "- Send the notes to Kim: Done";
+      const { sentTo, layer } = setup({
+        prompts,
+        runs,
+        calls,
+        liveSession: true,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          on: Effect.succeed(true),
+          hear: () => Effect.succeed(false),
+          already: (id) => Effect.succeed(id === "u1" ? already : undefined),
+          turnEnded: Queue.offer(calls, "turn ended").pipe(Effect.asVoid),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        const request = { kind: "utterance", rev: 1, final: true, continuation: false } as const;
+        const text = "send the notes to Kim and check Stripe";
+        yield* Queue.offer(prompts, { ...request, id: "u1", text, generation: 1 });
+        yield* called(calls, "status");
+        expect(sentTo).toMatchObject([{ text, already }]);
+        yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
+        yield* called(calls, "turn ended");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("every Stop counts as it comes, also while a turn it ends does not end", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { layer } = setup({
+        stops,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        liveSession: true,
+        sessionStop: Queue.offer(calls, "session stop").pipe(Effect.asVoid),
+        interrupting: Effect.never,
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("the pill's thread survives a server restart, but not closing the pill", () =>
     Effect.gen(function* () {
       const saved = { threadId: undefined };
@@ -1853,6 +2128,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           sleeping: true,
         });
       }).pipe(Effect.provide(session.layer));
+      // A held key's microphone goes off instead.
+      yield* Effect.gen(function* () {
+        const held = yield* DesktopControl.DesktopControl;
+        expect(yield* held.setListening(true, thread, true)).toEqual({
+          listening: false,
+          sleeping: false,
+        });
+      }).pipe(Effect.provide(setup({ sessionCards, keyHeld: true }).layer));
     }).pipe(Effect.provide(layer));
   });
 
@@ -1860,7 +2143,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     Effect.gen(function* () {
       const reply = Effect.fnUntraced(function* (replies: boolean) {
         const sessionCards = yield* Queue.unbounded<string>();
-        const { spoken, layer } = setup({ sessionCards, voice: { replies } });
+        const { spoken, told, layer } = setup({ sessionCards, voice: { replies } });
         const written = yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
           expect(yield* desktop.speakReply({ text: "Three are open." }, thread)).toEqual({
@@ -1869,10 +2152,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           });
           return replies ? yield* Queue.size(sessionCards) : yield* Queue.take(sessionCards);
         }).pipe(Effect.provide(layer));
-        return { spoken, written };
+        return { spoken, told, written };
       });
-      expect(yield* reply(true)).toEqual({ spoken: ["Three are open."], written: 0 });
-      expect(yield* reply(false)).toEqual({ spoken: [], written: "Three are open." });
+      expect(yield* reply(true)).toEqual({
+        spoken: ["Three are open."],
+        told: [{ text: "Three are open.", aloud: true }],
+        written: 0,
+      });
+      expect(yield* reply(false)).toEqual({
+        spoken: [],
+        told: [{ text: "Three are open.", aloud: false }],
+        written: "Three are open.",
+      });
     }),
   );
 

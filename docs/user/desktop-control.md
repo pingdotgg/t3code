@@ -15,7 +15,9 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Tandem also works in The Hub desktop app on Windows, on by default in **Settings → Labs → Tandem**, with no permissions to grant. Agents look at the screen, then click, type, scroll, drag, hold keys, press shortcuts and open apps by their Start menu name, using your real mouse pointer. When they type Command shortcuts such as Command-C, Windows gets Control-C. Press Escape twice quickly to stop them, or move your mouse to take it back. When the agent finishes, the pointer goes back to where you left it.
 
-The pill, voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you ask Tandem from a thread in The Hub.
+Drawing on screen and the agent's own cursor are Mac-only for now, and so is voice outside the live session, so on Windows you usually ask Tandem from a thread in The Hub.
+
+To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**, which needs the desktop app. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. You can also [talk to it](#live-session-experimental), with the same keys as on a Mac, if your TruSphere account has access and there's room: Windows has no other way to hear you yet. When it can't connect, a card says so and the microphone turns off.
 
 ## Ask from the pill
 
@@ -89,23 +91,32 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 - Work starts as soon as Tandem knows what you want done and to what. Two requests in one breath become two pieces of work.
 - Say more and it is added to what's running. Correct yourself ("no, the other window") and that piece of work restarts with what you meant. Drop something ("never mind the email") and it ends.
+- Ask clearly for something that can't be undone ("send that to Brian") and Tandem does it. When it isn't sure, it shows what it would send, delete or change and to whom, beside the window it works in. Say "yes" to go ahead, or say what to change. Closing that window is a no.
+- When several pieces of work need your screen, they take turns, and none of them clicks, types or moves a window while you use the mouse or keyboard.
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
-While the live session is on, the Control key starts and stops listening anywhere on your Mac:
+While the live session is on, the Control key starts and stops listening anywhere on your computer (on Windows, except over an app running as administrator):
 
 - **Press Control twice** to start listening, and twice again to stop.
 - **Tap Control, then press and hold it** to talk only while you hold it. Listening starts after a second, and what you said during that second counts. Let go when you're done; Tandem carries on with what you asked.
 
 Pressing any other key, clicking or scrolling while you hold Control ends it, so shortcuts such as Control-C work as usual.
 
-You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. For now it can't hear you call it back: press the pill's microphone or press Control twice to wake it.
+You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. When it's connected through TruSphere, just ask for it to wake it. Otherwise it can't hear you call it back: press the pill's microphone or press Control twice.
 
-With **Read replies aloud** on, the live session says its replies instead of writing them on screen.
+When you lock your computer, Tandem turns its microphone off, with the live session on or off. Work already running carries on. After you unlock, the microphone goes back to what it did before: on, asleep or off.
 
-To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its thread, end it, clear it once it's done, or stop everything. Finished work also leaves by itself when you ask for something on another subject.
+With **Read replies aloud** on, the live session says its replies instead of writing them on screen. Tandem leaves its own voice out of what it hears, and you can talk over a reply to cut it off. While it's listening, macOS may turn other apps' sound down a little.
 
-It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. What you say is kept in memory only, never in a thread or a log on your Mac. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
+To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its transcript, end it, clear it once it's done, or stop everything. This work stays out of your thread list. To keep a piece of it or reply to it yourself, choose **Keep as a thread**, or ask Tandem to keep it. Work that changes files in one of your projects, or that you share or link to a pull request, becomes a thread on its own. Finished work also leaves by itself when you ask for something on another subject. The board also says how Tandem is hearing you right now; on the pill, a green dot means it's connected through TruSphere.
+
+It is off by default, and changes apply the next time listening starts. Tandem picks one of two ways to hear you and switches between them by itself, keeping your words and the work in progress:
+
+- **Connected through TruSphere**, if your TruSphere account has access and there's room. Your microphone's sound goes to Truly Free's own computers, which turn it into text and decide what to do. That includes while Tandem is asleep, so it can hear you wake it. When listening is off, nothing is sent.
+- **Using your own subscription**, the rest of the time, on a Mac. Your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. That uses some of your plan's usage while you talk.
+
+Either way, what you say is kept in memory only, never in a thread or a log. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
 
 ## Hearing replies
 
@@ -113,7 +124,7 @@ It is off by default, and changes apply the next time listening starts. While it
 
 **Tandem voice** picks who speaks: **Apple** (your Mac's system voice, set in System Settings → Accessibility → Spoken Content) or **Kokoro**, a more natural voice that runs on your own computer, starts in about half a second, and sends nothing anywhere. The first time you choose Kokoro it downloads about 230 MB; until that finishes, a Mac keeps using Apple's voice. Pick a Kokoro voice and speed, and use **Preview** to hear it.
 
-On Windows, Kokoro is the only voice, and replies are heard rather than shown, since there is no pill.
+On Windows, Kokoro is the only voice, and replies are heard rather than shown, unless the live session is on.
 
 ## Talk with Gemini Live (optional)
 

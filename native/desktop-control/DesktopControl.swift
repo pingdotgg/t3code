@@ -132,6 +132,8 @@ func requestStop(_ why: String) {
   guard session.active else { return }
   stopSignal.set(why)
   launcher.speak("")
+  // If the call drops now, the Mac doesn't hear what was called off again.
+  launcher.call.audio.forget()
   confirmPill.cancel()
   reply(["event": "stop", "reason": why])
   session.finish("Stopped")
@@ -349,7 +351,7 @@ func status(for step: [String: Any]) -> String {
 func info() -> [String: Any] {
   let front = NSWorkspace.shared.frontmostApplication
   let p = pointer.isHeld ? pointer.agentLocation : pointerLocation()
-  return [
+  let answer: [String: Any] = [
     "displays": displays().map {
       [
         "id": $0.id, "x": $0.bounds.minX, "y": $0.bounds.minY,
@@ -364,6 +366,7 @@ func info() -> [String: Any] {
     "heldModifiers": held.modifierNames,
     "monotonicSeconds": ProcessInfo.processInfo.systemUptime,
   ]
+  return userInputMonitor.idleMs().map { answer.merging(["userIdleMs": $0]) { a, _ in a } } ?? answer
 }
 
 func run(step: [String: Any]) throws -> [String: Any] {
@@ -486,8 +489,8 @@ private func windowActedOn(by step: [String: Any]) -> CGWindowID? {
   }
 }
 
-func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
-  stopSignal.begin(generation: generation)
+func act(_ steps: [[String: Any]], generation: Int, line: Int) -> [String: Any] {
+  stopSignal.begin(generation: generation, line: line)
   // Pointer stays borrowed across the turn (not released between batches/flushes); only released on
   // Session.finish or immediate user physical mouse takeover.
   defer {
@@ -533,8 +536,8 @@ private let tandemOps: Set<String> = [
   "read_screen", "act_element", "list_windows", "manage_window", "list_tabs", "manage_tab",
 ]
 
-func handle(_ line: String) async {
-  guard let data = line.data(using: .utf8),
+func handle(_ line: RequestLines.Line) async {
+  guard let data = line.text.data(using: .utf8),
     let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
   else { return reply(["ok": false, "error": "bad-request"]) }
   let id = request["id"] ?? NSNull()
@@ -567,7 +570,10 @@ func handle(_ line: String) async {
     let steps = request["steps"] as? [[String: Any]] ?? []
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
-    answer(act(steps, generation: request["generation"] as? Int ?? 0))
+    answer(act(steps, generation: request["generation"] as? Int ?? 0, line: line.number))
+  case "pointer-home":
+    pointer.release()
+    answer([:])
   case "launcher":
     onMain { launcher.summon() }
     answer([:])
@@ -627,16 +633,14 @@ func handle(_ line: String) async {
       launcher.realtimeVoice = realtime
       let session = request["session"] as? Bool ?? false
       if launcher.sessionVoice && !session { tandemCards.clearAll() }
+      launcher.cancelsEcho = session && request["aloud"] as? Bool ?? false
       launcher.sessionVoice = session
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }
     answer([:])
   case "session-pill":
     onMain {
-      let mood = launcher.sessionMood
-      launcher.sessionMood = (
-        request["sleeping"] as? Bool ?? mood.sleeping, request["asking"] as? Bool ?? mood.asking
-      )
+      launcher.sessionMood.asking = request["asking"] as? Bool ?? false
     }
     answer([:])
   case "live-session":
@@ -656,7 +660,8 @@ func handle(_ line: String) async {
     answer([:])
   case "listening":
     let on = request["on"] as? Bool ?? false
-    if let listening = onMain({ launcher.setListening(on) }) {
+    let sleeping = request["sleeping"] as? Bool ?? false
+    if let listening = onMain({ launcher.setListening(on, sleeping: sleeping) }) {
       answer(["listening": listening])
     } else {
       answer([:])
@@ -675,7 +680,7 @@ func handle(_ line: String) async {
     let writes = !["read_screen", "list_windows", "list_tabs"].contains(op)
     onMain { session.begin(writes ? "Working" : "Looking") }
     defer { DispatchQueue.main.async { session.end() } }
-    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0) }
+    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0, line: line.number) }
     answer(tandemRequest(op, request))
   case "cursor":
     let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
@@ -699,6 +704,7 @@ struct DesktopControlHelper {
     userInputMonitor.install()
     globalHotkeys.registerSummon()
     missionControlMonitor.start()
+    _ = screenLockWatch
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { _ in
@@ -713,8 +719,17 @@ struct DesktopControlHelper {
     }
     menuBar.refresh()
 
+    let lines = RequestLines(stopping: stopSignal) { request in
+      DispatchQueue.main.async { launcher.callLine(request) }
+    }
     Thread.detachNewThread {
-      while let line = readLine() {
+      while let line = readLine() { lines.add(line) }
+      // The server is gone, and a batch it left running must not keep the call.
+      DispatchQueue.main.async { launcher.call.close() }
+      lines.close()
+    }
+    Thread.detachNewThread {
+      while let line = lines.next() {
         let finished = DispatchSemaphore(value: 0)
         Task.detached {
           await handle(line)

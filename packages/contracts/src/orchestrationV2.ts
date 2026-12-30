@@ -636,9 +636,21 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/**
+ * A bubble does one piece of the Tandem live session's work. Only the session's board shows it,
+ * until it is promoted to a thread, which cannot be undone.
+ */
+export const ThreadKind = Schema.Literals(["thread", "bubble"]);
+export type ThreadKind = typeof ThreadKind.Type;
+
+export const isBubbleThread = (thread: { readonly kind?: ThreadKind | undefined }): boolean =>
+  thread.kind === "bubble";
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
+  /** Absent on ordinary threads and from older servers; read as "thread". */
+  kind: Schema.optional(ThreadKind),
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
@@ -649,6 +661,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  /** Indexed by canonical PR key, independent of links since a branch alone can settle a thread. */
+  settleOnMerge: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -1054,6 +1068,8 @@ export const OrchestrationV2Run = Schema.Struct({
   providerSwitchStoppedWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
+  /** A restart cut this continuation after its agent had acted, so the agent knows the lost work it was told of. */
+  restartNoteRead: Schema.optional(Schema.Literal(true)),
   sourcePlanRef: Schema.optional(
     Schema.Struct({
       threadId: ThreadId,
@@ -1923,6 +1939,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -2666,7 +2683,7 @@ const OrchestrationV2EventBase = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   rawEventId: Schema.optional(RawEventId),
   // Ends runtime state no work is driving (restart recovery, Stop on something stale): the
-  // records change, the thread's activity time does not.
+  // records change, the thread's activity time and active provider thread do not.
   cleanup: Schema.optional(Schema.Literal(true)),
   occurredAt: Schema.DateTimeUtc,
 });
@@ -2896,6 +2913,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
+  kind: OrchestrationV2AppThread.fields.kind,
   projectId: ProjectId,
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
@@ -3009,6 +3027,7 @@ export const latestResultCompletedAt = (
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
+  kind: OrchestrationV2ThreadShell.fields.kind,
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
   title: Schema.optionalKey(OrchestrationV2ThreadShell.fields.title),
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
@@ -3796,6 +3815,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Only the server sets this, for the Tandem live session's bubbles. */
+    kind: Schema.optional(ThreadKind),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4147,7 +4168,12 @@ export const OrchestrationV2Command = Schema.Union([
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
       Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
-      Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
+      Schema.Struct({
+        type: Schema.Literal("restart_active"),
+        targetRunId: RunId,
+        /** The message corrects the turn, so its provider process may stay open. */
+        keepProcess: Schema.optional(Schema.Literal(true)),
+      }),
       Schema.Struct({ type: Schema.Literal("queue_after_active") }),
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
     ]),
@@ -4339,6 +4365,12 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** Makes a bubble an ordinary active thread in the Tandem group. No effect on a thread. */
+  Schema.Struct({
+    type: Schema.Literal("thread.promote"),
+    commandId: CommandId,
+    threadId: ThreadId,
+  }),
   // Only after the server verifies the personal bot owner and resolves the destination project.
   Schema.Struct({
     type: Schema.Literal("delegated_task.project.request"),
@@ -4393,6 +4425,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request.merge-settlement"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    pullRequests: Schema.Array(ThreadPullRequestKey),
+    /** Null: no choice. It drops a `true` left by a canceled auto-merge and keeps a `false`. */
+    settleThread: Schema.NullOr(Schema.Boolean),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

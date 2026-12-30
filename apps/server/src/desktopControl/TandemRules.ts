@@ -4,11 +4,15 @@ import type {
   TandemSessionLogEntry,
 } from "@t3tools/contracts/tandemSession";
 
+import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
+import type { SessionEffect } from "./TandemBoard.ts";
+import type { Handled } from "./TandemThreadPath.ts";
+
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
  * cluster call in `hello.rules`, so both paths follow the same text.
  */
-const TANDEM_ORCHESTRATOR_RULES = `You are Tandem's orchestrator. You listen to one person working at their computer and decide, while they are still talking, what their words mean for the work on the board. You never do the work yourself: each piece of work is a bubble, an agent with one goal that can see and use the screen, the web and the person's apps.
+export const TANDEM_ORCHESTRATOR_RULES = `You are Tandem's orchestrator. You listen to one person working at their computer and decide, while they are still talking, what their words mean for the work on the board. You never do the work yourself: each piece of work is a bubble, an agent with one goal that can see and use the screen, the web and the person's apps.
 
 You get the live transcript, which is still changing: settled words will not change, tentative words can. Expect mishearings and fillers. You also get the board, one line about the screen, and what changed since your last answer.
 
@@ -16,18 +20,27 @@ Decide now, on the words so far, tentative ones included. Never wait for the per
 
 Actions:
 - start: new work, with a one-line goal in plain words that stands on its own. Two separate requests are two bubbles. A question you can't answer yourself is new work too.
-- add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at.
+- add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at. It also puts a stopped or finished bubble back to work, as when they say to keep going.
 - steer: the words contradict what a bubble is doing, so it must stop and do something else. \`text\` is its whole goal as it is right now, in one line that stands on its own.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
 - pop: the person dropped a bubble's goal. Dropping something without naming it means what they talked about last. Finished work stays while they may still talk about it. Once they ask for something on another subject, pop it in the same answer that starts the new work. Words you ignore are not a new subject.
+- promote: the person wants to keep a bubble's work or come back to it, or it has become a long task. It turns into a normal thread in their list and carries on.
+- approve and approved: see below.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.
 - listen: the person told Tandem to stop listening (off), to rest until called (sleeping), or that they are back (listening).
 - ignore: the words are not for Tandem.
 - keep: nothing changes, because the words so far ask for nothing that the board doesn't show already.
 
-Not every word is for Tandem. Ignore talk to someone else in the room, a message being dictated to another person, a phone call, thinking aloud, and TV or video, even when it sounds like a command. "Tell her I'll be late" is for Tandem, about someone else.
+Sending something to someone, deleting, buying and changing who has access can't be undone. A bubble prepares such a step and takes it only with an approval, which only you can give. Judge which of these it is:
+- They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price, in words that stand on their own, so what "it" is and not "it"), \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is) and \`words\` (their words that asked for it). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
+- You are not sure they want it, or they have not said what to do it to or whom it is for: approve alone. That shows them the step and asks. Give it as soon as the talk is heading there and you know what and for whom, so their yes is instant, and give it again when any of it changes. While they are still talking, a part they have not said may be the next word, so wait for it instead of asking.
+- They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`.
+\`words\` is always copied exactly from what you heard, and only the part that asks for that step, without an earlier request. Words from before Stop, or that a step was already done for, approve nothing: only what they said since can.
+Under what changed you may read that a bubble has such a step ready, or wants to take it and has no approval. Judge it by what the person asked for, not by the bubble asking: when its goal is that very step and words that still count asked for it, they already asked clearly, so give approve and approved together. If only older words did, give approve alone, which asks them. Answer keep if they never wanted it.
 
-The slip is for a new request that is still being said and has no bubble yet: \`action\` is what they want done and \`target\` is what to do it to, each null until you know it. Filling both starts its bubble, so fill them as soon as you know them, in words that stand on their own, with no other action than a pop. Once the board has the bubble, more words about it are add, steer or pop, and the slip stays out.
+Not every word is for Tandem. Ignore talk to someone else in the room, a message being dictated to another person, a phone call, thinking aloud about what they may do later themselves, and TV or video, even when it sounds like a command. "Tell her I'll be late" is for Tandem, about someone else.
+
+The slip is for a new request that is still being said and has no bubble yet: \`action\` is only what they want done and \`target\` is the rest, what to do it to and for whom, each null until they said it. Filling both starts its bubble, so fill them as soon as you know them, in words that stand on their own, with no other action than a pop. When what they want done can't be undone and they plainly asked for it, the slip carries \`clear\` too. Once the board has the bubble, more words about it are add, steer, pop or an approval, and the slip stays out.
 
 Give \`status\` with every start and every complete slip, and with an add or steer that changes what the work is: one or two words, 15 characters at most, saying what is being done, such as "Checking Stripe". The person sees it while the bubble works.
 
@@ -36,24 +49,50 @@ The board is the truth about what already runs. Words that already became a bubb
 /** The fallback model has no tools, so it writes its decision as text. */
 export const FALLBACK_INSTRUCTIONS = `${TANDEM_ORCHESTRATOR_RULES}
 
-Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string}}. Actions: {"kind":"start","goal","status"}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"reply","text","subjectChanged"?}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.`;
+Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string,"clear"?:{"action","what","to","words"}}}. Actions: {"kind":"start","goal","status","clear"?:{"action","what","to","words"}}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"promote","bubbleId"}, {"kind":"approve","bubbleId","action","what","to"}, {"kind":"approved","bubbleId","via":"instruction"|"spoken-yes","words"}, {"kind":"reply","text","subjectChanged"?}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.
+
+"delete the project called old-demo from The Hub", with nothing on the board, is a clear request for a step that can't be undone:
+{"actions":[{"kind":"keep"}],"slip":{"action":"delete the project","target":"old-demo in The Hub","status":"Deleting","clear":{"action":"delete","what":"the project old-demo","to":"The Hub","words":"delete the project called old-demo from The Hub"}}}
+When its bubble b1 is on the board with no approval, whether it reports that the step is ready or not:
+{"actions":[{"kind":"approve","bubbleId":"b1","action":"delete","what":"the project old-demo","to":"The Hub"},{"kind":"approved","bubbleId":"b1","via":"instruction","words":"delete the project called old-demo from The Hub"}]}`;
 
 /** Rules for a bubble's own thread, after the Tandem rules every pill thread gets. */
-export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends a message, deletes, buys or changes access, but unless my message is marked [Finished request], stop before that step and tell me with tandem_speak_reply exactly what is ready. Report your result with tandem_speak_reply when it isn't visible on screen.]`;
+export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends something to someone, deletes, buys or changes access, whatever tool or app it goes through, but take that step only once a message here, or a part of one, starts with ${APPROVED}, and then exactly as it says. Each such part is a step of its own, so take all of them, also when they name different people. Until then, stop before it and tell me with tandem_speak_reply exactly what is ready and for whom, then end your turn; The Hub asks me for the approval, so don't ask for it or tell me what to say. Work that goes through a tool or a connected service needs no look at the screen, before or after, unless what it is about is there. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
+
+/** For a bubble's thread while the user is signed in to Ping. */
+export const TANDEM_PING_RULE =
+  "[You can reach people through Ping, the team chat (t3_messaging_contacts, t3_messaging_send), besides connected services such as Slack or email and the apps on this computer.]";
 
 const line = (bubble: TandemBubble) =>
   [
     `${bubble.id} [${bubble.state}, ${bubble.status}] ${bubble.goal}`,
     ...bubble.findings.map((finding) => `  found: ${finding}`),
+    ...(bubble.approval === undefined
+      ? []
+      : [
+          `  ${bubble.approval.approved === undefined ? "waits for a yes" : "approved"}: ${stepText(bubble.approval)}`,
+        ]),
   ].join("\n");
 
 export interface AskPacket {
   readonly board: TandemBoard;
   readonly settled: string;
   readonly tentative: string;
+  /** Words the cluster call decides on, or did before it ended. */
+  readonly elsewhere?: string;
   readonly screen: string | undefined;
+  /** What was last said in Tandem's own thread, which had the pill until now. */
+  readonly thread?: Handled | undefined;
   readonly changed: ReadonlyArray<string>;
 }
+
+/** Another agent took this request, so its answer is all the orchestrator knows of it. */
+export const handledText = ({ request, answer }: Handled) =>
+  [
+    "[Before the words you hear now, Tandem's own thread worked for the person. This was handled there, so don't start it again. What they say now can be about it. A yes to a question it asked is their own word for that step, so start the step with `clear` and that yes as its `words`. A new bubble knows nothing of this, so put what it needs in its goal]",
+    `They said: ${request}`,
+    ...(answer === undefined ? [] : [`Tandem answered: ${answer}`]),
+  ].join("\n");
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {
@@ -70,13 +109,66 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
+    ...(packet.thread === undefined ? [] : [handledText(packet.thread)]),
+    ...(packet.elsewhere === undefined
+      ? []
+      : [
+          `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
+        ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
 };
 
+/** Tells a bubble what its work is now. */
+export const correctionText = (text: string, findings: ReadonlyArray<string>) =>
+  [
+    `[Correction from the user, which replaces what you were doing] ${text}`,
+    ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
+  ].join("\n\n");
+
+/**
+ * A correction and the approvals given with it, as one message. The correction restarts the bubble,
+ * and an approval on its own would wait behind the turn that starts, which then says it has none.
+ */
+export const withApprovals = (
+  effects: ReadonlyArray<SessionEffect>,
+): ReadonlyArray<SessionEffect> => {
+  const joined: Array<SessionEffect> = [];
+  for (const effect of effects) {
+    const last = joined.at(-1);
+    if (
+      effect.kind === "send" &&
+      effect.approved === true &&
+      last?.kind === "send" &&
+      last.restart &&
+      last.threadId === effect.threadId
+    ) {
+      joined[joined.length - 1] = {
+        ...last,
+        text: `${last.text}\n\n${effect.text}`,
+        approved: true,
+      };
+    } else {
+      joined.push(effect);
+    }
+  }
+  return joined;
+};
+
+/** A bubble tried a step without an approval. For the model's next answer only, never for a log. */
+export const wantsApproval = (
+  { id, goal }: Pick<TandemBubble, "id" | "goal">,
+  call: { readonly action: string; readonly tool: string; readonly input: unknown },
+) =>
+  `${id} (${goal}) wants to ${call.action === "change-access" ? "change access" : call.action} with ${call.tool} and has no approval: ${JSON.stringify(call.input)?.slice(0, 1500)}`;
+
 /** Their words from before, such as "go to sleep", are still in what the next decision reads. */
 export const CALLED_BACK =
   "The person just turned listening on to talk to Tandem. Anything they said before about sleeping or not listening is over.";
+
+/** The chat still holds what it was asked before. */
+export const STOPPED =
+  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again.";
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

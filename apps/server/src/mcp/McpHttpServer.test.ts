@@ -3,6 +3,7 @@ import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import { expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -48,6 +49,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -71,6 +73,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -496,6 +499,42 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
         mimeType: "image/png",
         data: new Uint8Array(Buffer.from(capped, "base64")),
       });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("saves a screenshot from a host that returns only its URL and pixels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+      const events = yield* broker.connect({ clientId: "mcp-save-only-client", environmentId });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        expect(event.request.input).toEqual({ fullScreenshot: true, pageDetailsRequired: false });
+        return broker.respond({
+          clientId: "mcp-save-only-client",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result: {
+            url: "http://example.test/",
+            screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
+          },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId, save: true });
+      expect(snapshot.structuredContent).toEqual({
+        url: "http://example.test/",
+        screenshotPath: expect.any(String),
+      });
+      const { screenshotPath } = snapshot.structuredContent as { readonly screenshotPath: string };
+      const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
+      expect(Buffer.from(saved).toString("base64")).toBe(png);
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -1017,6 +1056,106 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         result: { protocolVersion: string };
       };
       expect(initialized.result.protocolVersion).toBe("2025-06-18");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("runs work after a written tool reply, never after a cancelled call's empty 200", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-provider"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["orchestration"]),
+      });
+      const held = yield* Deferred.make<void>();
+      const written = yield* Deferred.make<void>();
+      const ran: Array<{ hold: boolean; replyWritten: boolean }> = [];
+      const ProbeToolkit = Toolkit.make(
+        Tool.make("probe", {
+          description: "Defers work until its reply is written.",
+          parameters: Schema.Struct({ hold: Schema.Boolean }),
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
+      );
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          ProbeToolkit,
+          McpToolAccess.toLayer(ProbeToolkit, {
+            probe: McpToolAccess.reads(({ hold }) =>
+              Effect.gen(function* () {
+                const scope = yield* McpInvocationContext.McpInvocationContext;
+                const request = Option.getOrThrow(
+                  yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
+                );
+                const reply = NodeHttpServerRequest.toServerResponse(request);
+                yield* scope.afterResponseSent!(
+                  Effect.sync(() => ran.push({ hold, replyWritten: reply.writableFinished })).pipe(
+                    Effect.andThen(Deferred.succeed(written, undefined)),
+                    Effect.asVoid,
+                  ),
+                );
+                if (hold) {
+                  yield* Deferred.succeed(held, undefined);
+                  return yield* Effect.never;
+                }
+                return { ok: true };
+              }),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.succeedContext(registryContext)),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const post = (message: object, headers: Record<string, string> = {}) =>
+        httpClient.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: issued.config.authorizationHeader,
+            ...headers,
+          },
+          body: HttpBody.text(JSON.stringify({ jsonrpc: "2.0", ...message }), "application/json"),
+        });
+      const initialize = yield* post({
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "mcp-test", version: "1.0.0" },
+        },
+      });
+      const session = {
+        "mcp-session-id": initialize.headers["mcp-session-id"]!,
+        "mcp-protocol-version": "2025-06-18",
+      };
+      const call = (id: number, hold: boolean) =>
+        post(
+          { id, method: "tools/call", params: { name: "probe", arguments: { hold } } },
+          session,
+        ).pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.text, (text) => ({ status: response.status, text })),
+          ),
+        );
+
+      const cancelled = yield* call(2, true).pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      yield* post({ method: "notifications/cancelled", params: { requestId: 2 } }, session);
+      expect(yield* Fiber.join(cancelled)).toEqual({ status: 200, text: "" });
+
+      expect((yield* call(3, false)).text).toContain('"ok":true');
+      yield* Deferred.await(written);
+      expect(ran).toEqual([{ hold: false, replyWritten: true }]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -1908,6 +2047,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const bubbleToken = yield* issueFor("bubble");
+      const layerBubble = Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.map(ProjectionStore.ProjectionStoreV2, (real) => ({
+          ...real,
+          getThreadShell: (id: ThreadId) =>
+            Effect.succeed({
+              ...McpToolAccessTestkit.liveThreadShell(id),
+              kind: id === "thread-bubble" ? ("bubble" as const) : ("thread" as const),
+            }),
+        })),
+      );
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -1942,6 +2093,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("desktop_observe", "Looks."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -1990,6 +2142,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              desktop_observe: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2001,6 +2154,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(layerDevice),
         Layer.provide(layerLiveThreadShell),
+        Layer.provide(layerBubble),
+        Layer.provide(
+          ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+        ),
         Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
         Layer.provide(Layer.succeedContext(registryContext)),
       );
@@ -2048,6 +2205,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               ),
             );
           return {
+            loadedAtOnce: rpc("tools/list", {}).pipe(
+              Effect.map((body) =>
+                (
+                  body as { result: { tools: ReadonlyArray<{ name: string; _meta?: object }> } }
+                ).result.tools.flatMap(({ name, _meta }) =>
+                  _meta !== undefined && "anthropic/alwaysLoad" in _meta ? [name] : [],
+                ),
+              ),
+            ),
             listed: rpc("tools/list", {}).pipe(
               Effect.map((body) =>
                 (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
@@ -2085,6 +2251,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "desktop_observe",
         "device_close",
         "device_list",
         "device_open",
@@ -2094,6 +2261,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      // A Tandem bubble has the same tools, and Claude loads its usual ones without a search.
+      const bubble = yield* session(bubbleToken);
+      expect(yield* bubble.listed).toEqual(yield* other.listed);
+      expect(yield* bubble.loadedAtOnce).toEqual(["desktop_observe"]);
+      expect(yield* other.loadedAtOnce).toEqual([]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2206,6 +2378,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "desktop_observe",
         "device_close",
         "device_list",
         "device_open",

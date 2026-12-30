@@ -9,6 +9,7 @@ final class StopSignal {
   private let lock = NSLock()
   private var reason: String?
   private var newest = 0
+  private var cancelledThrough = 0
 
   var current: String? { lock.withLock { reason } }
   func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
@@ -24,7 +25,17 @@ final class StopSignal {
     }
   }
 
-  func begin(generation: Int) {
-    lock.withLock { reason = generation < newest ? "steer" : nil }
+  /// The server called off the requests up to this line, whether they run already or not.
+  func cancel(through line: Int) {
+    lock.withLock {
+      cancelledThrough = line
+      if reason == nil { reason = "cancelled" }
+    }
+  }
+
+  func begin(generation: Int, line: Int = .max) {
+    lock.withLock {
+      reason = line <= cancelledThrough ? "cancelled" : generation < newest ? "steer" : nil
+    }
   }
 }

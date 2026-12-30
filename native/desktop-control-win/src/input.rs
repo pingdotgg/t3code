@@ -47,6 +47,17 @@ fn check_stop() -> Result<(), Halt> {
     }
 }
 
+/// `SendInput` keys go to the window in front. The app hands the keyboard back before a batch that
+/// types, so this is for when it couldn't, or the person took it since.
+fn check_keyboard() -> Result<(), Halt> {
+    if capture::tandem_has_keyboard() {
+        return failed(
+            "The person is typing to Tandem, so these keys had no app to go to. Click where they belong, or try again.",
+        );
+    }
+    Ok(())
+}
+
 fn pause(seconds: f64) -> Result<(), Halt> {
     let end = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
     loop {
@@ -480,6 +491,7 @@ fn type_text(text: &str) -> Result<(), Halt> {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         check_stop()?;
+        check_keyboard()?;
         match c {
             '\r' if chars.peek() == Some(&'\n') => continue,
             '\n' | '\r' => send(&[key(VK_RETURN, false), key(VK_RETURN, true)]),
@@ -500,6 +512,7 @@ fn type_text(text: &str) -> Result<(), Halt> {
 }
 
 fn press(mac_code: i64, flags: u64) -> Result<(), Halt> {
+    check_keyboard()?;
     let vk = if mac_code < 0 {
         None
     } else {
@@ -530,6 +543,7 @@ fn hold(step: &Value) -> Result<(), Halt> {
         held().button = Some(button);
         return Ok(());
     }
+    check_keyboard()?;
     let flags = step.get("flags").and_then(Value::as_u64).unwrap_or(0);
     let mut inputs = Vec::new();
     {

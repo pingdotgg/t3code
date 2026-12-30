@@ -50,6 +50,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
@@ -3557,6 +3558,67 @@ it.effect(
         [[archivedThreadId, "waiting"]],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a client's lists leave out a bubble and its subagents until it is promoted", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const projectId = ProjectId.make("project:bubbles");
+    const id = (name: string) => ThreadId.make(`thread:bubbles:${name}`);
+    const bubble = makeThread(id("bubble"), now, { projectId, title: "Goal", kind: "bubble" });
+    yield* store.apply(threadCreatedEvent("event:bubbles:bubble", bubble, now));
+    // Built as every provider builds it, from the parent as its turn started.
+    const startAgent = (name: string) =>
+      store.apply(
+        threadCreatedEvent(
+          `event:bubbles:${name}`,
+          makeSubagentChildThread({
+            parentThread: bubble,
+            childThreadId: id(name),
+            parentNodeId: NodeId.make("node:bubbles"),
+            activeProviderThreadId: null,
+            providerInstanceId: bubble.providerInstanceId,
+            modelSelection: bubble.modelSelection,
+            title: name,
+            now,
+            createdBy: "agent",
+            creationSource: "provider",
+          }),
+          now,
+        ),
+      );
+    yield* startAgent("agent");
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:bubbles:thread",
+        makeThread(id("thread"), now, { projectId, title: "thread" }),
+        now,
+      ),
+    );
+    const listed = (options: { readonly omitBubbles?: boolean }) =>
+      store
+        .getShellSnapshot({ projectId, location: "active", ...options })
+        .pipe(Effect.map(({ threads }) => threads.map((thread) => thread.id)));
+
+    assert.sameMembers(yield* listed({}), [id("bubble"), id("agent"), id("thread")]);
+    assert.deepEqual(yield* listed({ omitBubbles: true }), [id("thread")]);
+    assert.deepEqual(yield* store.listBubbleThreadIds(), [id("bubble")]);
+    assert.equal(yield* store.countThreads(), 2);
+
+    yield* store.apply({
+      ...threadCreatedEvent("event:bubbles:promoted", { ...bubble, kind: "thread" }, now),
+      type: "thread.metadata-updated",
+    });
+    yield* startAgent("late-agent");
+    assert.sameMembers(yield* listed({ omitBubbles: true }), [
+      id("bubble"),
+      id("agent"),
+      id("late-agent"),
+      id("thread"),
+    ]);
+    assert.deepEqual(yield* store.listBubbleThreadIds(), []);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>

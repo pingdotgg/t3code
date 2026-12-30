@@ -710,6 +710,17 @@ final class UserInputMonitor {
     }
   }
 
+  /// How long the user's own mouse and keyboard have been quiet; nil before their first input.
+  func idleMs() -> Int? {
+    // Asked of the system: a missed mouse-up would leave `heldButtons` held for good.
+    let pressed: [CGMouseButton] = [.left, .right, .center]
+    if !pointer.isHeld, pressed.contains(where: { CGEventSource.buttonState(.hidSystemState, button: $0) }) {
+      return 0
+    }
+    guard let last = lock.withLock({ lastPhysical.values.max() }) else { return nil }
+    return max(0, Int((CACurrentMediaTime() - last) * 1000))
+  }
+
   /// Waits while the user is physically holding a button/key or inside an active quiet window.
   func waitForQuiet(_ kinds: [PhysicalInputKind]) throws {
     let deadline = Date().addingTimeInterval(2.0)
@@ -1137,13 +1148,16 @@ func drag(from a: CGPoint, to b: CGPoint) throws {
     let end = pointer.agentLocation
     DispatchQueue.main.async { cursorEngine.setDragging(false, at: end) }
   }
-  try glide(to: b, dragging: .left)
+  let moved = Result { try glide(to: b, dragging: .left) }
+  // A stopped drag lets go where it got to; the button must never stay down.
+  let end = if case .success = moved { b } else { pointer.agentLocation }
   let up = CGEvent(
-    mouseEventSource: eventSource, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left)
+    mouseEventSource: eventSource, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left)
   if held.flags != 0 { up?.flags = CGEventFlags(rawValue: held.flags) }
   up?.setIntegerValueField(.mouseEventClickState, value: 1)
   setMouseDeltas(up, dx: 0, dy: 0)
   postMouse(up, waitForDelivery: true)
+  try moved.get()
 }
 
 /// Smooth pixel-unit scrolling (`kCGScrollEventUnitPixel`) with location and held modifiers preserved.

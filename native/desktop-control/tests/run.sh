@@ -1,16 +1,23 @@
 #!/bin/bash
 # Replays recorded pill speech through VoiceEndpointing.swift, and checks StopSignal.swift,
+# RequestLines.swift,
 # CursorStyle.swift, FrameTiling.swift, SessionPill.swift, ControlKeyGesture.swift,
-# TandemGeometry.swift and TandemCardPlacement.swift. macOS only.
+# TandemGeometry.swift, TandemCardPlacement.swift, TandemCallHearing.swift, TandemCall.swift,
+# ScreenLock.swift and ReplyPlayer.swift (rendered to memory, silent).
+# macOS only.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 output=$(mktemp -d)
 trap 'rm -rf "$output"' EXIT
 xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
-  "$root/VoiceEndpointing.swift" "$root/StopSignal.swift" "$root/CursorStyle.swift" \
+  "$root/VoiceEndpointing.swift" "$root/StopSignal.swift" \
+  "$root/RequestLines.swift" "$root/CursorStyle.swift" \
   "$root/FrameTiling.swift" "$root/SessionPill.swift" "$root/ControlKeyGesture.swift" \
   "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/TandemGeometry.swift" \
-  "$root/TandemCardPlacement.swift" \
-  "$root/tests/CursorStyleTests.swift" \
+  "$root/TandemCardPlacement.swift" "$root/ReplyPlayer.swift" \
+  "$root/TandemCallHearing.swift" "$root/TandemCall.swift" \
+  "$root/ScreenLock.swift" \
+  "$root/tests/CursorStyleTests.swift" "$root/tests/TandemCallTests.swift" \
+  "$root/tests/ScreenLockTests.swift" \
   "$root/tests/main.swift" -o "$output/helper-tests"
 "$output/helper-tests"

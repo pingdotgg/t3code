@@ -1,5 +1,6 @@
 import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  isBubbleThread,
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
@@ -104,7 +105,7 @@ export function idleCompactionWindow(
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
   if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
     return null;
-  if (!isListedThreadLineage(thread.lineage)) return null;
+  if (!isListedThreadLineage(thread.lineage) || isBubbleThread(thread)) return null;
   // A removed or steered queued message leaves a cancelled run that never started.
   const latestRun = runs
     .filter((run) => run.status !== "cancelled" || run.startedAt !== null)

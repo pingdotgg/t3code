@@ -823,6 +823,11 @@ export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
+  /**
+   * The next message corrects this turn. An adapter that ends its process to interrupt may keep it
+   * when it can confirm that nothing from the turn still runs.
+   */
+  readonly keepProcess?: boolean;
 }
 
 export interface ProviderAdapterRuntimeRequestResponseInput {
@@ -1152,6 +1157,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
+  /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1197,6 +1204,8 @@ export interface ProviderAdapterSessionRuntime {
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.
    */
   readonly holdsTurnForBackgroundWait?: true;
+  /** Time allowed to register a wait. Clearing a wait always uses the default timeout. */
+  readonly backgroundWaitTimeoutMs?: number;
   readonly interruptTurn: (
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
@@ -1206,6 +1215,8 @@ export interface ProviderAdapterSessionRuntime {
     /** A delayed Stop must not interrupt a task resumed after this request. */
     readonly requestedAt?: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<void | ProviderAdapterSubagentOutcome, ProviderAdapterError>;
+  /** Identifies a loaded native thread when multiple loads share the same app thread and session. */
+  readonly listenerLoadId?: (thread: OrchestrationV2ProviderThread) => string | undefined;
   readonly unloadThread?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     /** Wait for native unload before another runtime takes over this thread. */

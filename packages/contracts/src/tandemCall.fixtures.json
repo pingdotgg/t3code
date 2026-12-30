@@ -67,6 +67,8 @@
       "settled": ["Rivera", "wants"],
       "tail": [],
       "audioMs": 2600,
+      "starts": [1520, 2040],
+      "ends": [1960, 2280],
       "final": true
     },
     {

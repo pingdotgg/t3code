@@ -64,13 +64,33 @@ def send_inputs(*inputs):
     assert sent == len(inputs), f"SendInput sent {sent} of {len(inputs)}"
 
 
-def key(vk, up=False):
-    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0)))
+# How the helper marks its own input (state.rs), which its hooks leave alone.
+TAG = 0x54444357
+
+
+def key(vk, up=False, extra=0):
+    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0, dwExtraInfo=extra)))
 
 
 def nudge_mouse(dx, dy):
     """A relative move, as a person's mouse sends it (untagged)."""
     return INPUT(type=0, u=_INPUTUNION(mi=MOUSEINPUT(dx=dx, dy=dy, dwFlags=0x0001)))
+
+
+TANDEM_WINDOWS = '''
+import tkinter as tk
+root = tk.Tk()
+root.title("Notes")
+root.geometry("400x400+100+200")
+tk.Text(root).pack()
+top = tk.Toplevel(root)
+top.title("Tandem")
+top.geometry("300x100+600+150")
+top.attributes("-topmost", True)
+tk.Entry(top).pack(fill="both", expand=True)
+root.after(1000, lambda: print("ready", flush=True))
+root.mainloop()
+'''
 
 
 class Helper:
@@ -180,6 +200,27 @@ def main(exe):
     check("type, press, scroll and click run", [r["status"] for r in typed["results"]] == ["done"] * 4, str(typed))
     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
 
+    # Tandem's own windows are drawn by the desktop app: on top, titled "Tandem".
+    windows = subprocess.Popen([sys.executable, "-c", TANDEM_WINDOWS], stdout=subprocess.PIPE, text=True)
+    try:
+        check("the test's windows open", windows.stdout.readline().strip() == "ready")
+        notes, tandem = {"x": 300, "y": 400}, {"x": 700, "y": 200}
+        for at in (notes, tandem):
+            helper.call("act", steps=[{"kind": "click", "at": at, "button": "left", "count": 1}, {"kind": "wait", "seconds": 0.5}], generation=0)
+        title = ctypes.create_unicode_buffer(64)
+        user32.GetWindowTextW(user32.GetForegroundWindow(), title, 64)
+        check("Tandem's window has the keyboard", title.value == "Tandem", title.value)
+        front = helper.call("info")["front"]
+        check("the front app is the user's, not Tandem", front and front["name"].endswith("Notes"), str(front))
+        for step in [{"kind": "type", "text": "yes\n"}, {"kind": "press", "keyCode": 36, "flags": 0}, {"kind": "hold", "keyCode": 0, "flags": 0}]:
+            kept = helper.call("act", steps=[step], generation=0)
+            check(f"{step['kind']} never goes to Tandem", kept["results"][0]["status"] == "failed", str(kept))
+        helper.call("act", steps=[{"kind": "click", "at": notes, "button": "left", "count": 1}, {"kind": "wait", "seconds": 0.5}], generation=0)
+        wrote = helper.call("act", steps=[{"kind": "type", "text": "hello"}], generation=0)
+        check("typing goes on in the user's app", wrote["results"][0]["status"] == "done", str(wrote))
+    finally:
+        windows.kill()
+
     held = helper.call("act", steps=[{"kind": "hold", "flags": 0x20000}, {"kind": "wait", "seconds": 0.2}], generation=0)
     check("hold shift runs and lets go at the batch end", [r["status"] for r in held["results"]] == ["done", "done"] and not (user32.GetAsyncKeyState(0x10) & 0x8000), str(held))
 
@@ -203,6 +244,80 @@ def main(exe):
         event = None
     check("Escape twice sends a stop event", event == {"event": "stop", "reason": "escape"}, str(event))
 
+    # The server calls a running batch off: it lets go of what it held, and the next one is unaffected.
+    request_id = helper.send("act", steps=[{"kind": "hold", "flags": 0x20000}, {"kind": "wait", "seconds": 8}], generation=0)
+    time.sleep(1)
+    helper.proc.stdin.write(json.dumps({"op": "cancel-act"}) + "\n")
+    helper.proc.stdin.flush()
+    cancelled = helper.reply(request_id, seconds=5)
+    check("a cancel stops the running batch", cancelled.get("stopped") == "cancelled", str(cancelled))
+    check("a cancelled batch holds no key", user32.GetAsyncKeyState(0x10) & 0x8000 == 0)
+    after = helper.call("act", steps=[{"kind": "wait", "seconds": 0.1}], generation=0)
+    check("the batch after a cancel runs", "stopped" not in after, str(after))
+    user32.SetCursorPos(700, 500)
+    helper.call("act", steps=[{"kind": "move", "at": {"x": 150, "y": 150}, "preset": "fast"}], generation=0)
+    helper.call("pointer-home")
+    home = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(home))
+    check("pointer-home gives the cursor back", (home.x, home.y) == (700, 500), str((home.x, home.y)))
+
+    # The Control key alone, only for the live session.
+    def control(*moves):
+        for up, seconds in moves:
+            send_inputs(key(0xA2, up))
+            time.sleep(seconds)
+
+    def said():
+        time.sleep(0.3)
+        events = []
+        while not helper.events.empty():
+            events.append(helper.events.get().get("action"))
+        return events
+
+    double = [(False, 0.05), (True, 0.05), (False, 0.05), (True, 0.05)]
+    held = [(False, 0.05), (True, 0.05), (False, 1.3), (True, 0)]
+    control(*double)
+    check("Control is nobody's without the live session", said() == [])
+    helper.call("voice", careful=False, realtime=True, provider="apple", session=True)
+    control(*double)
+    events = said()
+    check("Control twice is a double press", events == ["pressed", "double-press"], str(events))
+    request_id = helper.send("act", steps=[{"kind": "wait", "seconds": 3}], generation=0)
+    control(*held)
+    events = said()
+    check("Control held is push-to-talk, also during a batch", events == ["pressed", "hold", "hold-ended"], str(events))
+    helper.reply(request_id)
+    control((False, 0.05), (True, 0.05), (False, 0.6), (True, 0))
+    events = said()
+    check("a slow press is neither", events == ["pressed", "abandoned"], str(events))
+    control((False, 0.05), (True, 0.05), (False, 0.05))
+    send_inputs(key(0x7E), key(0x7E, True))  # F15
+    control((True, 0))
+    events = said()
+    check("another key makes it a shortcut", events == ["pressed", "abandoned"], str(events))
+    for _ in range(2):
+        helper.call("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
+    events = said()
+    check("the agent's Control is not the person's", events == [], str(events))
+    # A release no hook sees, as when an administrator's window takes the keyboard.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    send_inputs(key(0xA2, True, TAG))
+    time.sleep(1)
+    events = said()
+    check("a release nobody reported still ends push-to-talk", events == ["pressed", "hold", "hold-ended"], str(events))
+    # Held on, the key repeats, also when the agent's own Control goes up meanwhile.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    request_id = helper.send("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
+    control(*[(False, 0.1)] * 12)
+    helper.reply(request_id)
+    events = said()
+    check("the agent's Control doesn't end push-to-talk", events == ["pressed", "hold"], str(events))
+    control((True, 0))
+    check("letting go then does", said() == ["hold-ended"])
+    helper.call("voice", careful=False, realtime=False, provider="apple")
+    control(*double)
+    check("the live session's end ends the gestures", said() == [])
+
     # A person's mouse move while the agent holds the pointer ends the batch and keeps their cursor.
     request_id = helper.send("act", steps=[{"kind": "move", "at": {"x": 400, "y": 400}, "preset": "fast"}, {"kind": "wait", "seconds": 8}], generation=0)
     time.sleep(0.5)
@@ -210,6 +325,18 @@ def main(exe):
     took = helper.reply(request_id, seconds=5)
     check("moving the mouse hands it back", took.get("stopped") == "user-input", str(took))
     check("no stop event for a takeover", helper.events.empty())
+
+    # Typing, unlike the mouse, stops no batch, so the server asks how long ago it was.
+    send_inputs(key(0x10), key(0x10, True))
+    time.sleep(0.1)
+    idle = helper.call("info").get("userIdleMs")
+    check("info tells the person just typed", idle is not None and idle < 1000, str(idle))
+    time.sleep(1.2)
+    helper.call("act", steps=[{"kind": "move", "at": {"x": 300, "y": 300}, "preset": "fast"}, {"kind": "hold", "flags": 0x20000}, {"kind": "release"}], generation=0)
+    helper.call("pointer-home")
+    time.sleep(0.1)
+    idle = helper.call("info").get("userIdleMs")
+    check("the agent's own keys and moves are not the person's", idle is not None and idle >= 1200, str(idle))
 
     # The turn ends: the cursor goes back where the person left it.
     point = wintypes.POINT()

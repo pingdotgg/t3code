@@ -161,6 +161,8 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
+  /** HTTP requests can defer work until the server finishes writing the reply. */
+  readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
@@ -190,6 +192,8 @@ export interface McpInvocationScope {
   readonly tandemRoutines?: boolean;
   /** True while Settings → Tandem has an actor model here; `/mcp` reads it per request. Unset is off. */
   readonly tandemActor?: boolean;
+  /** True while Tandem's live session is on here; `/mcp` reads it per request. Unset is off. */
+  readonly tandemLiveSession?: boolean;
   /** True while Studio is on here; `/mcp` reads it per request. Unset is off. */
   readonly studio?: boolean;
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
@@ -312,6 +316,13 @@ export const ownerThreadsWhileTandemRoutinesOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (ownerThreadsOnly() && scope.tandemRoutines === true);
+};
+
+/** `ownerThreadsOnly`, while Tandem's live session is on. Discovery only. */
+export const ownerThreadsWhileTandemLiveSessionOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.tandemLiveSession === true);
 };
 
 /** `ownerThreadsOnly`, and hidden while Tandem has no actor model. Discovery only. */

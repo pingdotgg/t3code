@@ -23,12 +23,16 @@ import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../../apps/server/src/bots/DecisionEngine.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
+import * as TandemApprovals from "../../apps/server/src/desktopControl/TandemApprovals.ts";
 import * as TandemBubbles from "../../apps/server/src/desktopControl/TandemBubbles.ts";
+import * as TandemCallClient from "../../apps/server/src/desktopControl/TandemCallClient.ts";
+import * as TandemCallSource from "../../apps/server/src/desktopControl/TandemCallSource.ts";
 import * as TandemFallbackSource from "../../apps/server/src/desktopControl/TandemFallbackSource.ts";
 import {
   askText,
   FALLBACK_INSTRUCTIONS,
 } from "../../apps/server/src/desktopControl/TandemRules.ts";
+import * as TandemQueue from "../../apps/server/src/desktopControl/TandemQueue.ts";
 import * as TandemSession from "../../apps/server/src/desktopControl/TandemSession.ts";
 import * as TandemSessionLog from "../../apps/server/src/desktopControl/TandemSessionLog.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../../apps/server/src/provider/ClaudeModelCatalog.ts";
@@ -88,7 +92,9 @@ const runCases = Effect.gen(function* () {
             },
             settled: one.settled,
             tentative: one.tentative ?? "",
+            ...(one.elsewhere === undefined ? {} : { elsewhere: one.elsewhere }),
             screen: one.screen,
+            thread: one.thread,
             changed: one.changed ?? [],
           }),
         );
@@ -139,16 +145,27 @@ const speak = Effect.fn("speak")(function* (run: number) {
       })),
       Effect.provideContext(services),
     ),
+    Effect.succeed(true),
   );
 
   const session = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
+        TandemQueue.layer,
+        TandemApprovals.layer,
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         Layer.succeed(TandemFallbackSource.TandemFallback, source),
         Layer.succeed(TandemSessionLog.TandemSessionLog, {
           append: ({ bubbleId, outcome }) => note(`log ${bubbleId} ${outcome.kind}`),
         }),
+        Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
+          Layer.provide(
+            Layer.succeed(TandemCallClient.TandemCallClient, {
+              grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
+              onAccountChange: () => Effect.void,
+            }),
+          ),
+        ),
         Layer.succeed(DecisionEngine.DecisionEngine, {
           decide: () =>
             Effect.fail(
@@ -156,6 +173,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
             ),
         }),
         Layer.succeed(TandemBubbles.TandemBubbles, {
+          warm: Effect.void,
           launch: Effect.fnUntraced(function* ({ goal }) {
             const threadId = ThreadId.make(`thread:${goals.size + 1}`);
             goals.set(threadId, goal);
@@ -171,8 +189,11 @@ const speak = Effect.fn("speak")(function* (run: number) {
           }),
           send: ({ threadId, text, restart }) =>
             note(`${restart ? "steer" : "add"} ${threadId} ${text.replaceAll("\n", " ")}`),
-          interrupt: (threadId) => note(`stop ${threadId}`),
+          isBubble: () => Effect.succeed(true),
+          interrupt: (threadId) =>
+            note(`stop ${threadId}`).pipe(Effect.as({ known: true, cancel: Effect.void })),
           end: (threadId) => note(`end ${threadId} ${goals.get(threadId)}`),
+          promote: (threadId) => note(`promote ${threadId}`),
           events: Stream.fromPubSub(events),
         }),
       ),

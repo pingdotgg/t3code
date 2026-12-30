@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 export const DECISION_ENGINE_DECIDE_TOOL = "decision_engine_decide";
 
 /** TruSphere's own limits: 1–32 questions and a 64 KiB body. */
-export const DECISION_MAX_QUESTIONS = 32;
+const DECISION_MAX_QUESTIONS = 32;
 const MAX_STATE_TEXT = 60_000;
 
 const Key = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/u)).annotate({

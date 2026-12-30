@@ -435,6 +435,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     displayName,
     accentColor,
     enabled,
+    homePaths: [...new Set([runtime.homeLayout.sharedHomePath, runtime.homePath])],
     snapshot,
     orchestrationAdapter,
     textGeneration,

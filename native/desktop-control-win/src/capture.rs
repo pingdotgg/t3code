@@ -4,7 +4,8 @@
 use crate::state;
 use base64::Engine;
 use serde_json::{json, Map, Value};
-use windows_sys::Win32::Foundation::{CloseHandle, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC,
     GetMonitorInfoW, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt,
@@ -15,7 +16,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 
 const MONITOR_PRIMARY: u32 = 1;
@@ -89,18 +92,68 @@ fn process_name(pid: u32) -> Option<String> {
     }
 }
 
+fn title_of(window: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    let len = unsafe { GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32) };
+    wide_to_string(&buffer, len.max(0) as usize)
+}
+
+fn has_style(window: HWND, style: u32) -> bool {
+    (unsafe { GetWindowLongW(window, GWL_EXSTYLE) }) as u32 & style != 0
+}
+
+/// The desktop app draws Tandem's own windows (apps/desktop/src/tandem): on top, and named for it.
+fn is_tandem(window: HWND) -> bool {
+    has_style(window, WS_EX_TOPMOST) && title_of(window) == "Tandem"
+}
+
+/// The person is typing to Tandem, so a key sent now would become their words.
+pub fn tandem_has_keyboard() -> bool {
+    is_tandem(unsafe { GetForegroundWindow() })
+}
+
+/// The window in front, or the one behind it when that is Tandem's own.
+fn front_window() -> HWND {
+    unsafe {
+        let mut window = GetForegroundWindow();
+        if !is_tandem(window) {
+            return window;
+        }
+        loop {
+            window = GetWindow(window, GW_HWNDNEXT);
+            if window.is_null() {
+                return window;
+            }
+            // Store apps keep their windows while they are suspended, hidden this way.
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED as u32,
+                &mut cloaked as *mut u32 as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            if IsWindowVisible(window) != 0
+                && IsIconic(window) == 0
+                && cloaked == 0
+                && !has_style(window, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                && !title_of(window).trim().is_empty()
+            {
+                return window;
+            }
+        }
+    }
+}
+
 /// The front window as `{pid, name}`, where the name is the program and the window's title.
 pub fn front() -> Value {
     unsafe {
-        let window = GetForegroundWindow();
+        let window = front_window();
         if window.is_null() {
             return Value::Null;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(window, &mut pid);
-        let mut buffer = [0u16; 512];
-        let len = GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32);
-        let title = wide_to_string(&buffer, len.max(0) as usize);
+        let title = title_of(window);
         let program = process_name(pid).unwrap_or_default();
         let name = match (program.is_empty(), title.trim().is_empty()) {
             (false, false) => format!("{program}: {}", title.trim()),
@@ -144,6 +197,9 @@ pub fn info() -> Map<String, Value> {
         ),
     );
     body.insert("monotonicSeconds".into(), json!(state::monotonic()));
+    if let Some(idle) = state::idle_ms() {
+        body.insert("userIdleMs".into(), json!(idle));
+    }
     body
 }
 

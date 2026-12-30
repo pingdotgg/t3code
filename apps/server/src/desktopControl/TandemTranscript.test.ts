@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { EMPTY_TRANSCRIPT, hear, heardOf, recentWords, wordCount } from "./TandemTranscript.ts";
+import {
+  EMPTY_TRANSCRIPT,
+  groundOf,
+  hear,
+  heardOf,
+  recentWords,
+  wordCount,
+} from "./TandemTranscript.ts";
 
 const say = (
   transcript: typeof EMPTY_TRANSCRIPT,
@@ -34,10 +41,13 @@ describe("TandemTranscript", () => {
     let current = say(EMPTY_TRANSCRIPT, "open Stripe", 0).transcript;
     current = say(current, "open Stripe and", 100).transcript;
     current = say(current, "open Stripe and check", 200).transcript;
-    expect(recentWords(current, 200)).toEqual({ settled: "open Stripe", tentative: "and check" });
+    expect(recentWords(current, 200, { after: -Infinity })).toEqual({
+      settled: "open Stripe",
+      tentative: "and check",
+    });
     expect(heardOf(current, 0)).toMatchObject({ settled: 2, tentative: true });
     const done = say(current, "open Stripe and check it", 300, { final: true }).transcript;
-    expect(recentWords(done, 300)).toEqual({
+    expect(recentWords(done, 300, { after: -Infinity })).toEqual({
       settled: "open Stripe and check it",
       tentative: "",
     });
@@ -49,5 +59,41 @@ describe("TandemTranscript", () => {
     expect(next.changedFrom).toBe(2);
     expect(next.transcript.words).toHaveLength(2);
     expect(wordCount(next.transcript)).toBe(4);
+  });
+
+  it("rests an approval on words said after a moment, whenever they were heard differently", () => {
+    let current = say(EMPTY_TRANSCRIPT, "send it to Sam", 100, { final: true }).transcript;
+    current = say(current, "schick es nochmal", 300, { id: "u2" }).transcript;
+    current = say(current, "schick es noch mal", 500, { id: "u2", final: true }).transcript;
+    const ground = (quote: string | undefined, after: number, within = 8, lostAt?: number) =>
+      groundOf(current, quote, within, after, [], 600, lostAt);
+    const again = { words: 8, said: 300, at: 500, by: ["u2", "schick es noch mal"] };
+    expect(ground("Schick es noch mal.", 200)).toEqual(again);
+    expect(ground("Schick es noch mal.", 400)).toBeUndefined();
+    expect(ground("send it to Sam", 200)).toBeUndefined();
+    expect(ground("send it again", 200)).toBeUndefined();
+    expect(ground(undefined, 200)).toBeUndefined();
+    // Nothing older is left that could be meant, but a quote of what is gone is an old yes.
+    expect(ground(undefined, 50)).toEqual({ words: 8, said: 500, at: 500 });
+    expect(ground("send it again", 50)).toBeUndefined();
+    // Before any Stop there is no old yes, so a first request may be misquoted.
+    expect(ground("send it again", -Infinity)).toEqual({ words: 8, said: 500, at: 500 });
+    expect(ground("send it again", -Infinity, 8, 50)).toEqual({ words: 8, said: 500, at: 500 });
+    expect(ground("send it again", -Infinity, 8, 200)).toBeUndefined();
+    expect(ground("noch mal", -Infinity, 4)).toEqual({ words: 4, said: 100, at: 100 });
+    // Its step was done after both: only the words that approved it are used up.
+    const after = (by: ReadonlyArray<string> | undefined, quote?: string) =>
+      groundOf(current, quote, 8, -Infinity, [{ at: 550, by }], 600);
+    expect(after(["u1", "send it to sam"], "Schick es noch mal")).toEqual(again);
+    expect(after(["u1", "send it to sam"], "send it to Sam")).toBeUndefined();
+    expect(after(["c1:4", "schick es noch mal"], "Schick es noch mal")).toBeUndefined();
+    expect(after(["u1", "send it to sam"])).toBeUndefined();
+    expect(after(undefined, "Schick es noch mal")).toBeUndefined();
+  });
+
+  it("finds a quote typed with one apostrophe and heard with the other", () => {
+    const old = say(EMPTY_TRANSCRIPT, "good morning", 0, { final: true }).transcript;
+    const { transcript } = say(old, "tell Sam I’m late", 100, { id: "u2", final: true });
+    expect(groundOf(transcript, "tell Sam I'm late", 6, 50, [], 200)).toMatchObject({ said: 100 });
   });
 });
