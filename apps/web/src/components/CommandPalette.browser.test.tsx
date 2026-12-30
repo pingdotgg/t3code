@@ -343,10 +343,10 @@ describe("CommandPalette open intents", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     // Its linked PR must not replace the thread the user picked.
     setupThreadWithLinkedPullRequest();
-    entities.threads = [
-      ...makeSearchableThreads(2),
-      ...entities.threads.map((thread) => ({ ...thread, title: "alpha linked" })),
-    ];
+    const others = makeSearchableThreads(2);
+    const picked = { ...entities.threads[0]!, title: "alpha linked" };
+    entities.threads = [...others, picked];
+    entities.activeThread = others[0];
     using write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
@@ -366,7 +366,7 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Control>}c{/Control}");
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
     const copied = await write.mock.calls[0]![0][0]!.getType("text/plain");
-    expect(await copied.text()).toContain(`/local/${entities.activeThread!.id}`);
+    expect(await copied.text()).toContain(`/local/${picked.id}`);
     expect(useCommandPaletteStore.getState().open).toBe(false);
   });
 });
