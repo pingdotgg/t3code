@@ -1126,10 +1126,16 @@ it.layer(
 
         expect(output).toContain("answer=y");
         expect(output).toContain("bytes=5005.");
-        expect(
-          commands.filter((command) => command === "stty"),
-          "input mode checks started stty",
-        ).toEqual([]);
+        // Other hosts have no known termios layout, so they still ask stty.
+        if (
+          ["linux", "darwin"].includes(yield* HostProcess.Platform) &&
+          ["x64", "arm64"].includes(yield* HostProcess.Architecture)
+        ) {
+          expect(
+            commands.filter((command) => command === "stty"),
+            "input mode checks started stty",
+          ).toEqual([]);
+        }
       }).pipe(Effect.provide(NodePtyAdapter.layer)),
   );
 
