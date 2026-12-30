@@ -10,11 +10,9 @@ function monitorModifiers(observe) {
   try {
     ObjC.import("ApplicationServices");
     if (!$.AXIsProcessTrusted()) return null;
-    // Keep typing and modifier changes in event order even if callbacks arrive late.
-    // Never read key codes or characters.
     return $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(
-      $.NSEventMaskFlagsChanged | $.NSEventMaskKeyDown,
-      (event) => observe(event.modifierFlags, event.type === $.NSEventTypeKeyDown, event.timestamp),
+      $.NSEventMaskFlagsChanged,
+      (event) => observe(event.modifierFlags, event.timestamp),
     );
   } catch {
     return null;
@@ -28,38 +26,31 @@ function run(argv) {
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
   // Subscribe before sampling so a release during setup can't block the next shortcut.
   const monitor = monitorModifiers(observe);
+  const polling = !monitor || monitor.isNil();
   let previous = flags() & both;
   let startedAt;
-  // A hold already in progress at startup or used for typing must end before we can capture.
-  let blocked = previous !== 0;
-  function observe(modifiers, typed, timestamp) {
+  let idleKeyDowns = polling && previous === 0 ? keyDowns() : undefined;
+  function observe(modifiers, timestamp) {
     const held = modifiers & both;
+    if (polling && held === 0) idleKeyDowns = keyDowns();
     if (previous === 0) startedAt = timestamp;
-    if (held === 0) blocked = false;
-    else if (typed) blocked = true;
-    if (held === both && previous !== both && !blocked) {
-      // AppKit omits system shortcuts such as Command-Tab. Only count a key-down
-      // inside this hold, not one typed after the pair while callbacks were queued.
-      if (timestamp !== undefined) {
-        const lastKeyDown =
-          $.NSProcessInfo.processInfo.systemUptime -
-          $.CGEventSourceSecondsSinceLastEventType(0, $.kCGEventKeyDown);
-        blocked = lastKeyDown >= startedAt && lastKeyDown <= timestamp;
-      }
-      if (!blocked) console.log("trigger");
+    if (held === both && previous !== both) {
+      // AppKit omits system shortcuts like Command-Tab. A later key-down can hide
+      // one during the hold, so require no typing through dispatch. A hold already
+      // in progress at startup has no known start and must be released first.
+      const clean = polling
+        ? keyDowns() === idleKeyDowns
+        : startedAt !== undefined &&
+          $.CGEventSourceSecondsSinceLastEventType(0, $.kCGEventKeyDown) >
+            $.NSProcessInfo.processInfo.systemUptime - startedAt;
+      if (clean) console.log("trigger");
     }
     previous = held;
   }
 
-  const polling = !monitor || monitor.isNil();
-  let lastKeyDowns = keyDowns();
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(polling ? 0.02 : 1, true, () => {
     if ($.getppid() === 1) $.exit(0);
-    if (!polling) return;
-    const modifiers = flags();
-    const count = keyDowns();
-    observe(modifiers, count !== lastKeyDowns);
-    lastKeyDowns = count;
+    if (polling) observe(flags());
   });
   console.log("ready");
   return $.NSApplication.sharedApplication.run;
