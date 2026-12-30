@@ -18,12 +18,16 @@ import * as TandemCallClient from "./TandemCallClient.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
+import type { AskPacket } from "./TandemRules.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 
 export const THREAD = ThreadId.make("thread:bubble");
+
+/** The pill's own thread. */
+export const PILL_THREAD = ThreadId.make("thread:pill");
 
 export const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
 
@@ -46,6 +50,8 @@ export const makeSession = (
     /** The source had no model when it failed, and has one now. */
     const recovered = yield* Ref.make(false);
     const reads = yield* Queue.unbounded<string>();
+    /** All of what the model was last asked. */
+    const packet = yield* Ref.make<AskPacket | undefined>(undefined);
     const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
     const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
@@ -81,6 +87,7 @@ export const makeSession = (
                   recovered: Ref.get(recovered),
                   changed: () =>
                     situation.pipe(
+                      Effect.tap((now) => Ref.set(packet, now.packet)),
                       Effect.flatMap(({ packet }) =>
                         Queue.offer(reads, `${packet.settled}|${packet.tentative}`),
                       ),
@@ -131,6 +138,7 @@ export const makeSession = (
       launches,
       interrupted,
       reads,
+      packet: Ref.get(packet),
       threadEvents,
       logged,
       approvals,

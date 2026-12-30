@@ -94,6 +94,7 @@ const runCases = Effect.gen(function* () {
             tentative: one.tentative ?? "",
             ...(one.elsewhere === undefined ? {} : { elsewhere: one.elsewhere }),
             screen: one.screen,
+            thread: one.thread,
             changed: one.changed ?? [],
           }),
         );

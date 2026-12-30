@@ -169,6 +169,7 @@ const setup = (options: {
     text: string;
     revises?: boolean;
     utterance?: UtteranceRevision;
+    already?: string;
   }> = [];
   const mic = { on: false };
   const voices: Array<{ careful: boolean; realtime: boolean }> = [];
@@ -288,13 +289,14 @@ const setup = (options: {
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
     pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
     linkedPullRequests: () => Effect.succeed(options.linked ?? []),
-    send: (threadId, text, revises, utterance) =>
+    send: (threadId, text, revises, utterance, already) =>
       Effect.gen(function* () {
         sentTo.push({
           threadId,
           text,
           ...(revises ? { revises } : {}),
           ...(utterance === undefined ? {} : { utterance }),
+          ...(already === undefined ? {} : { already }),
         });
         return yield* delivery;
       }),
@@ -1671,6 +1673,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     [{ utterance: { id: "u-1", rev: 2, final: false } }, "[Tandem u-1 · draft 2]"],
     [{ utterance: { id: "u-1", rev: 3, final: true } }, "[Tandem u-1 · finished:"],
     [{ rules: "[Tandem rules]" }, "[Tandem rules]"],
+    [{ already: "- Send the notes to Kim: Done" }, "\n- Send the notes to Kim: Done\n"],
   ])("shows only the pill's words in the message, and gives the agent %j too", (sent, marker) => {
     const text = "tell Sam the build is green";
     const message = pillMessage({ text, tasks: "t-1 · open · Ship the release", ...sent });
@@ -1988,7 +1991,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         session: {
           // No model can decide, so the words go to the thread.
           hear: () => Effect.succeed(false),
-          joined: (threadIsFree) => Effect.sync(() => void (isFree = threadIsFree)),
+          joined: (thread) => Effect.sync(() => void (isFree = thread.isFree)),
         },
       });
       yield* Effect.gen(function* () {
@@ -2003,6 +2006,43 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         expect(yield* isFree).toBe(false);
         shell.waits = false;
         expect(yield* isFree).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the pill's thread what bubbles did, and the session as its turn ends", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const calls = yield* Queue.unbounded<string>();
+      const already = "- Send the notes to Kim: Done";
+      const { sentTo, layer } = setup({
+        prompts,
+        runs,
+        calls,
+        liveSession: true,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          on: Effect.succeed(true),
+          hear: () => Effect.succeed(false),
+          already: (id) => Effect.succeed(id === "u1" ? already : undefined),
+          turnEnded: Queue.offer(calls, "turn ended").pipe(Effect.asVoid),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        const request = { kind: "utterance", rev: 1, final: true, continuation: false } as const;
+        const text = "send the notes to Kim and check Stripe";
+        yield* Queue.offer(prompts, { ...request, id: "u1", text, generation: 1 });
+        yield* called(calls, "status");
+        expect(sentTo).toMatchObject([{ text, already }]);
+        yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
+        yield* called(calls, "turn ended");
       }).pipe(Effect.provide(layer));
     }),
   );

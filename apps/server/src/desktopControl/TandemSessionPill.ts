@@ -11,6 +11,7 @@ import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
+import type { PillThread } from "./TandemThreadPath.ts";
 
 /** What only the server knows about the pill; what is left out stays as it is. */
 export interface PillMood {
@@ -37,9 +38,8 @@ interface Pill {
     event: Extract<PillEvent, { readonly generation: number }>,
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
-  readonly toThread: (text: string) => Effect.Effect<void>;
-  /** That thread has no turn at work and asks the user nothing. */
-  readonly threadIsFree?: Effect.Effect<boolean>;
+  readonly toThread: (text: string, already?: string) => Effect.Effect<void>;
+  readonly thread?: PillThread;
   /** The helper reads these lines at once, even during a batch; absent where there is no pill. */
   readonly call?:
     | {
@@ -69,6 +69,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   const session = found.value;
   const scope = yield* Effect.scope;
   const speaking = yield* Ref.make<string | undefined>(undefined);
+  const typed = yield* Ref.make(0);
 
   // The helper answers one request at a time, and an act batch can hold it for a while. Whatever is
   // heard meanwhile must not wait for that.
@@ -80,7 +81,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         summary === undefined ? Effect.void : session.screen(summary, utterance),
       ),
     );
-  if (pill.threadIsFree !== undefined) yield* session.joined?.(pill.threadIsFree) ?? Effect.void;
+  if (pill.thread !== undefined) yield* session.joined?.(pill.thread) ?? Effect.void;
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
     const bubble = newest(board);
@@ -120,7 +121,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
-          return pill.toThread(output.text);
+          return pill.toThread(output.text, output.already);
       }
     }),
     Effect.forkScoped,
@@ -148,6 +149,12 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   return {
     session,
     listen,
+    /** An event the session left, with what bubbles already did from its words. */
+    passOn: Effect.fn("TandemSessionPill.passOn")(function* (event: PillEvent) {
+      if (event.kind !== "utterance" || !(yield* session.on)) return event;
+      const already = yield* session.already?.(event.id) ?? Effect.undefined;
+      return already === undefined ? event : { ...event, already };
+    }),
     /** Whether the session took the event; what it leaves goes on as today. */
     take: Effect.fn("TandemSessionPill.take")(function* (event: PillEvent) {
       if (!(yield* session.on)) return false;
@@ -178,7 +185,8 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         }
         case "prompt": {
           if (event.liveCallId !== undefined) return false;
-          const id = `typed:${event.generation}`;
+          // Each is sent once and whole. Its generation says only which batches it ends.
+          const id = `typed:${yield* Ref.updateAndGet(typed, (count) => count + 1)}`;
           yield* look(id);
           const taken = yield* session.hear({
             id,

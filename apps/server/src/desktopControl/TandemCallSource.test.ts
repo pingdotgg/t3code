@@ -223,6 +223,35 @@ it.effect("gives the call the microphone only once the fallback has decided on w
   }).pipe(Effect.scoped),
 );
 
+it.effect("gives the call the microphone as the pill's thread gets free, and what it said", () =>
+  Effect.gen(function* () {
+    const { session, call, grants, line, fallbackSays } = yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    const free = yield* Ref.make(false);
+    yield* session.joined!({ isFree: Ref.get(free), id: Effect.succeed(pill) });
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    assert.isFalse(
+      yield* session.hear({ id: "u1", text: "mail Kim the notes", final: true, typed: false }),
+    );
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "idle" });
+    yield* line("stay");
+    yield* session.reported(pill, "Send them to Kim?");
+    yield* Ref.set(free, true);
+    yield* session.turnEnded!;
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.include(hello.hello.recent, "They said: mail Kim the notes");
+    assert.include(hello.hello.recent, "Tandem answered: Send them to Kim?");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("offers the call the microphone again when the fallback will decide nothing", () =>
   Effect.gen(function* () {
     const ways = {

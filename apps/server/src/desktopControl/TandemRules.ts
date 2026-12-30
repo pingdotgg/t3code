@@ -6,6 +6,7 @@ import type {
 
 import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
 import type { SessionEffect } from "./TandemBoard.ts";
+import type { Handled } from "./TandemThreadPath.ts";
 
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
@@ -80,8 +81,18 @@ export interface AskPacket {
   /** Words the cluster call decides on, or did before it ended. */
   readonly elsewhere?: string;
   readonly screen: string | undefined;
+  /** What was last said in Tandem's own thread, which had the pill until now. */
+  readonly thread?: Handled | undefined;
   readonly changed: ReadonlyArray<string>;
 }
+
+/** Another agent took this request, so its answer is all the orchestrator knows of it. */
+export const handledText = ({ request, answer }: Handled) =>
+  [
+    "[Before the words you hear now, Tandem's own thread worked for the person. This was handled there, so don't start it again. What they say now can be about it. A yes to a question it asked is their own word for that step, so start the step with `clear` and that yes as its `words`. A new bubble knows nothing of this, so put what it needs in its goal]",
+    `They said: ${request}`,
+    ...(answer === undefined ? [] : [`Tandem answered: ${answer}`]),
+  ].join("\n");
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {
@@ -98,6 +109,7 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
+    ...(packet.thread === undefined ? [] : [handledText(packet.thread)]),
     ...(packet.elsewhere === undefined
       ? []
       : [

@@ -186,6 +186,12 @@ path once a signed-in provider offers such a model or the pill is opened again, 
 request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
 the work the thread has. An utterance the thread was given any part of stays the thread's.
 
+Neither side knows what the other did, so each move tells it. To the session goes what was last said
+in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
+question asked there is the user's own word for that step. To the thread goes every finished request
+nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
+an utterance whole.
+
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
   1.0% still changed after 0 / 1 / 2 / 3 unchanged re-reads, the latest change up to 0.9 s later
