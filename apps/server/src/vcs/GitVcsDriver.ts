@@ -3579,91 +3579,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return inside(realCwd, realFile) || inside(path.resolve(cwd), file);
   });
 
-  /**
-   * Checkout can read a turn's .gitattributes before clean removes it. This names the checkpoint as
-   * the source instead, unless ignored or parent rules it may lack apply, such as encodings and
-   * filters. Untraced: the restore has the span.
-   */
-  const checkpointAttributeSource = Effect.fnUntraced(function* (
-    operation: string,
-    cwd: string,
-    commitOid: string,
-    excludePaths: ReadonlyArray<string> | undefined,
-    ignoreCase: boolean,
-  ) {
-    const none: NodeJS.ProcessEnv = {};
-    // With the checkpoint's paths, a rule file staged for deletion is listed too, and --directory
-    // cannot collapse an ignored folder whose last tracked file was.
-    const list = ["ls-files", "--others", "--exclude-standard", "-z", `--with-tree=${commitOid}`];
-    const exclusions = excludedPathspecs(excludePaths);
-    const attributes = ["--", ":(top,glob)**/.gitattributes", ...exclusions];
-    const ignores = ":(top,glob)**/.gitignore";
-    const listed = yield* execute({
-      operation,
-      cwd,
-      args: [...list, "--cached", "-v", ...attributes, ignores],
-      outputMode: "truncate",
-    });
-    const entries = splitNullSeparatedGitStdoutPaths(listed);
-    const parents = entries.filter((line) => /^. (?:\.\.\/)+\.gitattributes$/.test(line));
-    if (
-      listed.stdoutTruncated ||
-      !entries.some((entry) => entry.endsWith(".gitattributes") && !entry.startsWith("../", 2)) ||
-      // diff can miss untracked, skip-worktree and assume-unchanged files.
-      !parents.every((entry) => entry.startsWith("H ")) ||
-      entries.some((entry) => entry.endsWith(".gitignore") && !entry.startsWith("H "))
-    ) {
-      return none;
-    }
-    const ignored = yield* execute({
-      operation,
-      cwd,
-      args: [...list, "--ignored", "--directory", ...attributes],
-      // Its folders become arguments below, and Windows limits their length.
-      maxOutputBytes: 16_384,
-      outputMode: "truncate",
-    });
-    const folders = splitNullSeparatedGitStdoutPaths(ignored)
-      .filter((entry) => !entry.endsWith("/"))
-      .map((entry) => entry.slice(0, -".gitattributes".length));
-    if (
-      ignored.stdoutTruncated ||
-      (folders.length > 0 && ignoreCase) ||
-      folders.some((folder) => /^(?:\.\.\/)+$/.test(folder))
-    ) {
-      return none;
-    }
-    if (folders.length > 0) {
-      // An ignored rule only applies below its own directory.
-      const covered = yield* execute({
-        operation,
-        cwd,
-        args: [
-          "ls-files",
-          "--cached",
-          `--with-tree=${commitOid}`,
-          "-z",
-          "--",
-          ...folders.map((folder) => `:(literal)${folder || "."}`),
-          ...exclusions,
-        ],
-        maxOutputBytes: 1,
-        outputMode: "truncate",
-      });
-      if (covered.stdoutTruncated) return none;
-    }
-    // A turn can expose an ignored encoding rule. Trust the listings only if ignore files and
-    // parent attributes still match the checkpoint.
-    const rules = [ignores, ...parents.map((entry) => entry.slice(2)), ...exclusions];
-    const localRules = yield* execute({
-      operation,
-      cwd,
-      args: ["diff", "--quiet", "--no-ext-diff", commitOid, "--", ...rules],
-      allowNonZeroExit: true,
-    });
-    return localRules.exitCode === 0 ? { GIT_ATTR_SOURCE: commitOid } : none;
-  });
-
   // Bottom-up removal of empty directories; never removes files or follows symlinks.
   // Untraced: it recurses per directory inside the restore's span.
   const removeEmptyDirs: (directory: string) => Effect.Effect<void> = Effect.fnUntraced(
@@ -4366,6 +4281,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
       const ignoredAtCheckpoint = yield* checkpointIgnores;
       const stagedIgnored = new Set<string>();
+      const stagedRules: string[] = [];
       let nestedIgnored: ReadonlySet<string> | undefined;
       const addedArgs = [
         "-c",
@@ -4392,7 +4308,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         if (ignoredAtCheckpoint?.prefix) nestedIgnored = ignoredAtCheckpoint.paths;
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) return;
+          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) {
+            if (/(?:^"?|\/)\.gitattributes"?$/.test(line)) stagedRules.push(line);
+            return;
+          }
           if (!/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
         });
       }
@@ -4437,16 +4356,66 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           );
         }
       }
-      if (stagedIgnored.size > 0) {
+      const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
+      const addedRules: { entry: string; file: string; content: Uint8Array }[] = [];
+      if (prepared !== undefined && since !== undefined && Option.isSome(since)) {
+        const untrackedRules = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            ...longPaths,
+            "-c",
+            "core.quotePath=true",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            `--with-tree=${commitOid}`,
+            "--",
+            ":(glob)**/.gitattributes",
+            ...excludedPathspecs(input.excludePaths),
+          ],
+          allowNonZeroExit: true,
+          outputMode: "truncate",
+        });
+        for (const entry of [...stagedRules, ...untrackedRules.stdout.split("\n")]) {
+          if (entry === "" || ignoredAtCheckpoint?.paths.has(entry)) continue;
+          const file = path.join(prepared.topLevel, unquoteGitPatchPath(entry));
+          const info = yield* fileSystem.lstat(file).pipe(Effect.option);
+          if (
+            Option.isSome(info) &&
+            info.value.type === "File" &&
+            Option.exists(info.value.birthtime, (madeAt) => madeAt.getTime() >= since.value)
+          ) {
+            const content = yield* fileSystem.readFile(file).pipe(Effect.option);
+            if (Option.isSome(content)) addedRules.push({ entry, file, content: content.value });
+          }
+        }
+      }
+      const unstage = [...stagedIgnored, ...addedRules.map(({ entry }) => entry)];
+      if (unstage.length > 0) {
         const absent = `0 ${"0".repeat(commitOid.length)}`;
         yield* execute({
           operation,
           cwd: input.cwd,
           args: [...longPaths, "update-index", "--index-info"],
-          stdin: Array.from(stagedIgnored, (entry) => `${absent}\t${entry}\n`).join(""),
+          stdin: unstage.map((entry) => `${absent}\t${entry}\n`).join(""),
           onSpawn,
         });
       }
+
+      // Checkout would apply the turn's new attributes, which clean only removes afterwards. One that
+      // was ignored or is older can be from before the turn, so it stays and still applies.
+      yield* Effect.addFinalizer((exit) =>
+        Exit.isFailure(exit)
+          ? Effect.forEach(addedRules, ({ file, content }) =>
+              fileSystem.writeFile(file, content).pipe(Effect.ignore),
+            )
+          : Effect.void,
+      );
+      yield* Effect.forEach(addedRules, ({ file }) => fileSystem.remove(file).pipe(Effect.ignore), {
+        discard: true,
+      });
 
       const { tracked, config } = yield* Effect.all(
         {
@@ -4474,13 +4443,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // An empty index and checkpoint have nothing for git restore's pathspec to match. The byte
       // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
       if (tracked.stdoutTruncated) {
-        const attributeSource = yield* checkpointAttributeSource(
-          operation,
-          input.cwd,
-          commitOid,
-          input.excludePaths,
-          ignoreCase,
-        );
         yield* keepUntouched;
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -4496,7 +4458,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             : {
                 args: [...restoreArgs, "--", ...scope],
               }),
-          env: attributeSource,
           onSpawn,
         });
         yield* restoreAll;
@@ -4580,7 +4541,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--pathspec-file-nul",
               ],
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
-              env: attributeSource,
             });
           }
         }
@@ -4588,7 +4548,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // The turn's ignore rules can still apply here: in a new file clean has yet to remove, or above
       // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
       if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
-        const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
         const exposed = new Set(
           yield* Effect.filter(
             yield* listUntrackedPaths(operation, input.cwd, scope),
