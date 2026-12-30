@@ -84,9 +84,24 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last at most an hour and every new one is minted
-  through the relay, so unlinking or account changes cut a device off without the host learning
-  about them. A device that wants a route independent of the relay pairs directly instead: over its
+- **Connect sessions never renew on the host while the relay answers.** They last at most an hour and
+  every new one is minted through the relay, so unlinking or account changes cut a device off without
+  the host learning about them.
+- **During an outage the host checks what the relay would.**
+  [`ConnectRenewal`](../../apps/server/src/cloud/ConnectRenewal.ts) then issues the next session to a
+  device it knows, for up to a day after the relay last approved it. It needs all of these, and none
+  of them may be dropped:
+  - The relay doesn't answer this host either. A client's word for it is not enough.
+  - The host's tunnel is connected. Removing a machine from the account deletes its tunnel at once,
+    so this proves the link without the relay.
+  - The device's last session, with its DPoP key, not revoked.
+  - A live Clerk session token from the same sign-in that session came from, so a device that was
+    signed out can't use another device's.
+- **Hosts only ever see Clerk's plain session token, and only through the tunnel.** The token clients
+  send to the relay comes from a JWT template and acts for the account. The plain one has no
+  audience, so the relay refuses it. A direct route can be plain HTTP, so even for one of those the
+  client renews through the tunnel, which is always HTTPS and doesn't need the relay.
+- **Pairing directly needs no T3 Connect.** A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client

@@ -17,8 +17,8 @@ const maxSplit = 8;
 const seamOverlap = 8;
 
 /**
- * How far before a frame its cells are drawn from, in CSS pixels. The engine draws only the cells from a viewport's
- * first track on, so the text of a cell before it, overflowing or merged into the frame, would vanish with that cell.
+ * How far before a frame its cells are drawn from, in CSS pixels. Overflowing text and a merged range's
+ * conditional formatting disappear when the cell they come from leaves the engine's viewport.
  */
 const reach = { x: 1024, y: 512 };
 
