@@ -1507,6 +1507,9 @@ function isStalePullRequestWatchStamp(
       candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
   );
   if (link === undefined) return true;
+  // Only a wake without remarks names a head. What someone wrote stays news after a merge or close.
+  const endedBySnapshot =
+    stamp.headSha !== null && pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt);
   if (stamp.watchEnded === true) {
     // The final notice outlives its watch, but a replacement watch supersedes it.
     const latestWatch = link.watch ?? link.endedWatch;
@@ -1523,15 +1526,13 @@ function isStalePullRequestWatchStamp(
       ),
     );
     return (
-      !endedWithNotice ||
-      link.endedWatch?.startedAt !== stamp.watchStartedAt ||
-      pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt)
+      !endedWithNotice || link.endedWatch?.startedAt !== stamp.watchStartedAt || endedBySnapshot
     );
   }
   return (
     link.watch.startedAt !== stamp.watchStartedAt ||
     (stamp.headSha !== null && link.watch.headSha !== stamp.headSha) ||
-    pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
+    endedBySnapshot
   );
 }
 
@@ -6260,7 +6261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : queuedMessageExists
             ? "has a queued message. Send it or remove it from the queue before settling."
             : watchNewsQueued
-              ? "has a pull request update its agent has not read yet. Let the agent read it, or remove it from the queue, before settling."
+              ? "has a pull request update its agent has not read yet. Resume the thread so the agent reads it, or stop watching or unlink the pull request, before settling."
               : awaitedSessionWorkExists
                 ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
                 : null;
@@ -6988,7 +6989,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
             );
           } else {
-            if (!existing) return thread;
+            if (
+              !existing ||
+              (command.replacesSyncedAt !== undefined &&
+                command.replacesSyncedAt !== existing.snapshot?.syncedAt)
+            ) {
+              return thread;
+            }
             const folded = foldDuplicatesInto(existing, links);
             pullRequests = folded.links.map((link) =>
               link === folded.existing

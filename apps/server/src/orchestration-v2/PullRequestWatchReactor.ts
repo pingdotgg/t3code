@@ -254,6 +254,8 @@ function planRead(
     detail:
       activity ||
       checksDue ||
+      // Closing and reopening between reads can leave the fingerprint unchanged.
+      group.targets.some(({ link }) => link.snapshot?.state === "closed") ||
       last.status !== fingerprint.status ||
       (fingerprint.checksTruncated === true &&
         now - last.detailAt >= QUIET_REREAD_MS &&
@@ -433,7 +435,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const refreshReopenedSnapshot = Effect.fn("PullRequestWatchReactor.refreshReopenedSnapshot")(
     function* (target: WatchTarget, detail: PullRequestDetail, now: number) {
       const { link, thread } = target;
-      if (link.snapshot === null) return;
+      if (link.snapshot?.state !== "closed") return;
       const uuid = yield* random.uuidV4();
       yield* engine.dispatch({
         type: "thread.pull-request-link.sync",
@@ -448,6 +450,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           syncedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
         },
         stack: link.stack,
+        replacesSyncedAt: link.snapshot.syncedAt,
       });
     },
   );
@@ -763,8 +766,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     const reference = referenceOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    const closed = group.targets.filter(({ link }) => link.snapshot?.state === "closed");
-    if (fingerprint !== null || restart || closed.length > 0) {
+    const snapshotEnded = group.targets.some(
+      ({ link }) => link.snapshot !== null && link.snapshot.state !== "open",
+    );
+    if (fingerprint !== null || restart || snapshotEnded) {
       yield* pullRequests.invalidate({ reference });
     }
     const [detailRead, activityRead] = yield* Effect.all(
@@ -823,11 +828,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       lastReads.delete(group.key);
       return yield* eachTarget(group, (target) => finished(group.key, target, detail));
     }
-    // The pull request reopened. The orchestrator refuses news against a closed snapshot, and the
-    // link sync skips settled threads, so nothing else would correct it.
-    yield* eachTarget({ ...group, targets: closed }, (target) =>
-      refreshReopenedSnapshot(target, detail, now),
-    );
+    // The orchestrator refuses news against a closed snapshot, and the link sync skips settled
+    // threads, so a reopened pull request's snapshot is corrected here.
+    yield* eachTarget(group, (target) => refreshReopenedSnapshot(target, detail, now));
 
     // A failed comments read leaves remarks incomplete, so the next pass reads them again;
     // checks, head and conflicts from the detail still reach the evaluator.

@@ -2084,6 +2084,22 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         });
       yield* read("review", { ...watch, wakes: 1 });
       yield* read("merged", null);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make(`${threadId}-snapshot`),
+        threadId,
+        ...key,
+        snapshot: {
+          state: "merged",
+          title: "Watched pull request",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: DateTime.formatIso(yield* DateTime.now),
+        },
+        stack: null,
+      });
       // A turn the provider failed leaves the queue held.
       const { runs } = yield* orchestrator.getThreadProjection(threadId);
       const now = yield* DateTime.now;
@@ -2120,12 +2136,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(yield* queued, 2);
 
       yield* orchestrator.dispatch({
-        type: "queued-run.cancel",
-        commandId: CommandId.make(`${threadId}-remove-review`),
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make(`${threadId}-unlink`),
         threadId,
-        runId: (yield* queued)[0]!.id,
+        ...key,
       });
-      yield* settle("settle-after-removal");
+      yield* settle("settle-after-unlink");
       assert.equal((yield* orchestrator.getThreadShell(threadId))?.settledOverride, "settled");
     }),
   );

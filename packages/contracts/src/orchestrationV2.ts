@@ -3943,6 +3943,8 @@ export const OrchestrationV2Command = Schema.Union([
     url: Schema.optional(TrimmedNonEmptyString),
     snapshot: ThreadPullRequestSnapshot,
     stack: Schema.NullOr(ThreadPullRequestStack),
+    /** Applies only while the link still has the snapshot synced at this time. */
+    replacesSyncedAt: Schema.optional(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.issue.link"),
