@@ -18,16 +18,24 @@ import {
   type ThreadGroup,
   sameThreadGroup,
   isListedThreadLineage,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadProviderStack,
+  type EnvironmentThread,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
@@ -184,6 +192,30 @@ export function threadTitleRowActions(
 }
 export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
 
+type RemovalTarget = {
+  readonly lineage: EnvironmentThreadShell["lineage"];
+  readonly subagents?: ReadonlyArray<
+    Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
+  >;
+};
+
+export function threadRemovalLookup(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  shells: { threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null> },
+  details: { threadAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThread | null> },
+) {
+  return (threadId: ThreadId): RemovalTarget | null => {
+    const ref = { environmentId, threadId };
+    const shell = registry.get(shells.threadShellAtom(ref));
+    // Archived children can lack a shell. Only read mounted details to avoid opening a stream.
+    const detail = details.threadAtom(ref);
+    const cached = registry.getNodes().has(detail) ? registry.get(detail)?.projection : null;
+    if (!cached) return shell;
+    return { lineage: shell?.lineage ?? cached.thread.lineage, subagents: cached.subagents };
+  };
+}
+
 // Links and merge-back can leave earlier copies of the same thread in the stack.
 export function routesAfterThreadRemoval<
   Route extends { readonly name: string; readonly params?: object | undefined },
@@ -191,7 +223,7 @@ export function routesAfterThreadRemoval<
   routes: readonly Route[],
   thread: ScopedThreadRef,
   action: "archive" | "delete",
-  lookup: (id: ThreadId) => Pick<EnvironmentThreadShell, "lineage"> | null,
+  lookup: (id: ThreadId) => RemovalTarget | null,
 ) {
   const top = routes.at(-1);
   const target = top?.params as ScopedThreadRef | undefined;
@@ -207,11 +239,28 @@ export function routesAfterThreadRemoval<
     while (current !== thread.threadId) {
       if (seen.has(current)) return false;
       seen.add(current);
-      const lineage = lookup(current)?.lineage;
-      if (!lineage?.parentThreadId) return false;
-      // Archive closes direct side chats even when delegated work continues.
-      if (action === "archive")
-        return lineage.sideChat === true && lineage.parentThreadId === thread.threadId;
+      const child = lookup(current);
+      if (!child) {
+        // An archived intermediate child may be known only by its parent's task record.
+        return (
+          action === "delete" &&
+          lookup(thread.threadId)?.subagents?.some(
+            (task) => task.threadId === thread.threadId && task.childThreadId === current,
+          ) === true
+        );
+      }
+      const { lineage } = child;
+      if (!lineage.parentThreadId) return false;
+      if (action === "archive") {
+        if (!lineage.sideChat || lineage.parentThreadId !== thread.threadId) return false;
+        // The server skips side chats with active delegated tasks when archiving their parent.
+        return !child.subagents?.some(
+          (task) =>
+            task.origin === "app_owned" &&
+            task.childThreadId !== null &&
+            isOrchestrationV2WorkActive(task.status),
+        );
+      }
       if (lineage.relationshipToParent !== "subagent" && !lineage.sideChat) return false;
       current = lineage.parentThreadId;
     }

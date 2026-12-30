@@ -125,7 +125,35 @@ it("leaves the removed thread and its pages without losing independent forks", (
   expect(keep("archive", agent)).toEqual([other, child, pr, inherited]);
   const sideChat = { ...fork, sideChat: true };
   expect(keep("archive", sideChat)).toEqual([other, pr]);
+  const task = {
+    threadId,
+    origin: "app_owned",
+    childThreadId: ThreadId.make("side"),
+    status: "running",
+  } as const;
+  const busySideChat = () => ({
+    lineage: sideChat,
+    subagents: [{ ...task, threadId: child.params.threadId }],
+  });
+  expect(routesAfterThreadRemoval([child, parent], parent.params, "archive", busySideChat)).toEqual(
+    [child],
+  );
+  expect(routesAfterThreadRemoval([child, parent], parent.params, "delete", busySideChat)).toEqual(
+    [],
+  );
   const nested = { ...agent, parentThreadId: ThreadId.make("side") };
+  const withArchivedParent = (owner: ThreadId) =>
+    routesAfterThreadRemoval([child, parent], parent.params, "delete", (id) => {
+      if (id === child.params.threadId) return { lineage: nested };
+      if (id === threadId)
+        return {
+          lineage: { ...fork, parentThreadId: null, relationshipToParent: null },
+          subagents: [{ ...task, threadId: owner }],
+        };
+      return null;
+    });
+  expect(withArchivedParent(threadId)).toEqual([]);
+  expect(withArchivedParent(ThreadId.make("sibling"))).toEqual([child]);
   expect(
     routesAfterThreadRemoval(stack, parent.params, "delete", (id) => ({
       lineage: id === child.params.threadId ? nested : sideChat,

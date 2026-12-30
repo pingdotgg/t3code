@@ -5,6 +5,7 @@ import {
   threadTitleActions,
   threadTitleDeadline,
   threadTitleRowActions,
+  threadRemovalLookup,
   routesAfterThreadRemoval,
   type ThreadTitleRowAction,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -89,16 +90,15 @@ export function useThreadTitleMenu(
       destructive: true,
     },
   };
+  const lookup = threadRemovalLookup(
+    appAtomRegistry,
+    environmentId,
+    environmentThreadShells,
+    environmentThreadDetails,
+  );
   const leave = (action: "archive" | "delete") => {
     const state = navigation.getState();
-    const routes = routesAfterThreadRemoval(state.routes, ref, action, (threadId) => {
-      const target = { environmentId, threadId };
-      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
-      if (shell || action !== "delete") return shell;
-      const detail = environmentThreadDetails.threadAtom(target);
-      if (!appAtomRegistry.getNodes().has(detail)) return null;
-      return appAtomRegistry.get(detail)?.projection.thread ?? null;
-    });
+    const routes = routesAfterThreadRemoval(state.routes, ref, action, lookup);
     if (routes?.length) navigation.reset({ ...state, index: routes.length - 1, routes });
   };
   const run: Record<ThreadTitleRowAction, () => unknown> = {

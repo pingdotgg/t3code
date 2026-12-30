@@ -10,6 +10,7 @@ import {
   threadTitleActions,
   threadTitleDeadline,
   threadTitleRowActions,
+  threadRemovalLookup,
   type ThreadTitleRowAction,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -149,15 +150,14 @@ export function ThreadHeader(props: {
     }
     const ref = { environmentId, threadId: thread.id };
 
+    const lookup = threadRemovalLookup(
+      appAtomRegistry,
+      environmentId,
+      environmentThreadShells,
+      environmentThreadDetails,
+    );
     const leave = (action: "archive" | "delete") =>
-      leaveRemovedThread(navigation, ref, action, (threadId) => {
-        const target = { environmentId, threadId };
-        const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
-        if (shell || action !== "delete") return shell;
-        const detail = environmentThreadDetails.threadAtom(target);
-        if (!appAtomRegistry.getNodes().has(detail)) return null;
-        return appAtomRegistry.get(detail)?.projection.thread ?? null;
-      });
+      leaveRemovedThread(navigation, ref, action, lookup);
     const regenerating = thread.titleRegeneration != null;
     const never = thread.autoSettleDisabledAt != null;
     const rowActions = {
