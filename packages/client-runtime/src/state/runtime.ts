@@ -999,11 +999,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   };
 }
 
-/**
- * Closes a finite stream's inner scope with `Exit.void` on `Cause.Done`.
- * `Atom.makeStream` catches `Cause.Done` outside `Effect.scopedWith`, which otherwise
- * closes scoped RPC client spans as failed with `Cause/Done` when `completeWhen` stops them.
- */
+// Atom closes its stream scope with the raw `Cause.Done`, which marks the RPC span of a completed
+// subscription as failed. `Stream.scoped` does not help: `Stream.unwrap` still gets the outer scope.
 const closeScopeOnDone = <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
   Stream.fromChannel(
     Channel.fromTransformBracket((upstream, _scope, forkedScope) =>
