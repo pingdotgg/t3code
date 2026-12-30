@@ -349,6 +349,7 @@ function PrimaryActionButton(props: {
 
 function ProjectPathInput(props: {
   readonly value: string;
+  readonly disabled?: boolean;
   readonly onChangeText: (value: string) => void;
   readonly onSubmit: () => void;
 }) {
@@ -358,6 +359,7 @@ function ProjectPathInput(props: {
       accessibilityLabel={gt`Folder path`}
       className="rounded-[24px] px-4 py-0 text-base leading-snug"
       value={props.value}
+      editable={!props.disabled}
       onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
       autoCapitalize="none"
       autoCorrect={false}
@@ -1148,6 +1150,7 @@ function FolderBrowser(props: {
   readonly cloning?: boolean;
   /** Adds a "Use default" row for the environment's New project folder. */
   readonly onUseDefault?: ((path: string) => void) | undefined;
+  readonly disabled?: boolean;
 }) {
   const defaultPath = props.onUseDefault ? props.environment.newProjectsRoot : null;
   const messages = useMessages();
@@ -1240,6 +1243,7 @@ function FolderBrowser(props: {
               />
             }
             isFirst={!defaultPath}
+            disabled={props.disabled}
             right={null}
             onPress={() => {
               if (browsePath.parentPath) {
@@ -1263,6 +1267,7 @@ function FolderBrowser(props: {
               />
             }
             isFirst={index === 0 && !browsePath.canBrowseUp && !defaultPath}
+            disabled={props.disabled}
             right={null}
             onPress={() => {
               void props.navigateToBrowsePath({
@@ -1955,7 +1960,12 @@ export function AddProjectDestinationScreen(props: {
       ) : null}
       {environment ? (
         <>
-          <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
+          <ProjectPathInput
+            value={pathInput}
+            disabled={isSubmitting}
+            onChangeText={setPathInput}
+            onSubmit={submitPath}
+          />
           <PrimaryActionButton
             label={
               clonedProject
@@ -1980,6 +1990,7 @@ export function AddProjectDestinationScreen(props: {
             setPathInput={setPathInput}
             pinnedDirectoryName={cloneDirectoryName}
             cloning={Boolean(remoteUrl)}
+            disabled={isSubmitting}
           />
         </>
       ) : (
