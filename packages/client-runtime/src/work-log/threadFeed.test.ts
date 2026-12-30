@@ -423,10 +423,12 @@ it.each([undefined, "final_answer"] as const)("folds settled wakes, phase=%s", (
   const feedFor = (
     intervening: OrchestrationV2TurnItem[] = [],
     closing: OrchestrationV2TurnItem[] = [reply("final", "wake-b", 21, 11)],
+    opening: OrchestrationV2TurnItem[] = [],
   ) =>
     buildThreadFeed(
       [
         userMessage(at(1)),
+        ...opening,
         command(at(2)),
         ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
           ...base(`child-${id}`, at(2), index + 2),
@@ -555,6 +557,7 @@ it.each([undefined, "final_answer"] as const)("folds settled wakes, phase=%s", (
   expect(settledRows([steer("wake-a", 12, 8), reply("steered", "wake-a", 13, 9)])).toContain(
     "steered",
   );
+  expect(settledRows([], undefined, [steer("run-1", 1, 0)])).toContain("launched");
   for (const cutOffState of [{ phase: "partial_answer" }, { status: "interrupted" }] as const) {
     const cutOff = {
       ...reply("cut-off", "wake-b", 21, 11),

@@ -1621,6 +1621,8 @@ interface FeedRunGroup {
   startBoundary: string | null;
   /** Each steer after the run has output starts a segment at this index into `entries`. */
   steerSegments: Array<{ startIndex: number; steer: ThreadFeedEntry }>;
+  /** A steer before the run's first output starts no segment. */
+  steeredBeforeOutput: boolean;
   /** Each wake run folded into this run starts at this index into `entries`. */
   wakeSegments: Array<{ startIndex: number; runId: RunId }>;
   /** Every folded wake notice's index into `entries`; one wake run can take several. */
@@ -1662,6 +1664,7 @@ function groupFeedEntriesByRun(
     if (runId != null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
   }
   const groupsByRunId = new Map<RunId, FeedRunGroup>();
+  const steeredBeforeOutputRunIds = new Set<RunId>();
   let runlessKey: RunId | null = null;
   let responseKey: RunId | null = null;
   let pendingUserBoundary: string | null = null;
@@ -1671,20 +1674,21 @@ function groupFeedEntriesByRun(
   let previousKey: RunId | null = null;
   for (const [index, entry] of feed.entries()) {
     if (entry.type === "message" && entry.message.role === "user") {
-      const steerGroup =
+      const steerRunId =
         isSteerMessage(entry.message) && entry.message.runId != null
-          ? groupsByRunId.get(
-              foldTargets?.get(entry.message.runId) ??
-                wakeTargetByRunId.get(entry.message.runId) ??
-                entry.message.runId,
-            )
-          : undefined;
+          ? (foldTargets?.get(entry.message.runId) ??
+            wakeTargetByRunId.get(entry.message.runId) ??
+            entry.message.runId)
+          : null;
+      const steerGroup = steerRunId === null ? undefined : groupsByRunId.get(steerRunId);
       if (steerGroup && steerGroup.entries.length > 0) {
         // Back-to-back steers split once, after the last of them.
         if (steerGroup.steerSegments.at(-1)?.startIndex === steerGroup.entries.length) {
           steerGroup.steerSegments.pop();
         }
         steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
+      } else if (steerRunId !== null) {
+        steeredBeforeOutputRunIds.add(steerRunId);
       }
       pendingUserBoundary = entry.message.createdAt;
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
@@ -1730,6 +1734,7 @@ function groupFeedEntriesByRun(
         runless: runId === runlessKey,
         startBoundary: responseKey === runId ? pendingUserBoundary : null,
         steerSegments: [],
+        steeredBeforeOutput: steeredBeforeOutputRunIds.has(runId),
         wakeSegments: [],
         wakeNoticeIndexes: new Set(),
       };
@@ -1786,7 +1791,9 @@ function deriveFeedFoldRetainedAssistantIds(
     }
     const superseded = foldBackgroundUpdates
       ? selectSupersededTurnFoldUpdateIds(replies)
-      : selectSupersededWakeAnswerIds(replies);
+      : selectSupersededWakeAnswerIds(
+          group.steeredBeforeOutput ? [{ kind: "steer" }, ...replies] : replies,
+        );
     for (const id of superseded) retained.delete(id);
     for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
       retained.add(id);
