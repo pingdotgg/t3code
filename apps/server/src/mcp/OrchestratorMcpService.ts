@@ -1403,6 +1403,8 @@ function agentReadItem(
     title,
     text,
     textTruncated,
+    phase: _phase,
+    delivery: _delivery,
     ...item
   }: OrchestratorMcpThreadReadItem,
 ): OrchestratorMcpThreadReadItem {
@@ -1795,6 +1797,9 @@ function timelineItem(
     type: input.row.item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
+    ...(input.row.item.type === "assistant_message"
+      ? withoutUnset({ phase: input.row.item.phase, delivery: input.row.item.delivery })
+      : {}),
     title: input.row.item.title,
     ...(description === undefined
       ? {}
@@ -2708,6 +2713,7 @@ const make = Effect.gen(function* () {
               messageRunIds: resultRunIds,
               turnItemRunIds: resultRunIds,
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+              steerUserMessagesOnly: true,
             })
             .pipe(Effect.mapError(threadManagementFailure));
     const resultText = (run: OrchestrationV2Run) =>
@@ -4762,6 +4768,7 @@ const make = Effect.gen(function* () {
               messageRunIds: [run.id],
               turnItemRunIds: [run.id],
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+              steerUserMessagesOnly: true,
             })
             .pipe(Effect.mapError(threadRecordFailure("acknowledge")));
           if (

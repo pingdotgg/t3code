@@ -664,6 +664,9 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
   type: Schema.String,
+  /** An assistant message's phase and delivery, for linked environments; agents do not get them. */
+  phase: Schema.optional(Schema.String),
+  delivery: Schema.optional(Schema.String),
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),

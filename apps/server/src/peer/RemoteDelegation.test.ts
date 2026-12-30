@@ -107,7 +107,8 @@ interface TimelineEntry {
   readonly id: TurnItemId;
   readonly runId: RunId;
   readonly text: string;
-  readonly type: "assistant_message" | "error";
+  readonly type: "assistant_message" | "user_message" | "error";
+  readonly phase?: "commentary";
 }
 
 interface BoxThread {
@@ -546,9 +547,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           .map((entry, index) => ({ ...entry, position: index + 1 }));
         const visible =
           options.itemId === undefined
-            ? replies.filter(
-                (entry) => options.view === "activity" || entry.type === "assistant_message",
-              )
+            ? replies.filter((entry) => options.view === "activity" || entry.type !== "error")
             : replies.filter((entry) => entry.id === options.itemId);
         const pageSize = yield* Ref.get(thread.pageSize);
         const matching =
@@ -558,7 +557,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 .slice(0, pageSize)
             : visible.filter((entry) => entry.position < beforePosition).slice(-pageSize);
         return {
-          items: matching.map(({ id, runId: itemRunId, text, position, type }) => {
+          items: matching.map(({ id, runId: itemRunId, text, position, type, ...entry }) => {
             const baseItem = {
               id,
               threadId,
@@ -587,13 +586,25 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       retryable: null,
                     },
                   }
-                : {
-                    ...baseItem,
-                    type: "assistant_message",
-                    messageId: MessageId.make(`message:${id}`),
-                    text,
-                    streaming: false,
-                  };
+                : type === "user_message"
+                  ? {
+                      ...baseItem,
+                      type: "user_message",
+                      messageId: MessageId.make(`message:${id}`),
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      inputIntent: "steer",
+                      text,
+                      attachments: [],
+                    }
+                  : {
+                      ...baseItem,
+                      type: "assistant_message",
+                      messageId: MessageId.make(`message:${id}`),
+                      text,
+                      streaming: false,
+                      ...("phase" in entry ? { phase: entry.phase } : {}),
+                    };
             return {
               position,
               visibility: "local" as const,
@@ -1938,7 +1949,12 @@ it.effect.each([
         const pages = reads.filter((read) => read.itemId === undefined && read.limit === 100);
         const cursors = pages.map((read) => read.beforePosition);
         expect(cursors[0]).toBe(Number.MAX_SAFE_INTEGER);
-        if (last) expect(pages).toHaveLength(1);
+        if (scenario === "no-run" || scenario === "interrupted") expect(pages).toHaveLength(1);
+        // A completed run is read back to its start for steers, without whole texts.
+        if (modelNote) {
+          expect(pages.length).toBeGreaterThan(1);
+          for (const read of pages.slice(1)) expect(read.maxCharsPerItem).toBe(400);
+        }
         if (refusal !== undefined) {
           // Asked once, then scanned from the start with the cursor every peer accepts.
           expect(cursors.slice(1).every((cursor) => cursor === undefined)).toBe(true);
@@ -1956,6 +1972,58 @@ it.effect.each([
       Effect.provideService(FetchHttpClient.Fetch, fetch),
     );
   }),
+);
+
+it.effect.each(["current", "older-peer"] as const)(
+  "[#69153] a task steered there delivers its report and the answer to the steer (%s)",
+  (peer) =>
+    Effect.gen(function* () {
+      const { fetch } = captureThreadReads(yield* FetchHttpClient.Fetch, (input) =>
+        peer === "current" || input.beforePosition === undefined ? undefined : refusals[peer],
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { thread, offers, a } = yield* setupDelegation();
+          const delegated = yield* delegateToBox(a);
+          const report = "Review findings. ".repeat(2_000);
+          const item = (
+            id: string,
+            type: TimelineEntry["type"],
+            text: string,
+            phase?: "commentary",
+          ): TimelineEntry => ({
+            id: TurnItemId.make(id),
+            runId: boxRunId,
+            type,
+            text,
+            ...(phase === undefined ? {} : { phase }),
+          });
+          yield* Ref.set(thread.timeline, [
+            item("note", "assistant_message", "Reading the diff.", "commentary"),
+            item("report", "assistant_message", report),
+            item("steer", "user_message", "Did the tests pass?"),
+            item("answer", "assistant_message", "TESTS_PASSED"),
+          ]);
+          yield* Ref.set(thread.status, "completed");
+          yield* Deferred.succeed(thread.finished, undefined);
+          const result = `${report}\n\nTESTS_PASSED`;
+          expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+            status: "completed",
+            result,
+          });
+          const offered = yield* SubscriptionRef.changes(offers).pipe(
+            Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),
+            Stream.runHead,
+          );
+          expect(Option.isSome(offered)).toBe(true);
+          const status = yield* a.call("task_status", { taskId: delegated.taskId });
+          expect(status.structuredContent).toMatchObject({ summary: result });
+        }),
+      ).pipe(
+        Effect.provide(NodeHttpServer.layerTest),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
+    }),
 );
 
 it.effect("fails the task when its thread there is gone, or the link here is", () =>

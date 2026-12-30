@@ -224,7 +224,7 @@ export const LAST_REPLY_TURN_ITEM_TYPES = [
   "run_interrupt_result",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
-/** Delegated tasks also need the boundaries between replies in a steered run. */
+/** Delegated tasks also need the steers between replies; load with `steerUserMessagesOnly`. */
 export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   ...LAST_REPLY_TURN_ITEM_TYPES,
   "user_message",
@@ -356,6 +356,49 @@ export function subagentResultForRun(
 
 type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
 
+/**
+ * The answers a run gave before each message that steered it, without its last reply. `items` are
+ * the run's messages in order; its opening message has no reply before it, so it may be among them.
+ * Without a phase, nothing tells a short decision from a progress note, so every reply that is not
+ * recognizably narration counts: an extra note costs less than a lost answer.
+ */
+export function repliesBeforeSteers<
+  Item extends {
+    readonly type: string;
+    readonly status: OrchestrationV2TurnItem["status"];
+    readonly text?: string | null | undefined;
+    readonly phase?: string | undefined;
+    readonly delivery?: string | undefined;
+    readonly streaming?: boolean | undefined;
+  },
+>(items: ReadonlyArray<Item>): ReadonlyArray<Item> {
+  const isSteer = (item: Item) => item.type === "user_message" && item.status === "completed";
+  const lastSteer = items.findLastIndex(isSteer);
+  if (lastSteer <= 0) return [];
+  const lastReply = items.findLast((item) => item.type === "assistant_message");
+  const replies: Item[] = [];
+  let segment: Item[] = [];
+  for (const item of items.slice(0, lastSteer + 1)) {
+    if (item === lastReply) break;
+    if (isSteer(item)) {
+      const finals = segment.filter((reply) => reply.phase === "final_answer");
+      replies.push(...(finals.length > 0 ? finals : segment));
+      segment = [];
+    } else if (
+      item.type === "assistant_message" &&
+      item.text?.trim() &&
+      item.status === "completed" &&
+      !item.streaming &&
+      item.delivery !== "async" &&
+      (item.phase === "final_answer" ||
+        (item.phase === undefined && !isShortInterimNarration(item.text.trim())))
+    ) {
+      segment.push(item);
+    }
+  }
+  return replies;
+}
+
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
@@ -377,27 +420,9 @@ function resultOfRun(
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const turnItem = items.findLast((item) => item.type === "assistant_message") ?? null;
-  // Without a phase, nothing tells a short decision from a progress note, so keep every reply
-  // that is not recognizably narration: an extra note costs less than a lost answer.
-  const earlierReplies: AssistantItem[] = [];
-  let segment: AssistantItem[] = [];
-  for (const item of items) {
-    if (item === turnItem) break;
-    if (item.type === "user_message") {
-      const finals = segment.filter((reply) => reply.phase === "final_answer");
-      earlierReplies.push(...(finals.length > 0 ? finals : segment));
-      segment = [];
-    } else if (
-      item.type === "assistant_message" &&
-      item.status === "completed" &&
-      !item.streaming &&
-      item.delivery !== "async" &&
-      (item.phase === "final_answer" ||
-        (item.phase === undefined && !isShortInterimNarration(item.text.trim())))
-    ) {
-      segment.push(item);
-    }
-  }
+  const earlierReplies = repliesBeforeSteers(items).filter(
+    (item) => item.type === "assistant_message",
+  );
   const messages = projection.messages.filter(
     (candidate) =>
       candidate.runId === run.id &&

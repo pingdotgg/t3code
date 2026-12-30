@@ -12,6 +12,7 @@ import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -38,9 +39,13 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
-import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  repliesBeforeSteers,
+  withExecutedModelNote,
+} from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -67,6 +72,10 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+
+const isReply = (item: OrchestratorMcpThreadTimelineItem) => item.type === "assistant_message";
+const isMessage = (item: OrchestratorMcpThreadTimelineItem) =>
+  item.type === "user_message" || isReply(item);
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -749,16 +758,18 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * Finds the last reply and error of `runId` on the task's thread there, newest page first.
+   * Finds the messages and last error of `runId` on the task's thread there, newest page first.
    * Items are stored in run order, so the read ends at the result or at an earlier run's item.
+   * With `wholeRun` a reply does not end it, as only the messages before one show a steer.
    */
   const findNewestFirst = Effect.fnUntraced(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId | null,
     failed: boolean,
+    wholeRun: boolean,
   ) {
-    let reply: OrchestratorMcpThreadTimelineItem | undefined;
+    let messages: ReadonlyArray<OrchestratorMcpThreadTimelineItem> = [];
     let error: OrchestratorMcpThreadTimelineItem | undefined;
     let run: OrchestratorMcpThreadRun | undefined;
     let olderRuns: ReadonlySet<RunId> = new Set();
@@ -774,11 +785,12 @@ const make = Effect.gen(function* () {
         // Only the newest page is likely to hold the result; a later one is read for its ids.
         ...(oldest === undefined
           ? { runLimit: 50, maxCharsPerItem: 20_000 }
-          : { maxCharsPerItem: 1 }),
+          : { maxCharsPerItem: wholeRun ? TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS : 1 }),
       });
+      const overlap = read.items.findIndex((item) => item.itemId === oldest?.itemId);
       // Pages overlap by one item. Without it, a late item of an older run moved the positions.
-      if (oldest !== undefined && !read.items.some((item) => item.itemId === oldest?.itemId)) {
-        reply = undefined;
+      if (oldest !== undefined && overlap === -1) {
+        messages = [];
         seen = false;
         oldest = undefined;
         beforePosition = Number.MAX_SAFE_INTEGER;
@@ -795,10 +807,12 @@ const make = Effect.gen(function* () {
             .map((candidate) => candidate.runId),
         );
       }
-      const own = read.items.filter((item) => runId === null || item.runId === runId);
-      reply ??= own.findLast((item) => item.type === "assistant_message");
+      const own = (oldest === undefined ? read.items : read.items.slice(0, overlap)).filter(
+        (item) => runId === null || item.runId === runId,
+      );
+      messages = [...own.filter(isMessage), ...messages];
       if (failed) error = own.findLast((item) => item.type === "error");
-      if ((failed ? error : reply) !== undefined) break;
+      if (error !== undefined || (!failed && !wholeRun && messages.some(isReply))) break;
       // A steer can wait among another run's items, so a user message marks no boundary.
       const placed = read.items.filter(
         (item) => item.runId !== null && item.type !== "user_message",
@@ -815,7 +829,7 @@ const make = Effect.gen(function* () {
         oldest = undefined;
       }
     }
-    return { reply, error, run };
+    return { messages, error, run };
   });
 
   /** The same for a peer too old to page backwards: scans the thread from its start. */
@@ -824,9 +838,9 @@ const make = Effect.gen(function* () {
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId | null,
     failed: boolean,
-    probeSuccess: boolean,
+    wholeRun: boolean,
   ) {
-    let reply: OrchestratorMcpThreadTimelineItem | undefined;
+    const messages: Array<OrchestratorMcpThreadTimelineItem> = [];
     let error: OrchestratorMcpThreadTimelineItem | undefined;
     // Linked peers read newest first without a cursor, so this scan runs forward. It starts
     // after position 0, the message that started the thread, which no run's reply can precede;
@@ -847,10 +861,9 @@ const make = Effect.gen(function* () {
         afterPosition,
       });
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
-      reply =
-        read.items.findLast(
-          (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-        ) ?? reply;
+      const isOwn = (item: OrchestratorMcpThreadTimelineItem) =>
+        runId === null || item.runId === runId;
+      messages.push(...read.items.filter((item) => isOwn(item) && isMessage(item)));
       if (failed) {
         error =
           read.items.findLast(
@@ -858,7 +871,7 @@ const make = Effect.gen(function* () {
           ) ?? error;
       }
       if (!read.hasMore || read.nextPosition === null) break;
-      if (!failed && probeSuccess && !tailProbed) {
+      if ((wholeRun || runId === null) && !tailProbed) {
         tailProbed = true;
         const tailPosition = Math.floor((read.thread.itemCount - 1) / 100) * 100 - 1;
         if (tailPosition > read.nextPosition) {
@@ -869,48 +882,36 @@ const make = Effect.gen(function* () {
             maxCharsPerItem: 20_000,
             afterPosition: tailPosition,
           });
-          const tailReply = tail.items.findLast(
-            (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-          );
-          if (!tail.hasMore && tailReply !== undefined) {
-            reply = tailReply;
-            break;
-          }
+          const own = tail.items.filter((item) => isOwn(item) && isMessage(item));
+          // Another run's reply before this run's messages shows that they are all here.
+          const start = tail.items.findIndex(isOwn);
+          if (
+            !tail.hasMore &&
+            own.some(isReply) &&
+            (runId === null ||
+              tail.items.slice(0, start).some((item) => item.runId !== null && isReply(item)))
+          )
+            return { messages: own, error, run };
         }
       }
       afterPosition = read.nextPosition;
       remainingItems = read.thread.itemCount - afterPosition - 1;
     }
-    return { reply, error, run };
+    return { messages, error, run };
   });
 
-  /**
-   * The last reply `runId` gave on the task's thread there, which is its
-   * result, read whole however long it is. A failed run prefers its error
-   * from the activity view over an earlier reply, without taking another run's.
-   * Led by a note when its provider reported running another model than it asked for.
-   */
-  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+  /** The item's text, read whole however long it is. */
+  const wholeText = Effect.fnUntraced(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
-    runId: RunId | null,
-    failed = false,
-    probeSuccess = true,
+    item: OrchestratorMcpThreadTimelineItem,
   ) {
-    const newestFirst = yield* findNewestFirst(scope, remote, runId, failed).pipe(
-      Effect.catchIf(PeerForwarding.refusesBeforePosition, () => Effect.undefined),
-    );
-    const { run, error, ...found } =
-      newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
-    const reply = error ?? found.reply;
-    const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
-    let text = reply.text ?? "";
-    let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
+    let text = item.text ?? "";
+    let textOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
       const rest = yield* forwarding.readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
-        itemId: reply.itemId,
+        itemId: item.itemId,
         textOffset,
         maxCharsPerItem: 20_000,
         runLimit: 1,
@@ -920,6 +921,35 @@ const make = Effect.gen(function* () {
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
+    return text;
+  });
+
+  /**
+   * The result of `runId` on the task's thread there: its last reply, after what a completed run
+   * answered before each steer. A failed run prefers its error over an earlier reply.
+   * Led by a note when its provider reported running another model than it asked for.
+   */
+  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId | null,
+    status?: OrchestrationV2Run["status"],
+  ) {
+    const failed = status === "failed";
+    const wholeRun = status === "completed";
+    const newestFirst = yield* findNewestFirst(scope, remote, runId, failed, wholeRun).pipe(
+      Effect.catchIf(PeerForwarding.refusesBeforePosition, () => Effect.undefined),
+    );
+    const { run, error, ...found } =
+      newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, wholeRun));
+    const reply = error ?? found.messages.findLast(isReply);
+    const executedModel = run?.executedModel ?? undefined;
+    if (reply === undefined) return { text: undefined, executedModel };
+    const earlier = wholeRun ? repliesBeforeSteers(found.messages) : [];
+    const texts = yield* Effect.forEach([...earlier, reply], (item) =>
+      wholeText(scope, remote, item),
+    );
+    const text = texts.join("\n\n");
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
@@ -1274,7 +1304,7 @@ const make = Effect.gen(function* () {
         });
         const reply =
           owner?.result == null
-            ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
+            ? yield* lastReply(scope, remote, runId, status)
             : { text: owner.result, executedModel: owner.executedModel };
         yield* complete(
           parentThreadId,
