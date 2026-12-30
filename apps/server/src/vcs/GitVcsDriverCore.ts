@@ -67,6 +67,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
+import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -96,6 +97,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { windowsMountFor } from "../workspace/windowsDriveMount.ts";
+import { workspaceKey } from "../workspace/workspaceLease.ts";
 
 const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
 
@@ -347,7 +349,8 @@ interface GitRefsSnapshot {
 interface ExecuteGitOptions {
   stdin?: string | Uint8Array | undefined;
   timeoutMs?: number | null | undefined;
-  allowNonZeroExit?: boolean | undefined;
+  // A function gets stderr and allows only the failures it recognizes.
+  allowNonZeroExit?: boolean | ((stderr: string) => boolean) | undefined;
   fallbackErrorDetail?: string | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   maxOutputBytes?: number | undefined;
@@ -1158,11 +1161,13 @@ function isRefLockFailure(stderr: string): boolean {
 }
 
 // Covers a stalled or dropped HTTP(S) transfer, not a refused connection or an HTTP status.
+// "unable to access" has no curl code, and curl's words vary by version, protocol and TLS library.
+// curl also repeats host names, and a name like closed.example.com says nothing about a drop.
 function isHttpTransferFailure(stderr: string): boolean {
   return stderr
     .split(/\r?\n/)
     .some((line) =>
-      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+: Operation too slow\b)/i.test(
+      /^(?:error: RPC failed; curl \d+ |fatal: unable to access .+':.* (?:Operation too slow|(?:Recv|Send) failure|reset|closed|EOF|Empty reply|the peer|partial file|bytes missing|framing layer|SSL_ERROR_SYSCALL|non-properly terminated|(?:pull|push) function|receive handshake)(?![\w.-]*\w))/i.test(
         line.trim(),
       ),
     );
@@ -2312,7 +2317,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () => Effect.delay(run, "50 millis"),
       ),
       Effect.flatMap((result) => {
-        if (options.allowNonZeroExit || result.exitCode === 0) {
+        const allowed =
+          typeof options.allowNonZeroExit === "function"
+            ? options.allowNonZeroExit(result.stderr)
+            : options.allowNonZeroExit;
+        if (allowed || result.exitCode === 0) {
           return Effect.succeed(result);
         }
         const detail = prePush?.failedDetail() ?? null;
@@ -6108,6 +6117,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // git add takes --pathspec-from-file from Git 2.25; older Git keeps the argument form.
   const supportsPathspecFromFile = (cwd: string) => gitAtLeast(cwd, 25);
 
+  const isNulFailure = (stderr: string) => isNulFileFailure(stderr, hostPlatform);
+  // Names the other files of a folder that holds one named NUL.
+  const leaveOutNulFiles = (
+    cwd: string,
+    filePaths: readonly string[],
+    env: NodeJS.ProcessEnv | undefined,
+  ) =>
+    Effect.forEach(
+      filePaths,
+      (filePath) => {
+        if (isNulFile(filePath, hostPlatform)) return Effect.succeed([]);
+        if (!filePath.endsWith("/")) return Effect.succeed([filePath]);
+        return executeGit(
+          "GitVcsDriver.commit.selectedFolder",
+          cwd,
+          [
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
+            "--",
+            `:(top,literal)${filePath}`,
+          ],
+          { env, maxOutputBytes: Number.POSITIVE_INFINITY },
+        ).pipe(
+          Effect.map((result) => {
+            const files = splitNullSeparatedGitStdoutPaths(result);
+            const others = files.filter((file) => !isNulFile(file, hostPlatform));
+            return others.length < files.length ? others : [filePath];
+          }),
+        );
+      },
+      { concurrency: 4 },
+    ).pipe(Effect.map((paths) => paths.flat()));
+
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
     filePaths?: readonly string[],
@@ -6277,21 +6323,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { env, stdin: ignoredSelection.stdin },
         );
       }
-      const remainingFilePaths =
-        stagedIgnored.size > 0
-          ? filePaths.filter((filePath) => !stagedIgnored.has(filePath))
-          : filePaths;
-      if (remainingFilePaths.length > 0) {
-        const addSelection =
-          remainingFilePaths.length === filePaths.length
-            ? selection
-            : commitPathspecs(remainingFilePaths, fromStdin);
-        yield* runGit(
+      const addSelected = Effect.fnUntraced(function* (
+        paths: readonly string[],
+        allowNonZeroExit?: ExecuteGitOptions["allowNonZeroExit"],
+      ) {
+        const remaining = paths.filter((filePath) => !stagedIgnored.has(filePath));
+        if (remaining.length === 0) return true;
+        const { args, stdin } = commitPathspecs(remaining, fromStdin);
+        const added = yield* executeGit(
           "GitVcsDriver.commit.addSelected",
           cwd,
-          [...config, "add", "-A", ...addSelection.args],
-          { env, stdin: addSelection.stdin },
+          [...config, "add", "-A", ...args],
+          { env, stdin, allowNonZeroExit },
         );
+        return added.exitCode === 0;
+      });
+      if (!(yield* addSelected(filePaths, isNulFailure))) {
+        const others = yield* leaveOutNulFiles(cwd, filePaths, env);
+        yield* addSelected(others);
+        // git commit --only refuses a path that Git does not know, such as a folder with only a NUL
+        // file. It never adds untracked files, so other folders stay whole and keep deletions that
+        // are already staged. With nothing left, the original selection finds nothing to commit.
+        const known = [...others, ...stagedIgnored.keys()];
+        const kept = filePaths.filter((filePath) =>
+          filePath.endsWith("/")
+            ? known.some((file) => file.startsWith(filePath))
+            : !isNulFile(filePath, hostPlatform),
+        );
+        if (kept.length > 0) {
+          return { ...commitPathspecs(kept, fromStdin), filePaths: kept, fromStdin };
+        }
       }
       return { ...selection, filePaths, fromStdin };
     } else {
@@ -6392,12 +6453,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addAll",
-        cwd,
-        [...config, "add", "-A"],
-        env ? { env } : {},
-      );
+      const addAll = [...config, "add", "-A"];
+      const added = yield* executeGit("GitVcsDriver.commit.addAll", cwd, addAll, {
+        env,
+        allowNonZeroExit: isNulFailure,
+      });
+      if (added.exitCode !== 0) {
+        const root = (yield* readWorktreeRoot(cwd)) ?? cwd;
+        yield* runGit(
+          "GitVcsDriver.commit.addAll",
+          root,
+          [...addAll, "--", ":/", EXCLUDE_NUL_FILES],
+          { env },
+        );
+      }
     }
   });
 
@@ -8171,7 +8240,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // ls-files lists a nested repository with a trailing slash; its diff path has none.
     const paths = untracked.filter(
       (candidate) =>
-        onlyPath === undefined || candidate === onlyPath || candidate === `${onlyPath}/`,
+        (onlyPath === undefined || candidate === onlyPath || candidate === `${onlyPath}/`) &&
+        !isNulFile(candidate, hostPlatform),
     );
     if (paths.length === 0) return { env: undefined, omitted: false };
     if (paths.length > REVIEW_UNTRACKED_MAX_FILES)
@@ -11986,7 +12056,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.cwd,
         ["symbolic-ref", "--quiet", "HEAD"],
         { timeoutMs: 5_000, allowNonZeroExit: true },
-      ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
+      ).pipe(Effect.map((head) => (head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : null)));
       const { commitSha: headCommit } = yield* resolveCommit({ cwd: input.cwd, revision: "HEAD" });
       if (headCommit === input.targetCommit) {
         if (input.branch === undefined) return { headCommit, moved: false, onTarget: true };
@@ -12187,7 +12257,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.flatMap((result) => {
           if (result.exitCode === 0) return Effect.succeed(result);
           // A fetch that lost a ref to another fetch (say, the status poll), a stalled
-          // socket or a dropped SSH connection succeeds on a rerun. The low-speed limit also
+          // socket or a dropped connection succeeds on a rerun. The low-speed limit also
           // aborts a remote that is slow but alive, so the one rerun drops it.
           if (
             isRefLockFailure(result.stderr) ||
@@ -12233,6 +12303,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const scopedArgs = [
       "fetch",
       "--quiet",
+      // Only this ref's commit is needed, and Git exits non-zero for a submodule it cannot fetch.
+      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
@@ -12257,6 +12329,95 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       stdoutLength: result.stdout.length,
       stderrLength: result.stderr.length,
     });
+  });
+
+  // The ref's name holds the branch: a symbolic ref would dangle, and lose the commit, once that
+  // branch is deleted. Keyed by path because T3 homes can share a repository.
+  const savedHeadPrefix = (worktreePath: string) =>
+    workspaceKey(worktreePath).pipe(
+      Effect.flatMap(sha256Hex),
+      Effect.map((key) => `refs/t3/removed-worktrees/${key}/`),
+    );
+
+  const findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"] =
+    Effect.fn("GitVcsDriver.findSavedWorktreeHead")(function* (input) {
+      const prefix = yield* savedHeadPrefix(input.path);
+      const listed = yield* runGitStdout("GitVcsDriver.findSavedWorktreeHead", input.cwd, [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        prefix,
+      ]);
+      const savedRef = trimAsciiWhitespace(listed);
+      if (savedRef === "") return null;
+      const saved = savedRef.slice(prefix.length);
+      const branchExists =
+        saved.startsWith("heads/") &&
+        (yield* executeGit(
+          "GitVcsDriver.findSavedWorktreeHead.branch",
+          input.cwd,
+          ["show-ref", "--verify", "--quiet", `refs/${saved}`],
+          { allowNonZeroExit: true },
+        )).exitCode === 0;
+      return { savedRef, refName: branchExists ? saved.slice("heads/".length) : savedRef };
+    });
+
+  const forgetWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["forgetWorktreeHead"] = Effect.fn(
+    "GitVcsDriver.forgetWorktreeHead",
+  )(function* (input) {
+    yield* runGit("GitVcsDriver.forgetWorktreeHead", input.cwd, [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "update-ref",
+      "-d",
+      input.saved.savedRef,
+    ]);
+  });
+
+  // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
+  // repository's worktree at this path must not touch the record of the one it replaced.
+  const dropSavedHead = Effect.fnUntraced(function* (worktreePath: string) {
+    const saved = yield* findSavedWorktreeHead({ cwd: worktreePath, path: worktreePath });
+    if (saved !== null) yield* forgetWorktreeHead({ cwd: worktreePath, saved });
+  });
+
+  const removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"] = Effect.fn(
+    "GitVcsDriver.removeKeepingHead",
+  )(function* (input, removal) {
+    const operation = "GitVcsDriver.removeKeepingHead";
+    const args = ["symbolic-ref", "--quiet", "HEAD"];
+    const head = yield* executeGit(operation, input.path, args, { allowNonZeroExit: true });
+    // Exit 1 is a detached HEAD.
+    if (head.exitCode !== 0 && head.exitCode !== 1)
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd: input.path, args }),
+        detail: "Could not read what the worktree has checked out.",
+        ...(head.exitCode === null ? {} : { exitCode: head.exitCode }),
+      });
+    const headRef = head.exitCode === 0 ? trimAsciiWhitespace(head.stdout) : null;
+    // Removed first: Git refuses `heads/a/b` while a saved `heads/a` exists.
+    yield* dropSavedHead(input.path);
+    const saveHead = Effect.gen(function* () {
+      if (headRef === `refs/heads/${input.branch}`) return;
+      const name = headRef?.startsWith("refs/heads/") ? headRef.slice("refs/".length) : "detached";
+      yield* runGit(operation, input.path, [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "update-ref",
+        `${yield* savedHeadPrefix(input.path)}${name}`,
+        "HEAD",
+      ]);
+    });
+    return yield* saveHead.pipe(
+      Effect.andThen(removal),
+      // A checkout that stays can move on, and the record would then bring back the wrong thing.
+      Effect.onError(() =>
+        fileSystem.exists(path.join(input.path, ".git")).pipe(
+          Effect.flatMap((kept) => (kept ? dropSavedHead(input.path) : Effect.void)),
+          Effect.ignore({ log: true }),
+        ),
+      ),
+    );
   });
 
   const resolveRemoteTrackingCommit: GitVcsDriver.GitVcsDriver["Service"]["resolveRemoteTrackingCommit"] =
@@ -13162,6 +13323,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pruneWorktrees: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, pruneWorktrees(input));
     }),
+    removeKeepingHead,
+    findSavedWorktreeHead,
+    forgetWorktreeHead,
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));
     }),

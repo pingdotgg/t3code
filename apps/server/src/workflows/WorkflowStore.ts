@@ -247,6 +247,7 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    /** True only for the caller that recorded this run. */
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -255,7 +256,7 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<boolean>;
     readonly runStatus: (
       runId: string,
       status: "running" | "waiting",
@@ -535,7 +536,7 @@ export class WorkflowStore extends Context.Service<
     readonly triggerSet: (triggerId: string, nextAt: string) => Effect.Effect<void>;
     /** Forgets every trigger but these, so one that comes back starts over. */
     readonly triggerIds: Effect.Effect<ReadonlyArray<string>>;
-    readonly triggersKeep: (triggerIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly triggersKeep: (triggerIds: ReadonlySet<string>) => Effect.Effect<void>;
     /** The hook's token: the one kept for it, or `fresh` from now on. */
     readonly hookToken: (hookId: string, fresh: string) => Effect.Effect<string>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
@@ -952,9 +953,10 @@ export const make = Effect.gen(function* () {
           ON CONFLICT DO NOTHING
           RETURNING run_id
         `.pipe(Effect.orDie);
-      if (inserted.length === 0) return;
+      if (inserted.length === 0) return false;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
+      return true;
     }),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
       const at = yield* now;
@@ -1959,7 +1961,7 @@ export const make = Effect.gen(function* () {
     triggersKeep: Effect.fn("WorkflowStore.triggersKeep")(function* (triggerIds) {
       const kept = yield* sql<{ trigger_id: string }>`SELECT trigger_id FROM workflow_triggers`;
       for (const { trigger_id } of kept) {
-        if (triggerIds.includes(trigger_id)) continue;
+        if (triggerIds.has(trigger_id)) continue;
         yield* sql`DELETE FROM workflow_triggers WHERE trigger_id = ${trigger_id}`;
       }
     }, Effect.orDie),
