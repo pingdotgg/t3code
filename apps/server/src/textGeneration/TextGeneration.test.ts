@@ -112,6 +112,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
+    const endpoint = "http://hub.test";
+    const checkedAt = "1970-01-01T00:00:00Z";
+    let hubUsedPercent = 100;
     const selection = {
       instanceId: primary,
       model: "chat-model",
@@ -123,9 +126,6 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const endpoint = "http://hub.test";
-    const checkedAt = "1970-01-01T00:00:00Z";
-    let hubUsedPercent = 100;
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
