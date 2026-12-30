@@ -1990,12 +1990,20 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
     const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes: minutes + 60 });
     const id = (ordinal: number) => RunId.make(`run:delegated-child-runs:${ordinal}`);
     const unstartedCancel = { status: "cancelled", startedAt: null } as const;
+    const other = ProviderInstanceId.make("other");
+    const queued = { status: "queued", startedAt: null, completedAt: null } as const;
     for (const [ordinal, patch] of [
       [3, { status: "running", completedAt: null }],
       // Unstarted cancelled runs are outside the window's index: one ends after the floor.
       [4, { ...unstartedCancel, completedAt: at(20) }],
       [5, { ...unstartedCancel, completedAt: at(1) }],
-      ...[2, 6, 7, 8, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
+      // Only the last execution can block this provider's queue, even outside the window.
+      [6, { providerInstanceId: other }],
+      [7, { providerInstanceId: other, status: "failed" }],
+      [8, { providerInstanceId: other, ...unstartedCancel }],
+      [13, { providerInstanceId: other, ...queued }],
+      [14, { providerInstanceId: ProviderInstanceId.make("unused"), ...queued }],
+      ...[2, 9, 10, 11, 12].map((ordinal) => [ordinal, {}] as const),
     ] as const) {
       yield* store.apply({
         id: EventId.make(`event:delegated-child-runs:${ordinal}`),
@@ -2016,11 +2024,20 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       });
     }
     const taskIds = [NodeId.make("node:delegated-child-runs:task:2")];
-    const bounded = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 3 });
+    const { statements, tracer } = traceSqlStatements();
+    const bounded = yield* store
+      .getDelegatedChildControls(threadId, { taskIds, windowSize: 3 })
+      .pipe(Effect.withTracer(tracer));
+    const latest = statements.find((statement) =>
+      statement.includes("provider_instance_id = instance.value"),
+    );
+    const plan = (yield* queryPlan(latest)).join("\n");
+    assert.include(plan, "thread_id=? AND provider_instance_id=?");
+    assert.notInclude(plan, "TEMP B-TREE");
     assert.equal(bounded.runsFloor?.id, id(11));
     assert.deepEqual(
       bounded.runs.map((run) => run.id),
-      [2, 3, 4, 11, 12].map(id),
+      [2, 3, 4, 7, 11, 12, 13, 14].map(id),
     );
     const whole = yield* store.getDelegatedChildControls(threadId, { taskIds, windowSize: 100 });
     assert.isUndefined(whole.runsFloor);
@@ -9857,6 +9874,53 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // A workflow step resumes through its workflow: only an explicit choice recovers it.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      const oldRecovery = { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true };
+      const rekeyedId = CommandId.make("command:runtime-reconcile:startup:fixture");
+      for (const [record, shouldResume] of [
+        [recovery, true],
+        [oldRecovery, true],
+        [{ ...recovery, requestId: CommandId.make("limit-arm:legacy") }, false],
+        [{ ...recovery, requestId: rekeyedId }, false],
+        [
+          {
+            ...recovery,
+            requestId: CommandId.make("command:fixture:usage-limit-recovery:retry-arm:legacy"),
+          },
+          false,
+        ],
+        [{ ...recovery, requestId: rekeyedId, explicitResume: false }, false],
+        [{ ...recovery, requestId: rekeyedId, explicitResume: true }, true],
+      ] as const) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(record)}))
+          WHERE thread_id = ${threadId}`;
+        assert.strictEqual(
+          yield* store.getLimitRecoveryWakeAt(now),
+          shouldResume ? DateTime.toEpochMillis(reset) : null,
+        );
+        assert.strictEqual(
+          (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).some(
+            (row) => row.id === threadId,
+          ),
+          shouldResume,
+        );
+      }
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.limitRecovery')
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: true })).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.lineage.workflowStep'),
+          '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;

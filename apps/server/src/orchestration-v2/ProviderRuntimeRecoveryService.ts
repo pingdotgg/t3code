@@ -30,6 +30,7 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { explicitlyRequested } from "./LimitRecoveryRequest.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
@@ -837,6 +838,7 @@ export const make = Effect.gen(function* () {
               ...limitRecovery,
               autoResume: !resumeGivenUp,
               crashedResumes,
+              explicitResume: explicitlyRequested(limitRecovery),
               requestId: commandId,
             },
             updatedAt: now,
