@@ -1,13 +1,6 @@
 # T3 Connect troubleshooting
 
-A T3 Connect connection passes through four stages:
-
-1. **This device** reaches T3 Connect over the internet.
-2. **T3 Connect** verifies your sign-in and host link.
-3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
-4. **T3 Code on the host** answers.
-
-When a connection fails, open **Settings → Environments**, select the environment, and choose **Details**—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
+When a connection fails, open **Settings → Environments**, select the environment, and choose **Details** (**What went wrong** on mobile)—the first failed stage identifies the cause below. On the host itself, run `t3 connect status` or check **Settings → Sharing & access**.
 
 ## The host's tunnel is offline
 
@@ -49,10 +42,12 @@ The host's T3 Connect address failed DNS, TLS, connection, or timed out.
 
 ## This device can't reach T3 Connect
 
-The issue is on the client device's network:
+If the app says **T3 Connect did not answer in time**, T3 Connect itself may be slow. Wait a few minutes while T3 Code retries.
+
+If it keeps failing, or the app says **This device can't reach T3 Connect**, check the client device's network:
 
 1. Check for captive portals or dead Wi-Fi.
-2. Temporarily disable VPNs, firewalls, ad blockers, or DNS filters (on iPhone, test turning off Wi-Fi **Connectivity Assist**).
+2. Check VPN, firewall and DNS filtering.
 3. Try another network or add a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
 ## Sign-in, account, or link problems
@@ -86,7 +81,7 @@ After fixing a permanent error, restart the host (`t3 service restart` or restar
 
 ## Report a problem
 
-Open an issue on [GitHub](https://github.com/pingdotgg/t3code/issues) with:
+Remove sensitive details before sharing diagnostics in an issue on [GitHub](https://github.com/pingdotgg/t3code/issues) with:
 
 - **Copy diagnostics** from the environment's **Details**
 - Output of `t3 connect status` on the host
