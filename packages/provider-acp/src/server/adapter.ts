@@ -8746,6 +8746,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");
+              if (update.sessionUpdate !== "user_message" && text.trim().length > 0) {
+                context.declineResume = undefined;
+              }
               yield* replaceText(
                 context,
                 update.sessionUpdate === "user_message"
@@ -12687,12 +12690,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         message: { ...context.input.message, text: resumeWith, attachments: [] },
                       },
                       false,
+                      sequence,
                     ).pipe(
                       Effect.catchCause((cause) =>
                         runRuntimeCallbackAtGeneration(
                           settle.generation,
                           Effect.gen(function* () {
-                            if (context.finalized || context.interrupted) return;
+                            if (context.finalized || context.interrupted || superseded()) return;
                             yield* requireRuntimeRestart;
                             yield* terminalizeOpenForegroundTools(context, "failed");
                             yield* finalizeTurn(
@@ -13497,6 +13501,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
+          /** Sends nothing once a prompt newer than this one took the turn on. */
+          followsSequence?: number,
         ) {
           const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
             turnInput.message.text.trimStart(),
@@ -13546,7 +13552,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
-                  if (context.finalized || context.interrupted) return false;
+                  if (
+                    context.finalized ||
+                    context.interrupted ||
+                    (followsSequence !== undefined && context.promptSequence !== followsSequence)
+                  )
+                    return false;
                   const noticeWasRead =
                     turnInput.requeuedIfUnread === true && checkPromptOutcome !== undefined
                       ? flavor.steerWasRead?.(checkPromptOutcome, text)

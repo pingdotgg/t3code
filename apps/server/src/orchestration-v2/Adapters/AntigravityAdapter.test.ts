@@ -4806,6 +4806,65 @@ describe("AntigravityAdapter declined actions", () => {
       );
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("lets a message sent as the declined prompt ends take the turn on", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const steering = yield* Deferred.make<void>();
+      const releaseSteer = yield* Deferred.make<void>();
+      const releaseDeclined = yield* Deferred.make<void>();
+      const releaseAnswer = yield* Deferred.make<void>();
+      let checks = 0;
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.6.5",
+        runtimeMode: "approval-required",
+        flavorOverrides: {
+          // Holds the user's message after it takes the turn but before it is sent.
+          watchPromptOutcome: () =>
+            Effect.gen(function* () {
+              if (++checks === 2) {
+                yield* Deferred.succeed(steering, undefined);
+                yield* Deferred.await(releaseSteer);
+              }
+              return () => Effect.succeed("completed" as const);
+            }),
+        },
+        runtime: {
+          onPrompt: Effect.fn("declinedRace.onPrompt")(function* (payload, _o, ctrl) {
+            sent.push(payload.prompt.map((b) => (b.type === "text" ? b.text : "")).join(""));
+            if (sent.length > 1) {
+              yield* Deferred.await(releaseAnswer);
+              return END_TURN;
+            }
+            yield* ctrl
+              .requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: { toolCallId: "call_1", kind: "execute", title: "touch a" },
+                options: [{ optionId: "deny", name: "Deny", kind: "reject_once" }],
+              })
+              .pipe(Effect.orDie);
+            yield* Deferred.await(releaseDeclined);
+            return END_TURN;
+          }),
+        },
+      });
+
+      const turn = yield* agy.thread.startTurn("Do step 1, then step 2.");
+      const request = yield* turn.awaitRequest((r) => r.status === "pending");
+      yield* turn.respond({ requestId: request.id, decision: "decline" });
+      const steer = yield* turn.steer("Skip to step 3.").pipe(Effect.forkScoped);
+      yield* Deferred.await(steering);
+      yield* Deferred.succeed(releaseDeclined, undefined);
+      yield* Queue.take(agy.promptCallbacks);
+      yield* Deferred.succeed(releaseSteer, undefined);
+      yield* Fiber.join(steer);
+      // Lets a follow-up queued behind the message go out before the message's prompt ends.
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(releaseAnswer, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(sent.slice(1), ["Skip to step 3."]);
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter forwarded child tool calls", () => {

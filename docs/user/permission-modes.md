@@ -39,7 +39,7 @@ Providers enforce permissions differently, and some read-only actions proceed ev
 - **fx**: No **Auto-accept edits**; **Full access** requires fx 0.0.14+ (otherwise falls back to Supervised).
 - **Muse Code**: No **Auto-accept edits** (falls back to Supervised).
 - **Kiro**: Only **Supervised** and **Full access** (other modes fall back to Supervised). In Supervised, Kiro also asks you to review turn file changes; see [Kiro](./providers-kiro.md#permission-modes).
-- **Antigravity**: May still send native approval prompts in **Full access**. Declining an action does not end the turn: T3 Code tells Antigravity you declined, and it carries on without it.
+- **Antigravity**: May still send native approval prompts in **Full access**. Declining an action does not end the turn: T3 Code tells Antigravity you declined, and it carries on without it. If a finished background command had woken Antigravity, it stops there instead; send a message to continue.
 - **GitHub Copilot**: In every mode, reads workspace files and runs commands it considers read-only without asking; see [GitHub Copilot](./providers-copilot.md#permission-modes).
 - **ACP Registry agents**: T3 Code answers their approval requests according to the selected mode; see [ACP Registry permissions](./providers-acp.md#permissions-and-terminals).
 
