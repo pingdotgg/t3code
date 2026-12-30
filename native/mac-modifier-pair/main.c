@@ -8,84 +8,58 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct {
     uint64_t both;
-    bool active;
-    bool any_down;
-    bool key_typed;
+    uint64_t held;
+    uint64_t synced_at;
+    uint64_t started_at;
     uint32_t idle_key_downs;
+    bool armed;
 } ModifierPairState;
 
-static void modifier_pair_init(
-    ModifierPairState *state,
-    uint64_t both,
-    uint64_t initial_flags,
-    uint32_t initial_key_downs
-) {
-    const uint64_t masked = initial_flags & both;
-    state->both = both;
-    state->any_down = masked != 0;
-    state->active = masked == both;
-    state->key_typed = false;
-    state->idle_key_downs = initial_key_downs;
+/* A hold in progress when monitoring starts (or resumes) has unknown typing history. */
+static void resync(ModifierPairState *state, uint64_t now, uint64_t flags, uint32_t key_downs) {
+    state->held = flags & state->both;
+    state->synced_at = now;
+    state->started_at = 0;
+    state->idle_key_downs = key_downs;
+    state->armed = state->held == 0;
 }
 
-/* Event-tap path: modifier and key-down events arrive in strict event order, so
- * brief scheduling delays cannot lose typing that happened between modifier presses. */
-static void modifier_pair_on_key_down(ModifierPairState *state) {
-    if (state->any_down) {
-        state->key_typed = true;
-    }
+static bool pressed(ModifierPairState *state, uint64_t flags) {
+    const uint64_t previous = state->held;
+    state->held = flags & state->both;
+    if (!state->held) state->armed = true;
+    return state->armed && state->held == state->both && previous != state->both;
 }
 
-static bool modifier_pair_on_flags_event(ModifierPairState *state, uint64_t flags) {
-    const uint64_t masked = flags & state->both;
-    const bool any_down = masked != 0;
-    const bool pressed = masked == state->both;
-    const bool triggered = pressed && !state->active && !state->key_typed;
-    state->active = pressed;
-    state->any_down = any_down;
-    if (!any_down) {
-        state->key_typed = false;
-    }
-    return triggered;
+/* The tap can queue events before our initial sample. Don't replay an older release
+ * that would re-arm a partially held shortcut. */
+static bool on_flags(ModifierPairState *state, uint64_t flags, uint64_t timestamp) {
+    if (timestamp <= state->synced_at) return false;
+    if (!state->held) state->started_at = timestamp;
+    return pressed(state, flags);
 }
 
-/* Fallback polling path (used only when Input Monitoring/Accessibility is not granted):
- * keeps the last fully-released key-down baseline so Shift+letter within one poll suppresses. */
-static bool modifier_pair_update_polled(
-    ModifierPairState *state,
-    uint64_t flags,
-    uint32_t key_downs
-) {
-    const uint64_t masked = flags & state->both;
-    const bool pressed = masked == state->both;
-    const bool triggered = pressed && !state->active && !state->key_typed &&
-        key_downs == state->idle_key_downs;
-    state->active = pressed;
-    state->any_down = masked != 0;
-    if (masked == 0) {
-        state->idle_key_downs = key_downs;
-        state->key_typed = false;
-    }
-    return triggered;
+static bool no_typing_since(uint64_t start, uint64_t now, double seconds_since_key_down) {
+    return now >= start && seconds_since_key_down > (double)(now - start) / NSEC_PER_SEC;
 }
 
-/* Events may have been missed (tap disabled, or switching between tap and polling): while
- * either modifier is still held, suppress until both are released, as a typed key would. */
-static void modifier_pair_resync(ModifierPairState *state, uint64_t flags, uint32_t key_downs) {
-    modifier_pair_init(state, state->both, flags, key_downs);
-    state->key_typed = state->any_down;
+static bool on_poll(ModifierPairState *state, uint64_t flags, uint32_t key_downs) {
+    const bool pair = pressed(state, flags);
+    if (!state->held) state->idle_key_downs = key_downs;
+    return pair && key_downs == state->idle_key_downs;
 }
 
 #ifndef T3_MODIFIER_PAIR_TEST
 
 enum {
-    FALLBACK_POLL_INTERVAL_NS = 50ULL * 1000ULL * 1000ULL,
-    FALLBACK_POLL_LEEWAY_NS = 5ULL * 1000ULL * 1000ULL,
-    FALLBACK_TAP_RETRY_TICKS = 100,
+    FALLBACK_POLL_INTERVAL_NS = 20 * NSEC_PER_MSEC,
+    FALLBACK_POLL_LEEWAY_NS = 2 * NSEC_PER_MSEC,
+    FALLBACK_TAP_RETRY_TICKS = 250,
 };
 
 static ModifierPairState g_state;
@@ -100,6 +74,12 @@ static uint32_t current_key_downs(void) {
 
 static uint64_t current_flags(void) {
     return (uint64_t)CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+}
+
+static void sync_modifiers(void) {
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const uint64_t flags = current_flags();
+    resync(&g_state, now, flags, current_key_downs());
 }
 
 static void emit_line(const char *line) {
@@ -139,9 +119,9 @@ static CGEventRef event_tap_callback(
     (void)user_info;
 
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        modifier_pair_resync(&g_state, current_flags(), current_key_downs());
         if (g_tap != NULL) {
             CGEventTapEnable(g_tap, true);
+            sync_modifiers();
             if (!CGEventTapIsEnabled(g_tap)) {
                 teardown_event_tap();
                 start_fallback_polling();
@@ -150,10 +130,13 @@ static CGEventRef event_tap_callback(
         return event;
     }
 
-    if (type == kCGEventKeyDown) {
-        modifier_pair_on_key_down(&g_state);
-    } else if (type == kCGEventFlagsChanged) {
-        if (modifier_pair_on_flags_event(&g_state, (uint64_t)CGEventGetFlags(event))) {
+    if (type == kCGEventFlagsChanged &&
+        on_flags(&g_state, CGEventGetFlags(event), CGEventGetTimestamp(event))) {
+        /* Match the script fallback. Check through dispatch, including system shortcuts
+         * like Command-Tab, without subscribing to individual keystrokes. */
+        const double elapsed = CGEventSourceSecondsSinceLastEventType(
+            kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
+        if (no_typing_since(g_state.started_at, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), elapsed)) {
             emit_line("trigger\n");
         }
     }
@@ -164,7 +147,7 @@ static bool install_event_tap(void) {
     if (!can_use_event_tap()) {
         return false;
     }
-    const CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown);
+    const CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged);
     CFMachPortRef tap = CGEventTapCreate(
         kCGSessionEventTap,
         kCGHeadInsertEventTap,
@@ -218,15 +201,15 @@ static void start_fallback_polling(void) {
         FALLBACK_POLL_LEEWAY_NS
     );
     dispatch_source_set_event_handler(timer, ^{
-        const uint32_t key_downs = current_key_downs();
-        if (modifier_pair_update_polled(&g_state, current_flags(), key_downs)) {
+        const uint64_t flags = current_flags();
+        if (on_poll(&g_state, flags, current_key_downs())) {
             emit_line("trigger\n");
         }
         g_poll_ticks++;
         if (g_poll_ticks >= FALLBACK_TAP_RETRY_TICKS) {
             g_poll_ticks = 0;
             if (install_event_tap()) {
-                modifier_pair_resync(&g_state, current_flags(), current_key_downs());
+                sync_modifiers();
                 stop_fallback_polling();
             }
         }
@@ -259,15 +242,15 @@ static void watch_parent_exit(pid_t parent_pid) {
         DISPATCH_PROC_EXIT,
         dispatch_get_main_queue()
     );
-    if (proc_source != NULL) {
-        dispatch_source_set_event_handler(proc_source, ^{
-            _exit(0);
-        });
-        dispatch_resume(proc_source);
-    }
-    if (getppid() != parent_pid || getppid() == 1) {
+    if (proc_source == NULL) _exit(1);
+    dispatch_source_set_event_handler(proc_source, ^{
         _exit(0);
-    }
+    });
+    /* The parent can exit before libdispatch finishes registering the source. */
+    dispatch_source_set_registration_handler(proc_source, ^{
+        if (getppid() != parent_pid) _exit(0);
+    });
+    dispatch_resume(proc_source);
 }
 
 static void handle_exit_signal(int sig) {
@@ -290,13 +273,9 @@ int main(int argc, char **argv) {
     const pid_t parent_pid = getppid();
     watch_parent_exit(parent_pid);
 
-    modifier_pair_init(&g_state, left | right, current_flags(), current_key_downs());
-    if (install_event_tap()) {
-        /* Keys typed while the tap was being created never reached the callback. */
-        modifier_pair_resync(&g_state, current_flags(), current_key_downs());
-    } else {
-        start_fallback_polling();
-    }
+    g_state.both = left | right;
+    if (!install_event_tap()) start_fallback_polling();
+    sync_modifiers();
 
     emit_line("ready\n");
     CFRunLoopRun();

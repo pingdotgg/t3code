@@ -3,104 +3,57 @@
 
 #include <assert.h>
 
-static void test_event_tap_state_machine(void) {
-    const uint64_t left = 0x2;
-    const uint64_t right = 0x4;
-    const uint64_t both = left | right;
-    ModifierPairState state;
+enum { left = 0x2, right = 0x4, both = left | right };
 
-    /* Idle typing while neither modifier is held does not suppress a deliberate chord. */
-    modifier_pair_init(&state, both, 0, 0);
-    modifier_pair_on_key_down(&state);
-    modifier_pair_on_key_down(&state);
-    assert(!modifier_pair_on_flags_event(&state, left));
-    assert(modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, left));
-    assert(!modifier_pair_on_flags_event(&state, 0));
-
-    /* Simultaneous press from idle triggers once. */
-    assert(modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, 0));
-
-    /* Rolled Shift while typing a capital letter must not trigger (#42474),
-     * even when all events arrive queued in one burst. */
-    assert(!modifier_pair_on_flags_event(&state, left));
-    modifier_pair_on_key_down(&state);
-    assert(!modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, right));
-    assert(!modifier_pair_on_flags_event(&state, 0));
-
-    /* After releasing both, the next deliberate chord triggers again. */
-    assert(!modifier_pair_on_flags_event(&state, right));
-    assert(modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, 0));
+static void test_brief_overlap(void) {
+    ModifierPairState state = {.both = both};
+    resync(&state, 0, 0, 0);
+    assert(!on_flags(&state, left, 100));
+    assert(on_flags(&state, both, 101));
+    assert(no_typing_since(state.started_at, 120, 1));
+    assert(!on_flags(&state, both, 102));
+    assert(!on_flags(&state, right, 103));
+    assert(!on_flags(&state, 0, 104));
+    assert(on_flags(&state, both, 105));
 }
 
-static void test_fallback_polled_state_machine(void) {
-    const uint64_t left = 0x2;
-    const uint64_t right = 0x4;
-    const uint64_t both = left | right;
-    ModifierPairState state;
-
-    /* Idle polls advance the baseline; a deliberate chord then triggers once. */
-    modifier_pair_init(&state, both, 0, 10);
-    assert(!modifier_pair_update_polled(&state, 0, 50));
-    assert(!modifier_pair_update_polled(&state, left, 50));
-    assert(modifier_pair_update_polled(&state, both, 50));
-    assert(!modifier_pair_update_polled(&state, both, 50));
-    assert(!modifier_pair_update_polled(&state, 0, 50));
-
-    /* Left Shift + letter typed within the same poll interval must still suppress (#42474). */
-    assert(!modifier_pair_update_polled(&state, left, 51));
-    assert(!modifier_pair_update_polled(&state, both, 51));
-    assert(!modifier_pair_update_polled(&state, right, 51));
-    assert(!modifier_pair_update_polled(&state, 0, 51));
-
-    /* After full release, the next deliberate chord triggers again. */
-    assert(!modifier_pair_update_polled(&state, right, 51));
-    assert(modifier_pair_update_polled(&state, both, 51));
+/* Delayed delivery must not hide typing between Shifts or a subsequent key-down. */
+static void test_queued_typing(void) {
+    ModifierPairState state = {.both = both};
+    resync(&state, 0, 0, 0);
+    assert(!on_flags(&state, left, 100 * NSEC_PER_MSEC));
+    assert(on_flags(&state, both, 120 * NSEC_PER_MSEC));
+    assert(!no_typing_since(state.started_at, 150 * NSEC_PER_MSEC, 0.040));
+    assert(!no_typing_since(state.started_at, 150 * NSEC_PER_MSEC, 0.010));
+    assert(no_typing_since(state.started_at, 150 * NSEC_PER_MSEC, 0.060));
 }
 
-static void test_tap_to_polling_handover(void) {
-    const uint64_t left = 0x2;
-    const uint64_t right = 0x4;
-    const uint64_t both = left | right;
-    ModifierPairState state;
-
-    /* Left Shift + letter, then the tap dies and polling takes over with the
-     * post-typing counter as baseline: rolling onto right Shift must not trigger. */
-    modifier_pair_init(&state, both, 0, 10);
-    assert(!modifier_pair_on_flags_event(&state, left));
-    modifier_pair_on_key_down(&state);
-    modifier_pair_resync(&state, left, 11);
-    assert(!modifier_pair_update_polled(&state, both, 11));
-    assert(!modifier_pair_update_polled(&state, right, 11));
-    assert(!modifier_pair_update_polled(&state, 0, 11));
-
-    /* After full release the next deliberate chord triggers. */
-    assert(modifier_pair_update_polled(&state, both, 11));
+static void test_resync_with_queued_release(void) {
+    ModifierPairState state = {.both = both};
+    resync(&state, 100, left, 10);
+    assert(!on_flags(&state, 0, 95));
+    assert(!on_flags(&state, both, 105));
+    assert(!on_flags(&state, 0, 110));
+    assert(on_flags(&state, both, 115));
 }
 
-static void test_letter_lost_before_tap_install(void) {
-    const uint64_t left = 0x2;
-    const uint64_t right = 0x4;
-    const uint64_t both = left | right;
-    ModifierPairState state;
-
-    /* Left Shift held at startup and a letter typed before the tap existed:
-     * the resync after installing the tap must keep rolling onto right Shift quiet. */
-    modifier_pair_init(&state, both, left, 10);
-    modifier_pair_resync(&state, left, 11);
-    assert(!modifier_pair_on_flags_event(&state, both));
-    assert(!modifier_pair_on_flags_event(&state, 0));
-    assert(modifier_pair_on_flags_event(&state, both));
+static void test_polling_after_tap_failure(void) {
+    ModifierPairState state = {.both = both};
+    resync(&state, 100, right, 10);
+    assert(!on_poll(&state, both, 10));
+    assert(!on_poll(&state, 0, 10));
+    /* Shift + letter within a single poll must still suppress the overlap (#42474). */
+    assert(!on_poll(&state, left, 11));
+    assert(!on_poll(&state, both, 11));
+    assert(!on_poll(&state, 0, 11));
+    assert(on_poll(&state, both, 11));
+    assert(!on_poll(&state, both, 11));
 }
 
 int main(void) {
-    test_event_tap_state_machine();
-    test_fallback_polled_state_machine();
-    test_tap_to_polling_handover();
-    test_letter_lost_before_tap_install();
+    test_brief_overlap();
+    test_queued_typing();
+    test_resync_with_queued_release();
+    test_polling_after_tap_failure();
     return 0;
 }

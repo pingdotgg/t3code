@@ -24,7 +24,9 @@ export async function startMacModifierPairShortcutProcess(
 ): Promise<() => void> {
   const masks = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier].map(String);
   try {
-    const helper = NodeChildProcess.spawn(helperPath, masks, { stdio: ["ignore", "pipe", "ignore"] });
+    const helper = NodeChildProcess.spawn(helperPath, masks, {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
     return await waitForHelper(helper, helper.stdout, onTrigger, onFailure);
   } catch {
     // An unbuilt or unlaunchable native helper must not disable the shortcut.
