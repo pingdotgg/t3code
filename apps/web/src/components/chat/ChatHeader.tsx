@@ -405,7 +405,10 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem
+          current
+          className={cn("flex-1", activeThreadLinkOrigin ? "min-w-18" : "min-w-10")}
+        >
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -438,7 +441,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="group/thread-title inline-flex min-w-0 max-w-max flex-[1_1_--spacing(10)] cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
@@ -467,21 +470,32 @@ export const ChatHeader = memo(function ChatHeader({
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
-            <SharedTooltipTrigger
-              render={<Badge variant="info" size="sm" />}
-              label={
-                <>
-                  <T>
-                    Started by an agent on <Var>{activeThreadLinkOrigin}</Var> through a linked
-                    environment.
-                  </T>
-                </>
-              }
-            >
-              <T>
-                From <Var>{activeThreadLinkOrigin}</Var>
-              </T>
-            </SharedTooltipTrigger>
+            <span className="grid min-w-8 shrink-[9999] grid-cols-[minmax(0,1fr)]">
+              <SharedTooltipTrigger
+                render={<Badge variant="info" size="sm" />}
+                label={
+                  <>
+                    <T>
+                      Started by an agent on <Var>{activeThreadLinkOrigin}</Var> through a linked
+                      environment.
+                    </T>
+                  </>
+                }
+              >
+                {/* The bare name has no width until the full label stops fitting. The label then
+                    wraps to a second row, which is clipped, and the name takes the first. */}
+                <span className="flex h-full min-w-0 flex-wrap items-center overflow-hidden before:h-full">
+                  <span aria-hidden dir="auto" className="w-0 min-w-0 grow truncate py-0.5">
+                    {activeThreadLinkOrigin}
+                  </span>
+                  <span>
+                    <T>
+                      From <Var>{activeThreadLinkOrigin}</Var>
+                    </T>
+                  </span>
+                </span>
+              </SharedTooltipTrigger>
+            </span>
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>

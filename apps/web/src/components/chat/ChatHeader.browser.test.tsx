@@ -25,6 +25,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   }),
 }));
 
+import "../../index.css";
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
@@ -118,4 +119,51 @@ it("does not open the current thread's menu when the parent is right-clicked", a
     .getByRole("button", { name: "Thread actions for Child thread" })
     .click({ button: "right" });
   expect(openMenu).toHaveBeenLastCalledWith("thread");
+});
+
+it("keeps the title menu reachable beside a linked environment's badge", async () => {
+  await using screen = await render(
+    <div data-header-width className="flex">
+      <ChatHeader
+        activeThreadEnvironmentId={EnvironmentId.make("environment")}
+        activeThreadId={ThreadId.make("thread")}
+        activeThreadTitle="Fix payment validation errors"
+        activeThreadLinkOrigin="Office MacBook Pro"
+        isServerThread
+        activeProject={null}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
+        rightPanelOpen={false}
+      />
+    </div>,
+  );
+  const container = document.querySelector<HTMLElement>("[data-header-width]")!;
+  const item = document.querySelector('li[aria-current="page"]')!;
+  const title = screen
+    .getByRole("button", { name: "Thread actions for Fix payment validation errors" })
+    .element();
+  const label = screen.getByText("From Office MacBook Pro").element();
+  const name = item.querySelector('[aria-hidden][dir="auto"]')!;
+  const clip = name.parentElement!;
+  const badge = clip.parentElement!;
+  const width = (element: Element) => element.getBoundingClientRect().width;
+  const labelShown = () => label.getBoundingClientRect().top < clip.getBoundingClientRect().bottom;
+
+  // Room for the whole badge and a 42px title: the layout before the badge could shrink.
+  const fullBadge = width(badge);
+  const reserved = width(container) - width(item);
+  container.style.width = `${reserved + fullBadge + 42}px`;
+  expect(width(title)).toBeCloseTo(42, 0);
+  expect(width(badge)).toBeCloseTo(fullBadge, 0);
+  expect(labelShown()).toBe(true);
+  expect(width(name)).toBe(0);
+
+  container.style.width = `${reserved + 94}px`;
+  expect(width(title)).toBeCloseTo(40, 0);
+  expect(badge.getBoundingClientRect().right).toBeLessThanOrEqual(
+    item.getBoundingClientRect().right,
+  );
+  expect(labelShown()).toBe(false);
+  expect(width(name)).toBeGreaterThan(30);
 });
