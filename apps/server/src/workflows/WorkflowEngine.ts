@@ -1353,11 +1353,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ? DateTime.formatIso(now)
           : "9999-12-31T23:59:59.999Z";
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-      yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
+      const inserted = yield* store.mailPut({
+        signalId: options.id,
+        address,
+        valueJson,
+        expiresAt,
+        sender,
+      });
       kept = yield* store.mailForSignal(options.id, address);
-      // Its ttl ran out at once. With no wait to miss it, that is no error. A copy that is gone may
-      // also have been delivered.
+      // Only the sender that stored the copy can accept its immediate expiry with no wait.
       if (
+        inserted &&
         kept === undefined &&
         !(yield* store.signalSeen(options.id)) &&
         (yield* store.waitAt(address)) === undefined
@@ -1376,20 +1382,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
       if (yield* store.queuesForPlace(late.run_id, late.name)) {
-        yield* store.mailDelete(options.id);
+        yield* store.mailDelete(kept);
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-      const sent = WorkflowStore.jsonValue(kept.valueJson);
-      const answered = stamped(late, sent, kept.sender ?? sender) ?? {
+      const sent = WorkflowStore.jsonValue(kept.value_json);
+      const answered = stamped(late, sent, WorkflowStore.mailSender(kept) ?? sender) ?? {
         expired: false,
         value: sent,
       };
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
       }
-      const outcome = yield* store.mailDeliver(options.id, late.run_id, late.name, answered);
+      const outcome = yield* store.mailDeliver(kept, late.run_id, late.name, answered);
       if (outcome === "delivered") {
         yield* wake(late, answered);
         return "delivered" as const;

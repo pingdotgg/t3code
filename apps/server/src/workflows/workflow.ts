@@ -546,11 +546,6 @@ export const answerStamped = (
   };
 };
 
-const sameAddress = (left: WorkflowStore.SignalAddress, right: WorkflowStore.SignalAddress) =>
-  "runId" in left
-    ? "runId" in right && left.runId === right.runId && left.wait === right.wait
-    : "channel" in right && left.workflow === right.workflow && left.channel === right.channel;
-
 const waitClaimed = Effect.fnUntraced(function* <A, I>(
   run: RunContext["Service"],
   kind: "wait" | "ask" | "queue",
@@ -580,23 +575,25 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     while (true) {
       const early = yield* run.store.mailNext(addresses, passed);
       if (early === undefined) return;
-      const sent = WorkflowStore.jsonValue(early.valueJson);
+      const sent = WorkflowStore.jsonValue(early.value_json);
       // An answer is its sender's as the server recorded on receiving it. One kept before signals
       // kept that has no name, and its time is this one.
       const value =
         answerStamped(
           question,
           sent,
-          early.sender ?? { answeredAt: DateTime.formatIso(yield* DateTime.now) },
+          WorkflowStore.mailSender(early) ?? {
+            answeredAt: DateTime.formatIso(yield* DateTime.now),
+          },
         ) ?? sent;
       if (Result.isFailure(yield* fits(value))) {
         // Kept when it went to a channel: another run, or another version, may read it.
-        if (sameAddress(early.address, here)) yield* run.store.mailDelete(early.signalId);
-        passed.add(early.signalId);
+        if (early.address === WorkflowStore.mailAddress(here)) yield* run.store.mailDelete(early);
+        passed.add(early.signal_id);
         continue;
       }
       const woke = { expired: false, value };
-      const outcome = yield* run.store.mailDeliver(early.signalId, run.runId, name, woke);
+      const outcome = yield* run.store.mailDeliver(early, run.runId, name, woke);
       // Another wait on the same key took that one; there may be a next.
       if (outcome === "gone") continue;
       // Another signal claimed this wait first: its wake, or the sweep, carries what it claimed.

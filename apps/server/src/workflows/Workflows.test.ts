@@ -1436,8 +1436,8 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
-  "a signal buffered as its wait opens %s",
+it.effect.each(["stays live", "expires", "is taken", "is replaced", "loses the insert"] as const)(
+  "a signal sent before a wait opens %s",
   (how) =>
     Effect.gen(function* () {
       const looked = yield* Deferred.make<void>();
@@ -1460,16 +1460,22 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
                 first = false;
                 return Effect.andThen(Deferred.succeed(looked, undefined), Deferred.await(opened));
               }),
+            mailPut: (mail) =>
+              Effect.tap(real.mailPut(mail), (inserted) =>
+                how === "loses the insert" && !inserted
+                  ? TestClock.adjust("1 millis")
+                  : Effect.void,
+              ),
             mailNext: (addresses, passed) =>
               Effect.tap(real.mailNext(addresses, passed), (mail) =>
                 mail === undefined && !first ? Deferred.succeed(checked, undefined) : Effect.void,
               ),
-            mailDeliver: (id, runId, name, woke) =>
+            mailDeliver: (mail, runId, name, woke) =>
               Effect.andThen(
                 Effect.flatMap(Deferred.succeed(claiming, undefined), (firstClaim) =>
                   firstClaim ? Deferred.await(claim) : Effect.void,
                 ),
-                real.mailDeliver(id, runId, name, woke),
+                real.mailDeliver(mail, runId, name, woke),
               ),
           });
         }),
@@ -1486,6 +1492,15 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
             ),
           );
           yield* Deferred.await(looked);
+          if (how === "loses the insert") {
+            yield* clock.close;
+            yield* TestClock.adjust(0);
+            // The other send wins the insert, then its copy expires before this send reads it.
+            assert.equal(yield* send, "buffered");
+            yield* Deferred.succeed(opened, undefined);
+            assert.equal(yield* Fiber.join(sent), "WorkflowInputError");
+            return;
+          }
           const { runId } = yield* workflows.start(
             "review",
             { change: "c9" },
@@ -1497,8 +1512,16 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
           yield* TestClock.adjust(0);
           yield* Deferred.succeed(opened, undefined);
           yield* Deferred.await(claiming);
-          if (how === "expires") yield* TestClock.adjust("1 millis");
-          if (how === "is delivered concurrently") {
+          const expired = how === "expires" || how === "is replaced";
+          if (expired) yield* TestClock.adjust("1 millis");
+          if (how === "is replaced") {
+            const other = { workflow: "review", channel: "other" };
+            assert.equal(
+              yield* workflows.signal(other, { merge: false }, { id: "s9" }),
+              "buffered",
+            );
+          }
+          if (how === "is taken") {
             // A retry can finish the delivery, but the first copy decides the verdict.
             assert.equal(
               yield* workflows.signal(address, { merge: false }, { id: "s9" }),
@@ -1506,23 +1529,27 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
             );
           }
           yield* Deferred.succeed(claim, undefined);
-          assert.equal(
-            yield* Fiber.join(sent),
-            how === "expires" ? "WorkflowInputError" : "delivered",
-          );
-          if (how === "expires") {
+          assert.equal(yield* Fiber.join(sent), expired ? "WorkflowInputError" : "delivered");
+          if (expired) {
             const sql = yield* Effect.provide(SqlClient.SqlClient, database);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 's9'`, 1);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = 's9'`, 0);
-            // Expired is gone, swept yet or not: the id sent again is a new signal.
-            assert.equal(
-              yield* workflows.signal(address, { merge: false }, { id: "s9" }),
-              "delivered",
-            );
+            // The expired id is available again unless the other channel is already using it.
+            const id = how === "is replaced" ? "next" : "s9";
+            assert.equal(yield* workflows.signal(address, { merge: false }, { id }), "delivered");
           }
           yield* clock.open;
           const done = yield* workflows.waitFor(runId, status("completed"));
-          assert.equal(done.result, `2 checks, merge: ${how !== "expires"}`);
+          assert.equal(done.result, `2 checks, merge: ${!expired}`);
+          if (how === "is replaced") {
+            const other = yield* workflows.start(
+              "review",
+              { change: "other" },
+              { idempotencyKey: "other" },
+            );
+            const second = yield* workflows.waitFor(other.runId, status("completed"));
+            assert.equal(second.result, "4 checks, merge: false");
+          }
         }).pipe(Effect.ensuring(clock.open)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1959,7 +1986,7 @@ it.effect(
           const done = yield* workflows.waitFor(first.runId, status("completed"));
           assert.equal(done.result, "2 checks, merge: true");
           // Left for whichever wait on the channel reads it, another version's perhaps.
-          assert.equal((yield* kept!.mailNext([key]))?.signalId, "bad");
+          assert.equal((yield* kept!.mailNext([key]))?.signal_id, "bad");
           // The sender retries the signal that was already delivered from the mail.
           assert.equal(
             yield* workflows.signal(key, { merge: true }, { id: "good" }),

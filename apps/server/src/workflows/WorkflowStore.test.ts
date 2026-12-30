@@ -296,27 +296,24 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
       yield* open("r1");
       yield* open("r2");
       // The parts of an address are kept apart: this one is for another workflow's other key.
+      const other = { workflow: "gate:ready", channel: "x" };
       yield* store.mailPut({
         signalId: "other",
-        address: { workflow: "gate:ready", channel: "x" },
+        address: other,
         valueJson: "1",
         expiresAt: "2999-01-01T00:00:00.000Z",
         sender,
       });
       assert.isUndefined(yield* store.mailNext([{ workflow: "gate", channel: "ready:x" }]));
 
-      yield* store.mailPut({
+      const first = {
         signalId: "s1",
         address: { workflow: "gate", channel: "ready" },
         valueJson: '"yes"',
         expiresAt: "2999-01-01T00:00:00.000Z",
         sender,
-      });
-      // Who sent it is kept beside the value, as the server said it on receiving it.
-      assert.deepStrictEqual(
-        (yield* store.mailNext([{ workflow: "gate", channel: "ready" }]))?.sender,
-        sender,
-      );
+      };
+      yield* store.mailPut(first);
       // A wait on a channel takes the oldest signal, sent to the channel or straight to the wait.
       yield* store.mailPut({
         signalId: "later",
@@ -329,14 +326,15 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
         { runId: "r1", wait: "go" },
         { workflow: "gate", channel: "ready" },
       ]);
-      assert.deepStrictEqual(
-        [oldest?.signalId, oldest?.address],
-        ["s1", { workflow: "gate", channel: "ready" }],
-      );
+      assert.isDefined(oldest);
+      assert.equal(oldest.signal_id, "s1");
+      assert.equal(oldest.address, WorkflowStore.mailAddress(first.address));
+      // Who sent it is kept beside the value, as the server said it on receiving it.
+      assert.deepStrictEqual(WorkflowStore.mailSender(oldest), sender);
       const woke = { expired: false, value: "yes" };
-      assert.equal(yield* store.mailDeliver("s1", "r1", "go", woke), "delivered");
+      assert.equal(yield* store.mailDeliver(oldest, "r1", "go", woke), "delivered");
       // The second wait finds the signal gone and stays open for the next one.
-      assert.equal(yield* store.mailDeliver("s1", "r2", "go", woke), "gone");
+      assert.equal(yield* store.mailDeliver(oldest, "r2", "go", woke), "gone");
       assert.isDefined(yield* store.waitAt({ runId: "r2", wait: "go" }));
       assert.isTrue(yield* store.signalSeen("s1"));
       // Nor can the id, sent again straight to that wait, claim it: one id wakes one wait.
@@ -344,19 +342,15 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
       assert.isDefined(yield* store.waitAt({ runId: "r2", wait: "go" }));
       // And a kept copy of an id that already woke a wait straight wakes none: the two sends of a
       // retry that overlapped, one buffered and one delivered.
-      yield* store.mailPut({
-        signalId: "s1",
-        address: { workflow: "gate", channel: "ready" },
-        valueJson: '"yes"',
-        expiresAt: "2999-01-01T00:00:00.000Z",
-        sender,
-      });
-      assert.equal(yield* store.mailDeliver("s1", "r2", "go", woke), "gone");
+      yield* store.mailPut(first);
+      assert.equal(yield* store.mailDeliver(oldest, "r2", "go", woke), "gone");
       assert.isDefined(yield* store.waitAt({ runId: "r2", wait: "go" }));
       // It is dropped, so a wait looking through its mail is not handed it again.
       assert.isUndefined(yield* store.mailNext([{ workflow: "gate", channel: "ready" }]));
       // A wait that is already claimed takes no second wake.
-      assert.equal(yield* store.mailDeliver("other", "r1", "go", woke), "claimed");
+      const another = yield* store.mailNext([other]);
+      assert.isDefined(another);
+      assert.equal(yield* store.mailDeliver(another, "r1", "go", woke), "claimed");
 
       // Its wake is redone once the claim has gone unanswered for a while.
       assert.deepStrictEqual(yield* store.waitsToWake, []);
@@ -370,14 +364,17 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
       // An id is remembered as long as its signal could have been kept, so a sender's retry
       // within a long time to live is still the same signal.
       yield* open("r3");
+      const direct = { runId: "r3", wait: "go" };
       yield* store.mailPut({
         signalId: "long",
-        address: { runId: "r3", wait: "go" },
+        address: direct,
         valueJson: '"yes"',
         expiresAt: "1970-01-31T00:00:00.000Z",
         sender,
       });
-      assert.equal(yield* store.mailDeliver("long", "r3", "go", woke), "delivered");
+      const long = yield* store.mailNext([direct]);
+      assert.isDefined(long);
+      assert.equal(yield* store.mailDeliver(long, "r3", "go", woke), "delivered");
       yield* TestClock.adjust("10 days");
       yield* store.mailExpire;
       assert.isTrue(yield* store.signalSeen("long"));
@@ -425,15 +422,16 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
         sender,
       });
       const selected = yield* store.mailNext([address]);
-      assert.equal(selected?.signalId, "first");
+      assert.isDefined(selected);
+      assert.equal(selected.signal_id, "first");
       yield* TestClock.adjust(elapsed);
       // A signal passed over by this wait may have expired since the last lookup.
-      assert.equal((yield* store.mailNext([address], new Set(["first"])))?.signalId, "second");
+      assert.equal((yield* store.mailNext([address], new Set(["first"])))?.signal_id, "second");
       const live = elapsed < 1000;
       assert.deepStrictEqual(
         {
-          next: (yield* store.mailNext([address]))?.signalId,
-          claim: yield* store.mailDeliver(selected!.signalId, "r1", "go", {
+          next: (yield* store.mailNext([address]))?.signal_id,
+          claim: yield* store.mailDeliver(selected, "r1", "go", {
             expired: false,
             value: 1,
           }),
