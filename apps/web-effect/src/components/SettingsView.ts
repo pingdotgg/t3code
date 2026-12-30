@@ -120,6 +120,10 @@ import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { resolveAccessEnvironmentId } from "@t3tools/client-runtime/environment-access";
+import {
+  hiddenSettingsVisible,
+  isHiddenSettingsPhrase,
+} from "@t3tools/client-runtime/hidden-settings";
 
 export const SettingsProps = Schema.Struct({
   section: Schema.String,
@@ -416,6 +420,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   IndicatedSection: { section: Schema.String },
   /** The nav's search picked a setting: its section opens with the setting in view. */
   JumpedToSearchResult: { section: Schema.String, targetId: Schema.String },
+  /** The nav's search got the hidden-settings phrase. */
+  UnlockedHiddenSettings: {},
   ReceivedServerSettings: { settings: ServerSettings },
   RevealedScrollTarget: { targetId: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
@@ -490,6 +496,20 @@ class OpenWelcomeSetup extends Command.Service<OpenWelcomeSetup>()("t3/SettingsO
           router
             .navigate(`/welcome#agents:${encodeURIComponent(environmentId ?? "")}`)
             .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/** apps/web's hidden-settings phrase: shows the hidden Labs section on this device. */
+class UnlockHiddenSettings extends Command.Service<UnlockHiddenSettings>()(
+  "t3/settingsCore/UnlockHiddenSettings",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SettingsCoreApi.SettingsCoreApi,
+      (api) => () =>
+        api.updateClientSettings({ hiddenSettingsUnlocked: true }).pipe(Effect.as(Component.noop)),
     ),
   );
 }
@@ -880,6 +900,7 @@ const NavAvailability = Schema.Struct({
   cloud: Schema.optional(Schema.Boolean),
   managedTunnel: Schema.optional(Schema.Boolean),
   wsl: Schema.optional(Schema.Boolean),
+  hiddenSettings: Schema.optional(Schema.Boolean),
 });
 
 const NavMessage = UiSchema.TaggedEnum({
@@ -905,6 +926,8 @@ const NavEvents = UiSchema.TaggedEnum({
   /** Warms the section's reads before it opens. */
   IndicatedSection: { section: Schema.String },
   PickedSearchResult: { section: Schema.String, targetId: Schema.String },
+  /** The search was the hidden-settings phrase, which unlocks Labs' hidden section. */
+  TypedHiddenSettingsPhrase: {},
   /** apps/web: Tools, scoped to the machine whose MCP servers need attention. */
   OpenedMcpIssue: { environmentId: EnvironmentId },
 });
@@ -986,7 +1009,13 @@ const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
 const SettingsNav = NavDef.make({
   init: () => ({ search: "", searchResultIndex: 0, compactSearchOpen: false, narrow: false }),
   update: {
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchResultIndex: 0 }),
+    UpdatedSearch: ($, { value }) =>
+      isHiddenSettingsPhrase(value)
+        ? // apps/web clears the search and opens the section it unlocks.
+          $.evolve({ search: "", searchResultIndex: 0, compactSearchOpen: false })
+            .emit(NavEvents.TypedHiddenSettingsPhrase())
+            .emit(NavEvents.PickedSearchResult({ section: "labs", targetId: "hidden-settings" }))
+        : $.evolve({ search: value, searchResultIndex: 0 }),
     PressedKeyInSearch: ($, { key }) => {
       const results = navResults($);
       if (results.length === 0) return $;
@@ -1474,6 +1503,7 @@ const SettingsViewBase = SettingsDef.make({
         ),
       );
     },
+    UnlockedHiddenSettings: ($) => $.run(UnlockHiddenSettings.make({})),
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     ReceivedWslVisible: ($, { visible }) => $.evolve({ wslVisible: visible }),
@@ -1627,7 +1657,12 @@ const SettingsViewBase = SettingsDef.make({
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const availability = { ...availabilityOf(model, h.queries), desktop: h.reads.desktop };
+    const client = loaded(h.queries.client);
+    const availability = {
+      ...availabilityOf(model, h.queries),
+      desktop: h.reads.desktop,
+      hiddenSettings: client !== null && hiddenSettingsVisible(client),
+    };
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
       SETTINGS_DETAIL_PAGE_PARENTS[activeSection] ??
@@ -1791,6 +1826,8 @@ const SettingsViewBase = SettingsDef.make({
               });
             case "OpenedMcpIssue":
               return SettingsMessage.OpenedMcpIssue({ environmentId: event.environmentId });
+            case "TypedHiddenSettingsPhrase":
+              return SettingsMessage.UnlockedHiddenSettings();
           }
         },
       }),
@@ -1999,6 +2036,7 @@ const SettingsViewBase = SettingsDef.make({
 }).pipe(
   Component.provide([
     RestoreDeviceDefaults.layer,
+    UnlockHiddenSettings.layer,
     OpenWelcomeSetup.layer,
     PrefetchSettingsSection.layer,
     SetEnvironmentPinned.layer,

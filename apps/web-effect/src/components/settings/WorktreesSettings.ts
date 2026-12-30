@@ -88,6 +88,8 @@ export const WorktreesSettingsModel = Schema.Struct({
   projectCleanupSupported: Schema.Boolean,
   /** The server can create worktrees in a chosen folder (apps/web hides the row otherwise). */
   worktreesDirectorySupported: Schema.Boolean,
+  /** The server honors fast worktree checkout; older Windows and Linux servers do not. */
+  fastWorktreeCheckoutSupported: Schema.Boolean,
   /** The server cleans up storage, runs settled-worktree cleanup, and runs cleanup on demand. */
   storageCleanupSupported: Schema.Boolean,
   settledCleanupSupported: Schema.Boolean,
@@ -138,6 +140,7 @@ export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   JumpedIntoFold: { fold: Schema.String },
   ReceivedProjectCleanupSupport: { supported: Schema.Boolean },
   ReceivedWorktreesDirectorySupport: { supported: Schema.Boolean },
+  ReceivedFastWorktreeCheckoutSupport: { supported: Schema.Boolean },
   ReceivedManagedPolicy: { policy: Schema.NullOr(ManagedPolicySummary) },
   ReceivedWriteGrant: { canWrite: Schema.Boolean },
   ReceivedSomeOffline: { offline: Schema.Boolean },
@@ -268,7 +271,7 @@ const withPatch = (model: WorktreesSettingsModel, patch: DataSettingsPatch) => (
 
 // apps/web opens an Advanced fold when a settings search lands on a row inside it.
 const FOLD_TARGETS: FoldTargets<string> = [
-  ["creation", ["worktree-submodules"]],
+  ["creation", ["worktree-submodules", "worktree-fast-checkout"]],
   ["cleanup", ["storage-worktrees", "storage-worktree-keep-when"]],
 ];
 
@@ -292,6 +295,7 @@ export const WorktreesSettings = Html.component({
         openFolds: foldsHoldingTarget($.props.searchTarget, FOLD_TARGETS),
         projectCleanupSupported: true,
         worktreesDirectorySupported: true,
+        fastWorktreeCheckoutSupported: false,
         storageCleanupSupported: true,
         settledCleanupSupported: true,
         cleanupRunSupported: true,
@@ -316,6 +320,8 @@ export const WorktreesSettings = Html.component({
         $.evolve({ projectCleanupSupported: supported }),
       ReceivedWorktreesDirectorySupport: ($, { supported }) =>
         $.evolve({ worktreesDirectorySupported: supported }),
+      ReceivedFastWorktreeCheckoutSupport: ($, { supported }) =>
+        $.evolve({ fastWorktreeCheckoutSupported: supported }),
       ReceivedManagedPolicy: ($, { policy }) => $.evolve({ managedPolicy: policy }),
       ReceivedWriteGrant: ($, { canWrite }) => $.evolve({ canWrite }),
       ReceivedSomeOffline: ($, { offline }) => $.evolve({ someOffline: offline }),
@@ -473,6 +479,23 @@ export const WorktreesSettings = Html.component({
                   ServerConfig.selectConfig(["environment"], (value) =>
                     WorktreesSettingsMessage.ReceivedWorktreesDirectorySupport({
                       supported: value.environment.capabilities.worktreesDirectory === true,
+                    }),
+                  ),
+                  Stream.catch(() => Stream.empty),
+                ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "fast-worktree-checkout-support",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(ServerConfig.ServerConfig), (config) =>
+            Option.isNone(config)
+              ? Stream.empty
+              : config.value.config.pipe(
+                  ServerConfig.selectConfig(["environment"], (value) =>
+                    WorktreesSettingsMessage.ReceivedFastWorktreeCheckoutSupport({
+                      supported: value.environment.capabilities.fastWorktreeCheckout === true,
                     }),
                   ),
                   Stream.catch(() => Stream.empty),
@@ -786,6 +809,24 @@ export const WorktreesSettings = Html.component({
                     onChange: (value) => change({ worktreeSubmodules: value }),
                   }),
                 }),
+                // apps/web shows it only outside a project, where the server honors it.
+                environmentWide || !model.fastWorktreeCheckoutSupported
+                  ? null
+                  : guarded("fastWorktreeCheckout", {
+                      id: "worktree-fast-checkout",
+                      title: m(msg("Fast worktree checkout")),
+                      badge: layers("fastWorktreeCheckout"),
+                      description: m(
+                        msg(
+                          "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
+                        ),
+                      ),
+                      control: Switch(h, {
+                        checked: settings.fastWorktreeCheckout,
+                        label: m(msg("Fast worktree checkout")),
+                        onToggle: change({ fastWorktreeCheckout: !settings.fastWorktreeCheckout }),
+                      }),
+                    }),
               ],
             }),
           ],

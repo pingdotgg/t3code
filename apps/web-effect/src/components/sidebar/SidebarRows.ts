@@ -1,4 +1,4 @@
-import { groupIconColor, type GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
+import type { GroupHeading as GroupHeadingEntry } from "./sidebarGroups.ts";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
@@ -43,7 +43,6 @@ import {
   LucideIcon,
   PlainButton,
   PreviewCard,
-  PROJECT_ICON_TINT_CLASSES,
   ProjectIcon,
   Spinner,
   Tooltip,
@@ -52,7 +51,6 @@ import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type IssueState } from "@t3tools/contracts/issue";
-import { type ProjectIconColor } from "@t3tools/contracts/project";
 import { type PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Icons } from "../Icons.ts";
@@ -713,8 +711,7 @@ const trackRowFocus = (li: H["li"], row: string) =>
     .on("focusin", ({ within }) => (within ? undefined : SidebarMessage.FocusedThreadRow({ row })))
     .on("focusout", ({ within }) => (within ? undefined : SidebarMessage.LeftThreadRow({ row })));
 
-/** `tinted`: the row sits in a colored group, whose own tint mutes the draft's amber. */
-function surfaceClass(view: RowView, recede: boolean, tinted = false) {
+function surfaceClass(view: RowView, recede: boolean) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     view.isActive
@@ -722,9 +719,7 @@ function surfaceClass(view: RowView, recede: boolean, tinted = false) {
       : view.isSelected
         ? "bg-sidebar-row-selected text-sidebar-foreground"
         : view.hasDraft
-          ? tinted
-            ? "bg-warning/8 text-sidebar-foreground hover:bg-warning/12"
-            : "bg-warning/4 text-sidebar-foreground hover:bg-warning/8"
+          ? "bg-warning/4 text-sidebar-foreground hover:bg-warning/8"
           : recede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -1576,8 +1571,6 @@ export function SlimRow(
               ),
             ];
   const receded = section === "settled";
-  // A thread dragged on its own can land in another group, so it drops its tint.
-  const tinted = !!outline?.tint && ctx.model.settings.groupTint === true && !view.dragged;
   const row = trackRowFocus(h.li, key);
   // A member that shows its pull request reads it live while near view, as a card does.
   const lease = shows(view.layout, "pullRequest") ? rowLease(thread, view.livePullRequest) : null;
@@ -1585,17 +1578,7 @@ export function SlimRow(
     .key(`${section}:${key}`)
     .attr("data-sidebar-section", section)
     .attr("data-outline-member", outline === null ? undefined : "")
-    .class(
-      "list-none",
-      outline === null ? "" : "relative ps-5",
-      tinted && outline?.tint
-        ? [
-            "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
-            outline.last ? "before:rounded-b-md" : "",
-            PROJECT_ICON_TINT_CLASSES[outline.tint],
-          ].join(" ")
-        : "",
-    )
+    .class("list-none", outline === null ? "" : "relative ps-5")
     .children(
       outline === null
         ? null
@@ -1616,7 +1599,7 @@ export function SlimRow(
             ),
       rowSurface(h, view, state, thread, section)
         .class(
-          surfaceClass(view, receded, tinted),
+          surfaceClass(view, receded),
           multiline ? "flex flex-col justify-center py-1.5" : "flex h-9 items-center",
           outline === null ? "px-2.5" : "ps-3 pe-2.5",
         )
@@ -1798,7 +1781,6 @@ export interface OutlineRow {
   readonly last: boolean;
   readonly active: boolean;
   readonly sharedWake: boolean;
-  readonly tint?: ProjectIconColor | null;
 }
 
 /**
@@ -1817,7 +1799,6 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
   // apps/web: a heading drags its members with it, within Pinned or Active.
   const sortable = section === "pinned" || section === "active";
   const draggable = sortable && ctx.props.shortcutsDisabled !== true;
-  const tint = ctx.model.settings.groupTint === true ? groupIconColor(group.icon) : null;
   const li = h.li
     .key(`heading:${heading.id}`)
     .attr(
@@ -1826,13 +1807,6 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
     )
     .class(
       "group/heading relative flex h-9 shrink-0 list-none items-center pt-1",
-      tint !== null
-        ? [
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed ? "before:rounded-b-md" : "",
-            PROJECT_ICON_TINT_CLASSES[tint],
-          ].join(" ")
-        : "",
       dropLineOf(ctx, heading.id),
     );
   return (

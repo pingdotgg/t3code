@@ -472,3 +472,37 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "searching a tracker that can't search matches a curly apostrophe to a straight one, as apps/web (#68416)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const issue = HtmlLocator.role("button", { name: /^#98 / });
+      yield* play.expect(issue).toExist();
+      yield* play.type(HtmlLocator.label("Search issues"), "don’t drop");
+      yield* play.expect(issue).toExist();
+      yield* play.type(HtmlLocator.label("Search issues"), "keep");
+      yield* play.expect(issue).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/issues",
+            primary: {
+              issues: {
+                hosted: initialMemoryIssues().map(({ detail }) => ({
+                  detail: {
+                    ...detail,
+                    title: "Don't drop pasted links",
+                    capabilities: { ...detail.capabilities, search: false },
+                  },
+                })),
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

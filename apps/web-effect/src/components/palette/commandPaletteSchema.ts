@@ -46,6 +46,8 @@ export const CommandPaletteProps = Schema.Struct({
   projectSortOrder: Schema.optional(SidebarProjectSortOrder),
   /** The Labs boring sidebar's setting; null until the Labs warning is accepted. */
   boringSidebar: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** apps/web's hiddenSettingsVisible: settings search lists the hidden Labs rows. */
+  hiddenSettings: Schema.optional(Schema.Boolean),
   theme: Schema.Literals(["dark", "light"]),
   /** The applied palette and appearance setting, marked "Current" in their submenus. */
   palette: Schema.optional(ThemePaletteId),

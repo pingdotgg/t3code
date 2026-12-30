@@ -179,8 +179,6 @@ export const SidebarSettings = Schema.Struct({
   projectSortOrder: SidebarProjectSortOrder,
   /** The `fontSizeInterface` client setting: rem-sized rows need a wider minimum at larger sizes. */
   interfaceFontSize: Schema.Number,
-  /** The `sidebarThreadGroupTint` Labs setting: a group's color behind its heading and rows. */
-  groupTint: Schema.optional(Schema.Boolean),
 });
 export type SidebarSettings = typeof SidebarSettings.Type;
 

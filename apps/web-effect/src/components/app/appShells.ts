@@ -1,3 +1,4 @@
+import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -65,6 +66,8 @@ export interface AppSettings {
   readonly screenReaderWindowTitle: boolean;
   /** The Labs folder sidebar, whose New always opens the picker. */
   readonly folderSidebar: boolean;
+  /** apps/web's hiddenSettingsVisible: the palette's settings search lists the hidden Labs rows. */
+  readonly hiddenSettings: boolean;
   /** The Labs warning was accepted, so the palette may toggle the folder sidebar. */
   /** Labs thread pop-out windows, on in a desktop app, where the windows can open. */
   readonly threadPopoutsEnabled: boolean;
@@ -80,6 +83,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notificationsOnlyWhenNeeded: false,
   screenReaderWindowTitle: false,
   folderSidebar: false,
+  hiddenSettings: false,
   threadPopoutsEnabled: false,
   broadcastMode: true,
 };
@@ -103,6 +107,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     notificationsOnlyWhenNeeded: settings.notificationsOnlyWhenNeeded,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
+    hiddenSettings: hiddenSettingsVisible(settings),
     threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
     broadcastMode: settings.broadcastMode,
   };

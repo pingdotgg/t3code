@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { loadLocale } from "../src/i18n/messages.ts";
 import { AppRoute } from "../src/routes.ts";
+import { RestoreThemeEditorOpener } from "../src/components/settings/themeEditorInspect.ts";
 import { makePlayApp } from "../testkit/PlayApp.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
@@ -147,4 +148,35 @@ it.effect("duplicating a theme keeps its light and dark palettes, as apps/web (#
       yield* play.expect(HtmlLocator.label(`Use ${name} copy dark mode`)).toExist();
     }
   }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);
+
+it.effect("a theme color takes bare hex at once and shorthand on Enter, as apps/web (#68392)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+    const row = Locator.attr("data-theme-color-role", "canvas");
+    yield* play.click(HtmlLocator.label("Choose Background color"));
+    const hex = HtmlLocator.label("Background picker hex value");
+    yield* play.type(hex, "123456");
+    yield* play.expect(row).toHaveText(/#123456/);
+    // Three digits is usually a longer hex mid-typing, so it waits for Enter.
+    yield* play.type(hex, "abc");
+    yield* play.expect(row).toHaveText(/#123456/);
+    yield* play.keydown(hex, "Enter");
+    yield* play.expect(row).toHaveText(/#aabbcc/);
+  }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);
+
+it.effect(
+  "the theme editor gives focus back to what opened it once it closes, as apps/web (#68619)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+      // The mount's body runs only in a browser; it refocuses the opener once the panel is gone.
+      yield* play.expectMount(
+        HtmlLocator.role("dialog", { name: "Create theme" }),
+        RestoreThemeEditorOpener({}),
+      );
+    }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
 );

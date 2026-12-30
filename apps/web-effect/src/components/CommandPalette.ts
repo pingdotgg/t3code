@@ -1557,7 +1557,10 @@ function buildGroups(
       heldEnvironmentOrder: model.heldEnvironmentOrder,
       environmentCount: model.environmentCount,
       capabilities: capabilitiesOf(props, results.configs),
-      settingsAvailability: settingsAvailabilityOf(results.configs),
+      settingsAvailability: {
+        ...settingsAvailabilityOf(results.configs),
+        hiddenSettings: props.hiddenSettings === true,
+      },
       promptLinks: promptLinksFor(props, results),
       panelCopy: panelCopyRowOf(props, results, m),
       now: model.now,

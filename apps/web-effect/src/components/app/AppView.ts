@@ -829,6 +829,7 @@ export function AppView(
     archivedThreads: rows.archivedThreads,
     projectSortOrder: model.projectSortOrder,
     boringSidebar: model.folderSidebar,
+    hiddenSettings: model.hiddenSettings,
     olderSettled: model.olderSettled,
     olderSettledCuts: model.olderSettledCuts,
     theme: model.theme,

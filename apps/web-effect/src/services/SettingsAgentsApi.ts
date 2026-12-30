@@ -1,3 +1,4 @@
+import { sourceControlProviderName } from "@t3tools/client-runtime/source-control-clients";
 import { providerSignOutBlocked } from "@t3tools/client-runtime/provider-sign-in";
 import { environmentAccessLists } from "@t3tools/client-runtime/environment-access";
 import { AuthOtherClientSessionsRevokeResult } from "@t3tools/contracts/environmentHttp";
@@ -468,9 +469,15 @@ function projectDevices(state: DeviceServiceState): AgentsDeviceState {
 }
 
 function projectSourceControl(result: SourceControlDiscoveryResult): AgentsSourceControl {
-  const shared = (item: SourceControlDiscoveryResult["versionControlSystems"][number]) => ({
+  const shared = (
+    item: Pick<
+      SourceControlDiscoveryResult["versionControlSystems" | "sourceControlProviders"][number],
+      "kind" | "label" | "executable" | "status" | "version" | "installHint"
+    >,
+  ) => ({
     kind: item.kind,
-    label: item.label,
+    // apps/web's sourceControlProviderName: Bitbucket's two products named apart.
+    label: sourceControlProviderName(item.kind, item.label),
     executable: item.executable ?? null,
     status: item.status,
     version: Option.getOrNull(item.version),
@@ -486,12 +493,7 @@ function projectSourceControl(result: SourceControlDiscoveryResult): AgentsSourc
       authDetail: Option.getOrNull(item.detail),
     })),
     sourceControlProviders: result.sourceControlProviders.map((item): AgentsSourceControlItem => ({
-      kind: item.kind,
-      label: item.label,
-      executable: item.executable ?? null,
-      status: item.status,
-      version: Option.getOrNull(item.version),
-      installHint: item.installHint,
+      ...shared(item),
       isProvider: true,
       implemented: true,
       authStatus: item.auth.status,

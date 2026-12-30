@@ -120,6 +120,7 @@ import {
 import {
   InspectThemeColors,
   RevealThemeColorRow,
+  RestoreThemeEditorOpener,
   ShowThemeRoleUsage,
 } from "./themeEditorInspect.ts";
 
@@ -749,6 +750,7 @@ function ThemeEditorPanel(
     .attr("role", "dialog")
     .attr("aria-label", title)
     .attr("data-theme-editor-panel", "")
+    .onMount(RestoreThemeEditorOpener({}))
     .class(
       "dialog-glass fixed right-4 bottom-4 z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
     )

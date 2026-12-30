@@ -1117,3 +1117,15 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a provider accent takes shorthand hex from Add color, as apps/web (#68392)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(providerRow("Claude"));
+    yield* play.click(HtmlLocator.role("button", { name: "Add accent color for Claude" }));
+    yield* play.type(HtmlLocator.label("Custom hex accent color"), "F80");
+    yield* play.click(HtmlLocator.role("button", { name: "Add color" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Change accent color for Claude" }));
+    yield* play.expect(HtmlLocator.label("Custom hex accent color")).toHaveValue("#ff8800");
+  }).pipe(Effect.provide(providersApp("/settings/providers"))),
+);

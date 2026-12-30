@@ -187,6 +187,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
           shareId: share.id,
           title: thread.title,
           guestName: share.guestName,
+          expiresAt: share.expiresAt,
         })),
     ).pipe(Effect.map((shares) => ({ shares }))),
   );

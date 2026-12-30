@@ -184,11 +184,15 @@ it.effect(
       yield* play.click(
         Locator.inside(reply, HtmlLocator.role("button", { name: "Edit comment" })),
       );
+      // A blank comment can't be saved, as apps/web's editor says.
+      const save = Locator.inside(reply, HtmlLocator.role("button", { name: "Save" }));
+      yield* play.type(Locator.inside(reply, HtmlLocator.label("Edit comment")), "   ");
+      yield* play.expect(save).toHaveAttribute("disabled");
       yield* play.type(
         Locator.inside(reply, HtmlLocator.label("Edit comment")),
         " Also in main.ts.",
       );
-      yield* play.click(Locator.inside(reply, HtmlLocator.role("button", { name: "Save" })));
+      yield* play.click(save);
       yield* play.expect(Locator.text("Comment saved", { exact: false })).toExist();
 
       // The guide is a tour whose last stop finishes the review, and resumes where it was.

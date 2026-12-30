@@ -274,7 +274,7 @@ const trackerKey = (tracker: string, host: string) => `${tracker} ${host.toLower
 
 /** The rows the list shows, grouped by tracker; keyboard navigation walks them in order. */
 export function visibleIssues(data: IssueListData, typedQuery: string, answered: boolean) {
-  const needle = typedQuery.trim().toLowerCase();
+  const needle = foldSearchText(typedQuery.trim());
   const searching = new Set(
     data.trackers
       .filter((tracker) => answered && tracker.capabilities?.search === true)
@@ -284,8 +284,8 @@ export function visibleIssues(data: IssueListData, typedQuery: string, answered:
     (issue) =>
       needle.length === 0 ||
       searching.has(trackerKey(issue.tracker, issue.host)) ||
-      issue.title.toLowerCase().includes(needle) ||
-      issue.displayKey.toLowerCase().includes(needle),
+      foldSearchText(issue.title).includes(needle) ||
+      foldSearchText(issue.displayKey).includes(needle),
   );
   const byTracker = new Map<string, Array<SourceControlApi.ListedIssue>>();
   for (const issue of matched) {

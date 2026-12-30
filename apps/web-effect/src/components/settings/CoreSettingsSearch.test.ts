@@ -55,6 +55,21 @@ describe("settings search", () => {
     for (const id of ["provider-update-checks", "continue-threads-after-server-update"])
       assert.include(ids("updates"), id);
     assert.include(ids("composer"), "skills-in-slash-menu");
+    assert.include(ids("microphone shortcut"), "dictation-shortcut-mode");
+    // A row inside a fold matches the fold's title, in the active language too.
+    const korean = ((message: string) =>
+      mSource(message) === "Cleanup" ? "정리" : mSource(message)) as Messages;
+    assert.include(
+      searchSettings("정리", SETTINGS_SEARCH_ITEMS, korean).map((item) => item.id),
+      "speech-correction-word",
+    );
+    // Background activity's profile names, as the active language shows them.
+    const russian = ((message: string) =>
+      mSource(message) === "Battery saver" ? "Экономия заряда" : mSource(message)) as Messages;
+    assert.include(
+      searchSettings("экономия заряда", SETTINGS_SEARCH_ITEMS, russian).map((item) => item.id),
+      "background-activity",
+    );
     for (const id of [
       "speech-translate-to-english",
       "speech-silence-filtering",

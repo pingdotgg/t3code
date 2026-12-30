@@ -1,6 +1,6 @@
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
@@ -55,16 +55,10 @@ export type SectionEntry =
       readonly outline: {
         readonly last: boolean;
         readonly active: boolean;
-        /** The group's icon color, which the group tint draws behind the row. */
-        readonly tint: ProjectIconColor | null;
         /** Its heading shows the wake time, so the row does not. */
         readonly sharedWake: boolean;
       } | null;
     };
-
-/** apps/web's groupIconColor: the color behind a group; an emoji or no icon has none. */
-export const groupIconColor = (icon: ProjectIconOverride | undefined): ProjectIconColor | null =>
-  icon !== undefined && icon.kind !== "emoji" ? icon.color : null;
 
 /**
  * Each group's icon, from the first loaded member that has one: a member that joined from an
@@ -138,7 +132,6 @@ export function sectionEntries(
       outline: {
         last: isCollapsed || members.at(-1) === thread,
         active,
-        tint: groupIconColor(icon),
         sharedWake: sharedWakeAt !== null,
       },
     });

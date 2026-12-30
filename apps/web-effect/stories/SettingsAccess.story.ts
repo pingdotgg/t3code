@@ -1072,6 +1072,8 @@ it.effect(
         .toHaveAttribute("href", "/local/thread-1");
       yield* play.expect(Locator.text("Sam is a guest", { exact: false })).toExist();
       yield* play.expect(Locator.text("Guest link active", { exact: false })).toExist();
+      // Then when the link ends, as the host reports it.
+      yield* play.expect(row("thread-1")).toHaveText(/is a guest · \S/);
       yield* play.click(
         Locator.inside(row("thread-1"), HtmlLocator.role("button", { name: "Stop sharing" })),
       );

@@ -304,3 +304,33 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a row's menu starts a new thread on its branch, as apps/web (#68826)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "New thread on feature/sidebar" }));
+    assert.match(router.location().url, /^\/draft\//);
+    yield* play.expect(HtmlLocator.label("Branch: feature/sidebar")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/threads/thread-1",
+          primary: {
+            shell: {
+              threads: threeThreads.map((entry) =>
+                entry.title === "Port the sidebar"
+                  ? { ...entry, branch: "feature/sidebar" }
+                  : entry,
+              ),
+            },
+          },
+        }),
+        ImageLightbox.layer,
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);

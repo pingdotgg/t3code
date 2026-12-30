@@ -2,6 +2,7 @@ import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -10,6 +11,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -376,6 +378,44 @@ it.effect(
                 },
               },
             ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "Source control names Bitbucket's two products apart even when the server calls both Bitbucket, as apps/web (#64631)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.label("Toggle Bitbucket Cloud details")).toExist();
+      yield* play.expect(HtmlLocator.label("Toggle Bitbucket Data Center details")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: {
+              sourceControl: {
+                providers: (["bitbucket", "bitbucket-data-center"] as const).map((kind) => ({
+                  kind: SourceControlProviderKind.make(kind),
+                  // Older servers report this for both.
+                  label: "Bitbucket",
+                  status: "missing" as const,
+                  version: Option.none(),
+                  installHint: "Install the Bitbucket CLI",
+                  detail: Option.none(),
+                  auth: {
+                    status: "unknown" as const,
+                    account: Option.none(),
+                    host: Option.none(),
+                    detail: Option.none(),
+                  },
+                })),
+              },
+            },
           }),
           TestGlobalEvents.layer,
         ),

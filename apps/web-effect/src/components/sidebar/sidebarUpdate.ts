@@ -1750,6 +1750,18 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         return $.combine(closeAndEmit(SidebarEvents.RequestedMarkThreadUnread({ thread: ref })));
       case "fork":
         return $.combine(closeAndEmit(SidebarEvents.RequestedForkThread({ thread: ref })));
+      case "new-thread-on-branch":
+        return thread.branch
+          ? $.combine(
+              closeAndEmit(
+                SidebarEvents.RequestedCreateThreadOnBranch({
+                  // The thread's own project, not the group's it shows under.
+                  project: thread.memberProject?.ref ?? thread.groupProject,
+                  branch: thread.branch,
+                }),
+              ),
+            )
+          : $.combine(closeMenu);
       case "copy-path": {
         // apps/web's: the thread's own project folder, not that of the group it shows under.
         const path =
