@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -502,6 +503,41 @@ export function selectThreadShell(
     byEnvironment.set(ref.environmentId, row);
   }
   return row;
+}
+
+/**
+ * Builds the listener that closes a thread's floating windows. It runs when the thread is settled,
+ * archived or deleted, not when it already was. Listeners on one thread share one atom.
+ */
+export function createThreadClosedListener(
+  registry: AtomRegistry.AtomRegistry,
+  input: {
+    readonly threadShellAtom: (
+      ref: ScopedThreadRef,
+    ) => Atom.Atom<Pick<EnvironmentThreadShell, "archivedAt" | "settledOverride"> | null>;
+    readonly shellStateAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Pick<EnvironmentShellState, "removedAt">>;
+  },
+): (ref: ScopedThreadRef, listener: () => void) => () => void {
+  // Settled and removed differ, so archiving a settled thread is a change of its own.
+  // A missing row alone proves nothing: idle subagents are listed only while something reads them.
+  const threadClosedAtom = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get): "settled" | "removed" | null => {
+      const shell = get(input.threadShellAtom(ref));
+      const removed =
+        shell === null
+          ? get(input.shellStateAtom(ref.environmentId)).removedAt.has(ref.threadId)
+          : shell.archivedAt !== null;
+      if (removed) return "removed";
+      return shell?.settledOverride === "settled" ? "settled" : null;
+    }).pipe(Atom.withLabel(`environment-thread-closed:${key}`));
+  });
+  return (ref, listener) =>
+    registry.subscribe(threadClosedAtom(threadKey(ref)), (closed) => {
+      if (closed !== null) listener();
+    });
 }
 
 export function createEnvironmentThreadShellAtoms(input: {

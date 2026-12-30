@@ -1,11 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import * as Atom from "effect/reactivity/Atom";
 
 import { previewBridge } from "~/components/preview/previewBridge";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentShell } from "~/state/shell";
-import { environmentThreadShells } from "~/state/threads";
+import { onThreadClosed } from "~/state/threads";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
 import { stopBrowserRecording } from "./browserRecording";
@@ -56,24 +53,13 @@ function closeDevTools(tabId: string): void {
   withDesktopTab(tabId, async () => previewBridge?.closeDevTools(tabId));
 }
 
-/** A missing row alone proves nothing: idle subagents are listed only while something reads them. */
-const threadClosedAtom = (ref: ScopedThreadRef) =>
-  Atom.make((get) => {
-    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-    return shell === null
-      ? get(environmentShell.stateValueAtom(ref.environmentId)).removedAt.has(ref.threadId)
-      : shell.archivedAt !== null || shell.settledOverride === "settled";
-  });
-
 /** Opens the tab's DevTools until its thread or panel closes, or closes them when open. */
 export async function toggleDesktopTabDevTools(
   threadRef: ScopedThreadRef,
   tabId: string,
 ): Promise<void> {
   if (!devToolsTabs.has(tabId)) {
-    const stop = appAtomRegistry.subscribe(threadClosedAtom(threadRef), (closed) => {
-      if (closed) closeDevTools(tabId);
-    });
+    const stop = onThreadClosed(threadRef, () => closeDevTools(tabId));
     devToolsTabs.set(tabId, { threadKey: scopedThreadKey(threadRef), stop });
   }
   await previewBridge?.openDevTools(tabId);

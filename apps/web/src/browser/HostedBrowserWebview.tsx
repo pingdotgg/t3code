@@ -14,6 +14,7 @@ import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
+import { onThreadClosed } from "~/state/threads";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
@@ -150,6 +151,16 @@ export function HostedBrowserWebview(props: {
     if (!bridge || serverZoomFactor === undefined) return;
     withDesktopTab(runtimeTabId, () => bridge.setZoomFactor(runtimeTabId, serverZoomFactor));
   }, [runtimeTabId, serverZoomFactor]);
+
+  const { environmentId, threadId } = threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the tab's native picture-in-picture window once its thread closes, here or on another client
+  useEffect(() => {
+    const bridge = previewBridge;
+    if (!pictureInPicture || !bridge) return;
+    return onThreadClosed({ environmentId, threadId }, () =>
+      withDesktopTab(runtimeTabId, () => bridge.pictureInPicture.close(runtimeTabId)),
+    );
+  }, [environmentId, pictureInPicture, runtimeTabId, threadId]);
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);

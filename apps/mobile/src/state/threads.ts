@@ -6,6 +6,7 @@ import {
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
+  createThreadClosedListener,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
@@ -66,6 +67,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** Runs when a thread is settled, archived or deleted, so its floating windows close. */
+export const onThreadClosed = createThreadClosedListener(appAtomRegistry, {
+  threadShellAtom: (ref) => environmentThreadShells.quietThreadShellAtom(ref),
+  shellStateAtom: (environmentId) => environmentShell.stateValueAtom(environmentId),
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
 export const foregroundReturnsAtom = Atom.make(0).pipe(
