@@ -64,8 +64,9 @@ class VirtualizedComboboxHighlightStore {
   };
 }
 
-function identityKey(value: string) {
-  return value;
+// LegendList never unmounts a filtered-out row whose key is empty, as a "Default" option's value is.
+function itemKey(value: string) {
+  return `item:${value}`;
 }
 
 function resolvePinnedIndex(items: readonly string[], highlight: HighlightSnapshot): number {
@@ -250,7 +251,7 @@ function VirtualizedComboboxListInner({
           ref={scrollRef}
           data={items}
           {...(initialScrollIndex ? { initialScrollIndex } : { initialScrollOffset: 0 })}
-          keyExtractor={identityKey}
+          keyExtractor={itemKey}
           {...(getItemType ? { getItemType } : {})}
           {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
           extraData={combinedExtraData}

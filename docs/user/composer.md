@@ -127,7 +127,8 @@ and brings you back to the word being read after you scroll away. Click or tap a
 reply to continue reading from it. You can also select text in a reply and choose **Read from
 here**.
 
-System voices run on your device. Grok TTS, OpenRouter, and ElevenLabs send the reply text
+System voices run on your device. In the Linux desktop app they need Speech Dispatcher and a speech
+engine for it, such as eSpeak NG, installed. Grok TTS, OpenRouter, and ElevenLabs send the reply text
 through your selected environment and use API billing. They share the API keys saved for dictation. Choose a model and
 voice, then use the preview to try it. For OpenRouter, you can choose **Sign in with OpenRouter**
 instead of pasting a key: OpenRouter creates a key for your environment after you approve it. If
