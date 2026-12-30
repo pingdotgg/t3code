@@ -36,7 +36,11 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
@@ -178,6 +182,7 @@ async function runThreadAction(
 }
 
 async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
+  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
   const confirmed = await confirmAlert({
     title: mNow(msg("Delete thread?")),
     message: mNow(
@@ -190,6 +195,7 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
 }
 
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
+  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return;
   const index = await chooseOption(thread.title, [
     { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
     { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
@@ -231,6 +237,7 @@ function ArchivedThreadRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread } = props;
+  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
     Boolean(part),
   );
@@ -242,7 +249,7 @@ function ArchivedThreadRow(props: {
       title={thread.title}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
       detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
-      onPress={() => void openThreadActions(thread)}
+      {...(canOperate ? { onPress: () => void openThreadActions(thread) } : {})}
     />
   );
   const radius = Platform.OS === "android" ? 28 : 24;
@@ -259,7 +266,7 @@ function ArchivedThreadRow(props: {
           ],
         }}
       >
-        {readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope) ? (
+        {canOperate ? (
           <SwipeActions
             actions={swipeActions(thread, m)}
             resetKey={key}
