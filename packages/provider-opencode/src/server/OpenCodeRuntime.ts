@@ -430,12 +430,11 @@ function isOpenCodeNativeFilePart(attachment: ChatAttachment): boolean {
   if (attachment.sizeBytes > OPENCODE_NATIVE_FILE_PART_MAX_BYTES) {
     return false;
   }
-  if (isProviderNativeImageAttachment(attachment)) {
-    return true;
-  }
   const normalized = attachment.mimeType.trim().toLowerCase();
   return (
-    attachment.type === "file" && (normalized === "text/plain" || normalized === "application/pdf")
+    isProviderNativeImageAttachment(attachment) ||
+    normalized === "text/plain" ||
+    normalized === "application/pdf"
   );
 }
 
