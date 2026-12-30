@@ -54,8 +54,8 @@ const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_REMEMBERED_INBOXES = 16;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
-const MAX_DECODED_MESSAGES = 32_768;
-const MAX_DECODED_MESSAGE_BYTES = 16 * 1024 * 1024;
+const MAX_DECODED_MESSAGES = 65_536;
+const MAX_DECODED_MESSAGE_BYTES = 64 * 1024 * 1024;
 const DECODED_MESSAGE_IDLE_EVICT_MS = 60_000;
 
 /** T3's title for a batch whose launch text it never saw. */
@@ -1454,8 +1454,21 @@ function cacheDecodedMessage(
 
 /** Only launches and stop notices are read beyond these fields. The rest is tens of MiB. */
 function withoutUnreadText(message: ChildMessage): ChildMessage {
-  const tool = message.sourceMetadata?.tool?.toolCall?.name;
-  if (tool === "invoke_subagent" || tool === "swarm" || isStopNotice(message)) return message;
+  const call = message.sourceMetadata?.tool?.toolCall;
+  if (isStopNotice(message) || call?.name === "swarm") return message;
+  if (call?.name === "invoke_subagent") {
+    const parsedArgs =
+      call.argumentsJson === undefined
+        ? undefined
+        : Option.getOrUndefined(decodeArgument(call.argumentsJson));
+    if (
+      message.content !== undefined &&
+      antigravitySubagentLaunches(parsedArgs)?.[0] !== undefined
+    ) {
+      return { ...message, content: undefined };
+    }
+    return message;
+  }
   const conversationId = message.sourceMetadata?.conversationId;
   return {
     sender: message.sender,
