@@ -447,6 +447,37 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   );
 });
 
+it("keeps the answer a task gave before a steered message in the same run", () => {
+  const { projection, run } = taskFixture();
+  const artifacts = (["assistant", "user", "assistant"] as const).map((role, index) => {
+    const id = `steered-${index}`;
+    const { message, turnItem } = makeSubagentConversationArtifacts({
+      messageId: MessageId.make(id),
+      turnItemId: TurnItemId.make(id),
+      threadId: parentThreadId,
+      rootNodeId: NodeId.make("root"),
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      role,
+      text: ["ORIGINAL-ANSWER", "And the follow-up?", "FOLLOW-UP-ANSWER"][index]!,
+      ordinal: index + 1,
+      now: childCreatedAt,
+    });
+    return { message: { ...message, runId: run.id }, turnItem: { ...turnItem, runId: run.id } };
+  });
+  const { text } = subagentResultForRun(
+    {
+      ...projection,
+      messages: artifacts.map(({ message }) => message),
+      turnItems: artifacts.map(({ turnItem }) => turnItem),
+    },
+    run,
+  );
+  assert.include(text, "FOLLOW-UP-ANSWER");
+  assert.include(text, "ORIGINAL-ANSWER");
+});
+
 it("adds no model note when Antigravity reports the requested model with its thinking level", () => {
   const { projection, run } = taskFixture();
   const antigravityRun: OrchestrationV2Run = {
