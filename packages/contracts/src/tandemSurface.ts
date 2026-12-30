@@ -112,6 +112,8 @@ export const TandemSurfaceEvent = Schema.Union([
     event: Schema.Literals(["transcript", "utterance"]),
     id: Schema.String,
     text: Schema.String,
+    /** How long ago the microphone heard the last of these words, as recognition runs behind. */
+    quietMs: Schema.Number,
     /** Some of it was said before the last `accountChanged` line. */
     otherAccount: Schema.optionalKey(Schema.Boolean),
     call: HeardByCall,

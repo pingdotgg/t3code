@@ -78,6 +78,7 @@ function setup() {
     join,
     speak: (...pieces: ReadonlyArray<number>) => {
       for (const piece of pieces) {
+        vi.advanceTimersByTime(100);
         if (turn !== null) microphone.hears(turn, new Uint8Array(pcmBytes(100)).fill(piece));
       }
     },
@@ -142,6 +143,8 @@ it("a dropped call's words are finished, and the next call hears what came after
       id: "a:1",
       text: "open my",
       call: { callId: "a", rev: 4, settled: 1, audioMs: 200 },
+      // The call had been sent 100 ms more than these words cover.
+      quietMs: 100,
     },
     { event: "call", callId: "a", state: "ended", reason: "dropped" },
   ]);
@@ -194,9 +197,11 @@ it("a held key is heard from its press, and the microphone goes off after the la
   expect(capturing()).toBe(false);
   const relay = join("a");
   expect(relay.got).toEqual(["hello", "mic open", 2, 3, "mic closed"]);
+  // No audio follows a closed microphone, so the wait for the words counts too.
+  vi.advanceTimersByTime(800);
   words(relay, 1, 200, ["Stop"], [], true);
   expect(said.slice(-2)).toMatchObject([
-    { event: "utterance", text: "Stop" },
+    { event: "utterance", text: "Stop", quietMs: 900 },
     { event: "listening", state: "off" },
   ]);
 
@@ -208,6 +213,35 @@ it("a held key is heard from its press, and the microphone goes off after the la
   expect(microphone.isOn).toBe(false);
   expect(relay.closed).toBe(true);
   expect(problems).toHaveLength(1);
+});
+
+it("words are as old as the audio they were heard in", () => {
+  const { microphone, said, join, speak, words } = setup();
+  const ages = () =>
+    said.flatMap((event) =>
+      "quietMs" in (event as object) ? [(event as { quietMs: number }).quietMs] : [],
+    );
+  microphone.toggle();
+  speak(1, 2);
+  vi.advanceTimersByTime(50);
+  const relay = join("a");
+  // Heard before the call had it.
+  words(relay, 1, 100, [], ["email"]);
+  expect(ages()).toEqual([150]);
+  vi.setSystemTime(0);
+  words(relay, 2, 200, [], ["email", "Sam"]);
+  expect(ages().at(-1)).toBe(50);
+
+  // Turned off and on again, with new audio on its way before the last words of the old.
+  microphone.toggle();
+  vi.advanceTimersByTime(2_000);
+  microphone.toggle();
+  speak(3);
+  words(relay, 3, 200, ["email", "Sam"], ["Rivers"]);
+  expect(ages().at(-1)).toBe(2_150);
+  // The same words once more, now that the call has heard further.
+  words(relay, 4, 300, ["email", "Sam", "Rivers."], []);
+  expect(ages().at(-1)).toBe(2_150);
 });
 
 it("the pill says who hears the user", () => {

@@ -17,8 +17,12 @@ import * as Schema from "effect/Schema";
 import {
   type CallUtterance,
   UnheardAudio,
+  monotonicMs,
   pcmBytes,
+  pcmMs,
+  timed,
   TandemCallWords,
+  WordTimes,
 } from "./tandemCallHearing.ts";
 
 export interface TandemCallSocket {
@@ -77,6 +81,7 @@ export class TandemCallConnection {
   private readonly socket: TandemCallSocket;
   private readonly tell: (event: TandemCallEvent) => void;
   private readonly words: TandemCallWords;
+  private readonly times = new WordTimes();
   private newest = { rev: 0, audioMs: 0 };
   /** How much audio the call was sent before `unheard` begins. */
   private before = 0;
@@ -121,18 +126,24 @@ export class TandemCallConnection {
     }
   }
 
+  /** How long ago the microphone heard the last of these words. */
+  quietMs(utterance: CallUtterance) {
+    return Math.round(monotonicMs() - this.times.of(utterance, this.newest.audioMs));
+  }
+
   /** What was being said when the call ended. */
   get unfinished() {
     const utterance = this.words.unfinished;
     return utterance && { utterance, ...this.newest };
   }
 
-  /** Gives the call the microphone, and first the audio held for it. */
+  /** Gives the call the microphone, and first the audio held for it, which ended at `heardAt`. */
   join(
     hello: TandemCallClientFrame,
     listening: TandemListeningState,
     pushToTalk: boolean,
     held: ReadonlyArray<Uint8Array>,
+    heardAt: number,
   ) {
     if (this.over || this.joined || hello.type !== "hello") return;
     this.joined = true;
@@ -141,11 +152,16 @@ export class TandemCallConnection {
     this.microphoneOpen = true;
     this.send({ ...hello, listening });
     this.send({ type: "mic", state: "open", pushToTalk });
-    for (const pcm of held) this.hears(pcm);
+    for (const piece of timed(held, heardAt)) this.hears(piece.pcm, piece.heardAt);
   }
 
-  /** What the microphone does now; `held` is what it heard as it opened. */
-  listens(state: TandemListeningState, pushToTalk: boolean, held: ReadonlyArray<Uint8Array>) {
+  /** What the microphone does now; `held` is what it heard as it opened, up to `heardAt`. */
+  listens(
+    state: TandemListeningState,
+    pushToTalk: boolean,
+    held: ReadonlyArray<Uint8Array>,
+    heardAt: number,
+  ) {
     if (this.over || !this.joined || state === this.listening) return;
     if (state === "off") this.closeMicrophone(pushToTalk);
     const before = this.listening;
@@ -158,7 +174,7 @@ export class TandemCallConnection {
     this.unheard.clear();
     this.before = this.sent;
     if (state === "off") return;
-    for (const pcm of held) this.hears(pcm);
+    for (const piece of timed(held, heardAt)) this.hears(piece.pcm, piece.heardAt);
     const waiting = this.later;
     this.later = [];
     for (const frame of waiting) this.send(frame);
@@ -176,8 +192,9 @@ export class TandemCallConnection {
     else if (frame.type !== "spoke") this.later.push(frame);
   }
 
-  hears(pcm: Uint8Array) {
+  hears(pcm: Uint8Array, heardAt: number) {
     if (this.over || !this.microphoneOpen) return;
+    this.times.add(pcmMs(this.sent), heardAt);
     for (let at = 0; at < pcm.length; at += LONGEST_FRAME) {
       this.socket.send(pcm.subarray(at, at + LONGEST_FRAME));
     }

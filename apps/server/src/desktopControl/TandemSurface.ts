@@ -117,6 +117,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         kind: "transcript",
         id: event.id,
         text: event.text,
+        quietMs: event.quietMs,
         otherAccount: event.otherAccount,
         call: event.call,
       };
@@ -130,6 +131,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
         interrupt: false,
         text: event.text,
         generation: 0,
+        quietMs: event.quietMs,
         otherAccount: event.otherAccount,
         call: event.call,
       };
