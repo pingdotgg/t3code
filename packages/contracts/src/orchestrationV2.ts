@@ -4338,7 +4338,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     pullRequests: Schema.Array(ThreadPullRequestKey),
-    settleThread: Schema.Boolean,
+    /** Null: no choice. It drops a `true` left by a canceled auto-merge and keeps a `false`. */
+    settleThread: Schema.NullOr(Schema.Boolean),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

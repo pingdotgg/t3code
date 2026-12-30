@@ -6891,7 +6891,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pull-request.merge-settlement": {
           const settleOnMerge = { ...thread.settleOnMerge };
           for (const key of command.pullRequests) {
-            settleOnMerge[threadPullRequestKeyOf(key)] = command.settleThread;
+            const pullRequestKey = threadPullRequestKeyOf(key);
+            if (command.settleThread !== null) settleOnMerge[pullRequestKey] = command.settleThread;
+            else if (settleOnMerge[pullRequestKey]) delete settleOnMerge[pullRequestKey];
           }
           return { ...thread, settleOnMerge, updatedAt: now };
         }

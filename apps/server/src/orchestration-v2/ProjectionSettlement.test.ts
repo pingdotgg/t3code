@@ -516,13 +516,20 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       const unlinked = yield* createThread("unlinked");
       const owner = yield* createThread("owner", { pullRequests: [link] });
       const held = yield* createThread("held", { pullRequests: [link] });
-      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
-        type: "thread.pull-request.merge-settlement",
-        commandId: CommandId.make("hold-this-merge"),
-        threadId: held,
-        pullRequests: [link],
-        settleThread: false,
-      });
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const canceled = { ...link, number: 43, url: pullRequestLink(43).url };
+      const choose = (settleThread: boolean | null, pullRequests: ReadonlyArray<typeof link>) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.merge-settlement",
+          commandId: CommandId.make(`merge-choice-${settleThread}`),
+          threadId: held,
+          pullRequests,
+          settleThread,
+        });
+      yield* choose(false, [link]);
+      yield* choose(true, [canceled]);
+      yield* choose(null, [link, canceled]);
+      assert.deepEqual(Object.values((yield* store.getThread(held)).settleOnMerge ?? {}), [false]);
       const missingTime = yield* createThread("missing-time", {
         pullRequests: [{ ...link, snapshot: { ...link.snapshot, mergedAt: null } }],
       });

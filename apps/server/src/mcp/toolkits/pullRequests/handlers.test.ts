@@ -1539,6 +1539,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
           pullRequests: [{ number: 41 }, { number: 42 }],
         });
+
+        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          settleThread: null,
+          pullRequests: [{ number: 42 }],
+        });
       }),
     );
 

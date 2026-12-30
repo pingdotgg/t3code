@@ -1827,27 +1827,29 @@ const make = Effect.gen(function* () {
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
-        const saved =
-          settleThread === undefined ||
-          (yield* commandId("merge-settlement", thread.id).pipe(
-            Effect.flatMap((id) =>
-              engine.dispatch({
-                type: "thread.pull-request.merge-settlement",
-                commandId: id,
-                threadId: thread.id,
-                pullRequests: layers.map(({ number }) => ({ ...target, number })),
-                settleThread,
-              }),
-            ),
-            Effect.as(true),
-            Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "Failed to save the thread preference after the host accepted the merge request",
-                { threadId: thread.id, ...identityOf(target), settleThread },
-                cause,
-              ).pipe(Effect.as(false)),
-            ),
-          ));
+        const saved = yield* commandId("merge-settlement", thread.id).pipe(
+          Effect.flatMap((id) =>
+            engine.dispatch({
+              type: "thread.pull-request.merge-settlement",
+              commandId: id,
+              threadId: thread.id,
+              pullRequests: layers.map(({ number }) => ({
+                host: target.host,
+                repository: target.repository,
+                number,
+              })),
+              settleThread: settleThread ?? null,
+            }),
+          ),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Failed to save the thread preference after the host accepted the merge request",
+              { threadId: thread.id, ...identityOf(target), settleThread },
+              cause,
+            ).pipe(Effect.as(settleThread === undefined)),
+          ),
+        );
         const identity = {
           ...identityOf(target),
           ...(!saved
