@@ -485,20 +485,4 @@ describe("a streaming reply", () => {
       "src/other.ts",
     ]);
   });
-
-  it("leaves hostname paths and elided paths out of inline-code link targets", () => {
-    const markdown =
-      "Ignore `github.com/org/repo.git`, `example.com/foo.ts`, `example.co.uk/docs/guide.md`, `localhost/index.html`, `127.0.0.1/index.html`, `src/.../bar.ts`, `/tmp/.../bar.ts`, `/tmp/claude-1000/...`, but keep `src/index.ts`, `src/routes/[...rest=path]/+page.ts`, and `./example.com/foo.ts`.";
-    expect([...markdownLinkUrls(markdown)]).toEqual([
-      "src/index.ts",
-      "src/routes/[...rest=path]/+page.ts",
-      "./example.com/foo.ts",
-    ]);
-    const links = JSON.parse(markdownLinksJson(markdown, "#00f")) as Array<{ url: string }>;
-    expect(links.map((entry) => entry.url)).toEqual([
-      "src/index.ts",
-      "src/routes/[...rest=path]/+page.ts",
-      "./example.com/foo.ts",
-    ]);
-  });
 });

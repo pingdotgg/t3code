@@ -265,12 +265,12 @@ const GENERIC_HOSTNAME_TLD_PATTERN = caseInsensitiveAsciiPattern(GENERIC_HOSTNAM
 const COUNTRY_HOSTNAME_TLD_PATTERN = caseInsensitiveAsciiPattern(COUNTRY_HOSTNAME_TLDS);
 
 // `127.0.0.1:4176` and `example.com:8080` are a host and port, as `looksLikeHostname` decides for
-// web; country TLDs stay excluded here so bare `allocator.cc:217` remains a file.
+// web.
 const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][^\s:#]*\.(?:${GENERIC_HOSTNAME_TLD_PATTERN})[:#])`;
 
-// `github.com/org/repo.git`, `example.co.uk/docs/guide.md`, `localhost/index.html`, and
-// `127.0.0.1/index.html` start with a hostname, not a workspace folder.
-const INLINE_CODE_HOST_WITH_PATH = String.raw`(?!${SINGLE_LABEL_HOSTNAME_PATTERN}[\\/]|\d+(?:\.\d+)+[\\/]|[^.\s\\/][^\s\\/]*\.(?:${GENERIC_HOSTNAME_TLD_PATTERN}|${COUNTRY_HOSTNAME_TLD_PATTERN})[\\/])`;
+// `github.com/org/repo.git` starts with a hostname, not a folder. Country TLDs double as file
+// extensions (`.pl`, `.cc`), so as in `looksLikeHostname` a line reference makes those a file.
+const INLINE_CODE_HOST_WITH_PATH = String.raw`(?!(?:${SINGLE_LABEL_HOSTNAME_PATTERN}|\d+(?:\.\d+)+|[^.\s\\/][^\s\\/]*\.(?:${GENERIC_HOSTNAME_TLD_PATTERN}))[\\/]|[^.\s\\/][^\s\\/]*\.(?:${COUNTRY_HOSTNAME_TLD_PATTERN})[\\/](?!\S*${INLINE_FILE_POSITION_PATTERN}$))`;
 
 // Matches `ELIDED_PATH_SEGMENT_PATTERN` for inline code (`src/.../bar.ts`, `/tmp/claude-1000/...`).
 const INLINE_CODE_ELIDED_SEGMENT = String.raw`(?:\S*[\\/])?(?:\.{3,}|…)(?:[\\/]|${INLINE_FILE_POSITION_PATTERN}?$)`;
@@ -300,7 +300,7 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
 }
 
-function looksLikeHostname(segment: string, isBareWithPosition: boolean): boolean {
+function looksLikeHostname(segment: string, hasPosition: boolean): boolean {
   if (segment.startsWith(".")) return false;
   const lowered = segment.toLowerCase();
   if (SINGLE_LABEL_HOSTNAMES.has(lowered)) return true;
@@ -309,7 +309,7 @@ function looksLikeHostname(segment: string, isBareWithPosition: boolean): boolea
   const lastLabel = labels.at(-1);
   if (labels.length < 2 || lastLabel === undefined) return false;
   if (GENERIC_HOSTNAME_TLDS.has(lastLabel)) return true;
-  return !isBareWithPosition && COUNTRY_HOSTNAME_TLDS.has(lastLabel);
+  return !hasPosition && COUNTRY_HOSTNAME_TLDS.has(lastLabel);
 }
 
 export function inlineCodeFilePathCandidate(codeText: string): string | null {
@@ -348,7 +348,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     );
     if (/[&',!#%?]/.test(decodedPath)) return null;
     const firstSegment = withoutPosition.split("/", 1)[0] ?? withoutPosition;
-    if (looksLikeHostname(firstSegment, hasPosition && !withoutPosition.includes("/"))) return null;
+    if (looksLikeHostname(firstSegment, hasPosition)) return null;
     const path = withoutPosition.replace(/[/\\]+$/, "");
     const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
