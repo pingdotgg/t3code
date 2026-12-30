@@ -320,6 +320,9 @@ const SETTINGS_SEARCH_TERMS = {
     "trusphere",
   ],
   SettingsTandem: [
+    msg("Report a problem with Tandem"),
+    msg("Tandem usage data"),
+    msg({ context: "settings search keyword" })`telemetry`,
     msg({ context: "settings search keyword" })`tandem`,
     msg({ context: "settings search keyword" })`desktop control`,
     msg({ context: "settings search keyword" })`cursor style`,

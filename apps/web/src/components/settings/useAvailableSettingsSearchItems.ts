@@ -83,6 +83,13 @@ export function useAvailableSettingsSearchItems() {
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasTandemEnabledEnvironment = useHasTandemEnabledEnvironment();
+  const hasTandemTelemetryEnvironment =
+    environments.some(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" &&
+        isTandemEnabled(serverConfig) &&
+        serverConfig?.observability.tandemTelemetry === true,
+    ) === true;
   const showsHiddenSettings = useClientSettings(hiddenSettingsVisible);
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
@@ -117,6 +124,7 @@ export function useAvailableSettingsSearchItems() {
     hasFastWorktreeCheckoutEnvironment,
     hasDesktopControlEnvironment,
     hasTandemEnabledEnvironment,
+    hasTandemTelemetryEnvironment,
     hasDeleteOldToolCallsEnvironment,
     hiddenSettingsVisible: showsHiddenSettings,
     hasAgentFeedbackEnvironment,

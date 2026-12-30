@@ -366,6 +366,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as MemoryMonitor from "./resourceTelemetry/memoryMonitor/MemoryMonitor.ts";
 import { mergeHostPressureMemory } from "./resourceTelemetry/memoryMonitor/MemoryMonitorModel.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as TandemTelemetry from "./telemetry/TandemTelemetry.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
@@ -1328,6 +1329,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
   WS_METHODS.serverSetTelemetryTier,
+  WS_METHODS.serverSnoozeTandemTelemetry,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
@@ -2418,6 +2420,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const tandemTelemetry = yield* TandemTelemetry.TandemTelemetry;
       // Relay tracing has additional OTel switches that the client cannot read.
       const telemetryObservability = (telemetry: ServerTelemetryStatus) => ({
         telemetry,
@@ -2581,6 +2584,7 @@ export const layerServerConfigWsRpc = (options: {
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
             ...telemetryObservability(yield* analytics.status),
+            tandemTelemetry: yield* tandemTelemetry.collecting,
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2628,6 +2632,8 @@ export const layerServerConfigWsRpc = (options: {
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
           ),
         [WS_METHODS.serverSetTelemetryTier]: (input) => analytics.setTier(input),
+        [WS_METHODS.serverSnoozeTandemTelemetry]: ({ snoozed }) =>
+          tandemTelemetry.setSnoozed(snoozed),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -2999,9 +3005,16 @@ export const layerServerConfigWsRpc = (options: {
               );
               // Seeded from the snapshot this subscription sent first, so it always has a value.
               const lastSettings = yield* Ref.make(serverConfig.settings);
-              const telemetryUpdates = analytics.statusChanges.pipe(
-                Stream.map(telemetryObservability),
-                Stream.dropWhile((extra) => Equal.equals(extra, snapshotObservability)),
+              const telemetryUpdates = Stream.merge(
+                analytics.statusChanges.pipe(
+                  Stream.map(telemetryObservability),
+                  Stream.dropWhile((extra) => Equal.equals(extra, snapshotObservability)),
+                ),
+                tandemTelemetry.collectingChanges.pipe(
+                  Stream.dropWhile((on) => on === serverConfig.observability.tandemTelemetry),
+                  Stream.map((on) => ({ tandemTelemetry: on })),
+                ),
+              ).pipe(
                 // A status change still reaches the client when the settings read fails: it goes
                 // out with the last settings this subscription saw.
                 Stream.mapEffect((extra) =>

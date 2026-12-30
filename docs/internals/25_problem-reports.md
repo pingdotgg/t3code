@@ -38,7 +38,8 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
 - **Software Factory** (phase 2–3) is three Hub workflows on the shared factory server. It reads
   and comments on `HUB` items as its own Work-bound API key (a service account that is a `HUB`
   member only, never a person's binding) and acts on GitHub as the `truly-free-software-factory`
-  app, which cannot change `.github/workflows`.
+  app, which cannot change `.github/workflows`. The same account reads Tandem telemetry
+  ([what it can read](27_tandem-telemetry.md#the-view)).
 
 ## 1. Detection and the pop-up
 

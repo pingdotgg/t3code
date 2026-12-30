@@ -36,6 +36,8 @@ import { tandemVoiceAvailability } from "../../state/tandemVoice.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+import { TandemReportSection } from "./ProblemReportsSections.tsx";
+import { TandemUsageDataSection } from "./TandemUsageDataSection.tsx";
 import { TandemCursorSections } from "./TandemCursorSections.tsx";
 import { TandemBoardSection } from "./TandemBoardSection.tsx";
 import { TandemOpenTasksSection } from "./TandemOpenTasksSection.tsx";
@@ -337,6 +339,18 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         fps={settings.desktopControlStreamFps}
         disabled={locked("desktopControlStreamFps")}
         onSave={save}
+      />
+      <TandemReportSection
+        key="report"
+        environmentId={environmentId}
+        label={label}
+        config={config}
+      />
+      <TandemUsageDataSection
+        key="usage-data"
+        environmentId={environmentId}
+        label={label}
+        config={config}
       />
     </>
   );

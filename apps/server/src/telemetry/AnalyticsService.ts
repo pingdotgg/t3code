@@ -54,6 +54,33 @@ interface BufferedAnalyticsEvent {
   readonly capturedAt: string;
   /** Events without an install ID are sent alone and omit the host context. */
   readonly installId: string | null;
+  /** 1, 2, 3… over the events this process queued, so a receiver can see a loss. */
+  readonly seq: number;
+}
+
+/** Events of one tier and one install ID. */
+export interface AnalyticsBatch {
+  readonly tier: SendingTier;
+  readonly installId: string | null;
+  readonly context: Readonly<Record<string, string>>;
+  readonly events: ReadonlyArray<BufferedAnalyticsEvent>;
+}
+
+export interface AnalyticsSendFailure {
+  /** The batch itself was refused, so sending it again cannot help. */
+  readonly rejected: boolean;
+  readonly cause: unknown;
+}
+
+/** Where a service's events go. The batching, retries and reductions are the same for each. */
+export interface AnalyticsDestination {
+  /** The level and locks here, read for each status. At Off, what is queued is dropped. */
+  readonly resolveStatus: (
+    host: Parameters<typeof resolveTelemetryStatus>[0],
+  ) => ServerTelemetryStatus;
+  /** What `event` may send at `tier`, or undefined when it is not sent. */
+  readonly project: typeof projectEvent;
+  readonly post: (batch: AnalyticsBatch) => Effect.Effect<void, AnalyticsSendFailure>;
 }
 
 /**
@@ -217,8 +244,10 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
   }
 }
 
-/** @public */
-export const make = Effect.gen(function* () {
+/** The service over its destination. */
+export const makeWith = Effect.fn("AnalyticsService.makeWith")(function* (
+  destination: AnalyticsDestination,
+) {
   const telemetryConfig = yield* TelemetryEnvConfig;
   // Desktop shell discovery updates this record in place, so it is read again for each status.
   const hostEnvironment = yield* HostProcess.Environment;
@@ -235,21 +264,11 @@ export const make = Effect.gen(function* () {
       ),
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
-    const resolved = resolveTelemetryStatus({
+    const status = destination.resolveStatus({
       env: hostEnvironment,
       configuredTier,
       deniedByPolicy,
     });
-    // The fork ships no ingest key, so it sends nothing until one is configured.
-    const status: ServerTelemetryStatus =
-      telemetryConfig.ingestKey === "" && resolved.effectiveTier !== "off"
-        ? {
-            effectiveTier: "off",
-            configuredTier: resolved.configuredTier,
-            lockedBy: "environment",
-            lockDetail: "T3CODE_TELEMETRY_KEY",
-          }
-        : resolved;
     // A cached PATH does not establish consent from the current login shell.
     return hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
       status.effectiveTier !== "off"
@@ -257,7 +276,6 @@ export const make = Effect.gen(function* () {
       : status;
   };
   const statusRef = yield* SubscriptionRef.make(resolveStatus(yield* readSavedTier));
-  const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   // A disabled or paused host has no reason to read or create an install ID.
   const identityServices = yield* Effect.context<Effect.Services<typeof getTelemetryIdentity>>();
@@ -305,7 +323,7 @@ export const make = Effect.gen(function* () {
     if (tier === "full") return events;
     return events.flatMap((event) => {
       if (event.tier === "minimal") return [event];
-      const projected = projectEvent("minimal", event.event, event.properties);
+      const projected = destination.project("minimal", event.event, event.properties);
       return projected === undefined
         ? []
         : [{ ...event, tier: "minimal" as const, properties: projected.properties }];
@@ -373,23 +391,14 @@ export const make = Effect.gen(function* () {
 
   const postEvents = (tier: SendingTier, events: ReadonlyArray<BufferedAnalyticsEvent>) => {
     const installId = events[0]?.installId ?? null;
-    return HttpClientRequest.post(`${telemetryConfig.ingestHost}/v2/events`).pipe(
-      HttpClientRequest.bodyJson({
-        schemaVersion: 2,
-        tier,
-        installId,
-        context: installId === null ? releaseContext : hostContext,
-        events: events.map((event) => ({
-          uuid: event.uuid,
-          event: event.event,
-          timestamp: event.capturedAt,
-          properties: event.properties,
-        })),
-      }),
-      Effect.flatMap(httpClient.execute),
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.timeout(SEND_TIMEOUT),
-    );
+    return destination
+      .post({ tier, installId, context: installId === null ? releaseContext : hostContext, events })
+      .pipe(
+        Effect.timeoutOrElse({
+          duration: SEND_TIMEOUT,
+          orElse: () => Effect.fail({ rejected: false, cause: "timed out" }),
+        }),
+      );
   };
 
   // A batch holds one tier. Events without an install ID go out alone.
@@ -423,6 +432,8 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(deliveryRef, IDLE_DELIVERY);
         continue;
       }
+      // The answer itself can say that the destination takes no more events.
+      yield* syncStatus;
       // Consent for this batch ended while the request was out, so it is never tried again.
       if (revokedSince(before, first.tier)) {
         yield* Ref.set(deliveryRef, IDLE_DELIVERY);
@@ -434,11 +445,7 @@ export const make = Effect.gen(function* () {
       const batchAttempts = delivery.batchAttempts + 1;
       const firstFailedAt = delivery.batchAttempts === 0 ? now : delivery.firstFailedAt;
       const retryAt = now + retryDelayMs(failures, yield* Random.next);
-      const error = sent.failure;
-      const rejected =
-        error._tag === "HttpClientError" &&
-        error.reason._tag === "StatusCodeError" &&
-        REJECTED_BATCH_STATUSES.has(error.reason.response.status);
+      const { rejected, cause } = sent.failure;
       if (!rejected && now - firstFailedAt < MAX_BATCH_RETRY_MS) {
         // Checked again in the write itself: a reduction since the check above drops the batch.
         yield* Ref.update(deliveryRef, () =>
@@ -448,7 +455,7 @@ export const make = Effect.gen(function* () {
         );
         yield* Effect.logDebug("Failed to send telemetry batch; will retry", {
           attempt: batchAttempts,
-          cause: error,
+          cause,
         });
         return;
       }
@@ -457,7 +464,7 @@ export const make = Effect.gen(function* () {
         rejected
           ? "Dropped telemetry batch the endpoint rejected"
           : "Dropped telemetry batch after repeated send failures",
-        { events: batch.length, attempts: batchAttempts, cause: error },
+        { events: batch.length, attempts: batchAttempts, cause },
       );
       return;
     }
@@ -472,11 +479,12 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  let seq = 0;
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties) {
       const tier = yield* sendingTier;
       if (tier === "off") return false;
-      const projected = projectEvent(tier, event, properties);
+      const projected = destination.project(tier, event, properties);
       if (projected === undefined) return false;
       const before = { ...revoked };
       const { installId } = yield* identity;
@@ -490,6 +498,7 @@ export const make = Effect.gen(function* () {
       const dropped = yield* Ref.modify(bufferRef, (current) => {
         // The tier dropped while this event was being prepared, so it is not queued.
         if (revokedSince(before, tier)) return [undefined, current] as const;
+        seq += 1;
         const next = [
           ...current,
           {
@@ -499,6 +508,7 @@ export const make = Effect.gen(function* () {
             capturedAt,
             properties: projected.properties,
             installId: projected.omitInstallId ? null : installId,
+            seq,
           },
         ];
         const overflow = Math.max(0, next.length - telemetryConfig.maxBufferedEvents);
@@ -672,5 +682,53 @@ export const make = Effect.gen(function* () {
     watchOwners,
   });
 });
+
+/** T3's ingest. The fork ships no key for it, so it gets nothing until one is configured. */
+const t3Ingest = Effect.gen(function* () {
+  const { ingestKey, ingestHost } = yield* TelemetryEnvConfig;
+  const httpClient = yield* HttpClient.HttpClient;
+  return {
+    resolveStatus: (host) => {
+      const resolved = resolveTelemetryStatus(host);
+      return ingestKey !== "" || resolved.effectiveTier === "off"
+        ? resolved
+        : {
+            effectiveTier: "off",
+            configuredTier: resolved.configuredTier,
+            lockedBy: "environment",
+            lockDetail: "T3CODE_TELEMETRY_KEY",
+          };
+    },
+    project: projectEvent,
+    post: ({ tier, installId, context, events }) =>
+      HttpClientRequest.post(`${ingestHost}/v2/events`).pipe(
+        HttpClientRequest.bodyJson({
+          schemaVersion: 2,
+          tier,
+          installId,
+          context,
+          events: events.map((event) => ({
+            uuid: event.uuid,
+            event: event.event,
+            timestamp: event.capturedAt,
+            properties: event.properties,
+          })),
+        }),
+        Effect.flatMap(httpClient.execute),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.asVoid,
+        Effect.mapError((error) => ({
+          rejected:
+            error._tag === "HttpClientError" &&
+            error.reason._tag === "StatusCodeError" &&
+            REJECTED_BATCH_STATUSES.has(error.reason.response.status),
+          cause: error,
+        })),
+      ),
+  } satisfies AnalyticsDestination;
+});
+
+/** @public */
+export const make = Effect.flatMap(t3Ingest, makeWith);
 
 export const layer = Layer.effect(AnalyticsService, make);

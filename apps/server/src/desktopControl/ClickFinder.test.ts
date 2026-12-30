@@ -16,6 +16,7 @@ import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import {
   ClickFinder,
   layer,
@@ -203,6 +204,7 @@ describe("ClickFinder routing", () => {
 
   it.effect("sends only a click to TruSphere while the configured address is silent", () => {
     const sent: Array<string> = [];
+    const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
     let isUp = false;
     const answer = '{"choices":[{"message":{"content":"{\\"x\\":1,\\"y\\":2}"}}]}';
     const fetch: typeof globalThis.fetch = async () => {
@@ -228,6 +230,7 @@ describe("ClickFinder routing", () => {
               }),
             ),
             Layer.provide(signedLayer),
+            Layer.provide(TandemTelemetry.layerTest(events)),
           ),
         ),
         Effect.provideService(FetchHttpClient.Fetch, fetch),
@@ -245,6 +248,7 @@ describe("ClickFinder routing", () => {
           yield* finder.prefetch(SAMPLE_FRAME);
           yield* Effect.flip(finder.locate(SAMPLE_FRAME, "Send", undefined, true));
           expect(sent).toEqual([]);
+          events.length = 0;
           expect(yield* finder.locate(SAMPLE_FRAME, "Send")).toEqual({ x: 1, y: 2 });
           expect(sent).toEqual([TRUSPHERE_CLICK_FINDER_PATH]);
           expect(yield* finder.status).toMatchObject({ state: "online", standIn: true });
@@ -252,6 +256,10 @@ describe("ClickFinder routing", () => {
           expect(yield* finder.locate(SAMPLE_FRAME, "Send")).toEqual({ x: 7, y: 2 });
           expect(sent).toHaveLength(1);
           expect(yield* finder.status).toEqual({ state: "direct" });
+          expect(events.map(({ properties }) => properties)).toEqual([
+            { via: "trusphere", standIn: true, outcome: "found", ms: expect.any(Number) },
+            { via: "direct", outcome: "found", ms: expect.any(Number) },
+          ]);
         }),
       );
     });
@@ -382,6 +390,41 @@ describe("ClickFinder routing", () => {
         code = "NOT_FOUND";
         expect(yield* reason).toContain("not turned on");
       }).pipe(Effect.provide(withTruSphere(signedLayer)));
+    }),
+  );
+
+  it.effect("records how a click went, never what was asked for or the answer's words", () =>
+    Effect.gen(function* () {
+      const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+      const answers = ['{"x": 1, "y": 2}', "I cannot see Alex's button"];
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+        Effect.succeed({
+          status: 200,
+          headers: {},
+          body: encoder.encode(
+            JSON.stringify({ choices: [{ message: { content: answers.shift() ?? "" } }] }),
+          ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const finder = yield* ClickFinder;
+        yield* finder.locate(SAMPLE_FRAME, "Alex's button");
+        yield* finder.locate(SAMPLE_FRAME, "Alex's button").pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          withTruSphere(signedLayer).pipe(Layer.provide(TandemTelemetry.layerTest(events))),
+        ),
+      );
+      expect(events).toEqual([
+        {
+          event: "tandem.click_finder",
+          properties: { via: "trusphere", outcome: "found", ms: 0 },
+        },
+        {
+          event: "tandem.click_finder",
+          properties: { via: "trusphere", outcome: "failed", reason: "not-found", ms: 0 },
+        },
+      ]);
     }),
   );
 

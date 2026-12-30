@@ -297,7 +297,13 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
-import { useDesktopLauncher, useTandemThread } from "../state/desktopControl";
+import { PROBLEM_REPORT_COPY } from "@t3tools/client-runtime/problem-reports";
+import { openTandemReportDialog } from "./problemReports/problemReportDialogStore";
+import {
+  useDesktopLauncher,
+  useTandemReportEnvironmentId,
+  useTandemThread,
+} from "../state/desktopControl";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useExtensionCommandItems } from "../extensions/useExtensionCommandItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
@@ -985,6 +991,7 @@ function OpenCommandPaletteDialog(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
   const openDesktopLauncher = useDesktopLauncher();
+  const tandemReportEnvironmentId = useTandemReportEnvironmentId();
   const useThreadForTandem = useTandemThread(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
@@ -1677,6 +1684,17 @@ function OpenCommandPaletteDialog(props: {
       description: gt`Sends what you type or say in the pill to this thread`,
       icon: <MousePointerClickIcon className={ITEM_ICON_CLASS} />,
       run: async () => useThreadForTandem(),
+    });
+  }
+
+  if (tandemReportEnvironmentId !== null) {
+    actionItems.push({
+      kind: "action",
+      value: "action:report-tandem-problem",
+      searchTerms: ["tandem", "report", "problem", "bug", "issue", "broken", "slow", "feedback"],
+      title: messages(PROBLEM_REPORT_COPY.tandemReportTitle),
+      icon: <BugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => openTandemReportDialog(tandemReportEnvironmentId),
     });
   }
 
