@@ -1028,7 +1028,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const appIcons = useAtomValue(
     assetEnvironment.appLinkIcons(
       { environmentId: threadRef.environmentId, cwd: directory ?? workspaceRoot },
-      mayContainNativeAppLink(text) ? markdownLinkUrls(text) : [],
+      mayContainNativeAppLink(text) ? markdownLinkUrls(text, missingFiles) : [],
     ),
   );
   const linksJson =

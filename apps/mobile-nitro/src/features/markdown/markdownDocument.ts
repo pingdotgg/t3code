@@ -293,13 +293,25 @@ function documentLinks(markdown: string): DocumentLinks {
 
 const cachedDocumentLinks = cached(documentLinks);
 
+const NO_MISSING_FILES: ReadonlySet<string> = new Set();
+
+/** `links.urls` without the code spans in `missingFiles`, unless a markdown link has the same URL. */
+function presentUrls(links: DocumentLinks, missingFiles: ReadonlySet<string>): ReadonlySet<string> {
+  if (missingFiles.size === 0) return links.urls;
+  return new Set(
+    [...links.urls].filter((url) => links.hrefs.has(url) || !missingFiles.has(url.trim())),
+  );
+}
+
 /** The URLs of the document's markdown links, linked inline code spans and bare file paths. */
-export function markdownLinkUrls(markdown: string): ReadonlySet<string> {
-  return cachedDocumentLinks(markdown).urls;
+export function markdownLinkUrls(
+  markdown: string,
+  missingFiles: ReadonlySet<string> = NO_MISSING_FILES,
+): ReadonlySet<string> {
+  return presentUrls(cachedDocumentLinks(markdown), missingFiles);
 }
 
 const MAX_CACHED_LINK_ENTRIES = 2048;
-const NO_MISSING_FILES: ReadonlySet<string> = new Set();
 const fileLinksByMissingFiles = new WeakMap<
   ReadonlySet<string>,
   Map<string, (markdown: string) => string>
@@ -364,8 +376,7 @@ export function markdownLinksJson(
       const links = cachedDocumentLinks(text);
       let json = jsonByLinks.get(links);
       if (json === undefined) {
-        const entries = [...links.urls]
-          .filter((url) => links.hrefs.has(url) || !missingFiles.has(url.trim()))
+        const entries = [...presentUrls(links, missingFiles)]
           .map(entryJson)
           .filter((entry) => entry !== "");
         json = entries.length === 0 ? "" : `[${entries.join(",")}]`;

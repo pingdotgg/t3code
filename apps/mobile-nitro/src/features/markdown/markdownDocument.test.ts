@@ -368,6 +368,16 @@ describe("markdownLinksJson", () => {
     );
   });
 
+  it("requests no icon for a missing app, unless a markdown link names it", () => {
+    const missing = new Set(["/Applications/Gone.app", "/Applications/Linked.app"]);
+    const text =
+      "`/Applications/Gone.app`, `/Applications/Real.app` and [it](/Applications/Linked.app)";
+    expect([...markdownLinkUrls(text, missing)]).toEqual([
+      "/Applications/Linked.app",
+      "/Applications/Real.app",
+    ]);
+  });
+
   it("pills root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
