@@ -787,6 +787,7 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.interrupt(fiber);
 
         assert.isNotOk(projection.thread.titleRegeneration);
+        assert.equal(projection.thread.lastTitleRegeneration?.status, "failed");
       }).pipe(Effect.provide(harness.layer));
     }),
   );

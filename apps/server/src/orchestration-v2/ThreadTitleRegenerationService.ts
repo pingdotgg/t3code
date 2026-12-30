@@ -124,7 +124,9 @@ const make = Effect.gen(function* () {
                 ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
               },
             }
-          : {}),
+          : input.outcome.status === "failed"
+            ? { outcome: { status: "failed" } }
+            : {}),
       })
       .pipe(Effect.asVoid);
 

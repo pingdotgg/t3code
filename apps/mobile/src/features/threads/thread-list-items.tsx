@@ -1681,9 +1681,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           )}`
         : null;
+  const titleWarning = thread.titleGenerationFailed && gt`Thread title`;
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: thread.title,
+      title: titleWarning ? thread.title + ", " + gt`Could not regenerate title` : thread.title,
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -2437,7 +2438,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const warning = titleWarning && (
+    <Text className="text-xs text-warning-foreground">⚠︎ {titleWarning}</Text>
+  );
+  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure || warning);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2528,6 +2532,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       topTrailing={
         hasTopTrailing ? (
           <>
+            {warning}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView
@@ -2816,6 +2821,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               type="monochrome"
             />
           ) : null}
+          {warning}
           {hostPressure ? (
             <ThreadHostPressureIcon
               note={hostPressure}

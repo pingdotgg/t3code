@@ -1017,6 +1017,16 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+function titleWarning(thread: SidebarThreadSummary, m: MessageResolver) {
+  if (!thread.titleGenerationFailed) return null;
+  const label = m(msg("Title generation failed."));
+  return (
+    <SharedTooltipTrigger label={label} render={<span role="img" aria-label={label} />}>
+      <CircleAlertIcon className="size-3.5 text-warning-foreground" />
+    </SharedTooltipTrigger>
+  );
+}
+
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -2015,6 +2025,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
+            {!isRenaming && titleWarning(thread, messages)}
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
@@ -2249,6 +2260,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {!isRenaming && titleWarning(thread, messages)}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
@@ -2580,6 +2592,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
+            {titleWarning(thread, messages)}
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
                 thread={thread}
