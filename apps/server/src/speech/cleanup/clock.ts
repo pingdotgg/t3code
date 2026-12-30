@@ -151,9 +151,13 @@ function timeContext(
   );
 }
 
+/** Words after split minutes that schedule them: "20, 30 tomorrow", "20, 30 on Friday", "20, 30 CEST". */
+const SCHEDULE_FOLLOWER =
+  /^(?:today|tonight|tomorrow|every (?:week)?day|(?:(?:on|every|next|this) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|[ecmp][ds]t|ae[ds]t|[ce]est|eet|bst|ist|jst|o’clock)(?: |$)/;
+
 /**
  * In "10 to 20, 30 to 40", 30 starts another range, and in "10 to 20, 30 is too many" it starts
- * another clause. Minutes end their clause or carry a zone or a meridiem.
+ * another clause. Minutes follow "meet", end their clause or carry a day, a zone or a meridiem.
  */
 function splitTimeContext(
   before: string,
@@ -165,7 +169,9 @@ function splitTimeContext(
   if (RANGE_WORDS.includes(norm(next)) && /^\d/.test(norm(following))) return false;
   const endsRange =
     next === "" ||
+    norm(before) === "meet" ||
     /[,.?!;:]$/.test(minutes) ||
+    SCHEDULE_FOLLOWER.test(`${norm(next)} ${norm(following)}`) ||
     twelveHour(norm(next)) ||
     timeAnchor(next, following);
   return endsRange && timeContext(before, lead, ahead);

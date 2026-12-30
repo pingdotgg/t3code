@@ -33,6 +33,18 @@ it("keeps a number range whose next number starts another clause", () => {
   );
 });
 
+it("formats a split range that a meeting, a day or a zone schedules", () => {
+  expect(format("Let's meet from 18 to 20, 30 in the office.")).toBe(
+    "Let's meet from 18:00 to 20:30 in the office.",
+  );
+  expect(format("The call is from 18 to 20, 30 tomorrow.")).toBe(
+    "The call is from 18:00 to 20:30 tomorrow.",
+  );
+  expect(format("The call is from 18 to 20, 30 CEST.")).toBe(
+    "The call is from 18:00 to 20:30 CEST.",
+  );
+});
+
 it("does not leak meet across a sentence boundary into a dotted clock", () => {
   expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
 });
