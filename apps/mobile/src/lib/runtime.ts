@@ -11,7 +11,7 @@ import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
-import { whenProtectedDataAvailable } from "./protectedData";
+import { isProtectedDataAvailableSync, whenProtectedDataAvailable } from "./protectedData";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -39,7 +39,13 @@ const layerRuntime = Layer.merge(
   Layer.provideMerge(Persistence.layer),
   // These layers read the keychain and the database while they build, and a
   // failed build is kept for the life of the process.
-  Layer.provide(Layer.effectDiscard(Effect.promise(whenProtectedDataAvailable))),
+  Layer.provide(
+    Layer.effectDiscard(
+      Effect.suspend(() =>
+        isProtectedDataAvailableSync() ? Effect.void : Effect.promise(whenProtectedDataAvailable),
+      ),
+    ),
+  ),
 );
 
 export const runtime: ManagedRuntime.ManagedRuntime<

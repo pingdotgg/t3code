@@ -1,6 +1,7 @@
 import { msg, plural, part } from "gt-react";
 
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
+import { getFormattingLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerLegacyThreadMigrationAtom } from "../state/server";
 import { toastManager } from "./ui/toast";
@@ -8,7 +9,7 @@ import { toastManager } from "./ui/toast";
 type MigrationToastId = ReturnType<typeof toastManager.add>;
 
 /** A loading toast for as long as the primary server reports a legacy thread migration running. */
-export function startLegacyThreadMigrationToast(): () => void {
+export function startLegacyThreadMigrationToast(m: MessageResolver): () => void {
   let toastId: MigrationToastId | null = null;
 
   const unsubscribe = appAtomRegistry.subscribe(
@@ -23,8 +24,8 @@ export function startLegacyThreadMigrationToast(): () => void {
             msg`${plural(
               { count: migration.totalThreadCount },
               {
-                one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString() }} thread from the previous version. You can keep working while this finishes.`,
-                other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString() }} threads from the previous version. You can keep working while this finishes.`,
+                one: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} thread from the previous version. You can keep working while this finishes.`,
+                other: part`Migrating ${{ total: migration.totalThreadCount.toLocaleString(getFormattingLocale()) }} threads from the previous version. You can keep working while this finishes.`,
               },
             )}`,
           ),

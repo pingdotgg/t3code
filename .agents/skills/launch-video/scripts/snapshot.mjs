@@ -94,9 +94,9 @@ async function freeze(known) {
       })
       .join("\n");
   const rootsIn = (root) =>
-    [...root.querySelectorAll("*")]
-      .filter((el) => el.shadowRoot)
-      .flatMap((el) => [el.shadowRoot, ...rootsIn(el.shadowRoot)]);
+    [...root.querySelectorAll("*")].flatMap((el) =>
+      el.shadowRoot ? [el.shadowRoot, ...rootsIn(el.shadowRoot)] : [],
+    );
   const shadowHtml = (root) => {
     const nested = rootsIn(root);
     // Adopted sheets do not serialize. Each root gets them as its last <style>, where they keep

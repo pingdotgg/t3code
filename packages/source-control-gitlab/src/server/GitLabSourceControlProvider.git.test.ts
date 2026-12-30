@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes template files into a real temp git checkout synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { SourceControlProviderKind, type GitCommandError } from "@t3tools/contracts";
+import type { GitCommandError } from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

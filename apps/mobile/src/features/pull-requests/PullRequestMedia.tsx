@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
 import { createContext, useContext, useState } from "react";
@@ -16,7 +17,6 @@ import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
-import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { VideoAttachmentTile } from "../../components/VideoAttachmentTile";
@@ -80,7 +80,7 @@ export function PullRequestMedia(props: {
         accessibilityRole="link"
         onPress={() => void tryOpenWebLink(props.url, "pull-request")}
       >
-        <AppText numberOfLines={1} className="text-accent">
+        <AppText numberOfLines={1} className="text-primary-text">
           {name}
         </AppText>
       </Pressable>

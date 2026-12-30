@@ -1,11 +1,11 @@
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
 import {
-  AuthMcpClientAccess,
-  ENVIRONMENT_NAME_MAX_LENGTH,
-  EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,7 +21,6 @@ import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -60,13 +59,7 @@ const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A,
     ),
     Effect.provide(
       PeerLinks.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ServerSecretStore.layer,
-            SqlitePersistence.layerCliConfig,
-            FetchHttpClient.layer,
-          ),
-        ),
+        Layer.provide(Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig)),
         Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         Layer.provide(
           ServerSettings.layer.pipe(
@@ -114,6 +107,10 @@ export class EnvironmentLinkUsageError extends Schema.TaggedError<EnvironmentLin
   override get message(): string {
     return this.detail;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class EnvironmentLinkBatchError extends Schema.TaggedError<EnvironmentLinkBatchError>()(
@@ -122,6 +119,10 @@ export class EnvironmentLinkBatchError extends Schema.TaggedError<EnvironmentLin
 ) {
   override get message(): string {
     return `${this.failed} of ${this.total} environments were not linked.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -223,7 +224,9 @@ const environmentLinkCommand = Command.make("link", {
     Argument.optional,
   ),
   alternateUrl: Flag.String("url").pipe(
-    Flag.withDescription("Another address for the same environment, tried after the first."),
+    Flag.withDescription(
+      "Another address for the same environment. An encrypted one is used instead of a plain http LAN address.",
+    ),
     Flag.atLeast(0),
   ),
   pairingCode: Flag.String("pairing-code").pipe(
@@ -244,7 +247,7 @@ const environmentLinkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link another T3 Code environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
+    "Link another T3 Code environment, so agents here can work there. It shows up there under Clients in Settings → Sharing & access, where it can be revoked.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -332,6 +335,10 @@ export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNam
 ) {
   override get message(): string {
     return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

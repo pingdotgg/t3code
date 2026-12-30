@@ -2,9 +2,9 @@ import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 
@@ -35,7 +35,7 @@ export function resolveComposerSendPresentation(
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
   if (input.editingQueuedMessage) {
     return {

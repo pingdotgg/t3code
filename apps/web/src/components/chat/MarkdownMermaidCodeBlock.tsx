@@ -11,6 +11,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function MarkdownMermaidCodeBlock({
   code,
+  language,
   fenceTitle,
   theme,
   isStreaming,
@@ -18,6 +19,7 @@ export function MarkdownMermaidCodeBlock({
   children,
 }: {
   code: string;
+  language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
   isStreaming: boolean;
@@ -29,19 +31,20 @@ export function MarkdownMermaidCodeBlock({
   const searching = use(MarkdownFindContext);
   const revealSource = () => setShowCode(true);
   const sourceRevealRef = findRevealRef(revealSource);
-  const showDiagram = !showCode && !isStreaming && code.trim().length > 0;
+  const canShowDiagram = !isStreaming && code.trim().length > 0;
+  const showDiagram = canShowDiagram && !showCode;
   const toggleLabel = showCode ? gt`Show diagram` : gt`Show code`;
   return (
     <MarkdownCodeBlock
       code={code}
-      language="mermaid"
+      language={language}
       fenceTitle={fenceTitle}
       theme={theme}
       isStreaming={isStreaming}
       canWrap={!showDiagram}
       diagram={showDiagram}
       viewToggle={
-        isStreaming ? null : (
+        canShowDiagram ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -56,15 +59,15 @@ export function MarkdownMermaidCodeBlock({
           >
             {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
           </SharedTooltipTrigger>
-        )
+        ) : null
       }
     >
       {showDiagram ? (
         <RenderErrorBoundary resetKeys={[code, theme]} fallback={children}>
           <Suspense
             fallback={
-              <pre className="invisible" aria-hidden>
-                {code}
+              <pre data-thread-find-ignore>
+                <code>{code}</code>
               </pre>
             }
           >

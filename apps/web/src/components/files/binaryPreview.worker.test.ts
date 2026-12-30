@@ -84,11 +84,12 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
       );
       expect(copiedBytes).toBe(11 + (size <= ARCHIVE_ENTRY_MAX_BYTES ? size : 0));
       for (const entry of entries) {
-        const result = await request({ type: "entry", path: entry.path });
+        const result = await request({ type: "entry", id: 1, path: entry.path });
         const expected = contents(entry);
         if (expected.length > ARCHIVE_ENTRY_MAX_BYTES) {
           expect(result).toEqual({
             type: "error",
+            id: 1,
             code: "archive-entry-too-large",
             message: "archive-entry-too-large",
           });
@@ -99,8 +100,9 @@ it.each([ARCHIVE_ENTRY_MAX_BYTES + 1])(
           expect(result.bytes.every((byte, index) => byte === expected[index])).toBe(true);
         }
       }
-      expect(await request({ type: "entry", path: "missing.txt" })).toEqual({
+      expect(await request({ type: "entry", id: 2, path: "missing.txt" })).toEqual({
         type: "error",
+        id: 2,
         code: "archive-entry-unavailable",
         message: "archive-entry-unavailable",
       });

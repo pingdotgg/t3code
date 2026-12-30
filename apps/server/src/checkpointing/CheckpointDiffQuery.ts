@@ -1,14 +1,13 @@
+import type { CheckpointRef, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
-  type CheckpointRef,
   OrchestrationGetTurnDiffResult,
   type OrchestrationGetFullThreadDiffInput,
   type OrchestrationGetFullThreadDiffResult,
   type OrchestrationGetTurnDiffInput,
   type OrchestrationGetTurnDiffResult as OrchestrationGetTurnDiffResultType,
-  type ThreadId,
   type ThreadTurnRepositoryDiff,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/checkpointDiff";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -33,11 +32,13 @@ import {
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
 const MAX_PATHSPEC_CHARS = 24_000;
 const REPOSITORY_DIFF_CONCURRENCY = 6;
+const TRUNCATED_MARKER_BYTES = Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
 
 function batchFilePaths(files: ReadonlyArray<TurnDiffFileSummary>) {
   const batches: string[][] = [];
@@ -160,7 +161,7 @@ export const make = Effect.gen(function* () {
     let diff = "";
     let remainingBytes = maxBytes;
     for (const filePaths of pathBatches) {
-      const patch = yield* checkpointStore
+      const rawPatch = yield* checkpointStore
         .diffCheckpoints({
           ...comparison,
           ...(filePaths === undefined ? {} : { filePaths }),
@@ -168,17 +169,15 @@ export const make = Effect.gen(function* () {
           maxOutputBytes: remainingBytes + 1,
         })
         .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
+      const patch = collapseBinaryFormatPatches(rawPatch);
       const patchBytes = Buffer.byteLength(patch);
       diff += patch;
-      if (patchBytes > remainingBytes) {
+      if (Buffer.byteLength(rawPatch) > remainingBytes) {
         // Reserve marker space only on overflow, which may trim an earlier batch.
         // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
         diff =
           new TextDecoder().decode(
-            Buffer.from(diff).subarray(
-              0,
-              Math.max(0, maxBytes - Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER)),
-            ),
+            Buffer.from(diff).subarray(0, Math.max(0, maxBytes - TRUNCATED_MARKER_BYTES)),
             { stream: true },
           ) + CHECKPOINT_DIFF_TRUNCATED_MARKER;
         break;
@@ -188,8 +187,10 @@ export const make = Effect.gen(function* () {
     return diff;
   });
 
-  // Most tracked repositories are untouched in a turn. A numstat finds the few that changed
-  // before any patch is built, and those patches then share what the thread's own patch left.
+  // A numstat finds the few repositories a turn changed before any patch is built; their patches
+  // share what the thread's own patch left. Once only the truncation marker would fit, none is
+  // read: a marker-only section cannot be parsed and makes clients show the whole turn as raw
+  // text. The last patch returned carries the marker when authored changes are left out.
   const repositoryDiffs = Effect.fn("CheckpointDiffQuery.repositoryDiffs")(function* (input: {
     readonly projection: ProjectionCheckpointContext;
     readonly threadCwd: string;
@@ -197,16 +198,47 @@ export const make = Effect.gen(function* () {
     readonly toTurnCount: number;
     readonly ignoreWhitespace: boolean;
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
-    readonly maxBytes: number;
+    readonly threadDiff: string;
   }) {
+    let threadDiff = input.threadDiff;
+    let remainingBytes = Math.max(
+      0,
+      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(threadDiff),
+    );
+    const repositories: Array<ThreadTurnRepositoryDiff> = [];
+    if (
+      remainingBytes <= TRUNCATED_MARKER_BYTES &&
+      threadDiff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER)
+    ) {
+      return { threadDiff, repositories };
+    }
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
-      (scope) => {
+      Effect.fnUntraced(function* (scope) {
+        const recorded = input.projection.checkpoints.filter(
+          (checkpoint) => checkpoint.scopeId === scope.id,
+        );
+        // The turn after a failed snapshot can save its start under that ref; the record stays.
+        const failedStart = recorded.find(
+          (checkpoint) =>
+            checkpoint.status === "error" && checkpoint.ordinalWithinScope === input.fromTurnCount,
+        );
+        const startSaved =
+          failedStart !== undefined &&
+          (yield* checkpointStore
+            .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: failedStart.ref })
+            .pipe(Effect.orElseSucceed(() => false)));
         const range = repositoryDiffRange(
-          input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
+          startSaved
+            ? recorded.map((checkpoint) =>
+                checkpoint === failedStart
+                  ? { ...checkpoint, status: "ready" as const }
+                  : checkpoint,
+              )
+            : recorded,
           input,
         );
-        if (range === undefined) return Effect.succeed([]);
+        if (range === undefined) return [];
         const excludePaths = input.nested.get(scope.id);
         const comparison: Comparison = {
           cwd: scope.cwd,
@@ -216,7 +248,7 @@ export const make = Effect.gen(function* () {
           ignoreWhitespace: input.ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+        return yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
           Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
           Effect.catch((cause) =>
             Effect.logWarning("checkpoint repository diff unavailable", {
@@ -225,12 +257,27 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.as([])),
           ),
         );
-      },
+      }),
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
-    const repositories: Array<ThreadTurnRepositoryDiff> = [];
-    let remainingBytes = input.maxBytes;
     for (const { scope, comparison } of changed.flat()) {
+      if (remainingBytes <= TRUNCATED_MARKER_BYTES) {
+        const last = repositories.at(-1);
+        if ((last?.diff ?? threadDiff).endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER)) break;
+        // A numstat that lists only what a pull brought in leaves nothing out.
+        const retainedFiles = yield* retainedFilePaths(comparison);
+        if (retainedFiles?.length === 0) continue;
+        // Appended past the budget, as the marker-only section was, so nothing is re-encoded.
+        if (last === undefined) {
+          threadDiff += CHECKPOINT_DIFF_TRUNCATED_MARKER;
+        } else {
+          repositories[repositories.length - 1] = {
+            ...last,
+            diff: last.diff + CHECKPOINT_DIFF_TRUNCATED_MARKER,
+          };
+        }
+        break;
+      }
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("checkpoint repository diff unavailable", {
@@ -248,7 +295,7 @@ export const make = Effect.gen(function* () {
         diff,
       });
     }
-    return repositories;
+    return { threadDiff, repositories };
   });
 
   const getTurnDiff: CheckpointDiffQuery["Service"]["getTurnDiff"] = Effect.fn("getTurnDiff")(
@@ -275,25 +322,28 @@ export const make = Effect.gen(function* () {
 
       const projection = yield* threads.getCheckpointContext(input.threadId).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new CheckpointThreadNotFoundError({
               operation,
               threadId: input.threadId,
+              cause,
             }),
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
+      // Settled runs capture a checkpoint (RunExecutionService), so they are turns with a diff.
       const turnRunIds = new Set(
         projection.runs
           .filter(
             (run) =>
               run.status === "completed" ||
               run.status === "interrupted" ||
-              run.status === "cancelled",
+              run.status === "cancelled" ||
+              run.status === "failed",
           )
           .map((run) => run.id),
       );
+      const isOneTurn = input.toTurnCount === input.fromTurnCount + 1;
       const hasRepositories = projection.checkpointScopes.some(
         (scope) => typeof scope.repositoryPath === "string",
       );
@@ -301,7 +351,10 @@ export const make = Effect.gen(function* () {
       // exist, for the repositories inside it and as an empty patch while none of them changed.
       const turnCheckpoints = projection.checkpoints.filter(
         (checkpoint) =>
-          (checkpoint.status === "ready" || checkpoint.status === "missing") &&
+          (checkpoint.status === "ready" ||
+            checkpoint.status === "missing" ||
+            // A failed snapshot of the thread folder leaves the turn's other repositories.
+            (checkpoint.status === "error" && hasRepositories && isOneTurn)) &&
           checkpoint.appRunOrdinal !== null &&
           checkpoint.runId !== null &&
           turnRunIds.has(checkpoint.runId),
@@ -364,7 +417,7 @@ export const make = Effect.gen(function* () {
           )
         : undefined;
       const withRepositories = Effect.fnUntraced(function* (diff: string) {
-        const repositories =
+        const withTracked =
           nested === undefined
             ? undefined
             : yield* repositoryDiffs({
@@ -374,9 +427,13 @@ export const make = Effect.gen(function* () {
                 toTurnCount: input.toTurnCount,
                 ignoreWhitespace,
                 nested,
-                maxBytes: Math.max(0, CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(diff)),
+                threadDiff: diff,
               });
-        const turnDiff = buildTurnDiffResult(input, diff, repositories);
+        const turnDiff = buildTurnDiffResult(
+          input,
+          withTracked?.threadDiff ?? diff,
+          withTracked?.repositories,
+        );
         if (!isTurnDiffResult(turnDiff)) {
           return yield* new CheckpointDiffResultInvalidError({
             operation,
@@ -386,24 +443,48 @@ export const make = Effect.gen(function* () {
         return turnDiff;
       });
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
+      // Only for one turn, as its summary lists the same files; a longer range would look complete.
+      const repositoriesAlone = Effect.fnUntraced(function* (checkpoint: "from" | "to") {
+        const turnDiff = isOneTurn ? yield* withRepositories("") : undefined;
+        if ((turnDiff?.repositories?.length ?? 0) > 0) return turnDiff!;
+        return yield* new CheckpointRefUnavailableError({
+          operation,
+          threadId: input.threadId,
+          turnCount: checkpoint === "from" ? input.fromTurnCount : input.toTurnCount,
+          checkpoint,
+        });
+      });
+      if (toCheckpoint.status === "error") return yield* repositoriesAlone("to");
+
+      const hasRef = (checkpointRef: CheckpointRef) =>
+        checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef })
+          .pipe(Effect.orElseSucceed(() => false));
+      const isSingleTurn = input.fromTurnCount > 0 && isOneTurn;
 
       // Capture compares against the preceding scope ordinal, even when that
-      // checkpoint belongs to a stopped run or has no run.
-      const parentCheckpoint =
-        input.fromTurnCount === input.toTurnCount - 1
-          ? projection.checkpoints.find(
-              (checkpoint) =>
-                checkpoint.status === "ready" &&
-                checkpoint.scopeId === toCheckpoint.scopeId &&
-                checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
-            )
-          : undefined;
+      // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
+      // whose baseline ref was later captured in Git.
+      const parentCheckpoint = isSingleTurn
+        ? projection.checkpoints.find(
+            (checkpoint) =>
+              checkpoint.status !== "stale" &&
+              checkpoint.scopeId === toCheckpoint.scopeId &&
+              checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
+          )
+        : undefined;
+      const parentCheckpointRef =
+        parentCheckpoint === undefined
+          ? undefined
+          : parentCheckpoint.status === "ready" || (yield* hasRef(parentCheckpoint.ref))
+            ? parentCheckpoint.ref
+            : undefined;
 
       const firstScope =
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
-      const fromCheckpointRef =
+      let fromCheckpointRef =
         input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
@@ -411,20 +492,48 @@ export const make = Effect.gen(function* () {
                 scopeId: firstScope.id,
                 ordinalWithinScope: 0,
               }).pipe(Effect.provideService(Digest.Digest, digest))
-          : (
-              parentCheckpoint ??
-              readyCheckpoints.find(
-                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
-              )
-            )?.ref;
-      if (fromCheckpointRef === undefined) {
-        return yield* new CheckpointRefUnavailableError({
-          operation,
-          threadId: input.threadId,
-          turnCount: input.fromTurnCount,
-          checkpoint: "from",
-        });
+          : (parentCheckpointRef ??
+            readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
+              ?.ref);
+      const missingBaseline =
+        input.fromTurnCount === 0 &&
+        firstScope !== undefined &&
+        fromCheckpointRef !== undefined &&
+        projection.checkpoints.some(
+          (checkpoint) =>
+            checkpoint.scopeId === firstScope.id &&
+            checkpoint.ordinalWithinScope === 0 &&
+            (checkpoint.status === "missing" || checkpoint.status === "error"),
+        ) &&
+        // A failed lookup must not drop the baseline: that would return a partial diff.
+        !(yield* checkpointStore.hasCheckpointRef({
+          cwd: toScope.cwd,
+          checkpointRef: fromCheckpointRef,
+        }));
+      if (missingBaseline) fromCheckpointRef = undefined;
+      if (missingBaseline || (input.fromTurnCount > 0 && fromCheckpointRef === undefined)) {
+        const candidates = projection.checkpoints
+          .filter(
+            (checkpoint) =>
+              checkpoint.scopeId === toScope.id &&
+              checkpoint.status !== "stale" &&
+              (checkpoint.runId === null || turnRunIds.has(checkpoint.runId)) &&
+              (input.fromTurnCount === 0
+                ? checkpoint.ordinalWithinScope > 0
+                : checkpoint.appRunOrdinal === input.fromTurnCount && checkpoint.runId !== null),
+          )
+          .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
+        for (const candidate of candidates) {
+          if (
+            candidate.ordinalWithinScope < toCheckpoint.ordinalWithinScope &&
+            (candidate.status === "ready" || (yield* hasRef(candidate.ref)))
+          ) {
+            fromCheckpointRef = candidate.ref;
+            break;
+          }
+        }
       }
+      if (fromCheckpointRef === undefined) return yield* repositoriesAlone("from");
 
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(

@@ -1,11 +1,11 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   MAX_SCRIPT_ID_LENGTH,
   SCRIPT_RUN_COMMAND_PATTERN,
   type KeybindingCommand,
-  type ProjectId,
-  type ProjectScript,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Schema from "effect/Schema";
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
@@ -75,13 +75,15 @@ export function commandForProjectScript(scriptId: string): KeybindingCommand | n
   return isScriptRunCommand(command) ? command : null;
 }
 
+const [SCRIPT_RUN_PREFIX, , SCRIPT_RUN_SUFFIX] = SCRIPT_RUN_COMMAND_PATTERN.parts;
+
 export function projectScriptIdFromCommand(command: string): string | null {
   const trimmed = command.trim();
-  if (!isScriptRunCommand(trimmed)) {
+  // Shortcut matching calls this on keystrokes, and the schema check is slow.
+  if (!trimmed.startsWith(SCRIPT_RUN_PREFIX.literal) || !isScriptRunCommand(trimmed)) {
     return null;
   }
-  const [prefix, , suffix] = SCRIPT_RUN_COMMAND_PATTERN.parts;
-  return trimmed.slice(prefix.literal.length, -suffix.literal.length);
+  return trimmed.slice(SCRIPT_RUN_PREFIX.literal.length, -SCRIPT_RUN_SUFFIX.literal.length);
 }
 
 /** Shortcuts are keyed by script id per environment, so new ids must avoid every project's. */

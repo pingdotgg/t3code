@@ -1,10 +1,9 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestDetailView,
   PullRequestRef,
   PullRequestReferenceCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
@@ -23,7 +22,7 @@ import { flushSync } from "react-dom";
 import { cn } from "~/lib/utils";
 import { usePullRequestFilterOptions } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
-import { markdownProseDirection } from "~/textDirection";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 
 import { Popover, PopoverPopup } from "../ui/popover";
 import { Textarea, type TextareaProps } from "../ui/textarea";
@@ -54,7 +53,8 @@ const SUGGESTION_LIST_HEIGHT = 320;
 
 function suggestionSide(target: HTMLTextAreaElement): "top" | "bottom" {
   const rect = target.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom;
+  const view = target.ownerDocument.defaultView ?? window;
+  const below = view.innerHeight - rect.bottom;
   return below < SUGGESTION_LIST_HEIGHT && rect.top > below ? "top" : "bottom";
 }
 
@@ -129,7 +129,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
         <PullRequestActorAvatar actor={actor} className="size-5" />
         <span className="truncate font-medium">{actor.login}</span>
         {actor.name && actor.name !== actor.login ? (
-          <span className="min-w-0 truncate text-muted-foreground">{actor.name}</span>
+          <span dir="auto" className="min-w-0 truncate text-muted-foreground">
+            {actor.name}
+          </span>
         ) : null}
       </>
     );
@@ -139,7 +141,9 @@ function CompletionRow({ completion }: { completion: PullRequestCompletion }) {
     <>
       <ReferenceStateIcon candidate={candidate} />
       <span className="shrink-0 font-medium tabular-nums">{candidate.reference}</span>
-      <span className="min-w-0 truncate text-muted-foreground">{candidate.title}</span>
+      <span className="min-w-0 truncate text-muted-foreground" dir={textDirection(candidate.title)}>
+        {candidate.title}
+      </span>
     </>
   );
 }
@@ -216,6 +220,7 @@ export function PullRequestMarkdownTextarea({
     flushSync(() => onValueChange(next.text));
     element.setSelectionRange(next.cursor, next.cursor);
     setCaret(next.cursor);
+    if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };
 
   return (
@@ -252,13 +257,18 @@ export function PullRequestMarkdownTextarea({
         }}
         onKeyDown={(event) => {
           // Some IMEs confirm a composition with an Enter that reports keyCode 229 but not isComposing.
-          if (open && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+          if (
+            trigger !== null &&
+            !event.nativeEvent.isComposing &&
+            event.nativeEvent.keyCode !== 229
+          ) {
             const handled = (() => {
-              if (event.key === "Escape") {
+              // Holding Escape after dismissing suggestions must not cancel the surrounding draft.
+              if (event.key === "Escape" && (open || event.repeat)) {
                 setDismissedAt(trigger.rangeStart);
                 return true;
               }
-              if (candidates.length === 0) return false;
+              if (!open || candidates.length === 0) return false;
               const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
               if ((event.key === "ArrowDown" || event.key === "ArrowUp") && plain) {
                 const step = event.key === "ArrowDown" ? 1 : -1;
@@ -315,7 +325,8 @@ export function PullRequestMarkdownTextarea({
                   aria-selected={index === activeIndex}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                    index === activeIndex && "bg-accent text-accent-foreground",
+                    index === activeIndex &&
+                      "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                   )}
                   onMouseMove={() => {
                     if (index !== activeIndex) setHighlight({ query: trigger?.query ?? "", index });

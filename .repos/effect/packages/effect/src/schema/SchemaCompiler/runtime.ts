@@ -9,7 +9,14 @@
 import * as Effect from "../../Effect.ts"
 import { effectIsExit, resolveConcurrency } from "../../internal/effect.ts"
 import * as InternalRecord from "../../internal/record.ts"
-import { lazyParser, type Resolve, resolve, setCompiler, withDecode } from "../../internal/schema/compilerRegistry.ts"
+import {
+  lazyParser,
+  type Resolve,
+  resolve,
+  setCompiler,
+  setCompilerDependency,
+  withDecode
+} from "../../internal/schema/compilerRegistry.ts"
 import * as Interpreter from "../../internal/schema/interpreter.ts"
 import * as InternalParser from "../../internal/schema/parser.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
@@ -267,6 +274,7 @@ export const runtime = {
   make,
   resolve,
   setCompiler,
+  setCompilerDependency,
   invalid,
   missing: InternalParser.missing,
   missingExit: InternalParser.missingExit,

@@ -1,16 +1,14 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
-import SourceFilePreview from "./ReadOnlySourcePreview";
-
-const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
+import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 
 /**
  * A file past the 1 MB read, shown like any other file once its full text arrives. Tables, and
@@ -30,12 +28,14 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
+  readonly onLoad: () => void;
   readonly onPostRender?:
     | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
     | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;
+  readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const plain = props.delimiter !== null || props.sizeBytes > FULL_TEXT_MAX_BYTES;
   return plain ? <PlainViewer {...props} /> : <FullTextPreview {...props} />;
@@ -52,6 +52,12 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
   const file = useFullFileText(props.src, props.preview);
+  const isDone = typeof file === "object" && file.done;
+  const handleLoad = useEffectEvent(props.onLoad);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports a download that finished in an atom, which has no event for it
+  useEffect(() => {
+    if (isDone) handleLoad();
+  }, [isDone]);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
@@ -67,6 +73,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
           onPostRender={props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
           tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
+          {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
         />
       )}
     </>
@@ -81,7 +88,8 @@ function MarkdownText(
 ) {
   return (
     <ChunkedMarkdown
-      {...useFullFileMarkdown(props.src, props.file.text)}
+      text={props.file.text}
+      pieces={useFullFileMarkdown(props.src, props.file.text)}
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}
@@ -110,19 +118,18 @@ function CopyText(props: {
 
 function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
   return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <LargeTextViewer
-        name={props.name}
-        src={props.src}
-        {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
-        isLocalFile={props.isLocalFile === true}
-        copyContents={props.copyContents}
-        onRetry={props.onRetry}
-        delimiter={props.delimiter}
-        revealLine={props.revealLine}
-        revealRequestId={props.revealRequestId}
-        wordWrap={props.wordWrap}
-      />
-    </Suspense>
+    <LargeTextPreview
+      name={props.name}
+      src={props.src}
+      {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
+      isLocalFile={props.isLocalFile === true}
+      copyContents={props.copyContents}
+      onRetry={props.onRetry}
+      onLoad={props.onLoad}
+      delimiter={props.delimiter}
+      revealLine={props.revealLine}
+      revealRequestId={props.revealRequestId}
+      wordWrap={props.wordWrap}
+    />
   );
 }

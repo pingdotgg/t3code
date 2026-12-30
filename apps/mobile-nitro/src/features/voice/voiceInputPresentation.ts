@@ -1,4 +1,4 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -19,7 +19,6 @@ export function formatVoiceElapsed(seconds: number): string {
 
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
-  elapsedSeconds: number,
   resolve: MessageResolver = m,
 ): VoiceComposerPresentation {
   switch (state.phase) {
@@ -56,7 +55,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg`Recording ${{ time: formatVoiceElapsed(elapsedSeconds) }}`),
+        statusLabel: resolve(msg({ context: "voice input status" })`Recording`),
         confirmationEnabled: true,
       };
     case "transcribing":
@@ -69,5 +68,26 @@ export function resolveVoiceComposerPresentation(
         statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,
       };
+  }
+}
+
+/**
+ * What a send tapped during dictation does on a phase change: it runs only once the transcript
+ * reached the draft and the session is idle; a cancel or failure drops it.
+ */
+export function resolvePendingVoiceSend(
+  phase: VoiceInputPhase,
+  committed: boolean,
+): "wait" | "fire" | "clear" {
+  switch (phase) {
+    case "idle":
+      return committed ? "fire" : "clear";
+    case "error":
+      return "clear";
+    case "preparing":
+    case "recording":
+    case "transcribing":
+    case "post-processing":
+      return "wait";
   }
 }

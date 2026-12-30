@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line extendsNativeError:off - vendored upstream code without Effect; kept as published.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- vendored upstream code without Effect; kept as published.
 export class HttpError extends Error {
   constructor(
     public status: number,
