@@ -151,6 +151,9 @@ function odfStyleMarks(
       "fo:text-transform",
     ])
       found[key] ??= properties[key]?.trim();
+    // Word turns a line off with its type alone, leaving out its style.
+    for (const line of ["style:text-underline", "style:text-line-through"])
+      found[`${line}-style`] ??= properties[`${line}-type`]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
     const face = properties["style:font-name"];
     found.font ??= (
