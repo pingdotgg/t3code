@@ -11,6 +11,8 @@
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
+  "0970767f7d00526d": "T3 Code kan inte avslutas medan en uppdatering installeras.",
+  "4c9c47dd479e20ab": "Appen startar om när uppdateringen är klar.",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " är tillgänglig. Den kan innehålla en korrigering."],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],

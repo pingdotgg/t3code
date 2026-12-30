@@ -11,6 +11,8 @@
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
   "e65bbe9fcd576a10": "OK",
+  "0970767f7d00526d": "T3 Code can’t quit while an update is installing.",
+  "4c9c47dd479e20ab": "It will restart when the update is done.",
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],

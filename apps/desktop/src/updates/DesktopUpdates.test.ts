@@ -878,15 +878,23 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect("keeps windows and restarts backends when quitAndInstall fails", () => {
+    const prompted = Deferred.makeUnsafe<void>();
+    const refused = Deferred.makeUnsafe<void>();
     const harness = makeHarness({
-      quitAndInstall: Effect.fail(
-        new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
-          channel: "latest",
-          isSilent: true,
-          isForceRunAfter: true,
-          cause: new Error("installer refused"),
-        }),
+      quitAndInstall: Deferred.succeed(prompted, undefined).pipe(
+        Effect.andThen(Deferred.await(refused)),
+        Effect.andThen(
+          Effect.fail(
+            new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+              channel: "latest",
+              isSilent: true,
+              isForceRunAfter: true,
+              cause: new Error("installer refused"),
+            }),
+          ),
+        ),
       ),
+      cancelInstall: Deferred.succeed(refused, undefined),
     });
 
     return Effect.scoped(
@@ -897,12 +905,10 @@ describe("DesktopUpdates", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* flushCallbacks;
 
-        const result = yield* updates.install;
-        assert.isTrue(result.accepted);
-        assert.equal(
-          result.state.message,
-          "Electron updater failed to quit and install the update on channel latest (silent: true, force run after: true). Error: installer refused",
-        );
+        const installing = yield* updates.install.pipe(Effect.forkChild);
+        yield* Deferred.await(prompted);
+        assert.isTrue(yield* updates.cancelInstall);
+        assert.isFalse(yield* updates.isActionActive);
         assert.isFalse(yield* Ref.get(desktopState.quitting));
         assert.deepEqual(harness.installSteps, [
           "closeSshTunnels",
@@ -912,6 +918,12 @@ describe("DesktopUpdates", () => {
         assert.equal(harness.updateRestartMarkers.size, 0);
         assert.isUndefined(harness.updateInProgressMarker());
         assert.equal(harness.installRecords.size, 0);
+        const result = yield* Fiber.join(installing);
+        assert.isTrue(result.accepted);
+        assert.equal(
+          result.state.message,
+          "Electron updater failed to quit and install the update on channel latest (silent: true, force run after: true). Error: installer refused",
+        );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

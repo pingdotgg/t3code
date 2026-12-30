@@ -230,6 +230,8 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    /** Cancels an install that has not changed the system yet and waits for its cleanup. */
+    readonly cancelInstall: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -1649,6 +1651,14 @@ export const make = Effect.gen(function* () {
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),
+    cancelInstall: Effect.scoped(
+      Effect.gen(function* () {
+        const actionCompletions = yield* PubSub.subscribe(finishedUpdateActions);
+        const cancelled = yield* electronUpdater.cancelInstall;
+        if (cancelled) yield* PubSub.take(actionCompletions);
+        return cancelled;
+      }),
+    ).pipe(Effect.withSpan("desktop.updates.cancelInstall")),
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(stateChanges);

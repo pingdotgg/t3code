@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Electron from "electron";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -58,6 +59,16 @@ function layerElectronApp(
       registerListener(eventName, listener as unknown as (...args: readonly unknown[]) => void),
   } satisfies ElectronApp.ElectronApp["Service"]);
 }
+
+const activeInstall = {
+  isInstallActive: Effect.succeed(true),
+  cancelInstall: Effect.succeed(false),
+};
+
+const layerElectronDialog = (
+  showMessageBox: ElectronDialog.ElectronDialog["Service"]["showMessageBox"] = () =>
+    Effect.die("unexpected message box"),
+) => Layer.mock(ElectronDialog.ElectronDialog, { showMessageBox });
 
 const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
   shouldUseDarkColors: Effect.succeed(false),
@@ -124,6 +135,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronDialog()),
         Layer.provideMerge(
           layerElectronWindow(
             Effect.sync(() => {
@@ -140,7 +152,7 @@ describe("DesktopLifecycle", () => {
       return Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register(Effect.succeed(true));
+          yield* lifecycle.register(activeInstall);
 
           appListeners.get("before-quit-for-update")?.();
           yield* Effect.yieldNow;
@@ -175,9 +187,11 @@ describe("DesktopLifecycle", () => {
       const quitRequested = yield* Deferred.make<void>();
       const events: string[] = [];
 
-      const quit = Effect.sync(() => {
+      const quit = Effect.gen(function* () {
         events.push("quit");
-      }).pipe(Effect.andThen(Deferred.succeed(quitRequested, undefined)), Effect.asVoid);
+        if (yield* Deferred.isDone(allowShutdown))
+          yield* Deferred.succeed(quitRequested, undefined);
+      });
       const destroyAll = Effect.sync(() => {
         events.push("destroy");
       });
@@ -204,6 +218,13 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(
+          layerElectronDialog(() =>
+            Effect.sync(() => {
+              events.push("notice");
+            }).pipe(Effect.andThen(Effect.never)),
+          ),
+        ),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
         Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
         Layer.provideMerge(layerEnvironment),
@@ -215,13 +236,38 @@ describe("DesktopLifecycle", () => {
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
           const installing = yield* Ref.make(true);
-          yield* lifecycle.register(Ref.get(installing));
+          const passwordPending = yield* Ref.make(false);
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.quitting, true);
+          yield* lifecycle.register({
+            isInstallActive: Ref.get(installing),
+            cancelInstall: Effect.gen(function* () {
+              if (!(yield* Ref.get(passwordPending))) return false;
+              yield* Ref.set(installing, false);
+              yield* Ref.set(state.quitting, false);
+              return true;
+            }),
+          });
 
           const event = { preventDefault: () => events.push("prevent") };
           appListeners.get("before-quit")?.(event);
-          assert.deepEqual(events, ["prevent"]);
+          appListeners.get("before-quit")?.(event);
+          assert.deepEqual(events, ["prevent", "notice", "prevent"]);
 
-          yield* Ref.set(installing, false);
+          events.length = 0;
+          appListeners.get("window-all-closed")?.();
+          assert.deepEqual(events, ["quit"]);
+
+          events.length = 0;
+          yield* Ref.set(passwordPending, true);
+          process.listeners("SIGTERM").at(-1)?.("SIGTERM");
+          assert.deepEqual(events, ["quit"]);
+
+          events.length = 0;
+          yield* Ref.set(installing, true);
+          yield* Ref.set(state.quitting, true);
+          appListeners.get("before-quit")?.(event);
+          assert.deepEqual(events, ["prevent", "quit"]);
           appListeners.get("before-quit")?.(event);
 
           yield* Deferred.await(shutdownRequested);
@@ -229,8 +275,15 @@ describe("DesktopLifecycle", () => {
           yield* Deferred.succeed(allowShutdown, undefined);
           yield* Deferred.await(quitRequested);
 
-          assert.deepEqual(beforeCleanup, ["prevent", "prevent", "flush", "destroy", "request"]);
-          assert.isTrue(yield* Ref.get((yield* DesktopState.DesktopState).quitClosedWindows));
+          assert.deepEqual(beforeCleanup, [
+            "prevent",
+            "quit",
+            "prevent",
+            "flush",
+            "destroy",
+            "request",
+          ]);
+          assert.isTrue(yield* Ref.get(state.quitClosedWindows));
           assert.deepEqual(events, [...beforeCleanup, "quit"]);
         }),
       ).pipe(Effect.provide(layer));
@@ -254,6 +307,7 @@ describe("DesktopLifecycle", () => {
           ),
         ),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronDialog()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -296,6 +350,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronDialog()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -307,7 +362,7 @@ describe("DesktopLifecycle", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register(Effect.succeed(true));
+          yield* lifecycle.register(activeInstall);
 
           let prevented = 0;
           const event = {
