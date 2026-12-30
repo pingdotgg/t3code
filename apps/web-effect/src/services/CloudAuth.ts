@@ -1,5 +1,6 @@
 import type { Clerk } from "@clerk/clerk-js";
 import type { CustomPage, UserButtonProps } from "@clerk/shared/types";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -146,6 +147,8 @@ export class CloudAuth extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
     /** A Clerk session token for the relay's JWT template. */
     readonly relayToken: Effect.Effect<string, CloudAuthTokenError>;
+    /** This device's sign-in, which a host checks to renew its access while the relay is out. */
+    readonly signIn: Effect.Effect<Option.Option<ClientCapabilities.AccountSignIn>>;
     /** The rows a loading sign-in step shows disabled: every method this window could finish. */
     readonly likelySignInMethods: Effect.Effect<ReadonlyArray<SignInMethod>>;
     /** The methods Clerk turns on and this window can finish; none when Clerk failed to load. */
@@ -498,6 +501,29 @@ const make = Effect.gen(function* () {
           Effect.withSpan("CloudAuth.relayToken"),
         );
 
+  const signIn: Effect.Effect<Option.Option<ClientCapabilities.AccountSignIn>> =
+    config === null
+      ? Effect.succeedNone
+      : loaded.pipe(
+          Effect.map((clerk) =>
+            Option.map(Option.fromNullishOr(clerk.session), (session) => ({
+              id: session.id,
+              // The plain session token only says who is signed in, never the relay's template.
+              // Fresh, so a sign-out elsewhere shows.
+              proveLive: Effect.tryPromise({
+                try: () => session.getToken({ skipCache: true }),
+                catch: (cause) => new CloudAuthTokenError({ reason: "unavailable", cause }),
+              }).pipe(
+                Effect.timeoutOption(TOKEN_READ_TIMEOUT),
+                Effect.map(Option.flatMap(Option.fromNullishOr)),
+                Effect.orElseSucceed(Option.none<string>),
+                Effect.withSpan("CloudAuth.proveSignIn"),
+              ),
+            })),
+          ),
+          Effect.orElseSucceed(Option.none<ClientCapabilities.AccountSignIn>),
+        );
+
   // Set sign-up's redirect too; switching from sign-in otherwise falls back to the modal's
   // opening URL (apps/web's resolveClerkSignInProps).
   const openSignInTo = (redirectUrl: string | undefined) =>
@@ -641,6 +667,7 @@ const make = Effect.gen(function* () {
       );
     }),
     relayToken,
+    signIn,
   });
 });
 
@@ -659,6 +686,7 @@ export const layerDisabled = Layer.succeed(
     openUserProfile: Effect.fn("CloudAuth.openUserProfile")(function* () {}),
     mountUserButton: Effect.fn("CloudAuth.mountUserButton")(function* () {}),
     relayToken: Effect.fail(new CloudAuthTokenError({ reason: "disabled" })),
+    signIn: Effect.succeedNone,
     likelySignInMethods: Effect.succeed([]),
     signInMethods: Effect.succeed([]),
     signInWith: Effect.fn("CloudAuth.signInWith")(function* () {}),

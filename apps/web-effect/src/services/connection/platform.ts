@@ -333,6 +333,7 @@ const layerCapabilities = Layer.effectContext(
             }),
           ),
         ),
+        signIn: cloudAuth.signIn,
         clerkToken: cloudAuth.relayToken.pipe(
           Effect.mapError((error) =>
             error.reason === "timeout" || error.reason === "unavailable"

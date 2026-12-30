@@ -21,7 +21,7 @@ const signedInClerk = (accountId: string) =>
       primaryEmailAddress: null,
       imageUrl: "",
     },
-    session: { getToken: () => Promise.resolve(clerkTokenOf(accountId)) },
+    session: { id: `sess_${accountId}`, getToken: () => Promise.resolve(clerkTokenOf(accountId)) },
     addListener: () => () => {},
   }) as unknown as Clerk;
 
