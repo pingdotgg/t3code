@@ -632,6 +632,61 @@ do {
     print("FAIL - session pill states")
   }
 }
+do {
+  let room = CGRect(x: 0, y: 25, width: 1000, height: 700)
+  let card = CGSize(width: 200, height: 60)
+  func check(_ name: String, _ passed: Bool) {
+    if passed {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)")
+    }
+  }
+
+  // A pointer in the corner, over a word, while a wide field holds the caret.
+  let field = CGRect(x: 40, y: 600, width: 920, height: 90)
+  let work = WorkSpot(
+    cursor: CGPoint(x: 960, y: 590), caret: CGRect(x: 700, y: 640, width: 1, height: 18), field: field,
+    hovered: CGRect(x: 900, y: 580, width: 90, height: 18))
+  let near = cardNearCursor(card, work: work, room: room, avoiding: [])
+  check(
+    "a card near the cursor leaves the field, the caret and what is pointed at in view",
+    room.contains(near) && !near.intersects(field) && !near.intersects(work.hovered!) && !near.contains(work.cursor))
+
+  let target = CGRect(x: 700, y: 300, width: 120, height: 30)
+  let first = cardBeside(card, target: target, room: room, avoiding: [])
+  let nudged = cardBeside(card, target: target.offsetBy(dx: 30, dy: 0), room: room, avoiding: [], keeping: first.side)
+  let second = cardBeside(card, target: target, room: room, avoiding: [first.rect])
+  check(
+    "a card keeps its side while its target moves, and two about one target don't overlap",
+    first.side == nudged.side && !nudged.rect.intersects(target.offsetBy(dx: 30, dy: 0))
+      && !second.rect.intersects(first.rect) && !second.rect.intersects(target))
+
+  let view = CGRect(x: 100, y: 100, width: 600, height: 400)
+  let above = CGRect(x: 200, y: -300, width: 120, height: 30)
+  let edge = cardAtEdge(card, target: above, view: view, room: room)
+  check(
+    "a card whose target scrolled off the top waits at the top edge",
+    isScrolledAway(above, from: view) && view.contains(edge) && edge.minY < 120)
+  // What Chromium reports for a control above a list that starts under a 60-point header.
+  let cut = CGRect(x: 200, y: 160, width: 80, height: 1)
+  check(
+    "a control Chromium cut to a line counts as scrolled away, and its card stays under the header",
+    isScrolledAway(cut, from: view) && cardAtEdge(card, target: cut, view: view, room: room).minY > 160)
+
+  func window(_ id: UInt32, _ bounds: CGRect, pid: pid_t = 9, layer: Int = 0) -> ListedWindow {
+    ListedWindow(id: id, pid: pid, layer: layer, bounds: bounds, alpha: 1)
+  }
+  let mine = window(1, view)
+  let spot = CGRect(x: 200, y: 200, width: 100, height: 30)
+  check(
+    "a target is covered by windows over most of it, not by the Dock or Tandem's own",
+    isCovered(spot, of: 1, by: [window(2, view), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [window(2, CGRect(x: 200, y: 0, width: 50, height: 900)), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [window(2, view, layer: 20), window(3, view, pid: 5), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [mine, window(2, view)], own: 5))
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

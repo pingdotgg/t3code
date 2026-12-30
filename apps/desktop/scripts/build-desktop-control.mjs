@@ -45,6 +45,10 @@ if (hostPlatform !== "darwin") {
     "LiveVoiceAudio.swift",
     "LiveVoiceClient.swift",
     "TandemGeometry.swift",
+    "TandemCards.swift",
+    "TandemCardPanel.swift",
+    "TandemCardPlacement.swift",
+    "TandemWindowWatch.swift",
     "TandemBrowserTabs.swift",
     "AccessibilityEngine.swift",
   ].map((file) => NodePath.resolve(root, file));

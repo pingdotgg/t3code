@@ -91,7 +91,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
 
   fileprivate func excludedWindowIDs() -> Set<CGWindowID> {
     onMain {
-      var ids: [Int] = launcher.ownWindowNumbers + inkEngine.excludedFromCaptureWindowNumbers
+      var ids: [Int] = launcher.ownWindowNumbers + inkEngine.excludedFromCaptureWindowNumbers + tandemCards.ownWindowNumbers
       if let confirmWin = confirmPill.windowNumber { ids.append(confirmWin) }
       return Set(ids.filter { $0 > 0 }.map { CGWindowID($0) })
     }

@@ -776,7 +776,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
       asking: sessionMood.asking, failed: failed && !listening, toGoogle: liveListening, status: status)
   }
 
-  private var failed = false
+  private var failed = false {
+    didSet { if !failed && oldValue { tandemCards.clear("problem") } }
+  }
   private var draggingPill = false
   private var layoutDeferredDuringDrag = false
   private var hoveringPill = false
@@ -1017,6 +1019,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   func setMissionControlHidden(_ hidden: Bool) {
     hiddenForMissionControl = hidden
+    tandemCards.setHidden(hidden)
     if hidden {
       panel.orderOut(nil)
       shadowPanel.orderOut(nil)
@@ -1093,8 +1096,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
     status = text
     failed = true
     present(anchorAgain: !panel.isVisible)
-    // The session's pill says only "Problem", so the reason goes in the card under it.
-    if sessionVoice { agentAnswered(text) }
+    // The session's pill says only "Problem", so the reason goes in a card by the cursor.
+    if sessionVoice { tandemCards.tell(text, id: "problem") }
   }
 
   private func present(anchorAgain: Bool) {

@@ -14,6 +14,8 @@
 //     Dynamic Type + SF Symbol labels, CPU physics-brushed RasterInk, InkCursor nib, blur-dissolve
 //     removal, and hover InkClosePanel.
 //   - ReaderPanel.swift: floating, scrollable Liquid Glass card for long text (`reader` op).
+//   - TandemCards.swift, TandemCardPanel.swift, TandemCardPlacement.swift, TandemWindowWatch.swift:
+//     the live session's cards, kept beside what they are about (`card` and `card-clear` ops).
 //   - ReplyPlayer.swift: queued PCM playback of Kokoro replies (`play` op).
 //   - BlossomView.swift: Metal optical-refraction Blossom orb.
 //   - ConfirmPill.swift: interactive Liquid Glass ClickPausePill + active Tab-swallowing tap.
@@ -471,6 +473,19 @@ func run(step: [String: Any]) throws -> [String: Any] {
   return done()
 }
 
+/// The window a click or mark lands in, looked up before the click can close it.
+private func windowActedOn(by step: [String: Any]) -> CGWindowID? {
+  switch step["kind"] as? String {
+  case "click": windowUnder(point(step["at"]) ?? (pointer.isHeld ? pointer.agentLocation : pointerLocation()))
+  case "ink":
+    (step["points"] as? [Any])?.lazy.compactMap(point).first.flatMap {
+      let size = (width: step["width"] as? Double ?? 0, height: step["height"] as? Double ?? 0)
+      return windowUnder(CGPoint(x: $0.x + size.width / 2, y: $0.y + size.height / 2))
+    }
+  default: nil
+  }
+}
+
 func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
   stopSignal.begin(generation: generation)
   // Pointer stays borrowed across the turn (not released between batches/flushes); only released on
@@ -480,6 +495,7 @@ func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
     pointerPassthrough.endClickThrough()
   }
   var results: [[String: Any]] = []
+  let inSession = onMain { launcher.sessionVoice }
   firstPostedAt = nil
   func output() -> [String: Any] {
     firstPostedAt.map { ["results": results, "postedAt": $0] } ?? ["results": results]
@@ -490,9 +506,11 @@ func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
     pointer.renew()
     DispatchQueue.main.async { session.say(status(for: step)) }
     do {
+      let window = inSession ? windowActedOn(by: step) : nil
       let started = Date()
       var result = try run(step: step)
       result["ms"] = Int(Date().timeIntervalSince(started) * 1000)
+      if let window { result["windowId"] = Int(window) }
       results.append(result)
       if result["status"] as? String != "done" {
         let failed =
@@ -588,7 +606,18 @@ func handle(_ line: String) async {
   case "reader":
     let title = request["title"] as? String ?? ""
     let text = request["text"] as? String ?? ""
-    onMain { readerPanel.show(title: title, text: text) }
+    let anchor = CardAnchor(request["anchor"])
+    onMain { readerPanel.show(title: title, text: text, anchor: anchor) }
+    answer([:])
+  case "card":
+    guard let card = request["card"] as? [String: Any], let cardId = card["id"] as? String,
+      let content = cardContent(card), let anchor = CardAnchor(card["anchor"])
+    else { return reply(["id": id, "ok": false, "error": "bad-card"]) }
+    onMain { tandemCards.show(content, id: cardId, anchor: anchor) }
+    answer([:])
+  case "card-clear":
+    let cardId = request["cardId"] as? String ?? ""
+    onMain { tandemCards.clear(cardId) }
     answer([:])
   case "voice":
     let careful = request["careful"] as? Bool ?? false
@@ -596,7 +625,9 @@ func handle(_ line: String) async {
     onMain {
       launcher.carefulVoice = careful
       launcher.realtimeVoice = realtime
-      launcher.sessionVoice = request["session"] as? Bool ?? false
+      let session = request["session"] as? Bool ?? false
+      if launcher.sessionVoice && !session { tandemCards.clearAll() }
+      launcher.sessionVoice = session
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }
     answer([:])
@@ -670,6 +701,7 @@ struct DesktopControlHelper {
     ) { _ in
       cursorEngine.rebuild()
       inkEngine.rebuild()
+      tandemCards.screensChanged()
     }
     NotificationCenter.default.addObserver(
       forName: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil, queue: .main

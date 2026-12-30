@@ -401,35 +401,6 @@ final class InkCursorLayer {
   }
 }
 
-/// Where a callout card goes: beside its anchor (right, then left, then below, then above),
-/// never covering it, kept on the display.
-func calloutFrame(
-  card: NSSize, beside anchor: NSRect, within bounds: NSRect, keeping side: Int? = nil
-) -> (rect: NSRect, side: Int) {
-  let gap: CGFloat = 16
-  let margin: CGFloat = 8
-  let usable = bounds.insetBy(dx: margin, dy: margin)
-  let candidates = [
-    NSRect(x: anchor.maxX + gap, y: anchor.midY - card.height / 2, width: card.width, height: card.height),
-    NSRect(x: anchor.minX - gap - card.width, y: anchor.midY - card.height / 2, width: card.width, height: card.height),
-    NSRect(x: anchor.midX - card.width / 2, y: anchor.maxY + gap, width: card.width, height: card.height),
-    NSRect(x: anchor.midX - card.width / 2, y: anchor.minY - gap - card.height, width: card.width, height: card.height),
-  ]
-  let clamp = { (r: NSRect) -> NSRect in
-    NSRect(
-      x: min(max(r.minX, usable.minX), usable.maxX - r.width),
-      y: min(max(r.minY, usable.minY), usable.maxY - r.height),
-      width: r.width, height: r.height)
-  }
-  // A card growing as its answer streams in keeps its side, so it never jumps across the anchor.
-  if let side, candidates.indices.contains(side) { return (clamp(candidates[side]), side) }
-  // Prefer a side that fits as-is; otherwise the side that covers the least of the anchor once clamped.
-  if let fits = candidates.firstIndex(where: { usable.contains($0) }) { return (candidates[fits], fits) }
-  let covered = { (r: NSRect) -> CGFloat in r.intersection(anchor).width * r.intersection(anchor).height }
-  let best = candidates.indices.min { covered(clamp(candidates[$0])) < covered(clamp(candidates[$1])) } ?? 0
-  return (clamp(candidates[best]), best)
-}
-
 /// A callout's words and the card that fits them.
 func calloutLayout(_ mark: Mark, text: String) -> (
   attributed: NSAttributedString, textOrigin: CGPoint, textSize: CGSize, card: NSSize
@@ -463,26 +434,6 @@ func bubbleLayout(_ text: String) -> (attributed: NSAttributedString, textSize: 
     with: NSSize(width: 420, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading])
   let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
   return (attributed, textSize, NSSize(width: textSize.width + 36, height: textSize.height + 20))
-}
-
-/// The bubble's frame beside the cursor. `side` bit 0 puts it left of the cursor, bit 1 below it;
-/// a growing bubble keeps its side and the corner nearest the cursor.
-func bubbleFrame(card: NSSize, cursor: CGPoint, within bounds: NSRect, keeping side: Int? = nil) -> (
-  rect: NSRect, side: Int
-) {
-  let gap: CGFloat = 14
-  let usable = bounds.insetBy(dx: 8, dy: 8)
-  let chosen =
-    side
-    ?? ((cursor.x + gap + card.width > usable.maxX ? 1 : 0)
-      | (cursor.y - gap - card.height < usable.minY ? 2 : 0))
-  let x = chosen & 1 == 0 ? cursor.x + gap : cursor.x - gap - card.width
-  let y = chosen & 2 == 0 ? cursor.y - gap - card.height : cursor.y + gap
-  let rect = NSRect(
-    x: min(max(x, usable.minX), usable.maxX - card.width),
-    y: min(max(y, usable.minY), usable.maxY - card.height),
-    width: card.width, height: card.height)
-  return (rect, chosen)
 }
 
 // MARK: - Interactive Liquid Glass Platter View (draggable + hover-dismissable)
@@ -558,6 +509,7 @@ final class InkClosePanel {
       if let id = self?.targetMarkID {
         _ = inkEngine.clear(id: id)
       }
+      self?.onClose?()
       self?.hide()
     }
     glass.contentView = button
@@ -567,13 +519,18 @@ final class InkClosePanel {
 
   private let button = PillButton(symbol: "xmark")
   private(set) var targetMarkID: Int?
+  /// Closes what `show(over:)` sits on; a mark needs none.
+  var onClose: (() -> Void)?
   private var shown = false
 
   var windowNumber: Int { shown ? panel.windowNumber : 0 }
 
   func show(for mark: Mark, bounds: CGRect? = nil) {
     targetMarkID = mark.id
-    let b = bounds ?? mark.globalBounds
+    show(over: bounds ?? mark.globalBounds)
+  }
+
+  func show(over b: CGRect) {
     let topRight = CGPoint(x: b.maxX - 10, y: b.minY - 10)
     let cocoa = cocoaPoint(topRight)
     panel.setFrameOrigin(NSPoint(x: cocoa.x - 13, y: cocoa.y - 13))
@@ -592,6 +549,8 @@ final class InkClosePanel {
     panel.orderOut(nil)
     captureEngine.refreshFilter()
   }
+
+  func nameButton(_ words: String) { button.toolTip = words }
 
   func contains(_ globalPoint: CGPoint) -> Bool {
     guard shown else { return false }

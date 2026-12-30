@@ -537,10 +537,11 @@ final class PointerPassthrough {
         launcher.setPointerPassthrough(true)
         inkEngine.setPointerPassthrough(true)
         readerPanel.setPointerPassthrough(true)
+        tandemCards.hideCloseButton()
       }
       return Set(
         launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers
-          + readerPanel.interactiveWindowNumbers)
+          + readerPanel.interactiveWindowNumbers + tandemCards.interactiveWindowNumbers)
     }
     guard !ownIDs.isEmpty else { return }
     let cocoa = cocoaPoint(point)

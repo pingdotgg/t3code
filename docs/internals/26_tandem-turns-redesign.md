@@ -55,10 +55,10 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
 
 ### What today's code gives placement
 
-- **Cards beside a box.** `calloutFrame` (`InkEngine.swift`) places a card beside an anchor
+- **Cards beside a box.** `calloutFrame` (`TandemGeometry.swift`) places a card beside an anchor
   rectangle (right, left, below, above), keeps its side as words grow, and avoids covering the
   anchor.
-- **A bubble beside the cursor.** `bubbleFrame` (`InkEngine.swift`) already places a bubble beside a
+- **A bubble beside the cursor.** `bubbleFrame` (`TandemGeometry.swift`) already places a bubble beside a
   cursor point and keeps its side and nearest corner as it grows; the agent cursor's status words
   (`say`) use it.
 - **A confirm beside its target.** `ConfirmPill.swift` shows a countdown pill just right of and
@@ -81,15 +81,9 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
 - **Windows.** The Windows helper draws no ink, pill or cards and has no window or element tools, so
   nothing, approval bubbles included, has a surface there yet.
 
-**Near the cursor, not covering anything (how it could work; proposal):**
-
-- **Free space:** start from `bubbleFrame`'s four sides of the cursor and drop any side that covers
-  the focused element or text caret (Accessibility gives their frames) or the window's content
-  under the cursor; take the side that covers least, as `calloutFrame` already does for anchors.
-- **The cursor moves:** a bubble stays where it appeared and does not chase the cursor; it moves
-  only if the cursor or caret comes onto it, or the user moves to another display.
-- **Full-screen apps:** the same rule inside the full-screen window, which needs the ink panels to
-  join full-screen spaces like the pill does.
+**Near the cursor:** a card stays where it appeared and does not chase the cursor. It moves only if
+the cursor or caret comes onto it, or the user moves to another display. After getting out of the
+pointer's way once it holds still, or the user could never reach its close button.
 
 **Approval placement (proposal):** beside the exact field or button if visible (Holo or the element
 tree), else beside the app window, on the same display; if the action will open something, start by
@@ -100,30 +94,25 @@ above.
 single-window share does not show them today (question 21). Nothing is decided for Tandem's other
 elements during sharing.
 
-**Decided: an approval bubble follows its target when the target moves.** How is open. Braden's
-idea, not a decision: anchor the bubble to a point in the target's window, and treat the anchor
-disappearing as covered or closed. The orchestrating thread's suggestion, to evaluate: follow the
-Accessibility element if there is one, else the window id plus an offset, else visual matching; and
-tell covered and closed from the window list rather than from a lost anchor, because scrolling also
-loses the anchor.
+**Decided: a card follows its target when the target moves** (`TandemCards.swift`). It keeps the
+control's place inside its window and moves with the window; the control itself is read again only
+while something moves or scrolls, and four times a second otherwise. Why it works this way:
 
-What today's code offers and what it does not:
-
-- **Element and window handles.** `AccessibilityEngine.swift` keeps element handles and reports a
-  stale one as an expected failure (doc 23); `CGWindowListCopyWindowInfo` gives on-screen windows,
-  bounds and stacking order, which "covered" needs. Calling `calloutFrame` again with a changed
-  rectangle would move a card.
-- **Cost and smoothness while dragging** are unmeasured: reading a window's bounds on a timer while
-  it is dragged, or an Accessibility observer per app for move and resize notices, are the two
-  sources, and how smoothly either tracks a live drag has to be tried.
-- **Which apps expose usable elements:** Slack is Electron and browsers are Chromium, which build
-  their Accessibility tree only when asked (`AXManualAccessibility`), so a first read can be thin
-  (doc 23). They are the first to test.
-- **Other Spaces and full screen:** Accessibility lists only windows on the current Space (plus
-  minimized ones), so a target on another Space looks gone; and the ink panels do not join
-  full-screen Spaces today.
-- **Windows** needs its own source (UI Automation for elements, window move events for bounds) and
-  a surface to draw on; the Windows helper has neither today.
+- **Window moves come from WindowServer** (`SLSRequestNotificationsForWindows`, private). It follows
+  a drag as closely as reading the bounds on every frame and costs nothing at rest. Without it a
+  card falls back to those reads.
+- **Chromium and Electron report a control's place late** (about twice a second while scrolling, and
+  after the window during a move) and cut one that is off screen to a line at the edge. So a card on
+  a page trusts the window while it moves, and steps aside while the page scrolls.
+- **A Chromium browser may expose no page controls.** A card there keeps its spot until the page
+  scrolls, then sits beside the window.
+- **Covered and closed come from the window list,** never from a lost control: scrolling can
+  lose it too.
+- **A window still listed is not still open.** Apps keep closed windows around, so one that left the
+  screen counts as closed unless it is minimized, hidden with its app or on another Space.
+- **A crash is known only from the report macOS writes** about half a second later; the exit status
+  `NSWorkspace` gives is 0 for a crash too. A force quit writes none, so it counts as closed.
+- **Windows** needs its own source for both and a surface to draw on; it has neither today.
 
 **When the target goes out of view (decided by Braden):**
 
@@ -134,8 +123,6 @@ What today's code offers and what it does not:
 - **Window closed:** the bubble goes away, as if he had said no.
 - **App crashed:** the bubble moves near the cursor and offers to reopen the app and continue what
   he asked ("Slack crashed. Do you want me to reopen it and continue?"); on yes, Tandem does both.
-
-How the bubble follows a moving target stays a proposal (above).
 
 ### Everything that assumes a fixed place today
 
