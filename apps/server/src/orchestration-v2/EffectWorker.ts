@@ -317,6 +317,7 @@ export const layerExecutor: Layer.Layer<
                         requestedAt: DateTime.makeUnsafe(effect.createdAt),
                       },
                     }),
+                ...(request.keepProcess === undefined ? {} : { keepProcess: true }),
               })
               .pipe(
                 Effect.tapError((cause) =>

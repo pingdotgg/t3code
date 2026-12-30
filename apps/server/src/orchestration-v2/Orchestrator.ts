@@ -574,6 +574,8 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** The next message corrects this turn, so the provider may keep its process. */
+  readonly keepProcess?: true;
 };
 export type QueuedRunEditCommand = Extract<
   OrchestrationV2Command,
@@ -10035,7 +10037,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | {
+          readonly runId: RunId;
+          readonly reason: string;
+          readonly skipsHeldQueue?: true;
+          readonly keepProcess?: true;
+        }
       | undefined;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
@@ -10152,7 +10159,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A provider that can stop a turn but not restart it with new input runs a
     // restart as the next turn: first in the queue, with the running turn stopped.
     if (dispatchMode.type === "restart_active" && !isNativeMaintenanceCommand(command)) {
-      const targetRunId = dispatchMode.targetRunId;
+      const { targetRunId, keepProcess } = dispatchMode;
       const target = projection.runs.find((run) => run.id === targetRunId);
       const providerSessionId = projection.providerThreads.find(
         (candidate) => candidate.id === target?.providerThreadId,
@@ -10176,6 +10183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: target.id,
           reason: "Stopped to send a new message",
           skipsHeldQueue: true,
+          ...(keepProcess === undefined ? {} : { keepProcess }),
         };
         dispatchMode = { type: "queue_after_active" };
       }
@@ -10872,6 +10880,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRun: run,
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,
+          ...(queuedRunStop.keepProcess === undefined ? {} : { keepProcess: true }),
           now,
         });
       }
@@ -17961,6 +17970,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerThreadId: providerThread.id,
           providerTurnId: providerTurn.id,
           ...interruptScope,
+          ...(command.keepProcess === undefined ? {} : { keepProcess: command.keepProcess }),
         },
       } satisfies PendingOrchestrationEffectV2,
       ...additionalInterrupts.values(),
@@ -18122,6 +18132,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly releasesHold?: boolean;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
+      readonly keepProcess?: true;
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
@@ -18162,6 +18173,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: targetRunId,
             reason: input.reason,
             ...(stoppedBy === undefined ? {} : { stoppedBy }),
+            ...(input.keepProcess === undefined ? {} : { keepProcess: input.keepProcess }),
           },
           interruptEvents,
           interruptEffects,

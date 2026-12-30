@@ -202,6 +202,7 @@ const make = Effect.gen(function* () {
           ...(finished ? { context: { version: 1, records: [], agentNote: FINISHED } } : {}),
           attachments: [],
           mode,
+          ...(mode === "restart" ? { keepProcess: true as const } : {}),
           createdBy: "user",
           creationSource: "server",
         });
