@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
@@ -74,7 +75,7 @@ export function PullRequestEditScreen() {
                 msg`You can't edit this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
               );
   const unchanged = draft === null || draft === original;
-  const invalid = params.field === "title" && value.trim() === "";
+  const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
