@@ -9,11 +9,11 @@ import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";
 import {
   AddPaletteProject,
-  CommandPaletteEvents,
   CommandPaletteMessage,
   CommandPaletteNoDeps,
   RunPortForward,
 } from "./CommandPalette.ts";
+import { CommandPaletteEvents } from "./palette/commandPaletteSchema.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 
 const props = {

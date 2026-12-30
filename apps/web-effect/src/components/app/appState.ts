@@ -21,6 +21,30 @@ import type { ExpectedHost } from "../pullRequest/pullRequestList.ts";
 import type { AppModel } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
 
+/**
+ * The popped-out thread whose window draws the command palette, as apps/web's DialogWindow: the
+ * picker that opened for it there, while its window lasts. Null draws it in the main window.
+ */
+export const palettePopoutOf = (
+  model: Pick<AppModel, "commandPalettePopout" | "threadPopouts">,
+): ScopedThreadRef | null => {
+  const thread = model.commandPalettePopout;
+  return thread !== null && model.threadPopouts.some((item) => sameThreadRef(item.thread, thread))
+    ? thread
+    : null;
+};
+
+/** The palette is open in a pop-out's window, not the main one. */
+export const paletteOpenInPopout = (
+  model: Pick<
+    AppModel,
+    "commandPalettePopout" | "threadPopouts" | "commandPaletteMode" | "commandPaletteOpen"
+  >,
+): boolean =>
+  model.commandPaletteOpen &&
+  (model.commandPaletteMode === "move-thread" || model.commandPaletteMode === "workspace-folder") &&
+  palettePopoutOf(model) !== null;
+
 /** The page origin's environment, once the registry has reported it. */
 export const primaryEnvironmentOf = (
   model: Pick<AppModel, "environments">,

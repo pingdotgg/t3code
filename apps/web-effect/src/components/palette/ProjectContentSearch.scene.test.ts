@@ -7,11 +7,11 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
-  CommandPaletteEvents,
   CommandPaletteMessage,
   CommandPaletteNoDeps,
   SearchProjectFiles,
 } from "../CommandPalette.ts";
+import { CommandPaletteEvents } from "./commandPaletteSchema.ts";
 import type { SidebarProject } from "../sidebar/sidebarLogic.ts";
 
 const project: SidebarProject = {

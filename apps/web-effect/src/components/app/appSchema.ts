@@ -141,6 +141,11 @@ export const AppModel = Schema.Struct({
   commandPaletteMoveThread: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, droppedOn: Schema.optional(ProjectId) }),
   ),
+  /**
+   * The popped-out thread whose window drew the palette's latest "move-thread" or
+   * "workspace-folder" opening, as apps/web's DialogWindow; null for the main window.
+   */
+  commandPalettePopout: Schema.NullOr(ScopedThreadRef),
   /** The group of the draft whose project picker opened Add project; its new thread keeps it. */
   commandPaletteAddProjectGroup: Schema.NullOr(ThreadGroup),
   /** The link the Pull Requests or Issues page's right panel copies, once it has loaded. */
@@ -295,6 +300,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
     /** Listed first in the picker, as a thread dropped on a project folder. */
     projectId: Schema.optional(ProjectId),
+    /** Asked in the thread's pop-out, whose window then draws the picker. */
+    fromPopout: Schema.optional(Schema.Boolean),
   },
   ClosedThreadWorkspaceDialog: {},
   /** apps/web openThreadHandoffDialog. */
