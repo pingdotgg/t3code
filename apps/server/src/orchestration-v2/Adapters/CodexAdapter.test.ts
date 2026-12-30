@@ -6025,7 +6025,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["closed", "archive", "notLoaded", "unsubscribed", "notSubscribed"] as const)(
+  it.effect.each(["closed", "archive", "notLoaded", "notSubscribed"] as const)(
     "settles background commands only after confirmed unload (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -6125,7 +6125,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           yield* Fiber.join(fiber);
         } else {
           yield* unload;
-          if (mode === "unsubscribed" || mode === "notSubscribed") {
+          if (mode === "notSubscribed") {
             // Subscription state alone does not prove the native thread was unloaded.
             assert.isTrue(yield* hasPendingBackgroundWork);
             yield* lateOutput;

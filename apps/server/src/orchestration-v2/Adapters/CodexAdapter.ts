@@ -6983,7 +6983,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
         });
 
-        // A resume can replace the attachment while an unload request is in flight.
+        // Taken before the unload request: a turn that starts while it is in flight runs on the
+        // reloaded thread and keeps its commands. Untraced: an in-memory lookup inside the unload span.
         const turnsBeforeUnload = Effect.fnUntraced(function* (nativeThreadId: string) {
           const matches = new Set<ActiveCodexTurnContext>();
           for (const turns of [yield* Ref.get(activeTurns), yield* Ref.get(settledTurns)]) {
