@@ -142,26 +142,22 @@ it("leaves the removed thread and its pages without losing independent forks", (
 
   const registry = AtomRegistry.make();
   const side = child.params.threadId;
+  const worker = ThreadId.make("worker");
   const missing = ThreadId.make("archived");
   const nested = { name: "Thread", params: { environmentId, threadId: ThreadId.make("nested") } };
-  const shell = Atom.family((id: ThreadId) =>
-    Atom.make(
-      id === side
-        ? { id, lineage: sideChat, runningSubagentCount: 1 }
-        : id === threadId
-          ? { id, lineage: root }
-          : id === nested.params.threadId
-            ? { id, lineage: { ...agent, parentThreadId: missing } }
-            : null,
-    ),
-  );
-  const sideChats = Atom.make([{ id: side }]);
-  const empty = Atom.make([]);
+  const rows = [
+    { id: threadId, lineage: root },
+    { id: side, lineage: sideChat, runningSubagentCount: 1 },
+    { id: worker, lineage: agent },
+    { id: nested.params.threadId, lineage: { ...agent, parentThreadId: missing } },
+  ];
+  const shell = Atom.family((id: ThreadId) => Atom.make(rows.find((row) => row.id === id) ?? null));
+  const threads = Atom.make(rows);
   const owner = Atom.make(side);
-  const detail = Atom.family((_id: ThreadId) =>
+  const detail = Atom.family((id: ThreadId) =>
     Atom.make((get) => ({
       projection: {
-        thread: { lineage: sideChat },
+        thread: { lineage: id === worker ? agent : sideChat },
         subagents: [
           {
             threadId: get(owner),
@@ -178,7 +174,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
     environmentId,
     {
       threadShellAtom: ({ threadId }) => shell(threadId),
-      sideChatsAtom: (ref) => (ref.threadId === threadId ? sideChats : empty),
+      environmentThreadsAtom: () => threads,
     },
     { threadAtom: ({ threadId }) => detail(threadId) },
   );
@@ -192,6 +188,10 @@ it("leaves the removed thread and its pages without losing independent forks", (
   expect(remove()).toEqual([]);
   registry.set(owner, ThreadId.make("sibling"));
   expect(remove()).toEqual([nested]);
+  const releaseWorker = registry.mount(detail(worker));
+  registry.set(owner, worker);
+  expect(remove()).toEqual([]);
+  releaseWorker();
   expect(registry.getNodes().has(detail(missing))).toBe(false);
   release();
   registry.dispose();

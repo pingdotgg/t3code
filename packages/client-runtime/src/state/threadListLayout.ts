@@ -191,11 +191,11 @@ export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[numb
 type ThreadTasks = ReadonlyArray<
   Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
 >;
-type SideChats = ReadonlyArray<{ readonly id: ThreadId }>;
+type ThreadLineages = ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "lineage">>;
 type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
   readonly runningSubagentCount?: number | undefined;
   readonly subagents?: ThreadTasks | undefined;
-  readonly sideChats?: () => SideChats;
+  readonly environmentThreads?: () => ThreadLineages;
 };
 
 export function threadRemovalLookup(
@@ -203,7 +203,7 @@ export function threadRemovalLookup(
   environmentId: EnvironmentId,
   shells: {
     threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<RemovalTarget | null>;
-    sideChatsAtom: (ref: ScopedThreadRef) => Atom.Atom<SideChats>;
+    environmentThreadsAtom: (id: EnvironmentId) => Atom.Atom<ThreadLineages>;
   },
   details: {
     threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
@@ -224,7 +224,7 @@ export function threadRemovalLookup(
       lineage: target.lineage,
       runningSubagentCount: shell?.runningSubagentCount,
       subagents: cached?.subagents,
-      sideChats: () => registry.get(shells.sideChatsAtom(ref)),
+      environmentThreads: () => registry.get(shells.environmentThreadsAtom(environmentId)),
     };
   };
 }
@@ -248,11 +248,19 @@ export function routesAfterThreadRemoval<
     return null;
   // Archived ancestors missing from the list may still be named in a mounted owner's tasks.
   const cachedDescendants = () => {
+    // A provider can report a child before its parent has a task record.
+    const children = new Map<ThreadId, ThreadId[]>();
+    for (const { id, lineage } of lookup(thread.threadId)?.environmentThreads?.() ?? []) {
+      const parent = lineage.parentThreadId;
+      if (!parent || (!lineage.sideChat && lineage.relationshipToParent !== "subagent")) continue;
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(id);
+      else children.set(parent, [id]);
+    }
     const ids = new Set([thread.threadId]);
     for (const owner of ids) {
-      const target = lookup(owner);
-      for (const chat of target?.sideChats?.() ?? []) ids.add(chat.id);
-      for (const task of target?.subagents ?? []) {
+      for (const child of children.get(owner) ?? []) ids.add(child);
+      for (const task of lookup(owner)?.subagents ?? []) {
         if (task.threadId === owner && task.childThreadId !== null) ids.add(task.childThreadId);
       }
     }
