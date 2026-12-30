@@ -9,7 +9,10 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { withCurrentSubagentModel } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  subagentChildThreadRef,
+  withCurrentSubagentModel,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -243,13 +246,7 @@ export function useCurrentSubagentModel<
   Agent extends Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId"> &
     Partial<Pick<OrchestrationV2Subagent, "origin" | "remoteChild">>,
 >(environmentId: EnvironmentId, subagent: Agent): Agent {
-  const { childThreadId, remoteChild } = subagent;
-  const childRef =
-    childThreadId !== null
-      ? scopeThreadRef(environmentId, childThreadId)
-      : remoteChild
-        ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
-        : null;
+  const childRef = subagentChildThreadRef(environmentId, subagent);
   const child = useAtomValue(
     childRef === null
       ? NO_THREAD_SHELL_ATOM

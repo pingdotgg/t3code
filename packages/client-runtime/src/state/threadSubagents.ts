@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
@@ -9,7 +10,9 @@ import {
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 
+import { scopeThreadRef } from "../environment/scoped.ts";
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
@@ -378,6 +381,16 @@ export function reconcileProjectedSubagentWithShell(
   };
 }
 
+/** The thread that runs a subagent, here or in a linked environment. Null when it has none. */
+export function subagentChildThreadRef(
+  environmentId: EnvironmentId,
+  subagent: Pick<Subagent, "childThreadId" | "remoteChild">,
+): ScopedThreadRef | null {
+  const { childThreadId, remoteChild } = subagent;
+  if (childThreadId !== null) return scopeThreadRef(environmentId, childThreadId);
+  return remoteChild ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId) : null;
+}
+
 /**
  * A subagent with the model its thread uses now. The task records the model it was delegated with,
  * and an app-owned child can be switched to another one. A native child's selection is only
@@ -391,13 +404,14 @@ export function withCurrentSubagentModel<
   childShell: Pick<OrchestrationV2ThreadShell, "modelSelection"> | null | undefined,
 ): Agent {
   const selection = childShell?.modelSelection;
+  if (subagent.origin !== "app_owned" || selection === undefined) return subagent;
+  const recorded = subagent.modelSelection;
+  if (recorded !== undefined && modelSelectionsEqual(recorded, selection)) return subagent;
   if (
-    subagent.origin !== "app_owned" ||
-    selection === undefined ||
-    (selection.instanceId === subagent.providerInstanceId &&
-      selection.model === (subagent.modelSelection?.model ?? subagent.model))
+    selection.instanceId === subagent.providerInstanceId &&
+    selection.model === (recorded?.model ?? subagent.model)
   ) {
-    return subagent;
+    return { ...subagent, modelSelection: selection };
   }
   return {
     ...subagent,

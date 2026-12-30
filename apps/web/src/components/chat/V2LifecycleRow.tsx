@@ -37,7 +37,10 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { withCurrentSubagentModel } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  subagentChildThreadRef,
+  withCurrentSubagentModel,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -505,15 +508,6 @@ export function SubagentTurnItemLink({
 
 const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
-function subagentChildRef(
-  parentRef: ScopedThreadRef,
-  threadId: ThreadId | null,
-  remote: OrchestrationV2RemoteTaskChild | undefined,
-) {
-  if (threadId !== null) return scopeThreadRef(parentRef.environmentId, threadId);
-  return remote ? scopeThreadRef(remote.environmentId, remote.threadId) : null;
-}
-
 function SubagentTimelineLink(props: {
   readonly background?:
     | {
@@ -558,7 +552,12 @@ function SubagentTimelineLink(props: {
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const childInstanceId = useQuietThreadShellSelector(
-    props.origin === "app_owned" ? subagentChildRef(props.parentRef, threadId, remote) : null,
+    props.origin === "app_owned"
+      ? subagentChildThreadRef(props.parentRef.environmentId, {
+          childThreadId: threadId,
+          remoteChild: remote,
+        })
+      : null,
     (shell) => shell?.modelSelection.instanceId,
   );
   const trigger = useSideThreadTrigger();
@@ -777,17 +776,12 @@ function SubagentTimelineTooltip(
     providersIgnoringCheckedAtAtom(props.remote?.environmentId ?? environmentId),
   );
   const parent = useThreadShell(props.parentRef)?.source;
-  const childRef = subagentChildRef(props.parentRef, props.threadId, props.remote);
+  const childRef = subagentChildThreadRef(environmentId, {
+    childThreadId: props.threadId,
+    remoteChild: props.remote,
+  });
   const child = useThreadShell(childRef)?.source;
-  const { model, modelSelection, ...current } = withCurrentSubagentModel(
-    {
-      origin: props.origin,
-      providerInstanceId: props.providerInstanceId,
-      model: props.model,
-      modelSelection: props.modelSelection,
-    },
-    child,
-  );
+  const { model, modelSelection, ...current } = withCurrentSubagentModel(props, child);
   const providerInstanceId = modelSelection?.instanceId ?? current.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,

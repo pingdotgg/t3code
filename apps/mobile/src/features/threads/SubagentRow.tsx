@@ -6,7 +6,10 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { withCurrentSubagentModel } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  subagentChildThreadRef,
+  withCurrentSubagentModel,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -212,13 +215,7 @@ export function useCurrentSubagentModel<
   Agent extends Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId"> &
     Partial<Pick<OrchestrationV2Subagent, "origin" | "remoteChild">>,
 >(environmentId: EnvironmentId, subagent: Agent): Agent {
-  const { childThreadId, remoteChild } = subagent;
-  const childRef =
-    childThreadId !== null
-      ? scopeThreadRef(environmentId, childThreadId)
-      : remoteChild
-        ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
-        : null;
+  const childRef = subagentChildThreadRef(environmentId, subagent);
   const child = useQuietThreadShell(childRef)?.source;
   return withCurrentSubagentModel(subagent, child);
 }
