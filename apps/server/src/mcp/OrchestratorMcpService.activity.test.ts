@@ -407,6 +407,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             childThreadId,
           },
           { taskId: "legacy", kind: "command" },
+          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
         ];
         const pullRequestLink = (
           number: number,
@@ -508,6 +509,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(encoded.thread.pendingBackgroundTasks).toEqual([
             { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
             { taskId: "legacy", kind: "command" },
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
           ]);
           // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
           // A thread with many open PRs previews a few, watched first, then newest.
