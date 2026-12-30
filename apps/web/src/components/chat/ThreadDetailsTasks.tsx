@@ -147,6 +147,7 @@ function TaskChecklist({
         <CollapsiblePanel>
           <div
             data-thread-details-task-list={composer ? undefined : ""}
+            aria-keyshortcuts={composer ? undefined : "Space Shift+Space"}
             className={cn(
               "overflow-y-auto overscroll-contain px-3 py-2",
               composer ? "max-h-[30dvh]" : "max-h-48",

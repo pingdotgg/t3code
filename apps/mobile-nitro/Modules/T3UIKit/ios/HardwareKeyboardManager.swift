@@ -71,6 +71,7 @@ public final class T3HardwareKeyboardManager {
     add("model.previous", "[", .alternate, "Previous Model")
     add("model.effort.next", "\t", .shift, "Cycle Reasoning Effort")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("arrangeThreads", "o", [.command, .alternate], "Arrange Threads")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
     }

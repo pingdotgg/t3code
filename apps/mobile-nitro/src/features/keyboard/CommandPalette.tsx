@@ -146,6 +146,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   moveWorkspace: "folder",
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
+  arrangeThreads: "line.3.horizontal",
 };
 
 const ROW_MIN_HEIGHT = 50;
@@ -564,6 +565,13 @@ function OpenCommandPaletteContent() {
       },
     ];
 
+    actions.push({
+      key: "arrangeThreads",
+      kind: "action",
+      title: m(msg("Arrange threads")),
+      searchTerms: ["reorder", "organize", "pin", "group", "sort"],
+      run: () => runCommand("arrangeThreads"),
+    });
     if (canToggleActiveInspector()) {
       actions.push({
         key: "toggleInspector",

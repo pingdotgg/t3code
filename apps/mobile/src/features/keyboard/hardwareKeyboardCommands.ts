@@ -26,6 +26,7 @@ export type HardwareKeyboardCommand =
   | "model.previous"
   | "model.effort.next"
   | "cycleHost"
+  | "arrangeThreads"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"
   | "threadJumpRelease";

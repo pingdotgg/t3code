@@ -40,6 +40,7 @@ Use `t3_environment_read` with `includeGpu: true` to inspect a connected machine
 Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`, `t3_worktree_handoff`) only work for agents running **inside** T3 Code.
 
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.
+- T3 Code can't wake an outside agent when a run ends. The launch reply tells the agent how to wait for the run and any work it delegated. If you only want the thread started, or want the agent to stop waiting after a set time, say so.
 - If a launch reply is lost, call `t3_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `t3_thread_launch` can start work if the first request never arrived.
 - Find a project with `t3_project_list` and pass its id to `t3_worktree_inventory` for all Git checkouts, including detached worktrees. `t3_worktree_list` lists branch refs for a thread.
 - With Full access and the user's confirmation, `t3_worktree_remove` removes one eligible checkout and keeps its branch. Pass the inventory's path, branch and commit as `path`, `expectedBranch` and `expectedHead`, plus `confirm: true`. Only pass `allowUnmerged: true` if the user accepts removal without a verified merge.

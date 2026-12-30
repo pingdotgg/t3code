@@ -1,5 +1,4 @@
 import { nextAttentionThread } from "@t3tools/client-runtime/composer-cycling";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells } from "../../state/threads";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -26,7 +25,9 @@ import {
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useQuietThreadShell } from "../../state/entities";
+import { threadArrangementOpenAtom } from "../../state/thread-order";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
@@ -120,6 +121,7 @@ export function HardwareKeyboardCommandProvider({
     commands.add("newTask");
     commands.add("chat.attention.next");
     commands.add("commandPalette");
+    commands.add("arrangeThreads");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
         if (command.startsWith("thread.jump.")) commands.delete(command);
@@ -185,6 +187,10 @@ export function HardwareKeyboardCommandProvider({
               params: { environmentId: next.environmentId, threadId: next.id },
             }),
           );
+        return;
+      }
+      if (command === "arrangeThreads") {
+        appAtomRegistry.set(threadArrangementOpenAtom, true);
         return;
       }
       if (command === "newTask") {
