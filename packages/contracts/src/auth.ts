@@ -235,6 +235,10 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   subject_token_type: Schema.Literals([AuthEnvironmentBootstrapTokenType, AuthAccessTokenType]),
   requested_token_type: Schema.Literal(AuthAccessTokenType),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
+  /** The account sign-in a T3 Connect session comes from. Only that sign-in can renew it. */
+  account_session: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Proves that sign-in is still live, to renew the session while T3 Connect is out. */
+  account_token: Schema.optionalKey(TrimmedNonEmptyString),
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
@@ -399,6 +403,11 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  /**
+   * The device key the session is bound to, which `AuthConnectDevice` names too. Revoking a session
+   * that has one ends every session of that key. Absent without a key, and from older servers.
+   */
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 

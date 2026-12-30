@@ -8,6 +8,11 @@ export interface TreeRowStop {
   readonly onPress: () => void;
 }
 
+export interface TreeRowDelete {
+  readonly label: string;
+  readonly onPress: () => void;
+}
+
 export interface TreeRowProps {
   /** Depth in the tree. Each level indents one step; steps past the fourth are narrower. */
   readonly level: number;
@@ -30,6 +35,8 @@ export interface TreeRowProps {
   readonly accessibilityHint?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
   readonly stop?: TreeRowStop | null;
+  /** Offered by a long press on a row that opens. */
+  readonly onDelete?: TreeRowDelete | null;
   /** Precomputed ancestor vertical trunk lines for flattened virtualized rows. */
   readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
 }

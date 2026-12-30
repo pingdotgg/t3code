@@ -66,7 +66,7 @@ export function useEnvironmentAccess(environmentId: EnvironmentId) {
 /** One pairing URL per address another device could use, best first; empty when none is known. */
 export function usePairingShareOptions(
   environmentId: EnvironmentId,
-  credential: string,
+  credential: string | null,
 ): ReadonlyArray<PairingShareOption> {
   const m = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
@@ -77,7 +77,7 @@ export function usePairingShareOptions(
   const connectHttpBaseUrl = useAtomValue(
     relayEnvironmentDiscovery.stateValueAtom,
   ).environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
-  if (entry === undefined) return [];
+  if (entry === undefined || credential === null) return [];
   return pairingShareOptions(
     {
       endpoints: connectedPairingEndpoints(

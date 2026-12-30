@@ -70,6 +70,10 @@ export function gitLabReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention && mention.toLowerCase() !== "all") {
+      // Bot emails like `renovate[bot]@users.noreply.github.com` are not GitLab user mentions.
+      if (text.slice(Math.max(0, match.index - 5), match.index).toLowerCase() === "[bot]") continue;
+      // `@sveltejs/kit@3.7.0` is a package with its version, not a group.
+      if (mention.includes("/") && text[match.index + matched.length] === "@") continue;
       links.push({
         index: match.index,
         text: matched,
