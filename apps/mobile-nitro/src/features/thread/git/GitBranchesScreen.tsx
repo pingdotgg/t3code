@@ -107,7 +107,7 @@ export function GitBranchesScreen() {
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
   const finish = (result: unknown) => {
-    if (result !== null) returnToThread(navigation, threadRef);
+    if (result !== null && navigation.isFocused()) returnToThread(navigation, threadRef);
   };
 
   return (
@@ -179,7 +179,8 @@ export function GitBranchesScreen() {
               : {})}
         >
           {branches.map((branch) => {
-            const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+            const elsewhere =
+              !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
             return (
               <ChoiceRow
                 key={branch.name}

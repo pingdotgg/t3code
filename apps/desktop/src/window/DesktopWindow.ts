@@ -110,6 +110,7 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const THREAD_POPOUT_CASCADE_PX = 28;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -217,11 +218,11 @@ function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
-function displayMatching(
+function displayMatching<Display extends DisplayBounds>(
   bounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds | undefined {
-  let match: DisplayBounds | undefined;
+  displays: readonly Display[],
+): Display | undefined {
+  let match: Display | undefined;
   let matchArea = 0;
   for (const display of displays) {
     const area = overlapArea(bounds, display);
@@ -255,9 +256,41 @@ function normalBoundsOnWindowDisplay(
   };
 }
 
-function readDisplayBoundsOrEmpty(): readonly DisplayBounds[] {
+// Every pop-out opens at the same default place, where it would hide the one before it.
+// A step away from one pop-out must not fully cover a smaller one either.
+function cascadedPopoutBounds(
+  bounds: DisplayBounds,
+  openPopouts: readonly DisplayBounds[],
+  workArea: DisplayBounds,
+): DisplayBounds {
+  let { x, y } = bounds;
+  const coversPopout = () =>
+    openPopouts.some(
+      (open) =>
+        (Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
+          Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX) ||
+        (open.x >= x &&
+          open.y >= y &&
+          open.x + open.width <= x + bounds.width &&
+          open.y + open.height <= y + bounds.height),
+    );
+  const tried = new Set<string>();
+  while (coversPopout()) {
+    const position = `${x},${y}`;
+    // Wrapped back to a place already tried, so no step finds a free one.
+    if (tried.has(position)) return bounds;
+    tried.add(position);
+    x += THREAD_POPOUT_CASCADE_PX;
+    y += THREAD_POPOUT_CASCADE_PX;
+    if (x + bounds.width > workArea.x + workArea.width) x = workArea.x;
+    if (y + bounds.height > workArea.y + workArea.height) y = workArea.y;
+  }
+  return { ...bounds, x, y };
+}
+
+function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
   try {
-    return Electron.screen.getAllDisplays().map((display) => display.bounds);
+    return Electron.screen.getAllDisplays().map(({ bounds, id }) => ({ ...bounds, id }));
   } catch {
     return [];
   }
@@ -278,6 +311,8 @@ function windowBoundsEqual(
 type WindowState = {
   readonly bounds: DesktopAppSettings.DesktopWindowBounds;
   readonly isMaximized: boolean;
+  /** Known only while the window is maximized or fullscreen. */
+  readonly displayId?: number | undefined;
 };
 
 export function resolveInitialMainWindowBounds(
@@ -322,21 +357,21 @@ function makeWindowStateReader(
       return lastState;
     }
     const isMaximized = window.isMaximized();
-    const bounds =
-      window.isFullScreen() || isMaximized
-        ? normalBoundsOnWindowDisplay(
-            window.getNormalBounds(),
-            window.getBounds(),
-            readDisplayBoundsOrEmpty(),
-          )
-        : window.getBounds();
+    let bounds = window.getBounds();
+    let displayId: number | undefined;
+    if (window.isFullScreen() || isMaximized) {
+      const displays = readDisplayBoundsOrEmpty();
+      displayId = displayMatching(bounds, displays)?.id;
+      bounds = normalBoundsOnWindowDisplay(window.getNormalBounds(), bounds, displays);
+    }
     const normalizedBounds = DesktopAppSettings.normalizeMainWindowBounds({
       x: Math.round(bounds.x),
       y: Math.round(bounds.y),
       width: Math.round(bounds.width),
       height: Math.round(bounds.height),
     });
-    lastState = normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized };
+    lastState =
+      normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized, displayId };
     return lastState;
   };
 }
@@ -370,6 +405,32 @@ function returnToDisplayAfterRestore(
   window.on("restore", () => {
     // Electron drops setBounds on a maximized window while it is still emitting restore.
     setImmediate(returnToDisplay);
+  });
+}
+
+// macOS can un-maximize a window to a frame from a display that was removed meanwhile. A window whose
+// own display is still connected returns to where the user left it, so its frame is kept.
+function fitUnmaximizedWindowAfterDisplayRemoval(
+  window: Electron.BrowserWindow,
+  readDisplayId: () => number | undefined,
+): void {
+  let maximizedDisplayId: number | undefined;
+  const isDisplayConnected = (id: number) =>
+    readDisplayBoundsOrEmpty().some((display) => display.id === id);
+  window.on("maximize", () => {
+    // Losing its display can emit maximize again, on the display macOS moved the window to.
+    if (maximizedDisplayId === undefined || isDisplayConnected(maximizedDisplayId)) {
+      maximizedDisplayId = readDisplayId();
+    }
+  });
+  window.on("unmaximize", () => {
+    const displayId = maximizedDisplayId;
+    maximizedDisplayId = undefined;
+    if (displayId !== undefined && isDisplayConnected(displayId)) return;
+    const bounds = window.getBounds();
+    const { workArea } = Electron.screen.getDisplayMatching(bounds);
+    const fitted = normalBoundsOnWindowDisplay(bounds, workArea, [workArea]);
+    if (!windowBoundsEqual(fitted, bounds)) window.setBounds(fitted);
   });
 }
 
@@ -675,8 +736,10 @@ export const make = Effect.gen(function* () {
       );
       return pendingBoundsPersistFiber;
     };
+    let lastDisplayId: number | undefined;
     const scheduleBoundsPersist = () => {
       const state = readPersistableState();
+      lastDisplayId = state?.displayId;
       if (
         !boundsPersistenceEnabled &&
         (state === null ||
@@ -978,11 +1041,24 @@ export const make = Effect.gen(function* () {
       },
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
+      if (threadPopouts.size > 0 && !popout.isFullScreen()) {
+        const bounds = popout.getBounds();
+        const cascaded = cascadedPopoutBounds(
+          bounds,
+          Array.from(threadPopouts.values(), (open) => open.getBounds()),
+          Electron.screen.getDisplayMatching(bounds).workArea,
+        );
+        if (!windowBoundsEqual(cascaded, bounds)) popout.setBounds(cascaded);
+      }
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      popout.webContents.on("zoom-changed", (_event, direction) => {
+        if (window.isDestroyed()) return;
+        runFork(zoomWindow(window, direction));
+      });
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
@@ -996,6 +1072,10 @@ export const make = Effect.gen(function* () {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
           }
         });
+        fitUnmaximizedWindowAfterDisplayRemoval(
+          popout,
+          () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
+        );
         popout.on("leave-full-screen", () => {
           syncMacosWindowButtons(popout);
           if (!window.isDestroyed()) {
@@ -1013,8 +1093,7 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      installWindowInputHandlers(popout);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1036,23 +1115,67 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
-    const altMenuTap =
-      environment.platform === "darwin"
-        ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
+    function installWindowInputHandlers(targetWindow: Electron.BrowserWindow) {
+      const altMenuTap =
+        environment.platform === "darwin"
+          ? undefined
+          : makeAltMenuTap(() => {
+              if (window.isDestroyed() || targetWindow.isDestroyed()) return;
+              Electron.Menu.getApplicationMenu()?.popup({
+                window: targetWindow,
+                x: 0,
+                y:
+                  environment.platform === "win32"
+                    ? WINDOWS_TITLEBAR_HEIGHT
+                    : WORKSPACE_TOPBAR_HEIGHT,
+              });
             });
-          });
-    if (altMenuTap) {
-      window.on("blur", altMenuTap.reset);
+      if (altMenuTap) {
+        targetWindow.on("blur", altMenuTap.reset);
+      }
+      targetWindow.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (targetWindow.isDestroyed()) return;
+        altMenuTap?.onKey(input);
+        // The advertised exit key takes priority over a custom binding while fullscreen.
+        if (
+          environment.platform !== "darwin" &&
+          input.type === "keyDown" &&
+          input.key === "F11" &&
+          !input.control &&
+          !input.meta &&
+          !input.shift &&
+          !input.alt &&
+          (input.isAutoRepeat || targetWindow.isFullScreen())
+        ) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) targetWindow.setFullScreen(false);
+        }
+        // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+        const isCloseShortcut =
+          (environment.platform === "darwin" ? input.meta : input.control) &&
+          !input.alt &&
+          !input.shift &&
+          input.key.toLowerCase() === "w";
+        targetWindow.webContents.setIgnoreMenuShortcuts(isCloseShortcut);
+        // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+        if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
+          event.preventDefault();
+        }
+      });
+      targetWindow.webContents.on("input-event", (_event, input) => {
+        if (targetWindow.isDestroyed()) return;
+        if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
+        if (window.isDestroyed()) return;
+        if (input.type === "gestureScrollBegin") {
+          window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
+        } else if (input.type === "gestureScrollEnd") {
+          window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
+        }
+      });
+      return altMenuTap;
     }
+    const altMenuTap = installWindowInputHandlers(window);
     // A focused Browser page receives the keys instead of the app page.
     window.webContents.on("did-attach-webview", (_event, contents) => {
       contents.on("before-input-event", (inputEvent, input) => {
@@ -1068,47 +1191,6 @@ export const make = Effect.gen(function* () {
         contents.on("input-event", (_inputEvent, input) => {
           if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
         });
-      }
-    });
-    window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
-      altMenuTap?.onKey(input);
-      // The advertised exit key takes priority over a custom binding while fullscreen.
-      if (
-        environment.platform !== "darwin" &&
-        input.type === "keyDown" &&
-        input.key === "F11" &&
-        !input.control &&
-        !input.meta &&
-        !input.shift &&
-        !input.alt &&
-        (input.isAutoRepeat || window.isFullScreen())
-      ) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) window.setFullScreen(false);
-      }
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
-      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
-      if (input.type === "gestureScrollBegin") {
-        window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
-      } else if (input.type === "gestureScrollEnd") {
-        window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
       }
     });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
@@ -1151,6 +1233,7 @@ export const make = Effect.gen(function* () {
       runFork(
         Effect.gen(function* () {
           const canHide = yield* linuxTrayHostAvailable;
+          if (canHide) yield* yield* Ref.get(desktopState.restoreTrayIcon);
           if (window.isDestroyed()) return;
           if (canHide && (yield* shouldHideOnClose)) {
             trayHostCheck = "none";
@@ -1180,11 +1263,14 @@ export const make = Effect.gen(function* () {
     window.on("show", sendHiddenState);
 
     if (environment.platform === "darwin") {
+      // scheduleBoundsPersist has just read the display for the same maximize event.
+      fitUnmaximizedWindowAfterDisplayRemoval(window, () => lastDisplayId);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
+        // The page moves itself: webContents history also counts pages visited inside HTML files.
+        if (direction === "left") window.webContents.send(MENU_ACTION_CHANNEL, "navigation.back");
+        else if (direction === "right")
+          window.webContents.send(MENU_ACTION_CHANNEL, "navigation.forward");
       });
     }
     window.on("enter-full-screen", () => {

@@ -69,7 +69,7 @@ describe("preview guest input", () => {
       const preview = { tagName: "WEBVIEW", getWebContentsId: () => 7 };
       const otherField = { tagName: "INPUT" };
       document.activeElement = composer;
-      const context = NodeVM.createContext({ document });
+      const context = NodeVM.createContext({ document, window: new EventTarget() });
       const host = {
         isDestroyed: () => false,
         executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
@@ -95,7 +95,7 @@ describe("preview guest input", () => {
       expect(document.activeElement).toBe(
         outcome === "other-field" ? otherField : outcome === "removed" ? preview : composer,
       );
-      expect(Object.keys(context)).toEqual(["document"]);
+      expect(Object.keys(context)).toEqual(["document", "window"]);
     },
   );
 
@@ -111,7 +111,8 @@ describe("preview guest input", () => {
     async ({ method, press, release, failPress }) => {
       const captureStarted = Promise.withResolvers<void>();
       const document = Object.assign(new EventTarget(), { activeElement: {} });
-      const context = NodeVM.createContext({ document, setTimeout, clearTimeout });
+      const window = new EventTarget();
+      const context = NodeVM.createContext({ document, window, setTimeout, clearTimeout });
       const events: Array<unknown> = [];
       const guest = {
         id: 7,

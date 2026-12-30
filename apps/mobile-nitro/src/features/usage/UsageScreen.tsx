@@ -234,7 +234,7 @@ export function UsageScreen() {
         title: environment.label,
         systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
-        on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
+        on: selectedEnvironmentIds?.has(environment.environmentId) ?? true,
       })),
     ],
     select: (id: string) => {
@@ -304,7 +304,7 @@ export function UsageScreen() {
       >
         <View layout={{ flex: 1, gap: 2 }}>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
+            <Text fontSize={12} fontWeight="semibold" color={theme.primaryText}>
               {m(msg("Wrapped 2026"))}
             </Text>
             {isWrappedUnopened ? (
