@@ -47,10 +47,10 @@ const layerConnectivity = Connectivity.layer({
   changes: Stream.callback((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const offer = () => Queue.offerUnsafe(queue, networkStatus(currentNetworkPath()));
+        const offer = (path: NetworkPath) => Queue.offerUnsafe(queue, networkStatus(path));
         const stopNetwork = onNetworkPathChange(offer);
         const stopAppState = onAppStateChange((state) => {
-          if (state === "active") offer();
+          if (state === "active") offer(currentNetworkPath());
         });
         return () => {
           stopNetwork();

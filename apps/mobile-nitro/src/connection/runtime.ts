@@ -7,7 +7,6 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
 import { Platform } from "nitro-ui-core";
@@ -96,11 +95,8 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const requestId = ++tracedRequestCount;
   markStartupPhase(`${request} requested #${requestId}`);
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  // Any other plain HTTP address can belong to another machine after a network change, and this
-  // answer decides whether a token is sent there, so it is read live.
-  const keepsItsHost = endpoint.protocol === "https:" || isLocalLoopbackHost(endpoint.hostname);
   const pending = (() => {
-    if (request === "Environment descriptor" && method === "GET" && keepsItsHost) {
+    if (request === "Environment descriptor" && method === "GET") {
       const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
       if (ready !== undefined) {
         return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));
