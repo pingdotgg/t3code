@@ -1565,12 +1565,8 @@ export const layer = Layer.effect(
           if (Option.isSome(retry)) {
             const { event } = retry.value;
             if (event.type === "thread.deleted") return yield* finished;
-            // The scheduled retry path clears its slot and error together.
-            if (
-              !scheduledRetry &&
-              event.type === "run.updated" &&
-              event.payload.status === "preparing"
-            ) {
+            // A save can cancel the automatic retry during the wait. Check the slot in SQL.
+            if (event.type === "run.updated" && event.payload.status === "preparing") {
               yield* clearSetupError(error);
             }
           }
