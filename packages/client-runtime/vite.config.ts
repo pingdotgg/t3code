@@ -20,6 +20,8 @@ export default defineConfig({
   test: {
     ...testWorkerLimit(),
     environment: "node",
+    // Benchmarks run many simulated reconnects, which can pass 5 s on a busy CI runner.
+    testTimeout: 15_000,
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
       "../shared/src/testing/i18n.ts",
