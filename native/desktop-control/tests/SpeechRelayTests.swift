@@ -76,9 +76,9 @@ func checkSpeechRelay() async throws {
   let lock = NSLock()
   var texts: [Int: String] = [:]
   var failures: [Error] = []
-  func relay() -> SpeechRelay {
+  func relay(firstWaitsForSound: Bool = true) -> SpeechRelay {
     SpeechRelay(
-      transcriber,
+      transcriber, firstWaitsForSound: firstWaitsForSound,
       onWords: { result, part in
         if result.isFinal { lock.withLock { texts[part, default: ""] += String(result.text.characters) } }
       },
@@ -141,14 +141,20 @@ func checkSpeechRelay() async throws {
     "a sentence right after a pause is heard whole when another recognizer takes over: \(texts)")
 
   // Such faint hiss alone is "Yeah." to a new recognizer.
+  let hiss = (0..<(3_000 * 16)).map { _ in Int16.random(in: -5...5) }
   let silent = relay()
   fed = 0
-  try await hear(first + quiet(600), by: silent)
-  let hisses = silent.handOver()
-  texts[hisses] = nil
-  try await hear((0..<(3_000 * 16)).map { _ in Int16.random(in: -5...5) }, by: silent)
+  texts = [:]
+  try await hear(hiss, by: silent)
   silent.close()
-  check(await ends(silent) && said(hisses).isEmpty, "a silent room is no words: \(said(hisses))")
+  check(await ends(silent) && said(0).isEmpty, "a silent room is no words: \(said(0))")
+  let pausing = relay()
+  fed = 0
+  try await hear(first + quiet(600), by: pausing)
+  let hisses = pausing.handOver()
+  try await hear(hiss, by: pausing)
+  pausing.close()
+  check(await ends(pausing) && said(hisses).isEmpty, "nor is one after a pause: \(said(hisses))")
 
   check(failures.isEmpty, "the recognizers go on: \(failures)")
   // Audio from before what it has heard is an error to Apple's.

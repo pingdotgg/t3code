@@ -1757,7 +1757,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     cancelledEcho = cancelsEcho
     let turn = microphoneTurn
     listener.start(
-      fast: realtimeActive || endpointer.careful,
+      fast: realtimeActive || endpointer.careful, waitsForSound: sessionVoice,
       divert: sessionVoice ? call.audio.hears : nil,
       onLevel: { [weak self] level in
         DispatchQueue.main.async {
@@ -2370,7 +2370,7 @@ final class Listener {
   /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
   /// echo cancellation, and hears the user speak up in what is left.
   func start(
-    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (SpeechParts.Words, Int) -> Void,
+    fast: Bool, waitsForSound: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (SpeechParts.Words, Int) -> Void,
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
@@ -2408,7 +2408,7 @@ final class Listener {
         try Task.checkCancellation()
         guard let self else { return }
         let speech = SpeechRelay(
-          makeTranscriber,
+          makeTranscriber, firstWaitsForSound: waitsForSound,
           onWords: { [weak self] result, part in
             guard let self, self.isActive(currentSession) else { return }
             onText(

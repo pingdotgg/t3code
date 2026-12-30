@@ -98,6 +98,13 @@ final class ControlKeyWatcher {
     perform(action)
   }
 
+  /// macOS switched the event tap off for a while, so it can have missed Control go up or down.
+  func isBack(controlIsDown: Bool) {
+    guard controlIsDown != held else { return }
+    held = controlIsDown
+    if let action = gesture.interrupted(), enabled() { perform(action) }
+  }
+
   private func read(
     _ type: CGEventType, keyCode: Int64, flags: CGEventFlags, at now: TimeInterval
   ) -> ControlKeyGesture.Action? {
