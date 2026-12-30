@@ -1,4 +1,5 @@
 import type { SetThreadRuntimeModeInput, StartThreadTurnInput } from "../operations/index.ts";
+import { runInPickedMode } from "./pickedMode.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -21,17 +22,22 @@ export async function startTurnsInMode<E>(input: {
 }): Promise<AtomCommandResult<unknown, E>> {
   const { environmentId, turns } = input;
   const [{ threadId, runtimeMode, waitForSession = false }, ...rest] = turns;
-  if (runtimeMode !== input.savedRuntimeMode) {
-    const saved = await input.setRuntimeMode({
+  return runInPickedMode(
+    {
       environmentId,
-      input: { threadId, runtimeMode, waitForSession },
-    });
-    if (saved._tag === "Failure") return saved;
-  }
-  let result = await input.startTurn({ environmentId, input: turns[0] });
-  for (const turn of rest) {
-    if (result._tag === "Failure") return result;
-    result = await input.startTurn({ environmentId, input: turn });
-  }
-  return result;
+      threadId,
+      savedMode: input.savedRuntimeMode,
+      pickedMode: runtimeMode,
+      waitForSession,
+      setRuntimeMode: input.setRuntimeMode,
+    },
+    async () => {
+      let result = await input.startTurn({ environmentId, input: turns[0] });
+      for (const turn of rest) {
+        if (result._tag === "Failure") return result;
+        result = await input.startTurn({ environmentId, input: turn });
+      }
+      return result;
+    },
+  );
 }

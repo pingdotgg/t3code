@@ -1,3 +1,4 @@
+import { type InPickedMode, runInPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
@@ -382,6 +383,21 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
 /** The permissions the next message runs with; `sendMessage` saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** Runs a command that starts or releases a message in the mode the thread's composer shows. */
+export function inPickedMode(ref: ThreadRef, run: Parameters<InPickedMode>[0]) {
+  return runInPickedMode(
+    {
+      environmentId: ref.environmentId,
+      threadId: ref.threadId,
+      savedMode: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.runtimeMode,
+      pickedMode: appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+      setRuntimeMode: (request) =>
+        runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, request),
+    },
+    run,
+  );
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([

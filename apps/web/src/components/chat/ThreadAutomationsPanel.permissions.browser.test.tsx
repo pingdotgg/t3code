@@ -1,8 +1,15 @@
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { EnvironmentId, ThreadId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  toggle: vi.fn(),
+  run: vi.fn(),
+  saveMode: vi.fn(),
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -18,10 +25,15 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
   const { serverEnvironment } = await import("../../state/server");
+  const { threadEnvironment } = await import("../../state/threads");
   return {
     ...(await importOriginal()),
     useAtomCommand: ((command: unknown) =>
-      command === serverEnvironment.setScheduledTaskEnabled ? state.toggle : state.run) as never,
+      command === serverEnvironment.setScheduledTaskEnabled
+        ? state.toggle
+        : command === threadEnvironment.setRuntimeMode
+          ? state.saveMode
+          : state.run) as never,
   };
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -30,6 +42,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
 }));
 
 import { act, render as renderUi } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 const environmentId = EnvironmentId.make("remote");
 const threadId = ThreadId.make("thread");
@@ -46,6 +59,8 @@ async function setup() {
   state.allowed = true;
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
+  state.saveMode.mockReset().mockResolvedValue({ _tag: "Success" });
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
 
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await renderUi(null));
@@ -72,4 +87,20 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   await renderPanel();
   await act(async () => byLabel("Run Daily review now").click());
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+it("Run now saves the picked permission mode first, and runs nothing if that fails", async () => {
+  await using fixture = await setup();
+  const { renderPanel, byLabel } = fixture;
+  state.saveMode.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("refused"))));
+  useComposerDraftStore.getState().setRuntimeMode({ environmentId, threadId }, "approval-required");
+  await renderPanel();
+  await act(async () => byLabel("Run Daily review now").click());
+
+  expect(state.saveMode).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ threadId, runtimeMode: "approval-required" }),
+    }),
+  );
+  expect(state.run).not.toHaveBeenCalled();
 });

@@ -1,3 +1,7 @@
+import { runInPickedMode } from "@t3tools/client-runtime/state/picked-mode";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { readThreadShell } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -89,6 +93,7 @@ export function ThreadAutomationsPanel(props: {
   const runTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
     label: "thread automation run now",
   });
+  const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const navigate = useNavigate();
   const gt = useGT();
@@ -135,10 +140,19 @@ export function ThreadAutomationsPanel(props: {
     )
       return;
     setBusyTaskId(task.id);
-    const result = await runTaskNow({
-      environmentId: props.environmentId,
-      input: { id: task.id },
-    });
+    const { environmentId, threadId } = props;
+    const thread = { environmentId, threadId };
+    const result = await runInPickedMode(
+      {
+        environmentId,
+        threadId,
+        savedMode: readThreadShell(thread)?.runtimeMode,
+        pickedMode:
+          useComposerDraftStore.getState().getComposerDraft(thread)?.runtimeMode ?? undefined,
+        setRuntimeMode,
+      },
+      () => runTaskNow({ environmentId, input: { id: task.id } }),
+    );
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       reportFailure(gt`Could not run automation`, squashAtomCommandFailure(result));

@@ -1,3 +1,5 @@
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { alert } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -603,7 +605,16 @@ export function PendingUserInputCard(props: {
               fullWidth
               tone={answers ? "primary" : "secondary"}
               disabled={!props.canOperate || disabled || answers === null}
-              onPress={() => void submitUserInput(props.threadRef, request)}
+              onPress={() =>
+                void submitUserInput(props.threadRef, request).then((result) => {
+                  if (result?._tag === "Failure") {
+                    alert(
+                      mNow(msg("Could not send the answer")),
+                      atomCommandFailureMessage(result, mNow),
+                    );
+                  }
+                })
+              }
             />
           </View>
           {stop}

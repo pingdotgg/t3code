@@ -1441,7 +1441,7 @@ function ThreadRouteContent(
           ...(setupMessage.context ? { context: setupMessage.context } : {}),
           uploadedAttachments: setupMessage.attachments,
           modelSelection: selectedThread.modelSelection,
-          runtimeMode: selectedThread.runtimeMode,
+          runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
           interactionMode: selectedThread.interactionMode,
           workspaceMode: "local",
           branch: null,

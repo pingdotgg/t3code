@@ -1,3 +1,10 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import * as Dialog from "../../components/ui/Dialog";
+import { useInPickedMode } from "../../state/use-picked-mode";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -20,7 +27,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
@@ -1031,6 +1038,8 @@ function WorkspacePreparationRetryButton(props: {
   );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
+  const inPickedMode = useInPickedMode(props);
+  const m = useMessages();
   const [busy, setBusy] = useState(false);
   if (!retryable) return null;
   return (
@@ -1043,10 +1052,21 @@ function WorkspacePreparationRetryButton(props: {
         onPress={() => {
           setBusy(true);
           void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
+          void inPickedMode(() =>
+            retry({
+              environmentId: props.environmentId,
+              input: { threadId: props.threadId, runId: props.runId },
+            }),
+          ).then((result) => {
+            setBusy(false);
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              Dialog.alert(
+                m(msg("Something went wrong")),
+                errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+              );
+            }
+          });
         }}
         icon="arrow.clockwise"
       />

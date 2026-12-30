@@ -1,3 +1,5 @@
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -11,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { runInPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -283,6 +286,7 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
+  const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
@@ -611,7 +615,7 @@ export function useQueuedRunEdit(input: {
   });
 
   // The same move as the queued row's "Send now" while a turn runs.
-  const steerSavedRun = async (edited: EditingQueuedRun) => {
+  const steerSavedRun = async (edited: EditingQueuedRun, pickedMode: RuntimeMode | undefined) => {
     const projection = appAtomRegistry.get(
       environmentThreadDetails.quietThreadAtom({ environmentId, threadId: edited.threadId }),
     )?.projection;
@@ -627,14 +631,21 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
-    await promoteQueuedRun({
-      environmentId,
-      input: {
+    const targetRunId = workflow.activeRun.id;
+    return runInPickedMode(
+      {
+        environmentId,
         threadId: edited.threadId,
-        queuedRunId: edited.runId,
-        targetRunId: workflow.activeRun.id,
+        savedMode: serverProjection?.thread.runtimeMode,
+        pickedMode,
+        setRuntimeMode,
       },
-    });
+      () =>
+        promoteQueuedRun({
+          environmentId,
+          input: { threadId: edited.threadId, queuedRunId: edited.runId, targetRunId },
+        }),
+    );
   };
 
   const saveEdit = async (
@@ -739,7 +750,14 @@ export function useQueuedRunEdit(input: {
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.
     if (submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer") {
-      await steerSavedRun(editing);
+      const steered = await steerSavedRun(editing, draftBeforeSave?.runtimeMode ?? undefined);
+      if (steered?._tag === "Failure") {
+        const refusal = squashAtomCommandFailure(steered);
+        setThreadError(
+          editing.threadId,
+          thrownErrorMessage(refusal, m) ?? m(msg("An error occurred.")),
+        );
+      }
     }
   };
 

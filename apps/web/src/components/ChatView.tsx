@@ -1,3 +1,4 @@
+import { type InPickedMode, runInPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -1223,6 +1224,19 @@ export default function ChatView(props: ChatViewProps) {
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
+  const inPickedMode: InPickedMode = (run) =>
+    serverThread === null
+      ? run()
+      : runInPickedMode(
+          {
+            environmentId,
+            threadId: serverThread.id,
+            savedMode: serverThread.runtimeMode,
+            pickedMode: runtimeMode,
+            setRuntimeMode: setThreadRuntimeMode,
+          },
+          run,
+        );
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -1732,7 +1746,17 @@ export default function ChatView(props: ChatViewProps) {
     promptRef,
     composerRef,
     setThreadError,
+    inPickedMode,
   });
+  const inPickedModeOrShowError: InPickedMode = async (run) => {
+    const result = await inPickedMode(run);
+    if (activeThreadId && result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setThreadError(activeThreadId, thrownErrorMessage(error, messages) ?? gt`An error occurred.`);
+    }
+    return result;
+  };
+  const inPickedModeOrShowErrorStable = useStableCallback(inPickedModeOrShowError);
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -2002,6 +2026,7 @@ export default function ChatView(props: ChatViewProps) {
     activityRun: activeActivityRun,
     localPreparing: isLocallyPreparingWorktree,
     sendQueuesBehindSetup,
+    inPickedMode: inPickedModeOrShowErrorStable,
     // Include optimistic sends to retire the row before the server echo.
     userMessages: timelineMessages.filter((message) => message.role === "user"),
   });
@@ -2292,16 +2317,18 @@ export default function ChatView(props: ChatViewProps) {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
-    const result = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: activeThreadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "queue",
-      },
-    });
+    const result = await inPickedMode(() =>
+      startThreadTurn({
+        environmentId,
+        input: {
+          threadId: activeThreadId,
+          message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode: "queue",
+        },
+      }),
+    );
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
@@ -3908,6 +3935,7 @@ export default function ChatView(props: ChatViewProps) {
           editingRunId={queuedRunEdit.editingRunId}
           isSavingEdit={queuedRunEdit.isSaving}
           workspaceMissing={missingWorkspace !== null}
+          inPickedMode={inPickedMode}
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
             messages,
@@ -4021,6 +4049,7 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
             onImageExpand={onExpandTimelineImageStable}
             onFileOpen={openFileAttachmentStable}
+            inPickedMode={inPickedModeOrShowErrorStable}
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}

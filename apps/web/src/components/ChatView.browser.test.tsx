@@ -14,14 +14,19 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -88,6 +93,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -790,6 +796,136 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
     ),
   );
 });
+
+it.each(["Send now", "a guest message", "an answer", "a setup retry"] as const)(
+  "%s saves the picked permission mode first, and runs nothing if that fails",
+  async (action) => {
+    const history = threadWithHistory("picked-mode", 1);
+    const lastRun = history.runs[0]!;
+    const setupItem = {
+      ...history.items[1]!,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Worktree setup failed",
+      failure: {
+        class: "validation_error" as const,
+        message: "Setup failed.",
+        code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+        retryable: null,
+      },
+    };
+    const requestId = RuntimeRequestId.make("question");
+    const { button, ...waiting } = {
+      "Send now": {
+        button: page.getByRole("button", { name: "Send now" }),
+        runs: [
+          { ...lastRun, status: "failed" as const },
+          {
+            ...lastRun,
+            id: RunId.make("queued-run"),
+            ordinal: 2,
+            userMessageId: MessageId.make("queued-user"),
+            status: "queued" as const,
+            queueHeld: true,
+            startedAt: null,
+            completedAt: null,
+          },
+        ],
+      },
+      "a guest message": {
+        button: page.getByRole("button", { name: "Send message from Sam" }),
+        guestShare: {
+          id: GuestShareId.make("share"),
+          host: "guest.example",
+          createdAt: "2026-03-17T19:12:28.000Z",
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          guestName: "Sam",
+          messages: [
+            {
+              id: GuestMessageId.make("guest-message"),
+              text: "Delete the build folder",
+              status: "pending" as const,
+              submittedAt: "2026-03-17T19:12:28.000Z",
+            },
+          ],
+        },
+      },
+      "an answer": {
+        // Picking the only question's option submits it.
+        button: page.getByText("Yes", { exact: true }),
+        items: [
+          ...history.items,
+          {
+            ...history.items[1]!,
+            id: TurnItemId.make("question"),
+            nodeId: NodeId.make("question"),
+            ordinal: 2,
+            type: "user_input_request" as const,
+            requestId,
+            responseMode: "message" as const,
+            questions: [
+              {
+                id: "q",
+                header: "Next",
+                question: "Continue?",
+                options: [{ label: "Yes", description: "Go on" }],
+                multiSelect: false,
+              },
+            ],
+          },
+        ],
+        runtimeRequests: [
+          {
+            id: requestId,
+            nodeId: NodeId.make("question"),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input" as const,
+            status: "pending" as const,
+            responseCapability: { type: "message" as const },
+            createdAt: lastRun.requestedAt,
+            resolvedAt: null,
+          },
+        ],
+      },
+      "a setup retry": {
+        button: page.getByRole("button", { name: "Retry" }),
+        runs: [
+          {
+            ...lastRun,
+            status: "failed" as const,
+            startedAt: null,
+            workspacePreparation: { type: "worktree" as const },
+          },
+        ],
+        items: [history.items[0]!, setupItem],
+      },
+    }[action];
+    const thread = { ...history, ...waiting } as FakeThread;
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      holdCommand: (command) => command.type === "thread.runtime-mode.set",
+    });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`${thread.id}: question 0`).first()).toBeVisible();
+    await act(() =>
+      useComposerDraftStore
+        .getState()
+        .setRuntimeMode(scopeThreadRef(ENVIRONMENT_ID, thread.id), "approval-required"),
+    );
+    const starts = () =>
+      dispatchedCommands()
+        .map((command) => command.type)
+        .filter((type) => type !== "thread.visit");
+
+    await userEvent.click(button);
+
+    await vi.waitFor(() => expect(starts()).toEqual(["thread.runtime-mode.set"]));
+    await rejectPendingCommand("The mode was refused.");
+    await expect.element(page.getByText("The mode was refused.")).toBeVisible();
+    expect(starts()).toEqual(["thread.runtime-mode.set"]);
+  },
+);
 
 it("Escape in the empty composer dismisses usage limits before stopping the turn", async () => {
   const history = threadWithHistory("stopping", 1);

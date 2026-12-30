@@ -93,6 +93,7 @@ describe("resumeThread", () => {
     const result = await resumeThread({ ...refused.base, ...lowered });
 
     expect(saved.calls.map((call) => call.command)).toEqual(["setRuntimeMode", "resumeQueue"]);
+    expect(saved.calls[0]?.input).toMatchObject({ runtimeMode: "approval-required" });
     expect(refused.calls.map((call) => call.command)).toEqual(["setRuntimeMode"]);
     expect(result).toBe(failure);
   });

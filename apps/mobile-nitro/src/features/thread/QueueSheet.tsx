@@ -208,7 +208,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
-                if (result?._tag === "Failure") {
+                if (result._tag === "Failure") {
                   const reason = atomCommandFailureMessage(result, mNow);
                   setFailure({ reason });
                 }

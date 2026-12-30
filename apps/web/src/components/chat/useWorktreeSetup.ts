@@ -1,3 +1,4 @@
+import type { InPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -42,6 +43,7 @@ export function useWorktreeSetup(input: {
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
+  readonly inPickedMode: InPickedMode;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }) {
   const {
@@ -54,6 +56,7 @@ export function useWorktreeSetup(input: {
     activityRun,
     localPreparing,
     sendQueuesBehindSetup,
+    inPickedMode,
     userMessages,
   } = input;
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
@@ -195,10 +198,12 @@ export function useWorktreeSetup(input: {
   const retryPreparation = useStableCallback((runId: RunId) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
-    void retryWorkspacePreparation({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId },
-    }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
+    void inPickedMode(() =>
+      retryWorkspacePreparation({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, runId },
+      }),
+    ).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
   const setupThreadRef =

@@ -1,3 +1,4 @@
+import type { InPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -107,6 +108,7 @@ export function QueuedRunsControl({
   readonly isSavingEdit?: boolean;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
+  readonly inPickedMode: InPickedMode;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -203,15 +205,19 @@ export function QueuedRunsControl({
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
-      ? await resume({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: queuedRunId },
-        })
-      : activeRun !== null
-        ? await promote({
+      ? await props.inPickedMode(() =>
+          resume({
             environmentId: props.environmentId,
-            input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
-          })
+            input: { threadId: props.threadId, runId: queuedRunId },
+          }),
+        )
+      : activeRun !== null
+        ? await props.inPickedMode(() =>
+            promote({
+              environmentId: props.environmentId,
+              input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+            }),
+          )
         : null;
     steerInFlightRef.current = false;
     setBusyRunId(null);

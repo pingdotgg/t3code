@@ -1,3 +1,5 @@
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -58,6 +60,8 @@ const mocks = await vi.hoisted(async () => {
   return {
     editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    setRuntimeMode: vi.fn<(value: unknown) => Promise<unknown>>(),
+    setRuntimeModeCommand: {},
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
@@ -74,7 +78,9 @@ vi.mock("../../state/use-atom-command", () => ({
       ? mocks.promoteQueuedRun
       : command === mocks.cancelCommand
         ? mocks.cancelQueuedRun
-        : mocks.editQueuedRun,
+        : command === mocks.setRuntimeModeCommand
+          ? mocks.setRuntimeMode
+          : mocks.editQueuedRun,
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
@@ -92,6 +98,7 @@ vi.mock("../../state/threads", async () => {
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
+      setRuntimeMode: mocks.setRuntimeModeCommand,
     },
     environmentThreadDetails: {
       statusAtom: () => Atom.make("ready"),
@@ -247,6 +254,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.setRuntimeMode.mockReset();
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -306,6 +314,38 @@ describe("useQueuedRunEdit", () => {
     expect(setThreadError).toHaveBeenCalledExactlyOnceWith(THREAD_A.threadId, null);
     expect(resetCursorState).toHaveBeenCalledOnce();
     expect(composer.promptRef.current).toBe("");
+  });
+
+  it("does not steer a saved edit when the picked permission mode cannot be saved", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    mocks.setRuntimeMode.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("refused"))));
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RunId.make("active"), status: "running", activeAttemptId: "attempt" },
+      { id: RUN, status: "queued" },
+    ]);
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    await act(() =>
+      useComposerDraftStore
+        .getState()
+        .setRuntimeMode(requireHook(hook).draftTarget, "approval-required"),
+    );
+    const setThreadError = vi.fn();
+    await act(() =>
+      requireHook(hook).saveEdit(savedContent("changed"), setThreadError, {
+        dispatchMode: "steer",
+        submissionIntent: "alternate",
+      }),
+    );
+
+    expect(mocks.setRuntimeMode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
+    expect(mocks.promoteQueuedRun).not.toHaveBeenCalled();
+    expect(setThreadError).toHaveBeenLastCalledWith(THREAD_A.threadId, "refused");
   });
 
   it("saves an edited code fragment with its first line's indentation", async () => {

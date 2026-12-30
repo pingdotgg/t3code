@@ -158,6 +158,7 @@
     "./media-actions": "./src/mediaActions.ts",
     "./errors": "./src/errors/index.ts",
     "./rpc": "./src/rpc/index.ts",
+    "./state/picked-mode": "./src/state/pickedMode.ts",
     "./state/resume-thread": "./src/state/resumeThread.ts",
     "./state/start-turns-in-mode": "./src/state/startTurnsInMode.ts",
     "./operations": "./src/operations/index.ts",
