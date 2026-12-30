@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -163,19 +164,21 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const shell = Atom.family((id: ThreadId) =>
     Atom.make((get) => get(threads).find((row) => row.id === id) ?? null),
   );
-  const owner = Atom.make(side);
-  const origin = Atom.make<"app_owned" | "provider_native" | null>(null);
+  const tasks = Atom.make<
+    ReadonlyArray<
+      Pick<
+        OrchestrationV2Subagent,
+        "threadId" | "childThreadId" | "remoteChild" | "origin" | "status"
+      >
+    >
+  >([]);
   const detail = Atom.family((id: ThreadId) =>
-    Atom.make((get) => {
-      const source = get(origin);
-      const task = { threadId: get(owner), childThreadId: missing, status: "running" } as const;
-      return {
-        projection: {
-          thread: { lineage: id === worker ? agent : sideChat },
-          subagents: source === null ? [] : [{ ...task, origin: source }],
-        },
-      };
-    }),
+    Atom.make((get) => ({
+      projection: {
+        thread: { lineage: id === worker ? agent : sideChat },
+        subagents: get(tasks),
+      },
+    })),
   );
   const lookup = threadRemovalLookup(
     registry,
@@ -193,17 +196,30 @@ it("leaves the removed thread and its pages without losing independent forks", (
   expect(archive()).toEqual([child, inherited]);
   const release = registry.mount(detail(side));
   expect(archive()).toEqual([child, inherited]);
-  registry.set(origin, "provider_native");
+  const task = {
+    threadId: side,
+    childThreadId: missing,
+    origin: "app_owned",
+    status: "running",
+  } as const;
+  const remote = {
+    ...task,
+    childThreadId: null,
+    remoteChild: { ...other.params, label: "Remote" },
+  };
+  registry.set(tasks, [remote, { ...remote, status: "pending" }]);
   expect(archive()).toEqual([]);
-  registry.set(origin, "app_owned");
+  registry.set(tasks, [{ ...task, origin: "provider_native" }]);
+  expect(archive()).toEqual([]);
+  registry.set(tasks, [task]);
   expect(archive()).toEqual([child, inherited]);
   const remove = () =>
     routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
   expect(remove()).toEqual([]);
-  registry.set(owner, ThreadId.make("sibling"));
+  registry.set(tasks, [{ ...task, threadId: ThreadId.make("sibling") }]);
   expect(remove()).toEqual([nested]);
   const releaseWorker = registry.mount(detail(worker));
-  registry.set(owner, worker);
+  registry.set(tasks, [{ ...task, threadId: worker }]);
   expect(remove()).toEqual([]);
   releaseWorker();
   expect(registry.getNodes().has(detail(missing))).toBe(false);

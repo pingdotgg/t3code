@@ -406,6 +406,11 @@ describe("thread action undo", () => {
     expect(started).toHaveBeenCalledOnce();
     expect(state.requests.map(({ action }) => action)).toEqual(["archive"]);
     expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
+
+    const bulk = useThreadListActions().archiveThreads([thread]);
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
+    expect(started).toHaveBeenCalledOnce();
+    expect(await bulk).toBe(1);
   });
 
   it("restores pin placement and snooze after settling, only once", async () => {

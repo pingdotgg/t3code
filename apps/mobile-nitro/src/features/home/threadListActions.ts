@@ -1506,12 +1506,16 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
+      if (pendingActions.get(key) === "archive") return;
+      pendingActions.set(key, "archive");
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.archive,
         { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
-      );
+      ).finally(() => {
+        if (pendingActions.get(key) === "archive") pendingActions.delete(key);
+      });
       if (result._tag === "Failure") {
         failures.push(failureText(result.cause, m(ACTION_FAILURES.archive)));
         return;

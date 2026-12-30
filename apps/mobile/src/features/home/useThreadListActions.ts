@@ -1582,9 +1582,14 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
+        if (latestPendingActions.get(key)?.action === "archive") return;
+        const pending = { action: "archive" } as const;
+        latestPendingActions.set(key, pending);
         const result = await archiveMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
+        }).finally(() => {
+          if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
         });
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));

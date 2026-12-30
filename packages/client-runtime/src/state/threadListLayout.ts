@@ -30,6 +30,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
@@ -189,7 +190,7 @@ export function threadTitleRowActions(
 export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
 
 type ThreadTasks = ReadonlyArray<
-  Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
+  Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "remoteChild" | "status">
 >;
 type ThreadLineages = ReadonlyArray<
   Pick<EnvironmentThreadShell["source"], "id" | "lineage" | "creationSource" | "activityRunStatus">
@@ -235,22 +236,23 @@ export function threadRemovalLookup(
 
 // The shell can report new work before cached details catch up. Only local app-owned tasks block Archive.
 function archivesWithParent(id: ThreadId, chat: RemovalTarget) {
-  const native = new Set<ThreadId>();
+  const children = new Set<string>();
   let unlinked = 0;
   for (const task of chat.subagents ?? []) {
     if (task.threadId !== id || !isOrchestrationV2WorkActive(task.status)) continue;
-    if (task.childThreadId === null) unlinked++;
-    else if (task.origin === "app_owned") return false;
-    else native.add(task.childThreadId);
+    if (task.childThreadId !== null && task.origin === "app_owned") return false;
+    if (task.childThreadId !== null) children.add(task.childThreadId);
+    else if (task.remoteChild) children.add(scopedThreadKey(task.remoteChild));
+    else unlinked++;
   }
   if (!chat.runningSubagentCount) return true;
   for (const agent of chat.environmentThreads?.() ?? []) {
     if (agent.lineage.parentThreadId !== id || !agent.activityRunStatus) continue;
     if (agent.lineage.relationshipToParent !== "subagent") continue;
     if (!isProviderNativeSubagentThread(agent)) return false;
-    native.add(agent.id);
+    children.add(agent.id);
   }
-  return native.size + unlinked === chat.runningSubagentCount;
+  return children.size + unlinked === chat.runningSubagentCount;
 }
 
 // Links and merge-back can leave earlier copies of the same thread in the stack.
