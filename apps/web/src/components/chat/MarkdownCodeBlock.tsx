@@ -226,8 +226,14 @@ export function MarkdownCodeBlock({
       wrapped={canWrap && wrapped}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
+        // The header sticks below the timeline's top fade. ::before carries its surface up
+        // through the fade, so scrolled code does not reappear above it, and evens the
+        // padding below the actions without moving the code.
         className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          ? cn(
+              "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)",
+              "before:absolute before:inset-x-0 before:-top-(--workspace-titlebar-scroll-fade-height) before:-bottom-1.5 before:-z-1 before:bg-inherit",
+            )
           : undefined,
       }}
       actions={
