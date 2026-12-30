@@ -2139,7 +2139,7 @@ it.effect(
           .input({ type: "mouse", action: "down", x: 40, y: 50, button: "left", buttons: 1 })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         const keyDown = yield* viewer
-          .input({ type: "key", action: "down", key: "Shift", code: "ShiftLeft" })
+          .input({ type: "key", action: "down", key: "Shift", code: "ShiftLeft", repeat: true })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         const pausing = yield* viewer
           .setPaused(true)
@@ -2160,7 +2160,7 @@ it.effect(
             y: 50,
             buttons: 1,
           }),
-          expect.objectContaining({ type: "rawKeyDown", key: "Shift", code: "ShiftLeft" }),
+          expect.objectContaining({ type: "rawKeyDown", key: "Shift", autoRepeat: true }),
           { type: "keyUp", key: "Shift", code: "ShiftLeft" },
           {
             type: "mouseReleased",

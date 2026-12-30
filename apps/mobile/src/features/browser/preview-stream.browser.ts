@@ -552,6 +552,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),
+      ...(event.repeat ? { repeat: true } : {}),
       modifiers: previewStreamModifiers(event),
     });
     // Some Android keyboards edit the textarea even when keydown is prevented.

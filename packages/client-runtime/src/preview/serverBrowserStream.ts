@@ -102,6 +102,8 @@ export type PreviewStreamInput =
       readonly keyCode?: number;
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
+      /** A held key's further downs. The host cannot tell: macOS sends no keyup for a key held with Cmd. */
+      readonly repeat?: boolean;
       readonly modifiers: number;
     }
   | { readonly type: "text"; readonly text: string }

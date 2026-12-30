@@ -35,6 +35,8 @@ vi.mock(import("~/state/previewStream"), async (original) => ({
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
+import { isMacPlatform } from "~/lib/utils";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
 
 function setup() {
@@ -119,6 +121,60 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+});
+
+describe("ServerBrowserSurface held refresh shortcut", () => {
+  it("leaves a refresh the app claims to the app and marks the repeats of one it does not", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    const mac = isMacPlatform(navigator.platform);
+    const press = (type: "keydown" | "keyup", repeat = false) =>
+      input.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: "r",
+          code: "KeyR",
+          keyCode: 82,
+          ctrlKey: !mac,
+          metaKey: mac,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const holdThenPressAgain = () => {
+      press("keydown");
+      press("keydown", true);
+      press("keyup");
+      press("keydown");
+      press("keyup");
+    };
+    const refreshes: boolean[] = [];
+    const stop = registerCommands(
+      {
+        "preview.refresh": (event) => {
+          event.preventDefault();
+          refreshes.push(event.repeat);
+        },
+      },
+      { context: () => ({ previewFocus: true }) },
+    );
+    {
+      using _scope = { [Symbol.dispose]: stop };
+      holdThenPressAgain();
+      expect(refreshes).toEqual([false, true, false]);
+      expect(keys()).toEqual([]);
+    }
+
+    holdThenPressAgain();
+    expect(keys().map(({ action, repeat }) => [action, repeat ?? false])).toEqual([
+      ["down", false],
+      ["down", true],
+      ["up", false],
+      ["down", false],
+      ["up", false],
+    ]);
   });
 });
 

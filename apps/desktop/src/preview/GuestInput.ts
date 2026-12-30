@@ -97,12 +97,18 @@ export const toKeyboardInputEvents = (
   const text = typeof params["text"] === "string" ? params["text"] : "";
   const chars = [...text].map((char) => ({ type: "char" as const, keyCode: char, modifiers }));
   const keyCode = keyCodeFor(typeof params["key"] === "string" ? params["key"] : "");
+  const down = {
+    type: "rawKeyDown" as const,
+    keyCode: keyCode ?? "",
+    modifiers: params["autoRepeat"] === true ? [...modifiers, "isautorepeat" as const] : modifiers,
+  };
   switch (params["type"]) {
     case "keyDown":
-      return [...(keyCode ? [{ type: "rawKeyDown" as const, keyCode, modifiers }] : []), ...chars];
+      return [...(keyCode ? [down] : []), ...chars];
     case "rawKeyDown":
+      return keyCode ? [down] : [];
     case "keyUp":
-      return keyCode ? [{ type: params["type"], keyCode, modifiers }] : [];
+      return keyCode ? [{ type: "keyUp", keyCode, modifiers }] : [];
     case "char":
       return chars;
     default:
