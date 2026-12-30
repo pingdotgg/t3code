@@ -963,11 +963,17 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            const { subagent, captain } = yield* projectionStore.getThread(threadId).pipe(
-              Effect.map((thread) => ({
-                subagent: thread.lineage.relationshipToParent === "subagent",
-                captain: thread.captain != null,
-              })),
+            const { subagent, captain } = yield* Effect.gen(function* () {
+              const { captain, lineage } = yield* projectionStore.getThread(threadId);
+              const parentId =
+                lineage.relationshipToParent === "subagent" ? lineage.parentThreadId : null;
+              return {
+                // A captain's threads see their work through, as threads of the user do.
+                subagent:
+                  parentId !== null && (yield* projectionStore.getThread(parentId)).captain == null,
+                captain: captain != null,
+              };
+            }).pipe(
               // A failed read must not hand a captain every tool.
               Effect.catch((cause) =>
                 Effect.flatMap(mcpSessions.read(threadId), (last) =>

@@ -156,6 +156,7 @@ import {
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
+  awaitsPullRequest,
   isPullRequestWatchTask,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1168,18 +1169,15 @@ function threadCreateInitialMessage(
   };
 }
 
-// Provider wakes can start follow-up work; monitor updates only report progress.
+// Wakes can start follow-up work.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
   command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
 ): boolean {
   if (command.restartContinuationOfRunId !== undefined) return false;
   if (isCompactionCommandMessage({ role: "user", ...command })) return false;
-  if (command.notification !== undefined)
-    return (
-      command.notification.source.kind !== "monitor" || command.notification.outcome !== "updated"
-    );
   return (
+    command.notification !== undefined ||
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
     command.usageLimitContinuationOfRunId !== undefined
@@ -6075,11 +6073,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Child tasks report to their parent, which owns PR monitoring; child watches would cause unrelated wakes.
+    // A captain leaves its threads to see their own pull requests through.
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
       thread.lineage.relationshipToParent === "subagent" &&
-      thread.takenOver == null
+      thread.lineage.parentThreadId !== null &&
+      (yield* findThread(thread.lineage.parentThreadId))?.captain == null
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -12683,7 +12683,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
-        ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
+        ...(command.projectId === undefined ? {} : { projectId: command.projectId }),
+        ...(command.workspaceStrategy === undefined && command.projectId === undefined
+          ? {}
+          : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -13142,6 +13145,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    // A monitor update only reports progress on work that is still open.
+    if (
+      command.notification?.source.kind === "monitor" &&
+      command.notification.outcome === "updated"
+    )
+      return;
     const owner = followUpOwnerRun(parent.runs);
     if (!takenOver && (owner === null || owner.rootNodeId === null)) return;
     yield* emitChildTask({
@@ -19494,6 +19503,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
       return Effect.succeed(true);
     }
+    // A pull request it watches wakes it when the checks are done, and that turn has the result.
+    if (
+      !taskCancelled &&
+      resultRun.status === "completed" &&
+      isDelegatedAppThread(child.thread) &&
+      awaitsPullRequest(child.thread.pullRequests)
+    ) {
+      return Effect.succeed(true);
+    }
     const runIds = new Set(runs.map((run) => run.id));
     return awaitsRecoveredQuestion(
       child.thread.id,
@@ -22266,6 +22284,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // Its run can have ended while it moved, too early to report to the captain.
       if (captainThreadId !== null) yield* updateDelegatedParentTask(threadId);
+      return result;
+    }
+    if (
+      command.type === "thread.pull-request.watch" ||
+      command.type === "thread.pull-request-watch.sync"
+    ) {
+      const result = yield* dispatch;
+      // A watch can end without waking the thread, whose task then has nothing left to wait for.
+      yield* updateDelegatedParentTask(command.threadId);
       return result;
     }
     // Taken before the lineage read, so a message whose read yields keeps its

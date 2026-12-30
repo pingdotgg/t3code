@@ -180,7 +180,6 @@ type WatchEndReason =
   | "comment-limit"
   | "settled"
   | "moved"
-  | "subagent"
   | "stopped";
 
 interface WatchLife {
@@ -674,9 +673,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ? "moved"
       : thread.settledOverride === "settled" || thread.settledAt !== null
         ? "settled"
-        : thread.lineage.relationshipToParent === "subagent" && thread.takenOver == null
-          ? "subagent"
-          : undefined;
+        : undefined;
 
   const eachTarget = <E>(
     group: WatchGroup,
