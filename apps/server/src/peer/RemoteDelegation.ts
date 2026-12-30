@@ -42,6 +42,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
@@ -508,13 +509,12 @@ const make = Effect.gen(function* () {
           parentThreadId,
           cause,
         });
-        return yield* new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message:
-            request.clientRequestId === undefined
-              ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-              : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-        });
+        return yield* ToolFailures.orchestrationFailure(
+          "follow_up",
+          request.clientRequestId === undefined
+            ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+            : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+        );
       });
       const parent = yield* threads
         .getThreadRecords(parentThreadId, ["runs", "subagents"], {
