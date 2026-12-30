@@ -794,10 +794,11 @@ export const make = Effect.gen(function* () {
     if (event.kind !== "failed") return yield* onSource(event);
     yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
     const { board } = yield* SubscriptionRef.get(state);
-    yield* Ref.update(transcript, TandemTranscript.cutOff);
-    // Nobody hears those words again, so a yes in them stays a question.
-    if (board.listening === "off")
+    // The Mac hears those words again, unless its microphone is off: then a yes stays a question.
+    if (board.listening === "off") {
+      yield* Ref.update(transcript, TandemTranscript.cutOff);
       yield* edit((now) => TandemBoardLogic.rewritten(now, heard.settled));
+    }
     const left = (yield* Ref.getAndUpdate(unread, TandemUnread.leftByCall)).call;
     // The call may not have decided on these.
     const open = yield* Ref.getAndSet(handed, []);
