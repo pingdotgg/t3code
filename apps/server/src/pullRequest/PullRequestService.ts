@@ -2524,7 +2524,9 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
             provider: project.api.kind,
-            capabilities: project.api.capabilities,
+            capabilities: changeRequest.checksUnavailable
+              ? { ...project.api.capabilities, checksAlwaysReport: false }
+              : project.api.capabilities,
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
@@ -4095,6 +4097,7 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
+      if (detail.value.value.capabilities.checksAlwaysReport === false) return yield* read;
       const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
       return {
         state,
@@ -4189,7 +4192,7 @@ const make = Effect.gen(function* () {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
-              (value.provider === "github" ||
+              ((value.provider === "github" && value.capabilities.checksAlwaysReport !== false) ||
                 (value.provider === "azure-devops" && value.checks.length > 0)) &&
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
@@ -4222,7 +4225,11 @@ const make = Effect.gen(function* () {
     {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        Exit.isFailure(exit)
+          ? Duration.zero
+          : exit.value.provider === "github" && exit.value.capabilities.checksAlwaysReport === false
+            ? CHECKS_CACHE_TTL
+            : detailTimeToLive(exit.value.state),
     },
   );
   const summaryFromDetail = (

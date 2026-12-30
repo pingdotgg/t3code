@@ -653,6 +653,18 @@ export const make = Effect.gen(function* () {
             ? {}
             : { behindBy: pullRequest.comparison.behindBy }),
         })),
+        Effect.catchIf(
+          (error) =>
+            (error._tag === "GitHubApiRateLimitError" ||
+              error._tag === "SourceControlRateLimitPausedError") &&
+            error.resource === "graphql",
+          (error) =>
+            SourceControlRateLimit.Interactive.pipe(
+              Effect.flatMap((interactive) =>
+                interactive ? cli.getPullRequestRestDetail(input) : Effect.fail(error),
+              ),
+            ),
+        ),
         Effect.mapError(fail("getChangeRequest")),
       ),
 

@@ -43,7 +43,16 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderChangeRequestDetail,
+  ProviderChangeRequestSummary,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -683,6 +692,87 @@ function toLabels(raw: ReadonlyArray<LabelFields> | undefined): ReadonlyArray<Pu
       : [{ name, color: trimmed(label.color), description: trimmed(label.description) }];
   });
 }
+
+const RestPullRequestActor = Schema.Struct({
+  login: TrimmedNonEmptyString,
+  avatar_url: Schema.optional(Schema.NullOr(Schema.String)),
+  type: Schema.optional(Schema.String),
+});
+const decodeRestPullRequestDetail = decodeJsonResult(
+  Schema.Struct({
+    number: PositiveInt,
+    title: TrimmedNonEmptyString,
+    body: Schema.NullOr(Schema.String),
+    html_url: TrimmedNonEmptyString,
+    user: Schema.NullOr(RestPullRequestActor),
+    state: Schema.Literals(["open", "closed"]),
+    draft: Schema.optional(Schema.Boolean),
+    additions: NonNegativeInt,
+    deletions: NonNegativeInt,
+    changed_files: NonNegativeInt,
+    base: Schema.Struct({ ref: TrimmedNonEmptyString }),
+    head: Schema.Struct({
+      ref: TrimmedNonEmptyString,
+      sha: TrimmedNonEmptyString,
+      repo: Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString })),
+    }),
+    created_at: IsoDateTime,
+    updated_at: IsoDateTime,
+    merged_at: Schema.NullOr(IsoDateTime),
+    closed_at: Schema.NullOr(IsoDateTime),
+    labels: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        color: Schema.NullOr(Schema.String),
+        description: Schema.NullOr(Schema.String),
+      }),
+    ),
+    requested_reviewers: Schema.Array(RestPullRequestActor),
+  }),
+);
+
+export const decodeReadOnlyPullRequestDetail = (raw: string) =>
+  Result.map(decodeRestPullRequestDetail(raw), (pr): ProviderChangeRequestDetail => {
+    const actor = (user: typeof RestPullRequestActor.Type) =>
+      toActor({ login: user.login, avatarUrl: user.avatar_url, __typename: user.type });
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body ?? "",
+      url: pr.html_url,
+      author: pr.user === null ? null : actor(pr.user),
+      state: pr.merged_at === null ? pr.state : "merged",
+      isDraft: pr.draft === true,
+      mergeability: "unknown",
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changedFiles: pr.changed_files,
+      headBranch: pr.head.ref,
+      headRepositoryNameWithOwner: pr.head.repo?.full_name ?? null,
+      headSha: pr.head.sha,
+      baseBranch: pr.base.ref,
+      createdAt: pr.created_at,
+      updatedAt: pr.updated_at,
+      mergedAt: pr.merged_at,
+      closedAt: pr.closed_at,
+      reviewers: pr.requested_reviewers.map(actor).filter((user) => user !== null),
+      reviewRequestLogins: pr.requested_reviewers.map(({ login }) => login),
+      labels: toLabels(pr.labels),
+      checks: [],
+      checksUnavailable: true,
+      mergeCapabilities: { merge: false, squash: false, rebase: false },
+      viewerPermissions: {
+        actions: [],
+        comment: false,
+        resolve: false,
+        verdicts: [],
+        requestReviewers: false,
+        labels: false,
+        editChangeRequest: false,
+        maintainerEdits: false,
+      },
+    };
+  });
 
 function toReviewRequestLogins(
   raw: ReadonlyArray<ReviewRequestFields> | undefined,
