@@ -36,7 +36,7 @@ export interface McpApp {
   readonly name: string;
   readonly logo: string;
   readonly handoff: McpAppHandoff;
-  /** "Set up another way", next to the URL. `msg()` strings. */
+  /** "Set up another way", next to the URL. `copy-url` apps show them at once. `msg()` strings. */
   readonly steps: readonly string[];
   /** One line under the primary action. A `msg()` string. */
   readonly note?: string;

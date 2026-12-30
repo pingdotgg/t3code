@@ -597,6 +597,13 @@ function ConnectStep({
         access={access}
       />
     );
+  const steps = (
+    <ol className="list-decimal space-y-1 ps-5 text-sm">
+      {(app?.steps ?? OTHER_MCP_APP_STEPS).map((step) => (
+        <li key={step}>{m(step)}</li>
+      ))}
+    </ol>
+  );
   if (anotherWay || app === null) {
     const message = app?.handoff.kind === "copy-message" ? app.handoff.message(mcpUrl) : null;
     return (
@@ -605,11 +612,7 @@ function ConnectStep({
         {message ? (
           <CopyRow label={gt({ context: "message to send" })`Message`} value={message} />
         ) : null}
-        <ol className="list-decimal space-y-1 ps-5 text-sm">
-          {(app?.steps ?? OTHER_MCP_APP_STEPS).map((step) => (
-            <li key={step}>{m(step)}</li>
-          ))}
-        </ol>
+        {steps}
         {app === null ? (
           <p className="text-xs text-muted-foreground">
             <T>Apps that require their own client ID cannot connect.</T>
@@ -633,6 +636,8 @@ function ConnectStep({
     <section className="space-y-4">
       <PrimaryAction app={app} mcpUrl={mcpUrl} />
       <CopyRow label={gt`URL`} value={mcpUrl} />
+      {/* The page that opens does not start the setup by itself. */}
+      {app.handoff.kind === "copy-url" ? steps : null}
       {code}
       <TextButton onClick={() => setAnotherWay(true)}>
         <T>Set up another way</T>
