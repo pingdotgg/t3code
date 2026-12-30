@@ -132,6 +132,7 @@ describe("decodePreferences", () => {
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],
+      dismissedBudgetNotices: ["budget-1:warning:2026-12"],
       workflowQuestionKind: "approval",
       hostPressureDismissals: [
         {

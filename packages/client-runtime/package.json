@@ -151,6 +151,7 @@
     "./state/connections": "./src/state/connections.ts",
     "./state/entities": "./src/state/entities.ts",
     "./state/cabricodeAccount": "./src/state/cabricodeAccount.ts",
+    "./state/cabricodeBudgetStatus": "./src/state/cabricodeBudgetStatus.ts",
     "./state/cabricodeSharedThreads": "./src/state/cabricodeSharedThreads.ts",
     "./state/cabricodeThreadAuthors": "./src/state/cabricodeThreadAuthors.ts",
     "./state/filesystem": "./src/state/filesystem.ts",

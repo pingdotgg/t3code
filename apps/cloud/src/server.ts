@@ -24,6 +24,7 @@ import * as ScimAdminService from "./admin/ScimAdminService.ts";
 import * as SsoAdminService from "./admin/SsoAdminService.ts";
 import * as TeamAdminService from "./admin/TeamAdminService.ts";
 import * as WebhookService from "./admin/WebhookService.ts";
+import * as BudgetService from "./analytics/BudgetService.ts";
 import * as UsageIngestService from "./analytics/UsageIngestService.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
@@ -80,7 +81,9 @@ export const layerServices = Layer.mergeAll(
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(
-  Layer.provideMerge(Layer.mergeAll(EnvironmentLinker.layer, IssueStream.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(EnvironmentLinker.layer, IssueStream.layer, BudgetService.layer),
+  ),
   Layer.provideMerge(
     Layer.mergeAll(
       EnvironmentLinks.layer,

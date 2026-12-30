@@ -10,7 +10,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import { DownloadIcon } from "lucide-react";
+import { useState } from "react";
 
+import { Budgets } from "../components/Budgets";
 import { Page } from "../components/Page";
 import { QueryState } from "../components/QueryState";
 import { UsageChart } from "../components/UsageChart";
@@ -208,62 +210,85 @@ function Seats({ members }: { readonly members: CabriCodeAnalyticsSummary["membe
   );
 }
 
-export function AnalyticsPage() {
-  const { days = DEFAULT_DAYS } = route.useSearch();
+function UsageActions({ days }: { readonly days: CabriCodeAnalyticsDays }) {
   const navigate = route.useNavigate();
   const [orgId] = useOrgFilter();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <ToggleGroup<string>
+        aria-label="Period"
+        className={SEGMENTED_LIST}
+        value={[String(days)]}
+        onValueChange={([next]) => {
+          const chosen = ANALYTICS_DAYS.find((value) => String(value) === next);
+          if (chosen) void navigate({ search: (current) => ({ ...current, days: chosen }) });
+        }}
+      >
+        {ANALYTICS_DAYS.map((value) => (
+          <Toggle
+            key={value}
+            value={String(value)}
+            aria-label={`Last ${value} days`}
+            className={SEGMENTED_CHOICE}
+          >
+            {value}d
+          </Toggle>
+        ))}
+      </ToggleGroup>
+      <ExportButton query={{ orgId, days, format: "csv" }} />
+      <ExportButton query={{ orgId, days, format: "json" }} />
+    </div>
+  );
+}
+
+function Usage({ days }: { readonly days: CabriCodeAnalyticsDays }) {
+  const [orgId] = useOrgFilter();
   const query = useQuery(analyticsQuery({ orgId, days }));
+  return (
+    <QueryState query={query}>
+      {(summary) => (
+        <div
+          aria-busy={query.isPlaceholderData}
+          className={cn("flex flex-col gap-5", query.isPlaceholderData && "opacity-60")}
+        >
+          {summary.reportingEnabledOrgs === 0 && <OptInNotice totalOrgs={summary.totalOrgs} />}
+          <Totals totals={summary.totals} />
+          <UsageChart summary={summary} />
+          <Models models={summary.byProviderModel} />
+          <Seats members={summary.members} />
+          <p className="text-xs text-muted-foreground">
+            {formatCount(summary.reportingEnabledOrgs)} of {formatCount(summary.totalOrgs)}{" "}
+            {summary.totalOrgs === 1 ? "organization reports" : "organizations report"} usage. A
+            turn is one answer of a model, as its provider recorded it. Machines report the counts
+            themselves, and costs are estimates, not an invoice.
+          </p>
+        </div>
+      )}
+    </QueryState>
+  );
+}
+
+export function AnalyticsPage() {
+  const { days = DEFAULT_DAYS } = route.useSearch();
+  const [tab, setTab] = useState("usage");
   return (
     <Page
       title="Analytics"
       description="Who uses which models, and about what it costs. Days are in UTC."
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup<string>
-            aria-label="Period"
-            className={SEGMENTED_LIST}
-            value={[String(days)]}
-            onValueChange={([next]) => {
-              const chosen = ANALYTICS_DAYS.find((value) => String(value) === next);
-              if (chosen) void navigate({ search: (current) => ({ ...current, days: chosen }) });
-            }}
-          >
-            {ANALYTICS_DAYS.map((value) => (
-              <Toggle
-                key={value}
-                value={String(value)}
-                aria-label={`Last ${value} days`}
-                className={SEGMENTED_CHOICE}
-              >
-                {value}d
-              </Toggle>
-            ))}
-          </ToggleGroup>
-          <ExportButton query={{ orgId, days, format: "csv" }} />
-          <ExportButton query={{ orgId, days, format: "json" }} />
-        </div>
-      }
+      actions={tab === "usage" && <UsageActions days={days} />}
     >
-      <QueryState query={query}>
-        {(summary) => (
-          <div
-            aria-busy={query.isPlaceholderData}
-            className={cn("flex flex-col gap-5", query.isPlaceholderData && "opacity-60")}
-          >
-            {summary.reportingEnabledOrgs === 0 && <OptInNotice totalOrgs={summary.totalOrgs} />}
-            <Totals totals={summary.totals} />
-            <UsageChart summary={summary} />
-            <Models models={summary.byProviderModel} />
-            <Seats members={summary.members} />
-            <p className="text-xs text-muted-foreground">
-              {formatCount(summary.reportingEnabledOrgs)} of {formatCount(summary.totalOrgs)}{" "}
-              {summary.totalOrgs === 1 ? "organization reports" : "organizations report"} usage. A
-              turn is one answer of a model, as its provider recorded it. Machines report the counts
-              themselves, and costs are estimates, not an invoice.
-            </p>
-          </div>
-        )}
-      </QueryState>
+      <Tabs.Root value={tab} onValueChange={setTab}>
+        <TabList>
+          <Tab value="usage">Usage</Tab>
+          <Tab value="budgets">Budgets &amp; Alerts</Tab>
+        </TabList>
+        <Tabs.Panel value="usage">
+          <Usage days={days} />
+        </Tabs.Panel>
+        <Tabs.Panel value="budgets">
+          <Budgets />
+        </Tabs.Panel>
+      </Tabs.Root>
     </Page>
   );
 }

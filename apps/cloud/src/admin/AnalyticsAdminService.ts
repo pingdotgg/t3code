@@ -35,17 +35,17 @@ export class AnalyticsAdminService extends Context.Service<
 >()("@cabricode/cloud/admin/AnalyticsAdminService") {}
 
 /** Machines report what they like: an absurd total must not make the answer unreadable. */
-const readable = (total: number) => Math.min(total, Number.MAX_SAFE_INTEGER);
+export const readable = (total: number) => Math.min(total, Number.MAX_SAFE_INTEGER);
 const total = (value: SQL, filter?: SQL) =>
   sql<number>`coalesce(sum(${value})${filter ? sql` filter (where ${filter})` : sql``}, 0)`.mapWith(
     (sum) => readable(Number(sum)),
   );
-const sumOf = <Row>(rows: ReadonlyArray<Row>, value: (row: Row) => number) =>
+export const sumOf = <Row>(rows: ReadonlyArray<Row>, value: (row: Row) => number) =>
   readable(rows.reduce((sum, row) => sum + value(row), 0));
 
 const allTokens = sql`${usageRollups.inputTokens} + ${usageRollups.outputTokens} + ${usageRollups.cacheReadTokens} + ${usageRollups.cacheWriteTokens}`;
 /** Only the rows that `filter` matches, where it is given. */
-const usage = (filter?: SQL) => ({
+export const usageTotals = (filter?: SQL) => ({
   turnCount: total(sql`${usageRollups.turnCount}`, filter),
   totalTokens: total(allTokens, filter),
   estimatedCostUsdMicros: total(sql`${usageRollups.estimatedCostUsdMicros}`, filter),
@@ -86,7 +86,7 @@ export const layer = Layer.effect(
             .select({
               date: usageRollups.bucketDate,
               activeUsers: countDistinct(usageRollups.userId),
-              ...usage(),
+              ...usageTotals(),
             })
             .from(usageRollups)
             .innerJoin(organization, eq(organization.id, usageRollups.orgId))
@@ -101,7 +101,7 @@ export const layer = Layer.effect(
               outputTokens: total(sql`${usageRollups.outputTokens}`),
               cacheReadTokens: total(sql`${usageRollups.cacheReadTokens}`),
               cacheWriteTokens: total(sql`${usageRollups.cacheWriteTokens}`),
-              ...usage(),
+              ...usageTotals(),
             })
             .from(usageRollups)
             .innerJoin(organization, eq(organization.id, usageRollups.orgId))
@@ -119,7 +119,7 @@ export const layer = Layer.effect(
             .select({
               userId: usageRollups.userId,
               lastActiveDate: max(usageRollups.bucketDate),
-              ...usage(inWindow),
+              ...usageTotals(inWindow),
             })
             .from(usageRollups)
             .innerJoin(organization, eq(organization.id, usageRollups.orgId))

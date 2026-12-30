@@ -48,6 +48,15 @@ export const analyticsQuery = (query: CabriCodeAnalyticsQuery) =>
     placeholderData: keepPreviousData,
   });
 
+export const budgetsQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["budgets", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.budgetsAdmin.list({ params: { orgId } }), signal),
+    // Most used up first.
+    select: ({ budgets }) => budgets.toSorted((a, b) => b.percentUsed - a.percentUsed),
+  });
+
 export const orgsQuery = queryOptions({
   queryKey: ["orgs"],
   queryFn: ({ signal }) => callAdmin((client) => client.organizations.list(), signal),

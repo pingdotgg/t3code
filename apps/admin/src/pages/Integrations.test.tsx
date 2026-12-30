@@ -20,6 +20,7 @@ import {
   deleteWebhook,
   testWebhook,
   updateWebhook,
+  withPreset,
 } from "../components/integrations/Webhooks";
 import { IntegrationsPage } from "./Integrations";
 
@@ -131,6 +132,16 @@ describe("webhooks", () => {
     expect(await testWebhook("wh_1")).toMatchObject({ ok: false, error: "timed out" });
     await deleteWebhook("wh_1");
     expect(cloud.to(`DELETE ${at}`)).toHaveLength(1);
+  });
+
+  it("adds the budget alerts to the events that were typed", () => {
+    const alerts = "analytics.budget_warning, analytics.budget_exceeded";
+    const { events } = webhook;
+    const typed = withPreset(events.join(","), alerts.split(", "));
+    expect(typed).toBe(`${events.join(", ")}, ${alerts}`);
+    expect(withPreset(typed, alerts.split(", "))).toBe(typed);
+    expect(withPreset("*", alerts.split(", "))).toBe(alerts);
+    expect(withPreset(typed, ["*"])).toBe("*");
   });
 
   it("show what became of each delivery, and send one again", async () => {

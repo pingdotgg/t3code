@@ -15,6 +15,7 @@ import type {
   CabriCodeWorkflowStateKind,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type {
+  CabriCodeBudgetScopeType,
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
   CabriCodeSharedThreadContent,
@@ -399,6 +400,54 @@ export const teamMembers = pgTable(
     primaryKey({ columns: [table.teamId, table.userId] }),
     index("cabricode_team_members_user").on(table.userId),
     check("cabricode_team_members_role", sql`${table.role} in ('lead', 'member')`),
+  ],
+);
+
+/** What an org, a team or a person may spend in a UTC month before someone hears of it. */
+export const orgBudgets = pgTable(
+  "cabricode_org_budgets",
+  {
+    id: text("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    scopeType: text("scope_type").notNull().$type<CabriCodeBudgetScopeType>(),
+    /** A team's or a user's id, so no foreign key. Null for the whole org. */
+    scopeId: text("scope_id"),
+    monthlyUsdLimitMicros: bigint("monthly_usd_limit_micros", { mode: "number" }),
+    monthlyTokenLimit: bigint("monthly_token_limit", { mode: "number" }),
+    warnAtPercent: integer("warn_at_percent").notNull().default(80),
+    /** Shows a banner in the apps. Nothing is ever refused. */
+    softWallEnabled: boolean("soft_wall_enabled").notNull().default(true),
+    /** `YYYY-MM` of the last alert of each kind, which goes out once a month. */
+    lastWarnMonth: text("last_warn_month"),
+    lastExceededMonth: text("last_exceeded_month"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_org_budgets_scope_uidx").on(
+      table.orgId,
+      table.scopeType,
+      sql`coalesce(${table.scopeId}, '')`,
+    ),
+    check("cabricode_org_budgets_name", sql`char_length(${table.name}) between 1 and 120`),
+    check(
+      "cabricode_org_budgets_scope",
+      sql`(${table.scopeType} = 'org' and ${table.scopeId} is null) or (${table.scopeType} in ('team', 'user') and ${table.scopeId} is not null)`,
+    ),
+    check("cabricode_org_budgets_usd_limit", sql`${table.monthlyUsdLimitMicros} > 0`),
+    check("cabricode_org_budgets_token_limit", sql`${table.monthlyTokenLimit} > 0`),
+    check(
+      "cabricode_org_budgets_any_limit",
+      sql`${table.monthlyUsdLimitMicros} is not null or ${table.monthlyTokenLimit} is not null`,
+    ),
+    check("cabricode_org_budgets_warn_at", sql`${table.warnAtPercent} between 1 and 99`),
   ],
 );
 

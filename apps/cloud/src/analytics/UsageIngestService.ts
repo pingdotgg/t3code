@@ -20,6 +20,7 @@ import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { usageRollups } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
+import * as BudgetService from "./BudgetService.ts";
 import { currentDay, isRealDay } from "./utcDays.ts";
 
 const OLDEST_DAYS = 90;
@@ -106,6 +107,7 @@ export const layer = Layer.effect(
   UsageIngestService,
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
+    const budgets = yield* BudgetService.BudgetService;
     const transaction = makeTransaction(db);
 
     return UsageIngestService.of({
@@ -141,7 +143,7 @@ export const layer = Layer.effect(
           return yield* forbidden("You can only report your own usage.");
         }
 
-        return yield* transaction("report-usage", async (tx) => {
+        const result = yield* transaction("report-usage", async (tx) => {
           const [org] = await tx
             .select({ suspendedAt: organization.suspendedAt })
             .from(organization)
@@ -214,6 +216,17 @@ export const layer = Layer.effect(
           }
           return { accepted: rows.length, reportingEnabled: true };
         });
+        const month = day().slice(0, 7);
+        const spenders = input.buckets.flatMap(({ bucketDate, actorUserId = principal.userId }) =>
+          bucketDate.startsWith(month) ? [actorUserId] : [],
+        );
+        if (result.accepted > 0 && spenders.length > 0) {
+          // The usage is stored whatever happens here, and the next report looks again.
+          yield* budgets
+            .evaluate(orgId, [...new Set(spenders)])
+            .pipe(Effect.catch((error) => Effect.logWarning("Checking budgets failed", error)));
+        }
+        return result;
       }),
     });
   }),

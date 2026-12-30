@@ -192,6 +192,17 @@ A machine belongs to whoever linked it, and stops working in the organization wh
 
 Turning it off stops new reports and keeps what is there. **Export CSV** and **Export JSON** download the period you see.
 
+### Set budgets
+
+Under **Analytics → Budgets & Alerts**, an owner or admin sets what the organization, a team, or a person may spend in a month, in dollars, tokens, or both. Budgets need usage analytics turned on.
+
+- A budget never blocks work. With **Soft wall** on, the people it covers see a banner in the app once it is nearly used up, and again when it is used up. They can dismiss it.
+- Everyone in the organization sees the banner of a budget for the whole organization, with its total. Nobody sees the spending of another team or person.
+- Months start and end in UTC. A team counts what its current members used in the month.
+- Each budget sends two alerts a month at most: `analytics.budget_warning` and `analytics.budget_exceeded`. Raising a limit doesn't send them again before the next month.
+
+To get the alerts, [add a webhook](#send-audit-events-to-your-own-tools) and choose **Budget alerts** under its events. Slack and PagerDuty expect their own message format, so send the webhook to an automation that turns our JSON into theirs.
+
 ## Send audit events to your own tools
 
 An organization's owners and admins find these in the dashboard under **Integrations**. A superadmin can also set them up for the whole instance.

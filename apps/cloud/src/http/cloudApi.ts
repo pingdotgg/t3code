@@ -22,6 +22,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as AccountService from "../account/AccountService.ts";
+import * as BudgetService from "../analytics/BudgetService.ts";
 import * as UsageIngestService from "../analytics/UsageIngestService.ts";
 import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
@@ -405,6 +406,19 @@ const layerUsageReports = HttpApiBuilder.group(
   }),
 );
 
+const layerBudgetStatus = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "budgetsClient",
+  Effect.fnUntraced(function* (handlers) {
+    const budgets = yield* BudgetService.BudgetService;
+    return handlers.handle("status", ({ params }) =>
+      asCaller((caller) =>
+        budgets.status(caller, params.orgId).pipe(Effect.map((found) => ({ budgets: found }))),
+      ),
+    );
+  }),
+);
+
 const layerSharedThreads = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreads",
@@ -455,6 +469,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerIssues,
     layerEnvironmentPosture,
     layerUsageReports,
+    layerBudgetStatus,
     layerSharedThreads,
     layerSharedThreadReader,
   ]),

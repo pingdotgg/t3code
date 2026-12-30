@@ -16,6 +16,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { CabriCodeBudgetBanner } from "../cloud/CabriCodeBudgetBanner";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -1080,6 +1081,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      <CabriCodeBudgetBanner />
     </>
   );
 
