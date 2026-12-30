@@ -12,7 +12,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { VcsRef } from "@t3tools/contracts/git";
+import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -105,11 +105,13 @@ export function useScheduledTaskBranches(
   cwd: string | null,
   query: string,
   m?: MessageResolver,
+  options?: { readonly refKind?: VcsListRefsInput["refKind"] },
 ) {
+  const refKind = options?.refKind;
   const targetKey =
     environmentId === null || cwd === null || cwd === ""
       ? null
-      : JSON.stringify([environmentId, cwd, query]);
+      : JSON.stringify([environmentId, cwd, query, refKind]);
   const [pagination, setPagination] = useState<{
     readonly targetKey: string | null;
     readonly cursors: ReadonlyArray<number | undefined>;
@@ -128,6 +130,7 @@ export function useScheduledTaskBranches(
                     input: {
                       cwd,
                       limit: PAGE_SIZE,
+                      ...(refKind === undefined ? {} : { refKind }),
                       ...(query.length > 0 ? { query } : {}),
                       ...(cursor === undefined ? {} : { cursor }),
                     },
@@ -135,8 +138,10 @@ export function useScheduledTaskBranches(
                 ),
               ),
             ),
+              ),
+            ),
           ),
-    [cursors, cwd, environmentId, query],
+    [cursors, cwd, environmentId, query, refKind],
   );
   const pages = useAtomValue(pagesAtom);
   const nextCursor = pages.loadingMore ? null : (pages.data?.nextCursor ?? null);
@@ -198,6 +203,7 @@ export function ScheduledTaskBranchScreen() {
     project?.workspaceRoot ?? null,
     sanitizedQuery,
     m,
+    { refKind: "local" },
   );
 
   if (session === null) return <MissingDraft />;
