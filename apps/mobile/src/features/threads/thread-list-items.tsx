@@ -93,7 +93,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
+import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
@@ -144,6 +144,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -994,13 +995,6 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         ...(sidebarPane ? { paddingLeft: THREAD_LIST_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
       }}
     >
-      {heading.group.icon && heading.group.icon.kind !== "emoji" ? (
-        <ThreadGroupTint
-          color={heading.group.icon.color}
-          heading
-          end={heading.collapsed && !heading.active}
-        />
-      ) : null}
       <Menu
         accessibilityLabel={accessibilityLabel}
         actions={menuActions}
@@ -2088,7 +2082,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          direct: [
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            ...(canSettleSnoozedThread({
+              settledOverride: thread.settledOverride,
+              settlementSupported: props.settlementSupported,
+            })
+              ? [localized(CARD_MENU_ACTIONS[0]!)]
+              : []),
+            ...quickTail,
+          ],
           organize: organizeBase,
           trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
@@ -2169,6 +2172,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     m,
     swipeActions.secondary,
     thread.branch,
+    thread.settledOverride,
   ]);
   const handleMenuAction = useCallback(
     (
@@ -2411,12 +2415,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      titleColor,
-      isRegeneratingTitle && "opacity-55",
-    ),
+    // One weight in every state: a heavier selected or unread title can wrap and resize the row.
+    titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
@@ -2717,9 +2717,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={cardStyle}
       >
-        {props.outline?.color ? (
-          <ThreadGroupTint color={props.outline.color} end={props.groupEnd === true} />
-        ) : null}
         {grouped ? (
           <ThreadGroupRail
             end={props.groupEnd === true}
@@ -2797,7 +2794,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             <Text
               className={cn(
                 "text-base",
-                inFolder && !recede && "font-t3-medium",
                 inFolder || selected ? titleColor : rowAppearance.mutedForegroundClassName,
                 (isRegeneratingTitle || (inFolder && fadeCard)) && "opacity-55",
               )}

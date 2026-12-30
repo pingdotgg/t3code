@@ -231,7 +231,7 @@ it("starts a pull request chat switched to the current checkout without the pull
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
 });
 
-it("keeps the pull request when the draft switches back to a new worktree", async () => {
+it("keeps the pull request across workspace switches until a base branch is picked", async () => {
   updateNewChat({ workspaceMode: "local" });
   updateNewChat({ workspaceMode: "worktree" });
   await send();
@@ -239,6 +239,13 @@ it("keeps the pull request when the draft switches back to a new worktree", asyn
     workspaceMode: "worktree",
     pullRequestReference,
   });
+
+  updateNewChat({ baseBranch: "release", pullRequestReference: undefined });
+  // An undefined key would fail the saved draft's schema.
+  expect(appAtomRegistry.get(newChatDraftAtom)).not.toHaveProperty("pullRequestReference");
+  await send();
+  expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release" });
+  expect(enqueueNewChat.mock.calls[1]?.[0].pullRequestReference).toBeUndefined();
 });
 
 it("drops the pull request when the project cannot take a worktree", async () => {

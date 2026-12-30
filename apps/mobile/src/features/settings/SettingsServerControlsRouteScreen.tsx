@@ -3,6 +3,12 @@ import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachine
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  CUSTOM_WRITING_PLACEHOLDER,
+  REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
+  uniformWritingStyle,
+} from "@t3tools/client-runtime/source-control-writing";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -40,8 +46,16 @@ import { SettingsSection } from "./components/SettingsSection";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { IssueTrackerSection } from "./components/IssueTrackerSection";
-import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
+import { IssueTrackerList } from "./components/IssueTrackerList";
+import { ProjectAccountSection } from "./components/SourceControlAccounts";
+import { VersionControlSection } from "./components/VersionControlSection";
+import { SettingSwitch } from "./components/SettingSwitch";
+import { SourceControlProviderList } from "./components/SourceControlProviderList";
+import {
+  SourceControlWritingSections,
+  type WritingInstructions,
+} from "./components/SourceControlWritingSections";
+import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
@@ -62,6 +76,7 @@ import {
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
+import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -93,7 +108,15 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -171,6 +194,9 @@ const STREAMING_CHOICES: ReadonlyArray<{
   },
 ];
 
+/** Null reuses the method last picked on the device. */
+const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
+
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
@@ -193,6 +219,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const settingsPage = useScopedSettingsTargets();
   const {
     selectedTargets,
     scopeConfigPending,
@@ -202,7 +229,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets,
     writableEnvironments,
     canWriteSettings,
-  } = useScopedSettingsTargets();
+  } = settingsPage;
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -228,19 +255,25 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
   const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
+  const mergeMethod = settingsPage.availability(["pullRequestMergeMethod"]);
+  const mergeMethodValue = mergeMethod.targets[0]?.settings.pullRequestMergeMethod ?? null;
+  const mergeMethodMixed = scopedSettingsAreMixed(mergeMethod.targets, ["pullRequestMergeMethod"]);
+  const [instructions, setInstructions] = useState<WritingInstructions | null>(null);
+  const mergeMethodLabel = (method: ServerSettings["pullRequestMergeMethod"]) =>
+    method === null ? gt`Last selected` : m(MERGE_METHODS[method].title);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   /** Resolves whether everything saved. */
   const runWrites = async (
-    writes: ReturnType<typeof planServerSettingsWrites>,
+    plan: (current: typeof targets) => ReturnType<typeof planServerSettingsWrites>,
     after: () => void,
   ): Promise<boolean> => {
-    if (writes.length === 0) return true;
+    if (plan(targets).length === 0) return true;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    const saved = await writeSettings(targets, writes);
+    const saved = await writeSettings(targets, plan);
     writeInFlight.current = false;
     setPendingTargets(null);
     setPendingWrites((count) => count - 1);
@@ -271,7 +304,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return false;
-    return runWrites(planServerSettingsWrites(targets, projectSelected, patch), () => {
+    const plan = (current: typeof targets) =>
+      planServerSettingsWrites(current, projectSelected, patch);
+    return runWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       // These targets may not show this write yet, so send it again with the
@@ -289,6 +324,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.every(
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
+    );
+  const offersFastCheckout =
+    props.page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
     );
   const texts = useWorktreeTexts({
     targetsKey,
@@ -309,7 +352,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     )
       return;
     texts.discard();
-    void runWrites(planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]), () => {
+    const plan = (current: typeof targets) =>
+      planMobileScopedSettingsClear(current, PAGE_PROJECT_KEYS[props.page]);
+    void runWrites(plan, () => {
       // Resending a draft over these pre-clear targets would undo the clear.
       queuedPatch.current?.settle(false);
       queuedPatch.current = null;
@@ -336,7 +381,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ));
 
   const switchState = (
-    key: "promptSuggestionsEnabled" | "enableAgentBrowserAccess" | "newWorktreesStartFromOrigin",
+    key:
+      | "promptSuggestionsEnabled"
+      | "enableAgentBrowserAccess"
+      | "newWorktreesStartFromOrigin"
+      | "fastWorktreeCheckout",
   ) => ({
     ...settingSwitch(displayTargets, (settings) => settings[key], managed(key), m),
     disabled: disabledFor(key),
@@ -604,7 +653,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                                 className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
                                 disabled={disabled}
                                 onPress={() =>
-                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
+                                  void writeSettings(targets, () =>
+                                    revokeToolApprovalWrites([entry]),
+                                  )
                                 }
                               >
                                 <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
@@ -622,8 +673,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                             )
                           }
                           onPress={() =>
-                            void writeSettings(
-                              targets,
+                            void writeSettings(targets, () =>
                               revokeToolApprovalWrites(rememberedApprovals),
                             )
                           }
@@ -643,48 +693,86 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "source-control" ? (
               <>
                 {projectSelected ? null : (
-                  <SourceControlProvidersSection
-                    environments={selectedTargets}
-                    canWrite={(environmentId) => writableEnvironments.has(environmentId)}
-                  />
+                  <SourceControlProviderList environments={selectedTargets} />
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
-                <SettingsSection title={gt`Pull requests`}>
-                  <SettingsSwitchRow
+                {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
+                {projectSelected ? (
+                  <ProjectAccountSection
+                    targets={targets}
+                    disabled={!canWriteSettings || managed("sourceControlHosts") !== undefined}
+                  />
+                ) : null}
+                <SourceControlWritingSections
+                  disabledFor={(key) => settingsPage.availability([key]).disabled}
+                  lockNote={(...keys) => settingsPage.availability(keys).note}
+                  page={settingsPage}
+                  onEditInstructions={setInstructions}
+                />
+                <SettingsSection
+                  separated
+                  title={gt`Merging`}
+                  footer={
+                    mergeMethod.note ??
+                    gt`Human co-authors stay. Merge queues and stack merges keep the credits.`
+                  }
+                >
+                  <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
-                    label={gt`Remove agent credits when merging`}
-                    subtitle={managedSubtitle(
-                      "removeAgentCreditsOnMerge",
-                      gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`,
-                    )}
-                    value={uniform("removeAgentCreditsOnMerge")}
-                    disabled={disabledFor("removeAgentCreditsOnMerge")}
-                    onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
+                    label={gt({ context: "how a pull request is merged" })`Method`}
+                    value={
+                      mergeMethodMixed
+                        ? gt({ context: "values differ across targets" })`Mixed`
+                        : mergeMethodLabel(mergeMethodValue)
+                    }
+                    actions={
+                      mergeMethod.disabled
+                        ? []
+                        : DEFAULT_MERGE_METHODS.map((method) => ({
+                            id: method ?? "last",
+                            title: mergeMethodLabel(method),
+                            state:
+                              !mergeMethodMixed && mergeMethodValue === method
+                                ? ("on" as const)
+                                : undefined,
+                          }))
+                    }
+                    onSelect={(id) => {
+                      const method = DEFAULT_MERGE_METHODS.find(
+                        (entry) => (entry ?? "last") === id,
+                      );
+                      if (method !== undefined)
+                        void settingsPage.write({ pullRequestMergeMethod: method });
+                    }}
+                  />
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="removeAgentCreditsOnMerge"
+                    icon="person.fill.xmark"
+                    label={gt`Remove agent credits`}
+                    description={gt`When merging pull requests`}
                   />
                 </SettingsSection>
                 <SettingsSection title={gt`Default branch`}>
-                  <SettingsSwitchRow
+                  <SettingSwitch
+                    page={settingsPage}
+                    setting="defaultAutoPull"
                     icon="arrow.down.circle"
                     label={gt`Automatically pull`}
-                    subtitle={managedSubtitle(
-                      "defaultAutoPull",
-                      gt`Keep the default branch current when there are no local changes.`,
-                    )}
-                    value={uniform("defaultAutoPull")}
-                    disabled={disabledFor("defaultAutoPull")}
-                    onValueChange={(value) => write({ defaultAutoPull: value })}
+                    description={gt`Only without local changes`}
                   />
                 </SettingsSection>
-                <SettingsSection title={gt`Clones`}>
-                  <SettingsSwitchRow
-                    icon="folder"
-                    label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
-                    value={uniform("ghqCloneLayout")}
-                    disabled={disabledFor("ghqCloneLayout")}
-                    onValueChange={(value) => write({ ghqCloneLayout: value })}
-                  />
-                </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection title={gt`Clones`}>
+                    <SettingSwitch
+                      page={settingsPage}
+                      setting="ghqCloneLayout"
+                      icon="folder"
+                      label={gt`Clone into host folders`}
+                      description={gt`Like ${{ path: "github.com/owner/repo" }}`}
+                    />
+                  </SettingsSection>
+                )}
+                {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
               </>
             ) : null}
 
@@ -703,6 +791,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onChange={(on) => void write({ newWorktreesStartFromOrigin: on })}
                   />
                 </SettingsSection>
+                {offersFastCheckout ? (
+                  <SettingsSection
+                    footer={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+                  >
+                    <ScopedSwitchRow
+                      icon="bolt.circle"
+                      label={gt`Fast worktree checkout`}
+                      state={switchState("fastWorktreeCheckout")}
+                      saving={false}
+                      onChange={(on) => void write({ fastWorktreeCheckout: on })}
+                    />
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   separated
                   footer={
@@ -842,6 +943,38 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           targets={targets}
           projectSelected={projectSelected}
           onClose={() => setTextSetting(null)}
+        />
+      )}
+      {instructions === null ? null : (
+        <InstructionsSheet
+          key={instructions}
+          title={
+            instructions === "reviewGuideInstructions"
+              ? gt`Guide instructions`
+              : gt`Writing instructions`
+          }
+          saved={
+            instructions === "reviewGuideInstructions"
+              ? uniformMobileSetting(
+                  settingsPage.availability([instructions]).targets,
+                  "reviewGuideInstructions",
+                )
+              : uniformWritingStyle(settingsPage.availability([instructions]).targets)
+                  .customInstructions
+          }
+          placeholder={m(
+            instructions === "reviewGuideInstructions"
+              ? REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER
+              : CUSTOM_WRITING_PLACEHOLDER,
+          )}
+          onSave={(text) =>
+            settingsPage.write(
+              instructions === "reviewGuideInstructions"
+                ? { reviewGuideInstructions: text }
+                : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },
+            )
+          }
+          onClose={() => setInstructions(null)}
         />
       )}
     </SettingsScreen>
