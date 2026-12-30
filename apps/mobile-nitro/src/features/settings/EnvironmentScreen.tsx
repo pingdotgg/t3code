@@ -276,12 +276,7 @@ function ProblemBlock() {
         subtitle={diagnosis.headline}
         subtitleLines={1}
         chevron
-        onPress={() =>
-          navigation.push("EnvironmentDiagnosis", {
-            environmentId,
-            expectedOffline: connection.expectedOffline === true,
-          })
-        }
+        onPress={() => navigation.push("EnvironmentDiagnosis", { environmentId })}
       />,
     );
   } else if (error !== null && entry.enabled && !connected && !outdated) {

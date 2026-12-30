@@ -88,7 +88,7 @@ export const startComposerTurn: typeof threadEnvironment.startTurn = {
 
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: environmentPresentations.rowConnectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,

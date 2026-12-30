@@ -178,11 +178,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="EnvironmentDiagnosis"
         component={StandardEnvironmentDiagnosisScreen}
-        options={({ route }) => ({
-          title: m(
-            route.params.expectedOffline ? msg("Connection details") : msg("What went wrong"),
-          ),
-        })}
+        options={{ title: m(msg("What went wrong")) }}
       />
       <SettingsStack.Screen
         name="LinkedEnvironments"

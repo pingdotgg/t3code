@@ -47,6 +47,7 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
@@ -71,6 +72,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 const NO_CONNECTION_PHASE = Atom.make(undefined);
+const NO_CONNECTION = Atom.make(null);
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
@@ -190,6 +192,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const shownPhase = useAtomValue(
     environmentId === null ? NO_CONNECTION_PHASE : shownConnectionPhaseAtom(environmentId),
   );
+  const expectedOffline =
+    useAtomValue(
+      environmentId === null
+        ? NO_CONNECTION
+        : environmentPresentations.connectionAtom(environmentId),
+    )?.expectedOffline === true;
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
   const screenFocused = useIsFocused();
   // The model chip and picker read the draft's project for its default model. A pushed picker may
@@ -410,7 +418,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     target !== null && shownPhase !== "connected" ? (
       <View
         layout={{ width: 6, height: 6 }}
-        style={{ background: theme.danger, cornerRadius: 3 }}
+        style={{
+          background: expectedOffline ? theme.iconMuted : theme.danger,
+          cornerRadius: 3,
+        }}
       />
     ) : null;
 

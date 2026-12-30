@@ -12,6 +12,8 @@ export function DraftEnvironmentControl(props: {
   readonly connected: boolean;
   /** False while the opened app connects, which is not worth a mark yet. */
   readonly showsOffline: boolean;
+  /** The machine is most likely switched off, which is not an error. */
+  readonly expectedOffline: boolean;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
   readonly onChooseEnvironment: () => void;
@@ -42,7 +44,13 @@ export function DraftEnvironmentControl(props: {
         </T>
       </Text>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
-      {props.showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
+      {props.showsOffline ? (
+        <ConnectionStatusDot
+          state={props.expectedOffline ? "available" : "error"}
+          pulse={false}
+          size={6}
+        />
+      ) : null}
     </Pressable>
   );
 }

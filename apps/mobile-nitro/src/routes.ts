@@ -338,11 +338,7 @@ export type SettingsRoutes = {
   LinkEnvironment: { readonly environmentId: EnvironmentId };
   LinkedEnvironments: { readonly environmentId: EnvironmentId };
   EnvironmentRoute: { readonly environmentId: EnvironmentId; readonly routeId: string };
-  EnvironmentDiagnosis: {
-    readonly environmentId: EnvironmentId;
-    /** The machine is most likely switched off, so the page is not about a failure. */
-    readonly expectedOffline?: boolean;
-  };
+  EnvironmentDiagnosis: { readonly environmentId: EnvironmentId };
   PullRequestRouting: undefined;
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment:

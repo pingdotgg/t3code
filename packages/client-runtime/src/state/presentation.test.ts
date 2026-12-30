@@ -6,7 +6,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
+  PrimaryConnectionTarget,
+} from "../connection/model.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -177,6 +181,33 @@ describe("presentations with providers", () => {
 });
 
 describe("connection subscriptions", () => {
+  it("shows thread rows offline, not reconnecting, when the machine is likely switched off", () => {
+    const h = harness();
+    const fail = (failureCause: "tunnel_down" | "origin_unreachable") =>
+      h.registry.set(
+        h.state,
+        AsyncResult.success({
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "backoff" as const,
+          attempt: 15,
+          lastFailure: new ConnectionTransientError({
+            reason: "endpoint-unavailable",
+            detail: "The environment endpoint is unavailable.",
+            failureCause,
+          }),
+        }),
+      );
+    try {
+      fail("tunnel_down");
+      expect(h.registry.get(h.full.rowConnectionPhaseAtom(FIRST))).toBe("offline");
+      expect(h.registry.get(h.full.connectionPhaseAtom(FIRST))).toBe("reconnecting");
+      fail("origin_unreachable");
+      expect(h.registry.get(h.full.rowConnectionPhaseAtom(FIRST))).toBe("reconnecting");
+    } finally {
+      h.registry.dispose();
+    }
+  });
+
   it("does not notify connection readers when only the server config changes", () => {
     const h = harness();
     const atom = h.full.connectionAtom(FIRST);

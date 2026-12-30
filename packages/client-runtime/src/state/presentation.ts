@@ -173,6 +173,14 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     Atom.make((get) => get(presentationAtom(environmentId))?.connection.phase),
   );
 
+  /** The phase thread rows show: a machine that is most likely switched off reads offline. */
+  const rowConnectionPhaseAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): EnvironmentConnectionPhase | undefined => {
+      const connection = get(presentationAtom(environmentId))?.connection;
+      return connection?.expectedOffline === true ? "offline" : connection?.phase;
+    }),
+  );
+
   const connectionAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(presentationAtom(environmentId))?.connection ?? null),
   );
@@ -254,6 +262,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,
+    rowConnectionPhaseAtom,
     presentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,

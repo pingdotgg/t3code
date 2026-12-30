@@ -130,7 +130,7 @@ const appOpenedAtAtom = Atom.make((get) => {
 export const appReturningAtom = createAppReturningAtom(appOpenedAtAtom);
 
 export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: environmentPresentations.rowConnectionPhaseAtom,
   appReturningAtom,
 });
 
