@@ -1291,10 +1291,13 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const inner = path.join(clone, "tries", "demo");
       yield* git(root, ["clone", "--quiet", checkout, inner]);
       yield* fs.writeFileString(path.join(inner, "fix.txt"), "unsaved");
+      const ran = path.join(root, "monitor-ran");
+      yield* git(inner, ["config", "core.fsmonitor", `echo > '${ran}' #`]);
       const unsaved = yield* Effect.flip(
         a.handoff.start({ threadId, environmentId: box.environmentId }),
       );
       expect(unsaved.message).toContain('"wine/tries/demo" has uncommitted changes');
+      expect(yield* fs.exists(ran)).toBe(false);
       yield* fs.remove(path.join(inner, "fix.txt"));
       yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
       yield* fs.remove(folder, { recursive: true });

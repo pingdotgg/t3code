@@ -1694,25 +1694,50 @@ const make = Effect.gen(function* () {
       const gitPath = (name: string) =>
         outPath(cwd, ["rev-parse", "--path-format=absolute", "--git-path", name]);
       const commit = yield* out(cwd, ["rev-parse", "--verify", "HEAD"]);
-      if ((yield* listIndexGitlinks(cwd, {})).flagged) {
+      // An agent can edit this repository's settings, so nothing they name may run: no file
+      // monitor, and no fetch of missing objects, which would start its transport programs.
+      const env = withGitConfigs(
+        { GIT_ALLOW_PROTOCOL: "none" },
+        [
+          ["core.fsmonitor", "false"],
+          ["status.showStash", "false"],
+        ],
+        hostPlatform,
+      );
+      if ((yield* listIndexGitlinks(cwd, env)).flagged) {
         return { unsaved: "has files whose changes Git is told to skip" };
       }
       if (yield* fileSystem.exists(yield* gitPath("modules"))) {
         return { unsaved: "has submodules" };
       }
+      // Status runs content filters. The machine's own, such as Git LFS, are fine.
+      const filters = yield* git(
+        cwd,
+        [
+          "config",
+          "--show-scope",
+          "--name-only",
+          "--get-regexp",
+          "^(filter\\..*\\.(clean|process)|lfs\\.extension\\..*)$",
+        ],
+        { allowNonZeroExit: true },
+      );
+      // 1 means no match. Anything else means Git could not tell.
+      if (filters.exitCode > 1) return UNREADABLE;
+      if (/^(local|worktree)\t/m.test(filters.stdout)) {
+        return { unsaved: "sets its own Git filters" };
+      }
       const status = yield* git(
         cwd,
         [
           "--no-optional-locks",
-          "-c",
-          "core.fsmonitor=false",
-          "-c",
-          "status.showStash=false",
           "status",
           "--porcelain=v2",
           "--untracked-files=normal",
+          // A repository inside this one is checked on its own, with its own filters.
+          "--ignore-submodules=dirty",
         ],
-        { outputMode: "truncate" },
+        { env, outputMode: "truncate" },
       );
       if (status.stdout !== "" || status.stdoutTruncated) {
         return { unsaved: "has uncommitted changes" };
@@ -1726,7 +1751,7 @@ const make = Effect.gen(function* () {
       const unpushed = yield* git(
         cwd,
         ["rev-list", "-n", "1", "--stdin", commit, "HEAD", "--branches", "--not", "--remotes"],
-        { stdin: boundary.replace(/^(?=[0-9a-f])/gm, "^") },
+        { env, stdin: boundary.replace(/^(?=[0-9a-f])/gm, "^") },
       );
       if (unpushed.stdout.trim() !== "") {
         return { unsaved: "has commits that are not on a remote branch" };
