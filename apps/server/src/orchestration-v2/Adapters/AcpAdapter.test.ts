@@ -1958,37 +1958,43 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("shows the latest streamed edit before the user answers the approval", () =>
-    Effect.gen(function* () {
-      const path = "/repo/math.ts";
-      const acp = yield* openAcpHarness({
-        runtimeMode: "approval-required",
-        runtime: {
-          onPrompt: Effect.fn("editApproval.onPrompt")(function* (_p, _o, ctrl) {
-            yield* ctrl.emitSessionUpdate(
-              u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
-            );
-            for (const newText of ["partial", "proposed"]) {
+  it.effect.each(["omits", "revises"] as const)(
+    "shows the latest edit when the permission request %s the diff",
+    (mode) =>
+      Effect.gen(function* () {
+        const path = "/repo/math.ts";
+        const content = (newText: string) => [
+          { type: "diff" as const, path, oldText: "original", newText },
+        ];
+        const acp = yield* openAcpHarness({
+          runtimeMode: "approval-required",
+          runtime: {
+            onPrompt: Effect.fn("editApproval.onPrompt")(function* (_p, _o, ctrl) {
               yield* ctrl.emitSessionUpdate(
-                u.tcu("edit", { content: [{ type: "diff", path, oldText: "original", newText }] }),
+                u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
               );
-            }
-            yield* ctrl.requestPermission({
-              sessionId: SESSION_ID,
-              toolCall: { toolCallId: "edit", kind: "edit", title: "Edit math.ts" },
-              options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
-            });
-            return END_TURN;
-          }),
-        },
-      });
-      const turn = yield* acp.thread.startTurn("edit");
-      const request = yield* turn.awaitRequest();
-      const item = acp.items().findLast((i) => i.type === "file_change");
-      assert.include(item?.diffStr, "+proposed");
-      yield* turn.respond({ requestId: request.id, decision: "accept" });
-      yield* turn.awaitTerminal();
-    }).pipe(Effect.provide(layerTest)),
+              yield* ctrl.emitSessionUpdate(u.tcu("edit", { content: content("proposed") }));
+              yield* ctrl.requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: {
+                  toolCallId: "edit",
+                  kind: "edit",
+                  title: "Edit math.ts",
+                  ...(mode === "revises" ? { content: content("revised") } : {}),
+                },
+                options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+              });
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("edit");
+        const request = yield* turn.awaitRequest();
+        const item = acp.items().findLast((i) => i.type === "file_change");
+        assert.include(item?.diffStr, mode === "revises" ? "+revised" : "+proposed");
+        yield* turn.respond({ requestId: request.id, decision: "accept" });
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("persists a bounded subset of streamed root and child tool updates", () =>

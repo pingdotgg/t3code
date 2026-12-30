@@ -8799,6 +8799,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           params: EffectAcpSchema.RequestPermissionRequest,
+          hasExplicitContent: boolean,
           generation: number,
           transportRequestId: string,
         ) {
@@ -8809,9 +8810,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? context.tools.get(params.toolCall.toolCallId)
               : undefined;
           // A streamed edit can pause between stored snapshots until the user answers.
-          if (tracked?.kind === "edit" && context.toolUpdatesSkipped.get(tracked.toolCallId)) {
+          if (
+            tracked?.kind === "edit" &&
+            (hasExplicitContent || context.toolUpdatesSkipped.get(tracked.toolCallId))
+          ) {
             context.toolUpdatesSkipped.set(tracked.toolCallId, TOOL_UPDATE_PERSIST_EVERY);
-            yield* emitTool(context, tracked);
+            yield* emitTool(
+              context,
+              hasExplicitContent && parsed.toolCall
+                ? {
+                    toolCallId: tracked.toolCallId,
+                    data: { content: parsed.toolCall.data.content },
+                  }
+                : tracked,
+            );
           }
           const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
           const approvalOptions = flavor.approvalOptions?.(params);
@@ -9883,6 +9895,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     pending: yield* beginApprovalRequest(
                       approvalContext,
                       params,
+                      nativeParams.toolCall.content !== undefined,
                       handlerGeneration,
                       transportRequestId,
                     ),
