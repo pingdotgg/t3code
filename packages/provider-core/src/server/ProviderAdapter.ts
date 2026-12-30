@@ -1140,6 +1140,8 @@ export interface ProviderAdapterSessionRuntime {
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.
    */
   readonly holdsTurnForBackgroundWait?: true;
+  /** Time allowed to register a wait. Clearing a wait always uses the default timeout. */
+  readonly backgroundWaitTimeoutMs?: number;
   readonly interruptTurn: (
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;

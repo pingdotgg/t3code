@@ -155,13 +155,20 @@ function mount(
   sourceAnchor: AssistantCitationSourceAnchor | undefined,
   onSave: () => boolean,
   chipCitation: AssistantCitation = citation,
+  onSaveAndSend?: () => boolean,
 ) {
   function Composer() {
     const [open, setOpen] = useState(true);
     return (
       <AssistantCitationChip
         citation={chipCitation}
-        commentEditor={{ open, sourceAnchor, onOpenChange: setOpen, onSave }}
+        commentEditor={{
+          open,
+          sourceAnchor,
+          onOpenChange: setOpen,
+          onSave,
+          ...(onSaveAndSend ? { onSaveAndSend } : {}),
+        }}
       />
     );
   }
@@ -200,6 +207,16 @@ async function clickButton(label: string) {
   await act(async () => button!.click());
 }
 
+async function pressKey(target: Element, key: string, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  await act(async () => {
+    target.dispatchEvent(event);
+  });
+  return event;
+}
+
+const pressEscape = (target: Element, init?: KeyboardEventInit) => pressKey(target, "Escape", init);
+
 describe("citation comment source disappearance", () => {
   it("keeps a draft open and unsaved when the cited row unmounts mid-typing", async () => {
     using source = setup();
@@ -218,24 +235,27 @@ describe("citation comment source disappearance", () => {
 });
 
 describe("citation comment Enter shortcuts", () => {
-  it("does not save on Alt+Enter or Ctrl+Alt+Enter", async () => {
+  it("does not save on Alt+Enter, Ctrl+Alt+Enter, or a held Enter", async () => {
     using source = setup();
-    const onSave = vi.fn(() => true);
-    await using _screen = await mount(source.sourceAnchor, onSave);
+    const onSave = vi.fn(() => false);
+    const onSaveAndSend = vi.fn(() => false);
+    await using _screen = await mount(source.sourceAnchor, onSave, citation, onSaveAndSend);
     await typeComment("draft");
 
-    const press = (init: KeyboardEventInit) =>
-      act(async () => {
-        textarea()!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
-        );
-      });
+    const press = (init: KeyboardEventInit) => pressKey(textarea()!, "Enter", init);
     await press({ altKey: true });
     await press({ altKey: true, ctrlKey: true });
+    // Still prevented, so holding Enter does not add new lines to the comment.
+    expect((await press({ repeat: true })).defaultPrevented).toBe(true);
+    await press({ metaKey: true, repeat: true });
     expect(onSave).not.toHaveBeenCalled();
+    expect(onSaveAndSend).not.toHaveBeenCalled();
 
     await press({});
     expect(onSave).toHaveBeenCalledExactlyOnceWith("draft");
+
+    await press({ metaKey: true });
+    expect(onSaveAndSend).toHaveBeenCalledExactlyOnceWith("draft");
   });
 });
 
@@ -267,23 +287,23 @@ it("keeps the Save tooltip off the comment when the pointer it opened under move
 });
 
 describe("citation comment discard confirmation", () => {
-  const pressEscape = (target: Element) =>
-    act(async () => {
-      target.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
-    });
-
-  it("asks before Escape or Cancel discards a typed comment", async () => {
+  it("asks before Escape or Cancel discards a typed comment, and ignores a held or modified Escape", async () => {
     using source = setup();
     const onSave = vi.fn(() => true);
     await using _screen = await mount(source.sourceAnchor, onSave);
+    await pressEscape(textarea()!, { repeat: true });
+    await pressEscape(textarea()!, { shiftKey: true });
+    expect(textarea()).not.toBeNull();
+
     await typeComment("Check the second source");
     textarea()!.focus();
     textarea()!.setSelectionRange(2, 8);
 
     await pressEscape(textarea()!);
     expect(textarea()?.value).toBe("Check the second source");
+    expect(document.activeElement?.textContent).toBe("Keep editing");
+
+    await pressEscape(document.activeElement!, { repeat: true });
     expect(document.activeElement?.textContent).toBe("Keep editing");
 
     await pressEscape(document.activeElement!);
@@ -529,11 +549,10 @@ describe("citation comment voice persistence across thread switches", () => {
       outsideButton.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       outsideButton.focus();
     });
-    await act(async () => {
-      outsideButton.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
-    });
+    await pressEscape(outsideButton, { repeat: true });
+    await pressEscape(outsideButton, { shiftKey: true });
+    expect(textarea()).not.toBeNull();
+    await pressEscape(outsideButton);
     expect(textarea()).toBeNull();
     await finishEscaped("must not be written after escape");
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
