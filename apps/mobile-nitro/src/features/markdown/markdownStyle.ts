@@ -193,7 +193,7 @@ function buildStyleJson(
     link: { FontFamily: "", Color: linkColor, Underline: true },
     strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
-    strikethrough: { Color: on(theme.tertiary) },
+    strikethrough: { Color: theme.tertiary },
     underline: { Color: bodyColor },
     code: {
       FontFamily: monoFamily,

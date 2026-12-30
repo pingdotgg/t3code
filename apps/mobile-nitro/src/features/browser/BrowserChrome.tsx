@@ -58,9 +58,12 @@ function BrowserBar(
   props: BrowserBarProps & { readonly surface: string; readonly topInset: number },
 ) {
   const m = useMessages();
-  const dark = isDarkThemeColor(props.surface);
-  const ink = dark ? "#ffffff" : "#000000";
-  const scheme = dark ? "dark" : "light";
+  const theme = useTheme();
+  const { ink, scheme } = browserInk(props.surface);
+  // TextInput always draws in the app theme's colors, so on a page of the opposite shade the
+  // address needs the theme's own surface behind it.
+  const themedField = scheme !== theme.appearance;
+  const fieldInk = themedField ? theme.foreground : ink;
   return (
     <View
       layout={{
@@ -100,6 +103,12 @@ function BrowserBar(
           paddingLeft: 14,
         }}
       >
+        {themedField ? (
+          <View
+            layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{ background: theme.sheetSolid, cornerRadius: FIELD_HEIGHT / 2 }}
+          />
+        ) : null}
         {props.editable ? (
           <TextInput
             // A new page resets what the field shows; typing keeps its draft until then.
@@ -118,7 +127,7 @@ function BrowserBar(
         ) : (
           <Text
             fontSize={15}
-            color={themeColorWithAlpha(ink, props.url ? 0.85 : 0.45)}
+            color={themeColorWithAlpha(fieldInk, props.url ? 0.85 : 0.45)}
             numberOfLines={1}
             iosRenderer="label"
             layout={{ flex: 1 }}
@@ -140,7 +149,7 @@ function BrowserBar(
           <Icon
             name="arrow.clockwise"
             size={16}
-            color={themeColorWithAlpha(ink, props.editable ? 0.85 : 0.35)}
+            color={themeColorWithAlpha(fieldInk, props.editable ? 0.85 : 0.35)}
           />
         </Pressable>
       </LiquidGlassView>
