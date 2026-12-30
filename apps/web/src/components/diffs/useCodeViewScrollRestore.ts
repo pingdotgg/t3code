@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 
 // StyledDiffCodeView's diffHeaderHeight.
 const STICKY_HEADER_HEIGHT = 32;
+// Capture the top line once scrolling settles so a portal sheet still has it if its DOM detaches before ref cleanup.
+const SAVE_TOP_LINE_DEBOUNCE_MS = 250;
 
 interface Viewer {
   getHeight(): number;
@@ -49,23 +51,52 @@ function hitRow(root: ShadowRoot, bounds: DOMRect, y: number, selector: string) 
 // The first line under the sticky file header, by hit tests in the file's shadow root.
 function topLine(viewer: Viewer): TopLine | null {
   const container = viewer.getContainerElement();
-  if (!container) return null;
-  const y = container.getBoundingClientRect().top + STICKY_HEADER_HEIGHT + 1;
+  if (!container || container.isConnected === false) return null;
+  const containerBounds = container.getBoundingClientRect();
+  if (containerBounds.width === 0 && containerBounds.bottom <= containerBounds.top) return null;
+  const y = containerBounds.top + STICKY_HEADER_HEIGHT + 1;
   for (const { id, element } of viewer.getRenderedItems()) {
     const bounds = element?.getBoundingClientRect();
     if (!bounds || bounds.top > y || bounds.bottom <= y) continue;
     const root = element?.shadowRoot;
     if (!root) return null;
     let row = hitRow(root, bounds, y, "[data-line]");
+    let fromHeader = false;
     if (!row) {
       const separator = hitRow(root, bounds, y, "[data-separator]");
       if (separator) {
         row = hitRow(root, bounds, separator.getBoundingClientRect().bottom + 1, "[data-line]");
+      } else {
+        const header = hitRow(root, bounds, y, "[data-diffs-header]");
+        if (header) {
+          fromHeader = true;
+          const afterHeaderY = header.getBoundingClientRect().bottom + 1;
+          row = hitRow(root, bounds, afterHeaderY, "[data-line]");
+          if (!row) {
+            const headerSeparator = hitRow(root, bounds, afterHeaderY, "[data-separator]");
+            if (headerSeparator) {
+              row = hitRow(
+                root,
+                bounds,
+                headerSeparator.getBoundingClientRect().bottom + 1,
+                "[data-line]",
+              );
+            }
+          }
+          if (!row) {
+            row = root.querySelector?.("[data-line]") ?? null;
+          }
+        }
       }
     }
     // A row cut by the header is not the first one the user could read.
     const next = row?.nextElementSibling;
-    if (row && row.getBoundingClientRect().top < y - 1 && next?.hasAttribute("data-line")) {
+    if (
+      !fromHeader &&
+      row &&
+      row.getBoundingClientRect().top < y - 1 &&
+      next?.hasAttribute("data-line")
+    ) {
       row = next;
     }
     const lineNumber = Number(row?.getAttribute("data-line"));
@@ -97,6 +128,13 @@ export function createCodeViewScrollRestore() {
   let pending: SavedPosition | null = null;
   // The user scrolled first: the saved position still loads its files but no longer moves them.
   let userScrolled = false;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelSaveTimer = () => {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  };
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { line } = pending;
@@ -148,12 +186,15 @@ export function createCodeViewScrollRestore() {
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
       if (next === null) {
-        // React clears the viewer's ref before it removes the rows the user left.
+        cancelSaveTimer();
+        // React clears the viewer's ref before it removes the rows the user left, except in a
+        // portal sheet where the debounced save already captured the top line.
         saveTopLine();
         return;
       }
       const instance = next.getInstance();
       if (instance && instance !== viewer) {
+        cancelSaveTimer();
         viewer = instance;
         viewerScopeKey = scopeKey;
         pending = scopeKey === null ? null : (positionByScopeKey.get(scopeKey) ?? null);
@@ -166,11 +207,20 @@ export function createCodeViewScrollRestore() {
       // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
       if (pending !== null && !userScrolled && scrollTop === 0) return;
       if (pending !== null) userScrolled = true;
-      if (scrollTop === 0) positionByScopeKey.delete(viewerScopeKey);
-      else positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
+      cancelSaveTimer();
+      if (scrollTop === 0) {
+        positionByScopeKey.delete(viewerScopeKey);
+        return;
+      }
+      positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        saveTopLine();
+      }, SAVE_TOP_LINE_DEBOUNCE_MS);
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
+      cancelSaveTimer();
       pending = null;
       userScrolled = false;
       if (scopeKey !== null) positionByScopeKey.delete(scopeKey);
