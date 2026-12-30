@@ -1956,7 +1956,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             .filter((e) => e.providerThread.id === ptId)
             .map((e) => (e.providerThread.pendingBackgroundTasks ?? []).map((t) => t.taskId));
           for (const taskIds of rosters) assert.deepEqual(taskIds, [...new Set(taskIds)]);
-          assert.sameMembers(rosters.at(-1) ?? [], ["call-background", "call-again"]);
+          assert.sameMembers(rosters.at(-1) ?? [], [
+            `attempt:${threadId}:1:call-background`,
+            `attempt:${threadId}:1:call-again`,
+          ]);
           return;
         }
         const all = harness.events();
@@ -1994,6 +1997,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const offered =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const taskId = `attempt:${threadId}:1:call-background`;
         const dispatching = outcome === "dispatched" || outcome === "failed";
         const wakes = outcome !== "cancelled" && outcome !== "interrupted";
         const gate = makeProviderReplayGate(["end", "dispatching"]);
@@ -2045,7 +2049,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
         );
         assert.deepInclude(
-          harness.subagents().find((s) => s.nativeTaskRef?.nativeId === "call-background"),
+          harness.subagents().find((s) => s.nativeTaskRef?.nativeId === taskId),
           { status: "completed", result: "CHILD_OK" },
         );
         const held = () => {
@@ -2054,8 +2058,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           assert.isAtLeast(listed, 0);
           assert.isFalse(rosters.slice(listed).some((roster) => roster.length === 0));
           assert.deepEqual(
-            rosters.at(-1)?.map(({ taskId, ended }) => ({ taskId, ended })),
-            [{ taskId: "call-background", ended: true }],
+            rosters.at(-1)?.map((task) => ({ taskId: task.taskId, ended: task.ended })),
+            [{ taskId, ended: true }],
           );
         };
         if (!wakes) {
@@ -2072,7 +2076,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(
           thread.currentProviderThread(),
         );
-        assert.isFalse(isTaskRunning("call-background"));
+        assert.isFalse(isTaskRunning(taskId));
         const seen = new Set(harness.events());
         if (dispatching) {
           let heldWhileDispatching = false;
