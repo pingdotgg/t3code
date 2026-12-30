@@ -6229,7 +6229,7 @@
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
   "c6ccb0295c76cfbb": ["Duże wklejenie załączono jako ", ["name"]],
   "e21de5544877528d": [["size"], " · Użyj ", ["shortcut"], ", aby zostawić duże wklejenie w treści."],
-  "4a62acc4fceb8fa0": "Być może nadal się pobiera. Usuń go, aby wysłać bez niego.",
+  "5ec04fe8c92c0656": "Plik może się jeszcze pobierać. Możesz poczekać albo usunąć załącznik i wysłać wiadomość bez niego.",
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "0fcedfe017ea763a": ["Nie udało się przywrócić ", ["names"], ": kompozytor jest na limicie ", ["limit"], " załączników."],
   "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",

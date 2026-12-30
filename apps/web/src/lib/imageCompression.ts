@@ -593,11 +593,12 @@ function prepareHeicImage(file: File, resize = true) {
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
-  // Joins the queue once its bytes arrive, so a file still downloading does not hold the others.
   const image = readHeicMetadata(file)
-    .catch((): HeicMetadataResult => ({ ok: false, reason: "unreadable" }))
-    .then((metadata) => {
+    .then(async (metadata): Promise<CompressImageFileResult> => {
       if (!metadata.ok) return metadata;
+      // Metadata can arrive before the rest of the file. Drain the bytes without buffering a
+      // second copy before taking a slot in the decoder queue.
+      await file.stream().pipeTo(new WritableStream());
       const converted = heicPreparationQueue.then(() =>
         convertHeicImage(file, metadata.displayP3, resolveThumbnail, resize),
       );
@@ -607,6 +608,7 @@ function prepareHeicImage(file: File, resize = true) {
       );
       return converted;
     })
+    .catch((): CompressImageFileResult => ({ ok: false, reason: "unreadable" }))
     .finally(() => resolveThumbnail(null));
   const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);

@@ -573,7 +573,11 @@ export function useComposerAttachmentIntake(input: {
       toastManager.add({
         type: "info",
         title: m(SLOW_ATTACHMENT_TITLE),
-        description: m(msg("It may still be downloading. Remove it to send without it.")),
+        description: m(
+          msg(
+            "The file may still be downloading. You can wait, or remove the attachment to send without it.",
+          ),
+        ),
         data: { hideCopyButton: true },
       });
     }, SLOW_ATTACHMENT_MS);

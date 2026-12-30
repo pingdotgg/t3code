@@ -5410,7 +5410,7 @@
   "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
   "c6ccb0295c76cfbb": ["Stor inklistring bifogad som ", ["name"]],
   "e21de5544877528d": [["size"], " · Använd ", ["shortcut"], " för att behålla en stor inklistring i texten."],
-  "4a62acc4fceb8fa0": "Den kanske fortfarande laddas ner. Ta bort den för att skicka utan den.",
+  "5ec04fe8c92c0656": "Filen kanske fortfarande laddas ner. Du kan vänta eller ta bort bilagan för att skicka meddelandet utan den.",
   "019717b4c58809c6": ["”", ["name"], "” är för stor att bifoga, även efter komprimering."],
   "0fcedfe017ea763a": [["names"], " kunde inte återställas: inmatningsfältet har nått gränsen på ", ["limit"], " bilagor."],
   "7761fa9716fb211b": "Den inklistrade texten är för stor för det här meddelandet",

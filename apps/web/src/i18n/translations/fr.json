@@ -5689,7 +5689,7 @@
   "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
   "c6ccb0295c76cfbb": ["Long collage joint sous le nom ", ["name"]],
   "e21de5544877528d": [["size"], " · Utilisez ", ["shortcut"], " pour garder un long collage dans le texte."],
-  "4a62acc4fceb8fa0": "Elle est peut-être encore en cours de téléchargement. Retirez-la pour envoyer sans elle.",
+  "5ec04fe8c92c0656": "Le fichier est peut-être encore en cours de téléchargement. Vous pouvez attendre ou retirer la pièce jointe pour envoyer le message sans elle.",
   "019717b4c58809c6": ["« ", ["name"], " » est trop volumineux pour être joint, même après compression."],
   "0fcedfe017ea763a": [["names"], " n’a pas pu être restauré : la zone de saisie a atteint sa limite de ", ["limit"], " pièces jointes."],
   "7761fa9716fb211b": "Le texte collé est trop long pour ce message",

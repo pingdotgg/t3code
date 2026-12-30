@@ -5149,7 +5149,7 @@
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
-  "4a62acc4fceb8fa0": "It may still be downloading. Remove it to send without it.",
+  "5ec04fe8c92c0656": "The file may still be downloading. You can wait, or remove the attachment to send without it.",
   "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
   "0fcedfe017ea763a": [["names"], " could not be restored: the composer is at its ", ["limit"], "-attachment limit."],
   "7761fa9716fb211b": "Pasted text is too large for this message",

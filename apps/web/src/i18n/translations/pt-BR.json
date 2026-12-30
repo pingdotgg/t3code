@@ -5609,7 +5609,7 @@
   "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
   "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " para manter uma colagem grande no texto."],
-  "4a62acc4fceb8fa0": "Talvez ele ainda esteja sendo baixado. Remova-o para enviar sem ele.",
+  "5ec04fe8c92c0656": "Talvez o arquivo ainda esteja sendo baixado. Você pode esperar ou remover o anexo para enviar a mensagem sem ele.",
   "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "0fcedfe017ea763a": ["Não foi possível restaurar ", ["names"], ": o editor de mensagens atingiu o limite de ", ["limit"], " anexos."],
   "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
