@@ -5121,19 +5121,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         limitRecovery: arm.limitRecovery,
       });
       yield* TestClock.adjust("1 minute");
-      let crashes = 0;
-      for (; crashes < 10; crashes++) {
+      const sendResume = Effect.gen(function* () {
         const resume = yield* nextCommand;
-        if (resume === null) break;
+        if (resume === null) return false;
         assert.equal(resume.type, "message.dispatch");
         yield* orchestrator.dispatch(resume);
         const start = Option.getOrThrow(yield* claim);
         assert.equal(start.request.type, "provider-turn.start");
+        return true;
+      });
+      for (let restarts = 0; restarts < 4; restarts++) {
+        assert.isTrue(yield* sendResume, "planned restarts used up the crash limit");
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("8 seconds");
+        yield* recovery.recover;
+      }
+      let crashes = 0;
+      for (; crashes < 10; crashes++) {
+        if (!(yield* sendResume)) break;
         // The process dies here: no shutdown pass runs before the next startup.
         yield* TestClock.adjust("8 seconds");
         yield* recovery.recover;
       }
       assert.isBelow(crashes, 10, "every restart sent the crashing resume again");
+      const { visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        visibleTurnItems.flatMap(({ item }) => (item.type === "system_notice" ? [item.title] : [])),
+        ["Auto-resume stopped"],
+      );
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
