@@ -27,6 +27,7 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts/managedPolicy";
 import {
+  isBubbleThread,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2Run,
   OrchestrationV2ThreadReference,
@@ -2800,6 +2801,7 @@ export const layer = Layer.effect(
         if (thread.projectId !== projectId) {
           return yield* taskError("That thread belongs to a different project.", { taskId });
         }
+        if (!isBubbleThread(thread)) return;
         yield* promoteIfBubble(threadManagement, threadId).pipe(
           Effect.mapError((cause) =>
             taskError("Could not make the bubble a thread to schedule.", { taskId, cause }),

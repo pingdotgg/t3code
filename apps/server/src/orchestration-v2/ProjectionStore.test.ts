@@ -3559,6 +3559,57 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a client's lists leave out a bubble and its subagents until it is promoted", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const projectId = ProjectId.make("project:bubbles");
+    const id = (name: string) => ThreadId.make(`thread:bubbles:${name}`);
+    const bubble = makeThread(id("bubble"), now, { projectId, title: "Goal", kind: "bubble" });
+    yield* store.apply(threadCreatedEvent("event:bubbles:bubble", bubble, now));
+    for (const [name, parent] of [
+      ["agent", "bubble"],
+      ["thread", null],
+    ] as const) {
+      yield* store.apply(
+        threadCreatedEvent(
+          `event:bubbles:${name}`,
+          makeThread(id(name), now, {
+            projectId,
+            title: name,
+            lineage: {
+              parentThreadId: parent === null ? null : id(parent),
+              relationshipToParent: parent === null ? null : "subagent",
+              rootThreadId: id(parent ?? name),
+            },
+          }),
+          now,
+        ),
+      );
+    }
+    const listed = (options: { readonly omitBubbles?: boolean }) =>
+      store
+        .getShellSnapshot({ projectId, location: "active", ...options })
+        .pipe(Effect.map(({ threads }) => threads.map((thread) => thread.id)));
+
+    assert.sameMembers(yield* listed({}), [id("bubble"), id("agent"), id("thread")]);
+    assert.deepEqual(yield* listed({ omitBubbles: true }), [id("thread")]);
+    assert.deepEqual(yield* store.listBubbleThreadIds(), [id("bubble")]);
+    assert.equal(yield* store.countThreads(), 1);
+
+    yield* store.apply({
+      ...threadCreatedEvent("event:bubbles:promoted", { ...bubble, kind: "thread" }, now),
+      type: "thread.metadata-updated",
+    });
+    assert.sameMembers(yield* listed({ omitBubbles: true }), [
+      id("bubble"),
+      id("agent"),
+      id("thread"),
+    ]);
+    assert.deepEqual(yield* store.listBubbleThreadIds(), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

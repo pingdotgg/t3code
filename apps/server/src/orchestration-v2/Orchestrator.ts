@@ -21165,7 +21165,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop, launcher).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
-      Effect.filterOrFail(
+      Effect.filterOrElse(
         (planned) =>
           planned.events.length > 0 ||
           // A pending restart may already have a stop marker from another command.
@@ -21174,6 +21174,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
+          // Promoting a thread again changes nothing.
+          command.type === "thread.promote" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Stopping an unlinked or already-stopped watch, or repeating an active watch, changes nothing.
@@ -21188,12 +21190,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
-        (_planned) =>
-          new OrchestratorDispatchError({
+        Effect.fnUntraced(function* (planned) {
+          if (isBubbleExemptCommand(command) && "threadId" in command) {
+            const thread = yield* findThread(command.threadId);
+            if (thread !== null && isBubbleThread(thread)) return planned;
+          }
+          return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: "Command produced no domain events.",
-          }),
+          });
+        }),
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
