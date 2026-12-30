@@ -2,6 +2,9 @@
 // "T3 archive" workflow built and signed it on a push to the fork's T3 branch: then its source was
 // merged there first, and nobody's local build ships. See apps/mobile/deps/README.md.
 const { execFileSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { mkdtempSync, readFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
 const path = require("node:path");
 
 const FORKS = {
@@ -21,9 +24,9 @@ const run = (command, args) =>
   });
 const readJson = (archive, file) => JSON.parse(run("tar", ["-xzOf", archive, `package/${file}`]));
 
-function verify(archive, fork) {
+function verify(archive, fork, workflow = "t3-archive.yml") {
   const args = ["attestation", "verify", archive, "--repo", fork.repo].concat(
-    ["--signer-workflow", `${fork.repo}/.github/workflows/t3-archive.yml`],
+    ["--signer-workflow", `${fork.repo}/.github/workflows/${workflow}`],
     ["--source-ref", `refs/heads/${fork.branch}`],
     ["--deny-self-hosted-runners", "--format", "json"],
   );
@@ -71,6 +74,41 @@ function problemWith(archive) {
   return null;
 }
 
+// The app downloads audio.cpp instead: runtime.ts pins a release of our fork and the hash of each file.
+const AUDIO_CPP = { repo: "pingdotgg/audio.cpp", branch: "t3/portable-builds" };
+const AUDIO_CPP_PINS = "packages/audio-cpp/src/runtime.ts";
+const audioCppPins = (source) => ({
+  version: source.match(/AUDIO_CPP_VERSION = "([\w.-]+)"/)?.[1],
+  hashes: source.match(/\b[0-9a-f]{64}\b/g) ?? [],
+});
+
+function audioCppProblem() {
+  const pins = audioCppPins(readFileSync(AUDIO_CPP_PINS, "utf8"));
+  const before = audioCppPins(run("git", ["show", `HEAD^1:${AUDIO_CPP_PINS}`]));
+  if (JSON.stringify(pins) === JSON.stringify(before)) return null;
+  const { repo } = AUDIO_CPP;
+  const release = JSON.parse(run("gh", ["api", `repos/${repo}/releases/tags/${pins.version}`]));
+  const directory = mkdtempSync(path.join(tmpdir(), "audio-cpp-"));
+  for (const hash of pins.hashes) {
+    const asset = release.assets.find((candidate) => candidate.digest === `sha256:${hash}`);
+    if (!asset) return `pins ${hash}, which is no file of ${repo}'s release ${pins.version}.`;
+    run("gh", ["release", "download", pins.version, "-R", repo, "-p", asset.name, "-D", directory]);
+    const file = path.join(directory, asset.name);
+    const actual = createHash("sha256").update(readFileSync(file)).digest("hex");
+    if (actual !== hash) return `pins ${hash}, but ${asset.name} is ${actual}.`;
+    try {
+      verify(file, AUDIO_CPP, "t3-signed-release.yml");
+    } catch (error) {
+      return (
+        `pins ${asset.name}, which was not published by ${repo}'s "T3 signed release" workflow. ` +
+        `See ci/t3/README.md there.\n${error.message}`
+      );
+    }
+    console.log(`${asset.name}: published by ${repo}@${AUDIO_CPP.branch}`);
+  }
+  return null;
+}
+
 // Only archives the change touches are verified, so an outage at GitHub stops no other change.
 const changed = run("git", ["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"])
   .split("\0")
@@ -91,9 +129,11 @@ const all = run("git", [
 const archives = all.filter((archive) => changed.includes(archive));
 if (archives.length === 0) console.log("No fork archive changed.");
 
+const checks = archives.map((archive) => [archive, () => problemWith(archive)]);
+if (changed.includes(AUDIO_CPP_PINS)) checks.push([AUDIO_CPP_PINS, audioCppProblem]);
 let failed = false;
-for (const archive of archives) {
-  const problem = problemWith(archive);
+for (const [archive, check] of checks) {
+  const problem = check();
   if (problem === null) continue;
   failed = true;
   console.error(`::error file=${archive}::${`${archive} ${problem}`.replaceAll("\n", "%0A")}`);
