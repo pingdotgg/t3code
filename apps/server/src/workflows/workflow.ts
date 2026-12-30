@@ -586,8 +586,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         ) ?? sent;
       if (Result.isFailure(yield* fits(value))) {
         // Kept when it went to a channel: another run, or another version, may read it.
-        if (WorkflowStore.sameAddress(early.address, here))
-          yield* run.store.mailDelete(early.signalId);
+        if (WorkflowStore.sameAddress(early.address, here)) yield* run.store.mailDelete(early);
         passed.add(early.signalId);
         continue;
       }

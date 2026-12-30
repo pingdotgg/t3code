@@ -1379,7 +1379,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (late === undefined) return "buffered" as const;
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
       if (yield* store.queuesForPlace(late.run_id, late.name)) {
-        yield* store.mailDelete(options.id);
+        yield* store.mailDelete(kept);
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;

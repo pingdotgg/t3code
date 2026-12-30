@@ -466,6 +466,8 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
         "gone",
       );
       assert.isDefined(yield* store.waitAt({ runId: "r1", wait: "go" }));
+      // Nor can dropping the copy that ran out take this one with it.
+      yield* store.mailDelete(selected!);
       assert.deepStrictEqual((yield* store.mailKept("first"))?.address, elsewhere);
       // A straight delivery under the id leaves the wait alone while that copy is the signal.
       const straight = { expired: false, value: 4 };

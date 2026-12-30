@@ -526,7 +526,8 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<KeptSignal | undefined>;
     /** The copy kept under this id that has not expired. */
     readonly mailKept: (signalId: string) => Effect.Effect<KeptSignal | undefined>;
-    readonly mailDelete: (signalId: string) => Effect.Effect<void>;
+    /** Drops this copy and no other: one kept under its id since stays. */
+    readonly mailDelete: (copy: SignalCopy) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
     readonly runExists: (runId: string) => Effect.Effect<boolean>;
@@ -1843,8 +1844,12 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return mail === undefined ? undefined : keptSignal(mail, addressOf(mail.address));
     }),
-    mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (signalId) {
-      yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`.pipe(Effect.orDie);
+    mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (copy) {
+      yield* sql`
+        DELETE FROM workflow_mail
+        WHERE signal_id = ${copy.signalId} AND expires_at = ${copy.expiresAt}
+          AND address = ${mailAddress(copy.address)} AND value_json = ${copy.valueJson}
+      `.pipe(Effect.orDie);
     }),
     mailExpire: Effect.gen(function* () {
       const at = yield* DateTime.now;
