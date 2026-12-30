@@ -664,43 +664,47 @@ describe("PreviewManager", () => {
       ),
   );
 
-  effectIt.effect("reloads once per refresh press, and only for the guest that is typed into", () =>
-    withManager(
-      (manager) =>
-        Effect.gen(function* () {
-          const preview = makeFaviconWebContents();
-          fromId.mockReturnValue(preview.webContents);
-          yield* manager.createTab("tab_refresh_guards");
-          yield* manager.registerWebview("tab_refresh_guards", 42);
-          const press = (overrides?: Partial<Electron.Input>) => {
-            const preventDefault = vi.fn();
-            preview.listeners.get("before-input-event")!(
-              { preventDefault } as never,
-              { type: "keyDown", key: "r", code: "KeyR", meta: true, ...overrides } as never,
-            );
-            return preventDefault.mock.calls.length > 0;
-          };
+  effectIt.effect(
+    "reloads once per refresh press, also when an agent presses it in an unfocused guest",
+    () =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const preview = makeFaviconWebContents();
+            fromId.mockReturnValue(preview.webContents);
+            yield* manager.createTab("tab_refresh_guards");
+            yield* manager.registerWebview("tab_refresh_guards", 42);
+            const press = (overrides?: Partial<Electron.Input>) => {
+              const preventDefault = vi.fn();
+              preview.listeners.get("before-input-event")!(
+                { preventDefault } as never,
+                { type: "keyDown", key: "r", code: "KeyR", meta: true, ...overrides } as never,
+              );
+              return preventDefault.mock.calls.length > 0;
+            };
 
-          // Chat has the keyboard: no frame of the guest is focused.
-          Object.assign(preview.webContents, { focusedFrame: null });
-          expect(press()).toBe(false);
-          Object.assign(preview.webContents, { focusedFrame: {} });
-          expect(press({ isComposing: true })).toBe(false);
-          expect(preview.reload).not.toHaveBeenCalled();
+            expect(press({ isComposing: true })).toBe(false);
+            expect(preview.reload).not.toHaveBeenCalled();
 
-          let held = true;
-          watchMacKeyHold.mockReturnValue(() => held);
-          expect(press()).toBe(true);
-          expect(press({ isAutoRepeat: true })).toBe(true);
-          expect(press({ isAutoRepeat: false })).toBe(true);
-          expect(preview.reload).toHaveBeenCalledTimes(1);
+            // An agent's press reaches the guest while the person types in chat.
+            Object.assign(preview.webContents, { focusedFrame: null });
+            expect(press()).toBe(true);
+            expect(preview.reload).toHaveBeenCalledTimes(1);
+            Object.assign(preview.webContents, { focusedFrame: {} });
 
-          held = false;
-          expect(press()).toBe(true);
-          expect(preview.reload).toHaveBeenCalledTimes(2);
-        }),
-      "darwin",
-    ),
+            let held = true;
+            watchMacKeyHold.mockReturnValue(() => held);
+            expect(press()).toBe(true);
+            expect(press({ isAutoRepeat: true })).toBe(true);
+            expect(press({ isAutoRepeat: false })).toBe(true);
+            expect(preview.reload).toHaveBeenCalledTimes(2);
+
+            held = false;
+            expect(press()).toBe(true);
+            expect(preview.reload).toHaveBeenCalledTimes(3);
+          }),
+        "darwin",
+      ),
   );
 
   effectIt.effect.each([

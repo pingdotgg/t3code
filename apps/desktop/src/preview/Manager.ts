@@ -1722,11 +1722,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (
-        !input.isComposing &&
-        holdsKeyboardFocus(wc) &&
-        isPreviewRefreshShortcut(input, hostPlatform)
-      ) {
+      if (isPreviewRefreshShortcut(input, hostPlatform) && !input.isComposing) {
         event.preventDefault();
         if (input.isAutoRepeat || isRefreshHeld()) return;
         if (hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
@@ -1736,7 +1732,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
                 if (detached || wc.isDestroyed()) return;
                 leavingGuests.add(wc.id);
-                browserHost.personTookPage(wc);
                 wc.reload();
               }),
             ),
