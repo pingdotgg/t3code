@@ -1,6 +1,10 @@
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { TandemApproval, TandemBubble } from "@t3tools/contracts/tandemSession";
+import type {
+  TandemApproval,
+  TandemBubble,
+  TandemSessionPath,
+} from "@t3tools/contracts/tandemSession";
 import type * as Atom from "effect/reactivity/Atom";
 import { type Msg, msg } from "gt-i18n";
 
@@ -39,6 +43,18 @@ export const hasTandemBoard = (
   config: Pick<ServerConfig, "featureFlags" | "settings" | "environment"> | null | undefined,
 ): boolean =>
   isTandemEnabled(config) && hasTandemPill(config) && config?.settings.tandemLiveSession === true;
+
+/** Who hears the user and decides what their words mean. */
+export const tandemPathLabel = (path: TandemSessionPath): string | Msg => {
+  switch (path) {
+    case "call":
+      return msg("Connected through TruSphere");
+    case "fallback":
+      return msg("Using your own subscription");
+    case "thread":
+      return msg("Sending requests to Tandem's thread");
+  }
+};
 
 /** The session can stop it; a promoted bubble is a normal thread, and a landed one is over. */
 export const isTandemBubbleWorking = ({ state }: TandemBubble): boolean =>

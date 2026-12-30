@@ -101,13 +101,18 @@ While the live session is on, the Control key starts and stops listening anywher
 
 Pressing any other key, clicking or scrolling while you hold Control ends it, so shortcuts such as Control-C work as usual.
 
-You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. For now it can't hear you call it back: press the pill's microphone or press Control twice to wake it.
+You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. When it's connected through TruSphere, just ask for it to wake it. Otherwise it can't hear you call it back: press the pill's microphone or press Control twice.
 
 With **Read replies aloud** on, the live session says its replies instead of writing them on screen. Tandem leaves its own voice out of what it hears, and you can talk over a reply to cut it off. While it's listening, macOS may turn other apps' sound down a little.
 
-To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its transcript, end it, clear it once it's done, or stop everything. This work stays out of your thread list. To keep a piece of it or reply to it yourself, choose **Keep as a thread**, or ask Tandem to keep it. Work that changes files in one of your projects, or that you share or link to a pull request, becomes a thread on its own. Finished work also leaves by itself when you ask for something on another subject.
+To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its transcript, end it, clear it once it's done, or stop everything. This work stays out of your thread list. To keep a piece of it or reply to it yourself, choose **Keep as a thread**, or ask Tandem to keep it. Work that changes files in one of your projects, or that you share or link to a pull request, becomes a thread on its own. Finished work also leaves by itself when you ask for something on another subject. The board also says how Tandem is hearing you right now; on the pill, a green dot means it's connected through TruSphere.
 
-It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. What you say is kept in memory only, never in a thread or a log on your Mac. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
+It is off by default, and changes apply the next time listening starts. Tandem picks one of two ways to hear you and switches between them by itself, keeping your words and the work in progress:
+
+- **Connected through TruSphere**, if your TruSphere account has access and there's room. Your microphone's sound goes to Truly Free's own computers, which turn it into text and decide what to do. That includes while Tandem is asleep, so it can hear you wake it. When listening is off, nothing is sent.
+- **Using your own subscription**, the rest of the time. Your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. That uses some of your plan's usage while you talk.
+
+Either way, what you say is kept in memory only, never in a thread or a log. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
 
 ## Hearing replies
 

@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import type { PillEvent } from "./DesktopControl.ts";
 import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
+import type { CallLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 
 /** What only the server knows about the pill; what is left out stays as it is. */
@@ -35,7 +36,23 @@ interface Pill {
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
   readonly toThread: (text: string) => Effect.Effect<void>;
+  /** For the cluster call the helper holds; absent where it can't hold one. */
+  readonly call?:
+    | {
+        readonly send: (line: CallLine) => Effect.Effect<void>;
+        /** The helper ended, and its connection with it. */
+        readonly gone: Stream.Stream<void>;
+      }
+    | undefined;
 }
+
+const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
+  id: event.id,
+  text: event.text,
+  typed: false,
+  call: event.call,
+  ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
+});
 
 /** The pill shows the newest of several things. */
 const newest = (board: TandemBoard) =>
@@ -95,6 +112,15 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     Effect.forkScoped,
   );
 
+  const call = pill.call === undefined ? undefined : session.call;
+  if (call !== undefined && pill.call !== undefined) {
+    yield* call.lines.pipe(Stream.runForEach(pill.call.send), Effect.forkScoped);
+    yield* pill.call.gone.pipe(
+      Stream.runForEach(() => call.gone),
+      Effect.forkScoped,
+    );
+  }
+
   return {
     session,
     listen,
@@ -107,24 +133,22 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           return true;
         case "opened":
           yield* session.opened;
+          if (call !== undefined) yield* call.warm;
           yield* look;
           return false;
         case "transcript":
           if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) yield* look;
-          yield* session.hear({
-            id: event.id,
-            text: event.text,
-            final: false,
-            typed: false,
-            ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
-          });
+          yield* session.hear({ ...wordsOf(event), final: false });
+          return true;
+        case "call":
+          if (call !== undefined) yield* call.take(event.said);
           return true;
         case "utterance": {
           // A draft is an early part of the transcript, which the session already has.
           const taken = event.final
-            ? yield* session.hear({ id: event.id, text: event.text, final: true, typed: false })
+            ? yield* session.hear({ ...wordsOf(event), final: true })
             : (yield* session.board).path !== "thread" ||
-              (yield* session.hear({ id: event.id, text: event.text, final: false, typed: false }));
+              (yield* session.hear({ ...wordsOf(event), final: false }));
           if (taken) yield* pill.reached(event);
           return taken;
         }

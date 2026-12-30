@@ -2,7 +2,7 @@
 # Replays recorded pill speech through VoiceEndpointing.swift, and checks StopSignal.swift,
 # RequestLines.swift,
 # CursorStyle.swift, FrameTiling.swift, SessionPill.swift, ControlKeyGesture.swift,
-# TandemGeometry.swift, TandemCardPlacement.swift and ReplyPlayer.swift (rendered to memory, silent).
+# TandemGeometry.swift, TandemCardPlacement.swift, TandemCallHearing.swift and ReplyPlayer.swift (rendered to memory, silent).
 # macOS only.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,6 +14,7 @@ xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/FrameTiling.swift" "$root/SessionPill.swift" "$root/ControlKeyGesture.swift" \
   "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/TandemGeometry.swift" \
   "$root/TandemCardPlacement.swift" "$root/ReplyPlayer.swift" \
-  "$root/tests/CursorStyleTests.swift" \
+  "$root/TandemCallHearing.swift" \
+  "$root/tests/CursorStyleTests.swift" "$root/tests/TandemCallTests.swift" \
   "$root/tests/main.swift" -o "$output/helper-tests"
 "$output/helper-tests"

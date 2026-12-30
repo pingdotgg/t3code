@@ -271,6 +271,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       if (bubble !== undefined) {
         yield* session.noted(
           `The ${app} window ${bubble.id} (${bubble.goal}) was in closed${approval === undefined ? "" : ", which is a no to the step it asked about"}.`,
+          bubble.id,
         );
       }
       return;
@@ -286,7 +287,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     if ((yield* Ref.get(cards)).has(id)) return;
     const text = `${app} crashed. Do you want me to reopen it and continue?`;
     yield* show({ id, kind: "notice", bubbleId: bubble.id, text, anchor: CURSOR });
-    yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`);
+    yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`, bubble.id);
   });
   const onShown = Effect.fn("TandemCards.onShown")(function* (
     event: Extract<TandemSessionHelperEvent, { readonly event: "card-shown" }>,

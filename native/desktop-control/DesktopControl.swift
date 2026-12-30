@@ -718,7 +718,9 @@ struct DesktopControlHelper {
     }
     menuBar.refresh()
 
-    let lines = RequestLines(stopping: stopSignal)
+    let lines = RequestLines(stopping: stopSignal) { request in
+      DispatchQueue.main.async { launcher.callLine(request) }
+    }
     Thread.detachNewThread {
       while let line = readLine() { lines.add(line) }
       lines.close()

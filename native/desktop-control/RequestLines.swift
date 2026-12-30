@@ -2,7 +2,8 @@ import Foundation
 
 /// The server's requests, read on one thread and answered one at a time, in order, on another.
 ///
-/// Only `cancel-act` is taken off the line as it is read, so it reaches a batch that is running. It
+/// `cancel-act` is taken off the line as it is read, so it reaches a batch that is running, and so is
+/// `tandem-call`, because a live call can't wait for one. The rest wait their turn. A cancel
 /// covers the requests read before it and none after: a cancel that arrives as its batch ends must
 /// not stop the next one.
 final class RequestLines {
@@ -17,9 +18,20 @@ final class RequestLines {
   private var read = 0
   private let signal: StopSignal
 
-  init(stopping signal: StopSignal) { self.signal = signal }
+  private let onCall: ([String: Any]) -> Void
+
+  init(stopping signal: StopSignal, onCall: @escaping ([String: Any]) -> Void = { _ in }) {
+    self.signal = signal
+    self.onCall = onCall
+  }
 
   func add(_ text: String) {
+    if text.hasPrefix(#"{"op":"tandem-call""#) {
+      if let request = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+        onCall(request)
+      }
+      return
+    }
     if isCancel(text) { return signal.cancel(through: lock.withLock { read }) }
     lock.withLock {
       read += 1

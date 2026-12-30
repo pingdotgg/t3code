@@ -350,6 +350,15 @@ struct RealtimeVoiceEndpointer {
     finalizingSince = nil
   }
 
+  /// Goes on with an utterance that was heard elsewhere up to and including `words`.
+  mutating func resume(_ id: String, after words: String, at now: TimeInterval) {
+    reset()
+    utteranceId = id
+    if !words.isEmpty { finals = [words] }
+    firstVoice = now
+    lastVoice = now
+  }
+
   mutating func level(_ level: Double, at now: TimeInterval) {
     guard level >= Self.speakingLevel else { return }
     markVoice(at: now)

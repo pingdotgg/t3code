@@ -8,6 +8,7 @@ import {
   tandemBubbleThreadLabel,
   tandemBubbleThreadToKeep,
   tandemPendingApproval,
+  tandemPathLabel,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemApproval } from "@t3tools/contracts/tandemSession";
@@ -45,9 +46,12 @@ export function TandemBoardSection({
       title={title}
       footer={
         error ??
-        (bubbles.length === 0
-          ? gt`Nothing running. Talk to the pill to start something.`
-          : undefined)
+        [
+          ...(data === null ? [] : [m(tandemPathLabel(data.path))]),
+          ...(bubbles.length === 0
+            ? [gt`Nothing running. Talk to the pill to start something.`]
+            : []),
+        ].join("\n")
       }
     >
       {bubbles.map((bubble) => {

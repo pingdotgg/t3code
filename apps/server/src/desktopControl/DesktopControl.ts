@@ -75,6 +75,7 @@ import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemCards from "./TandemCards.ts";
+import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -156,6 +157,9 @@ const HelperUtterance = Schema.Struct({
   voiceStart: Schema.optional(Schema.Number),
   voiceEnd: Schema.optional(Schema.Number),
   sentAt: Schema.optional(Schema.Number),
+  /** As on a transcript; only the cluster call says it here. */
+  quietMs: Schema.optionalKey(Schema.Number),
+  call: Schema.optional(TandemCallSource.HeardByCall),
 });
 /** All of the utterance so far, whenever it changes; only while the live session listens. */
 const HelperTranscript = Schema.Struct({
@@ -164,6 +168,7 @@ const HelperTranscript = Schema.Struct({
   text: Schema.String,
   /** How long the microphone had heard no voice when these words arrived. */
   quietMs: Schema.optionalKey(Schema.Number),
+  call: Schema.optional(TandemCallSource.HeardByCall),
 });
 /** What the microphone does now, whoever changed it; only with the live session. */
 const HelperListening = Schema.Struct({
@@ -217,13 +222,17 @@ export type PillEvent =
       readonly text: string;
       readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
+      readonly quietMs?: number;
+      readonly call?: TandemCallSource.HeardByCall | undefined;
     }
   | {
       readonly kind: "transcript";
       readonly id: string;
       readonly text: string;
       readonly quietMs?: number;
+      readonly call?: TandemCallSource.HeardByCall | undefined;
     }
+  | { readonly kind: "call"; readonly said: TandemCallSource.HelperCall }
   | { readonly kind: "listening"; readonly state: TandemListeningState }
   | { readonly kind: "closed" }
   /** The user is still talking into the pill (careful voice only); at most once a second. */
@@ -484,6 +493,8 @@ export class MacHelper extends Context.Service<
     readonly sessionPill?: (
       mood: TandemSessionPill.PillMood,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** For the cluster call, whose connection the helper holds; absent where it can't. */
+    readonly call?: (line: TandemCallSource.CallLine) => Effect.Effect<void>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
@@ -2081,7 +2092,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const onPill = (event: PillEvent) =>
     (event.kind === "opened"
       ? watchScreen().pipe(Effect.ignore)
-      : event.kind === "transcript" || event.kind === "listening"
+      : event.kind === "transcript" || event.kind === "listening" || event.kind === "call"
         ? Effect.void
         : event.kind === "heard"
           ? Effect.gen(function* () {
@@ -2157,6 +2168,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     toThread: Effect.fnUntraced(function* (text) {
       yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) });
     }),
+    call: helper.call && { send: helper.call, gone: helper.exits },
   });
   yield* helper.prompts.pipe(
     Stream.runForEach((event) =>
@@ -2916,7 +2928,9 @@ const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
 const isHelperUtterance = Schema.is(HelperUtterance);
-const isHelperSession = Schema.is(Schema.Union([HelperTranscript, HelperListening]));
+const isHelperSession = Schema.is(
+  Schema.Union([HelperTranscript, HelperListening, TandemCallSource.HelperCall]),
+);
 const isHelperClosed = Schema.is(HelperClosed);
 const isHelperOpened = Schema.is(HelperOpened);
 const isHelperHeard = Schema.is(HelperHeard);
@@ -3047,6 +3061,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                       ...(value.interrupt === undefined ? {} : { interrupt: value.interrupt }),
                       text: value.text,
                       generation: value.generation ?? 0,
+                      ...(value.quietMs === undefined ? {} : { quietMs: value.quietMs }),
+                      ...(value.call === undefined ? {} : { call: value.call }),
                       timing: {
                         receivedAt,
                         utteranceId: value.id,
@@ -3067,9 +3083,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                           kind: "transcript",
                           id: value.id,
                           text: value.text,
+                          call: value.call,
                           ...(value.quietMs === undefined ? {} : { quietMs: value.quietMs }),
                         }
-                      : { kind: "listening", state: value.state },
+                      : value.event === "listening"
+                        ? { kind: "listening", state: value.state }
+                        : { kind: "call", said: value },
                   )
                 : isHelperClosed(value)
                   ? PubSub.publish(prompts, { kind: "closed" })
@@ -3353,6 +3372,17 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     );
   const sessionPill = (mood: TandemSessionPill.PillMood) =>
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  // No id and no reply, and read at once: a request can be running for a while.
+  const call = Effect.fn("MacHelper.call")(
+    function* (line: TandemCallSource.CallLine) {
+      const running = yield* Ref.get(current);
+      if (Option.isNone(running)) return;
+      const text = yield* encodeRequest(line);
+      yield* writeLine(running.value, `{"op":"tandem-call",${text.slice(1)}`);
+    },
+    writing.withPermits(1),
+    (sending) => Effect.ignore(sending),
+  );
   const stream = (fps: number) =>
     request({ op: "stream", fps }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const pointerHome = request({ op: "pointer-home" }, Duration.seconds(10)).pipe(
@@ -3394,7 +3424,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     listening,
     cursor,
     ack,
-    ...(platform === "darwin" ? { cards, sessionPill } : {}),
+    ...(platform === "darwin" ? { cards, sessionPill, call } : {}),
   });
 });
 

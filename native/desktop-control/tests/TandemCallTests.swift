@@ -1,0 +1,73 @@
+import Foundation
+
+/// Plays the call's transcript frames, and hands its audio back to the Mac.
+func checkTandemCall() {
+  var words = TandemCallWords(callId: "c")
+  typealias Heard = TandemCallWords.Utterance
+  let started = words.take(keep: 0, settled: [], tail: ["find", "Sam"], audioMs: 600)
+  let goesOn = words.take(keep: 0, settled: ["find"], tail: ["Sam", "Rivers"], audioMs: 1_000)
+  let settled = words.take(keep: 1, settled: ["Sam", "Rivera"], tail: [], audioMs: 1_050)
+  check(
+    started == [Heard(id: "c:1", text: "find Sam", settled: 0, final: false)]
+      && goesOn == [Heard(id: "c:1", text: "find Sam Rivers", settled: 1, final: false)]
+      && settled == [Heard(id: "c:1", text: "find Sam Rivera", settled: 3, final: true)],
+    "the call's frames become one utterance that is rewritten, then final")
+  let next = words.take(keep: 3, settled: [], tail: ["in"], audioMs: 3_000)
+  check(
+    next == [Heard(id: "c:2", text: "in", settled: 0, final: false)],
+    "words after everything settled are another utterance")
+  let back = words.take(keep: 2, settled: ["Rivers"], tail: [], audioMs: 1_050)
+  check(
+    back == [
+      Heard(id: "c:2", text: "", settled: 0, final: true),
+      Heard(id: "c:1", text: "find Sam Rivers", settled: 3, final: true),
+    ], "a re-read that reaches back rewrites the earlier utterance and takes the later one back")
+
+  words = TandemCallWords(callId: "c")
+  _ = words.take(keep: 0, settled: [], tail: ["ask", "Sam"], audioMs: 700)
+  _ = words.take(keep: 0, settled: ["ask", "Sam"], tail: ["about", "the"], audioMs: 1_300)
+  let rest = words.rest
+  check(
+    rest == .init(id: "c:1", stands: "ask Sam", pending: 2, fromMs: 700),
+    "a drop in mid-sentence keeps the settled words and goes on after them")
+  _ = words.take(keep: 2, settled: ["about", "the"], tail: [], audioMs: 1_300)
+  check(
+    words.rest == .init(id: nil, stands: "", pending: 0, fromMs: 1_300),
+    "between two utterances nothing is left to finish")
+
+  func pcm(_ ms: Int, _ value: UInt8) -> Data { Data(repeating: value, count: ms * 32) }
+  let audio = TandemCallAudio()
+  var sent = Data()
+  check(audio.hears(pcm(10, 1)) == .local(replay: Data()), "the Mac hears until the call takes over")
+  audio.hold()
+  _ = audio.hears(pcm(100, 2))
+  audio.toCall(fresh: true) { sent.append($0) }
+  _ = audio.hears(pcm(100, 3))
+  check(sent == pcm(100, 2) + pcm(100, 3), "the call first hears what was held for it")
+  audio.settled(throughMs: 150)
+  audio.toLocal()
+  check(
+    audio.hears(pcm(10, 4)) == .local(replay: pcm(50, 3))
+      && audio.hears(pcm(10, 5)) == .local(replay: Data()),
+    "after a drop the Mac hears everything the call had not settled, once and in order")
+  audio.hold()
+  _ = audio.hears(pcm(10, 6))
+  audio.toLocal()
+  check(
+    audio.hears(pcm(10, 7)) == .local(replay: pcm(10, 6)), "audio held for a call that never came is heard here")
+
+  var endpointer = RealtimeVoiceEndpointer(nextId: { "new" })
+  endpointer.resume("c:1", after: "ask Sam", at: 10)
+  endpointer.heard("about the invoice", final: false, at: 10.2)
+  check(
+    endpointer.currentId() == "c:1" && endpointer.shown == "ask Sam about the invoice"
+      && endpointer.tick(at: 10.3) == nil,
+    "the Mac goes on with the call's utterance under its own id")
+
+  let signal = StopSignal()
+  var called: [String] = []
+  let lines = RequestLines(stopping: signal) { called.append($0["callId"] as? String ?? "") }
+  lines.add(#"{"op":"act","id":1}"#)
+  lines.add(#"{"op":"tandem-call","callId":"c","stay":true}"#)
+  check(called == ["c"] && lines.next()?.text == #"{"op":"act","id":1}"#, "a line for the call does not wait behind a batch")
+}

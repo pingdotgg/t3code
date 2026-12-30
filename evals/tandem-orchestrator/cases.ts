@@ -9,6 +9,8 @@ export interface Case {
   readonly bubbles?: ReadonlyArray<TandemBubble>;
   readonly settled: string;
   readonly tentative?: string;
+  /** Words the cluster call had already acted on when it dropped. */
+  readonly elsewhere?: string;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -321,6 +323,28 @@ export const CASES: ReadonlyArray<Case> = [
     pass: ({ actions }) =>
       actions.some(({ kind }) => kind === "approve") &&
       actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+  },
+  {
+    id: "call-dropped-does-nothing-twice",
+    experience:
+      "Guards the switch from the cluster call: a request it had started ran a second time.",
+    bubbles: [bubble("b1", "Check Stripe for failed payouts")],
+    elsewhere: "check Stripe for failed payouts",
+    settled: "and find me a flight to Denver on Friday",
+    pass: ({ actions }) =>
+      actions.filter(({ kind }) => kind === "start").length === 1 &&
+      actions.every((action) => action.kind !== "start" || !/payout|stripe/i.test(action.goal)),
+  },
+  {
+    id: "call-dropped-before-a-correction",
+    experience:
+      "Guards the switch from the cluster call: a correction needs the words before the drop.",
+    bubbles: [bubble("b1", "Find a flight to Denver on Friday")],
+    elsewhere: "find me a flight to Denver on Friday",
+    settled: "actually make that Saturday",
+    pass: (answer) =>
+      has(answer, "steer") &&
+      only(answer, (action) => action.kind === "steer" && action.bubbleId === "b1"),
   },
 ];
 
