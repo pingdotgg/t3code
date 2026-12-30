@@ -80,6 +80,11 @@ export const TandemCallClientFrame = Schema.Union([
     type: Schema.Literal("board"),
     changed: Schema.Array(TandemCallBubble),
     removed: Schema.Array(Schema.String),
+    /**
+     * The user pressed Stop, and this is the board after it. Every question before it is closed, on
+     * the board or in `recent`, and nothing said before it approves a step.
+     */
+    stopped: Schema.optionalKey(Schema.Literal(true)),
   }),
   /** Something a bubble found, needs or finished, for the orchestrator to judge. */
   Schema.Struct({

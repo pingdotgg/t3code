@@ -77,6 +77,8 @@ export const make = Effect.gen(function* () {
   /** The lines the fallback's last question held, and those that an answer of its chat has read. */
   const held = yield* Ref.make<ReadonlyArray<string>>([]);
   const read = yield* Ref.make<ReadonlySet<string>>(new Set());
+  /** The thread wasn't told of the last Stop yet, or was with these utterances. */
+  const stop = yield* Ref.make<"untold" | ReadonlyArray<string>>([]);
 
   const say = Effect.fnUntraced(function* (by: "user" | "since", spoken: Spoken) {
     const at = yield* Clock.currentTimeMillis;
@@ -147,7 +149,15 @@ export const make = Effect.gen(function* () {
       ].join("\n\n");
     }),
     /** Nothing said before it can be approved after it. */
-    stopped: Ref.set(log, []),
+    stopped: Effect.gen(function* () {
+      yield* Ref.set(log, []);
+      if ((yield* (yield* Ref.get(pill)).id) !== undefined) yield* Ref.set(stop, "untold");
+    }),
+    /** Whether the thread learns of the last Stop with these words, in every version of them. */
+    stopNote: (ids: ReadonlyArray<string>) =>
+      Ref.modify(stop, (told) =>
+        told === "untold" ? [true, ids] : [ids.some((id) => told.includes(id)), told],
+      ),
     accountChanged: Ref.update(log, (all) => all.map((line) => ({ ...line, otherAccount: true }))),
     /** The pill opened, so the session tries again whatever its model failed on. */
     tryAgain: Ref.set(retries, true),

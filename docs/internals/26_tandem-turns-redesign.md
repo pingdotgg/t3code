@@ -195,7 +195,8 @@ that step. Nothing in it says which request an answer is for, so the model reads
 Stop ends such a question, never time, so every new chat and call gets the talk again, with what the
 user said since, or it would take an answered question for an open one. To the thread goes every
 finished request nobody decided on, with what bubbles took on from the same words and what the user
-closed or stopped, as the thread gets an utterance whole. A request whose answer nobody could read
+closed or stopped, as the thread gets an utterance whole. Stop closes the thread's own question too:
+the user's next message tells it so, with no turn of its own. A request whose answer nobody could read
 is kept until one can be read or the thread takes it. When it is older than the half minute a model
 hears, both are told its age.
 
@@ -324,8 +325,9 @@ before the handler):
   nobody is asked about it until the bubble is back at work. Words said before it are done with on either
   path, also the last ones, which speech recognition brings after it: no model reads them again. The
   call and the fallback's chat still remember them, are told of Stop, and decide themselves what to
-  start, add or steer after it. The call hears of it as a report on a bubble; with none on the board
-  it has no message for that.
+  start, add or steer after it. The call hears of every Stop as `stopped` on a board frame, with the
+  board as Stop left it, and closes every question from before, also one in `recent`. A service that
+  doesn't know the field yet gets a report on a bubble as well.
 - **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
   settled counts then and the rest never does. An instruction the user had gone on about by then
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
