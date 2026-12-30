@@ -1,10 +1,9 @@
-import {
-  isCompactionCommandMessage,
-  type ThreadGuestMessage,
-  type ThreadGuestShare,
-} from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
   LIVE_ACTIVITY_ROW_ID,
+  terminalAnswerIds,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -72,6 +71,8 @@ export interface PendingFoldFeedEntry {
 export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
+  readonly terminalAssistant: boolean;
+  readonly failedRun: boolean;
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;
 };
 
@@ -80,8 +81,17 @@ export function createThreadFeedGrouping() {
   const ungrouped = resolveUserMessageGrouping(undefined, undefined, undefined);
   return (
     feed: ReadonlyArray<ThreadFeedRow>,
-    options: { readonly workflowOpeningMessageId?: string; readonly setupAnchorIndex?: number },
+    options: {
+      readonly workflowOpeningMessageId?: string;
+      readonly setupAnchorIndex?: number;
+      readonly unfoldedFeed?: ReadonlyArray<ThreadFeedEntry>;
+      readonly failedRunIds?: ReadonlySet<RunId>;
+    },
   ): ReadonlyArray<GroupedThreadFeedRow> => {
+    // Folding can hide the last answer. Only that answer owns the response's footer.
+    const terminalAnswers = terminalAnswerIds(
+      options.unfoldedFeed ?? feed.filter((entry) => entry.type === "message"),
+    );
     const groupingMessage = (index: number) => {
       const entry = feed[index];
       return entry?.type === "message" &&
@@ -101,14 +111,23 @@ export function createThreadFeedGrouping() {
               index - 1 === options.setupAnchorIndex ? undefined : groupingMessage(index - 1),
               index === options.setupAnchorIndex ? undefined : groupingMessage(index + 1),
             );
+      const assistant =
+        entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
+      const terminalAssistant = assistant !== null && terminalAnswers.has(assistant.id);
+      const failedRun =
+        terminalAssistant &&
+        assistant.runId !== null &&
+        options.failedRunIds?.has(assistant.runId) === true;
       const previous = rows.get(entry);
       if (
-        previous?.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
+        previous?.terminalAssistant === terminalAssistant &&
+        previous.failedRun === failedRun &&
+        previous.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
         previous.userMessageGrouping.groupedWithNext === grouping.groupedWithNext &&
         previous.userMessageGrouping.continuesSteer === grouping.continuesSteer
       )
         return previous;
-      const row = { ...entry, userMessageGrouping: grouping };
+      const row = { ...entry, userMessageGrouping: grouping, terminalAssistant, failedRun };
       rows.set(entry, row);
       return row;
     });

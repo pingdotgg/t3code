@@ -43,6 +43,8 @@ export interface RelayEnvironmentDiscoveryState {
   readonly refreshing: boolean;
   readonly offline: boolean;
   readonly error: Option.Option<ConnectionAttemptError>;
+  // Captured when the refresh starts, before reading credentials or listing.
+  readonly relayGeneration?: number;
 }
 
 export class RelayEnvironmentDiscovery extends Context.Service<
@@ -119,8 +121,14 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
 
 const FOCUS_CHECK_COOLDOWN_MS = 30_000;
 
+export interface RelayEnvironmentDiscoveryOptions {
+  readonly readRelayGeneration?: Effect.Effect<number>;
+}
+
 /** @public */
-export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
+export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
+  options?: RelayEnvironmentDiscoveryOptions,
+) {
   const relay = yield* ManagedRelay.ManagedRelayClient;
   const session = yield* ClientCapabilities.CloudSession;
   const connectivity = yield* Connectivity.Connectivity;
@@ -265,12 +273,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
 
       let generation = yield* Ref.get(accountGeneration);
       yield* Ref.set(refreshGeneration, generation);
+      const listingRelayGeneration =
+        options?.readRelayGeneration === undefined ? undefined : yield* options.readRelayGeneration;
       yield* SubscriptionRef.set(state, {
         environments: new Map(),
         listed: false,
         refreshing: true,
         offline: false,
         error: Option.none(),
+        ...(listingRelayGeneration === undefined
+          ? {}
+          : { relayGeneration: listingRelayGeneration }),
       });
 
       // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
@@ -295,11 +308,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         return;
       }
       const accountId = yield* relayAccountId(clerkToken);
+      // This list decides which machines the client keeps, so it has to be the signed-in account's.
+      const identity = Option.getOrUndefined(yield* session.identity);
+      if (Option.isNone(accountId) || accountId.value !== identity?.accountId) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          ...translatableDetail(msg("The T3 Connect session is unavailable.")),
+        });
+      }
       const previousAccountId = yield* Ref.get(activeAccountId);
-      if (
-        Option.isSome(previousAccountId) &&
-        (!Option.isSome(accountId) || previousAccountId.value !== accountId.value)
-      ) {
+      if (Option.isSome(previousAccountId) && previousAccountId.value !== accountId.value) {
         generation = yield* Ref.updateAndGet(accountGeneration, (current) => current + 1);
         yield* Ref.set(refreshGeneration, generation);
       }

@@ -6,7 +6,7 @@ import {
   type ThreadSyncError,
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
@@ -14,11 +14,17 @@ import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
-import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import {
+  BackgroundThreadContext,
+  HiddenThreadContext,
+  useDeferredBackgroundInert,
+} from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -89,6 +95,7 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const inert = useDeferredBackgroundInert(background);
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -247,7 +254,7 @@ export function ThreadRouteView({
     } else {
       redirect = <Navigate to="/" replace />;
     }
-  } else if (renderState === "unreachable") {
+  } else if (renderState === "unreachable" || (offShellBlocked && environmentUnreachable)) {
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
@@ -257,7 +264,12 @@ export function ThreadRouteView({
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
   } else if (poppedOut) {
-    view = <PoppedOutThreadState threadRef={target.threadRef} />;
+    view = (
+      <>
+        {isElectron ? <WorkspacePageHeader electron /> : null}
+        <PoppedOutThreadState threadRef={target.threadRef} />
+      </>
+    );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -272,7 +284,7 @@ export function ThreadRouteView({
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      inert={inert}
     >
       <BackgroundThreadContext value={background}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>

@@ -12,7 +12,7 @@ import {
   ComposerTaskItemExtension,
   ComposerTaskListExtension,
   serializeEditorDoc,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 
@@ -129,6 +129,19 @@ describe("composer list normalization", () => {
     editor.view.dispatch(editor.state.tr.insertText(text));
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(text);
+  });
+
+  it("keeps a changed line below an empty context line literal", () => {
+    const editor = createEditor("@@ -1,3 +1,3 @@\n fn\n\n-before\n+after");
+    let position = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "-before") position = pos + 1;
+    });
+    editor.view.dispatch(editor.state.tr.insertText("  ", position));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "@@ -1,3 +1,3 @@\n fn\n\n-  before\n+after",
+    );
+    expectViewMatchesMarkdown(editor);
   });
 
   it("keeps the dash gesture available until a task marker is complete", () => {

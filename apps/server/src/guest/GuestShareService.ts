@@ -1,31 +1,37 @@
 import {
-  type ChatAttachment,
-  ChatAttachmentId,
   CommandId,
-  GUEST_SHARE_TTL_MS,
   GuestMessageId,
+  GuestShareId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  GUEST_SHARE_TTL_MS,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
-  GuestShareId,
   type GuestRedeemRequest,
-  type GuestStreamEvent,
   type GuestSubmitRequest,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2GetTurnItemResult,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,10 +55,21 @@ import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts"
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
-import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { boundedSnapshotResponseFields } from "../orchestration-v2/ThreadStream.ts";
 import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "../orchestration-v2/threadHistoryPaging.ts";
+import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
+import {
+  boundedSnapshotResponseFields,
+  withLiveTextDeltas,
+} from "../orchestration-v2/ThreadStream.ts";
+import {
+  compactHistoryPageForWire,
+  compactThreadStreamItemForWire,
+  isToolOutputExpired,
+  makeLiveBodyDeduper,
   projectThreadProjectionForWire,
   projectTurnItemForDetail,
   threadStreamEventItem,
@@ -74,8 +91,6 @@ import {
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
 const SHARE_ID_BYTES = 16;
 const INVITE_SIGNATURE_BYTES = 16;
-const SNAPSHOT_ROW_LIMIT = 600;
-const SNAPSHOT_USER_TURN_LIMIT = 20;
 // Shares with no open guest stream whose sent image replies are still kept.
 const SHARED_THREAD_REPLIES_LIMIT = 64;
 // How soon an open read notices that its link stopped working, such as Connect no longer serving
@@ -169,6 +184,9 @@ export class GuestShareService extends Context.Service<
         readonly compactTurnItems?: boolean;
         readonly dedupeBodies?: boolean;
         readonly compactIds?: boolean;
+        readonly textDeltas?: boolean;
+        readonly compactItemBodies?: boolean;
+        readonly pruneOffWindowMessages?: boolean;
       },
     ) => Effect.Effect<Stream.Stream<GuestStreamEvent>, GuestShareAccessError>;
     /** The file of an HTML render in the shared thread, and its title. */
@@ -185,6 +203,7 @@ export class GuestShareService extends Context.Service<
     readonly history: (
       session: string,
       cursor: string,
+      options?: { readonly compactItemBodies?: boolean },
     ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, GuestShareAccessError>;
     /** A command's output frames, as the owner's expanded row gets them, until the link ends. */
     readonly commandOutput: (
@@ -226,15 +245,18 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** A guest sees that a file changed, never the text of the change, whatever its status. */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+/** Guests see the command preview and changed filenames, without host log paths or file diffs. */
+const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "command_execution" && item.savedOutputPath) {
+    return { ...item, savedOutputPath: null };
+  }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
+const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }>(
   row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
+): Row => ({ ...row, item: guestTurnItem(row.item) });
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -300,9 +322,29 @@ const make = Effect.gen(function* () {
     return decodeSessionClaims(base64UrlDecodeUtf8(parts.payload));
   });
 
-  const connectHostname = managedEndpoint.inspectConnector.pipe(
-    Effect.map((facts) => facts?.hostname ?? null),
-  );
+  // Concurrent requests share one in-flight inspection, never a finished one, so a host that stops
+  // serving the link is noticed on the next request. Uninterruptible between publishing the
+  // Deferred and settling it: one left unsettled would hang every later guest request.
+  let inFlightHostname: Deferred.Deferred<string | null, "retry"> | null = null;
+  const connectHostname: Effect.Effect<string | null> = Effect.uninterruptibleMask((restore) => {
+    if (inFlightHostname !== null) {
+      // The leading request was interrupted: inspect again rather than fail this one.
+      return restore(Deferred.await(inFlightHostname)).pipe(
+        Effect.catch(() => restore(connectHostname)),
+      );
+    }
+    const deferred = Deferred.makeUnsafe<string | null, "retry">();
+    inFlightHostname = deferred;
+    return restore(managedEndpoint.inspectConnector).pipe(
+      Effect.map((facts) => facts?.hostname ?? null),
+      Effect.onExit((exit) => {
+        inFlightHostname = null;
+        return Exit.isSuccess(exit)
+          ? Deferred.succeed(deferred, exit.value)
+          : Deferred.fail(deferred, "retry");
+      }),
+    );
+  });
   // A beta: while it is off, no link opens and every guest request is refused.
   const sharingEnabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.guestSharingEnabled),
@@ -556,13 +598,21 @@ const make = Effect.gen(function* () {
       readonly compactTurnItems?: boolean;
       readonly dedupeBodies?: boolean;
       readonly compactIds?: boolean;
+      readonly textDeltas?: boolean;
+      readonly compactItemBodies?: boolean;
+      readonly pruneOffWindowMessages?: boolean;
     },
   ) {
     const { thread, share } = yield* authorize(session, "session");
+    const dedupeBodies = options?.dedupeBodies === true;
+    const textDeltas = options?.textDeltas === true;
+    const compactItemBodies = options?.compactItemBodies === true;
+    const pruneOffWindowMessages = options?.pruneOffWindowMessages === true;
     const snapshot = yield* orchestrator
       .getThreadSnapshotWindow(thread.id, {
-        rowLimit: SNAPSHOT_ROW_LIMIT,
-        userTurnLimit: SNAPSHOT_USER_TURN_LIMIT,
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        pruneOffWindowMessages,
       })
       .pipe(Effect.mapError(() => inactive));
     // The share can end between authorize and this read; the live tail starts after it.
@@ -583,31 +633,24 @@ const make = Effect.gen(function* () {
 
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
-    const live = orchestrator
+    const liveThreadItems: Stream.Stream<OrchestrationV2ThreadStreamItem> = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
         Stream.map(threadStreamEventItem),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,
-        Stream.map((item): ReadonlyArray<GuestStreamEvent> => {
-          if (item.kind !== "event") return [];
-          if (endsShare(item.event)) return [ended];
+        Stream.filter(
+          (item): item is Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }> =>
+            item.kind === "event",
+        ),
+        Stream.map((item) => {
+          if (endsShare(item.event)) return item;
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
-          const shown =
-            item.event.type === "turn-item.updated"
-              ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
-              : item;
-          const updated = threadOf(item.event);
-          const view = updated === null ? null : viewOf(updated);
-          return view === null
-            ? [{ type: "thread", item: shown }]
-            : [
-                { type: "thread", item: shown },
-                { type: "view", view },
-              ];
+          return item.event.type === "turn-item.updated"
+            ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
+            : item;
         }),
-        Stream.flattenIterable,
         // A failed read closes the response without `ended`: the browser reconnects, and
         // `authorize` decides whether the link still works.
         Stream.catchCause(() => Stream.empty),
@@ -619,20 +662,54 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        turnItems: snapshot.projection.turnItems.map(guestTurnItem),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
       }),
+      pruneOffWindowMessages,
     });
-    const openingSnapshot = {
-      kind: "snapshot" as const,
+    const openingSnapshot: OrchestrationV2ThreadStreamItem = {
+      kind: "snapshot",
       snapshotSequence: snapshot.snapshotSequence,
       ...boundedSnapshotResponseFields({
         bounded,
         compactTurnItems: options?.compactTurnItems === true,
-        dedupeBodies: options?.dedupeBodies === true,
+        dedupeBodies,
         compactIds: options?.compactIds === true,
+        compactItemBodies,
       }),
     };
+    const withWireEncoding = <E, R>(
+      items: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+    ) => {
+      const withDeltas = textDeltas ? withLiveTextDeltas(items) : items;
+      const compacted = compactItemBodies
+        ? Stream.map(withDeltas, compactThreadStreamItemForWire)
+        : withDeltas;
+      return dedupeBodies
+        ? Stream.suspend(() => Stream.map(compacted, makeLiveBodyDeduper()))
+        : compacted;
+    };
+    const live: Stream.Stream<GuestStreamEvent> = Stream.succeed(openingSnapshot).pipe(
+      Stream.concat(liveThreadItems),
+      withWireEncoding,
+      // `openingSnapshot` is emitted in `opening` below; passing it through here seeds delta/dedupe state.
+      Stream.drop(1),
+      Stream.map((item): ReadonlyArray<GuestStreamEvent> => {
+        if (item.kind === "event") {
+          if (endsShare(item.event)) return [ended];
+          const updated = threadOf(item.event);
+          const view = updated === null ? null : viewOf(updated);
+          if (view !== null) {
+            return [
+              { type: "thread", item },
+              { type: "view", view },
+            ];
+          }
+        }
+        return [{ type: "thread", item }];
+      }),
+      Stream.flattenIterable,
+    );
     const opening: ReadonlyArray<GuestStreamEvent> = [
       { type: "view", view: initialView },
       { type: "thread", item: openingSnapshot },
@@ -716,7 +793,8 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    const detail = projectTurnItemForDetail(withoutFileText(item));
+    if (isToolOutputExpired(item)) return yield* unavailable;
+    const detail = projectTurnItemForDetail(guestTurnItem(item));
     observe?.("guestDetail", [detail]);
     return { item: detail };
   });
@@ -724,6 +802,7 @@ const make = Effect.gen(function* () {
   const history = Effect.fn("GuestShareService.history")(function* (
     session: string,
     cursor: string,
+    options?: { readonly compactItemBodies?: boolean },
   ) {
     const { thread, share } = yield* authorize(session, "session");
     const page = yield* orchestrator
@@ -734,7 +813,8 @@ const make = Effect.gen(function* () {
       page.items.map((row) => row.item),
     );
     observe?.("guestHistory", page.items);
-    return { ...page, items: page.items.map(rowWithoutFileText) };
+    const stripped = { ...page, items: page.items.map(guestTurnItemRow) };
+    return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (
@@ -761,6 +841,7 @@ const make = Effect.gen(function* () {
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
     return commandOutputs.subscribe({ threadId: item.threadId, itemId: item.id }).pipe(
+      Stream.map((frame) => (frame.savedOutputPath ? { ...frame, savedOutputPath: null } : frame)),
       // A lost hub stream ends the output; the row reloads it when reopened.
       Stream.catchCause(() => Stream.empty),
       Stream.interruptWhen(Effect.raceAll([shareEnded, untilExpiry, untilRevoked(session)])),

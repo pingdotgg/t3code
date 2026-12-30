@@ -2,7 +2,6 @@ import {
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
-  TrimmedNonEmptyString,
   type AcpRegistryManagedBinaryUninstallInput,
   type AcpRegistryManagedBinaryUninstallResult,
   type AcpRegistryPrepareInput,
@@ -10,7 +9,8 @@ import {
   type AcpRegistrySearchInput,
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -27,6 +27,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,7 +37,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -48,6 +49,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -341,13 +343,24 @@ function withPreferredPath(
   };
 }
 
+// Open terminals per npm install root on their PATH. Pruning keeps every listed version until the next
+// start, even at zero; repairs only wait for open terminals.
+const openTerminalsByNpmRoot = new Map<string, number>();
+// Keeps a terminal from looking up a command between a repair's last use check and the end of its swap.
+const npmSwapTurn = Semaphore.makeUnsafe(1);
+
+/** The scope is the terminal's lifetime: its npm installs are not repaired until it closes. */
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
     readonly toolsDir: string;
     readonly platform: NodeJS.Platform;
     readonly architecture: NodeJS.Architecture;
-  }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
+  }): Effect.fn.Return<
+    ReadonlyArray<string>,
+    never,
+    FileSystem.FileSystem | Path.Path | Scope.Scope
+  > {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
@@ -361,6 +374,16 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         Effect.orElseSucceed(() => []),
       );
     const directories: Array<string> = [];
+    const holdNpmInstall = (root: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 0) + 1);
+        }),
+        () =>
+          Effect.sync(() => {
+            openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 1) - 1);
+          }),
+      );
 
     for (const receiptFile of (yield* fileSystem
       .readDirectory(packageReceiptsDirectory)
@@ -382,9 +405,19 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
             ...(receipt.value.distribution === "npx" && input.platform === "win32" ? [] : ["bin"]),
           ) &&
         path.dirname(receipt.value.executablePath) === receipt.value.binDirectory &&
-        (yield* fileSystem
-          .exists(receipt.value.executablePath)
-          .pipe(Effect.orElseSucceed(() => false)))
+        (yield* fileSystem.exists(receipt.value.executablePath).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.tap((exists) =>
+            exists && receipt.value.distribution === "npx"
+              ? holdNpmInstall(
+                  input.platform === "win32"
+                    ? receipt.value.binDirectory
+                    : path.dirname(receipt.value.binDirectory),
+                )
+              : Effect.void,
+          ),
+          npmSwapTurn.withPermits(1),
+        ))
       ) {
         directories.push(receipt.value.binDirectory);
       }
@@ -496,6 +529,8 @@ export interface ResolvedAcpRegistryAgent {
   readonly agent?: AcpRegistryAgent;
   readonly distribution: AcpRegistryDistributionKind | "local";
   readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+  /** Reinstalls a managed npm package after startup fails, up to the repair limit. */
+  readonly repairInstall?: Effect.Effect<void, AcpRegistryError>;
 }
 
 export type AcpRegistryInspection =
@@ -568,11 +603,13 @@ const layer = (options: AcpRegistryCatalogOptions) =>
 export const layerFromHost = Layer.merge(
   Layer.unwrap(
     Effect.gen(function* () {
-      const { paths } = yield* ProviderHost.ProviderHost;
+      const { paths, isBaseDirShared } = yield* ProviderHost.ProviderHost;
       const path = yield* Path.Path;
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
+        // A host that cannot tell may share the tools with a running server.
+        isToolsDirShared: isBaseDirShared ?? Effect.succeed(true),
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
       });
@@ -586,6 +623,8 @@ export interface AcpRegistryCatalogOptions {
   readonly toolsDir: string;
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
+  /** Whether another process may be running installs from `toolsDir`; old npm installs stay while it does. */
+  readonly isToolsDirShared?: Effect.Effect<boolean>;
   readonly registryUrl?: string;
 }
 
@@ -721,11 +760,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const architecture = yield* HostProcess.Architecture;
   const hostEnvironment = yield* HostProcess.Environment;
   const executableResolver = yield* SpawnExecutableResolution;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const resolveExecutable = Effect.fn("AcpRegistryCatalog.resolveExecutable")(function* (
     command: string,
     environment: NodeJS.ProcessEnv,
   ) {
-    return yield* Effect.promise(async () => executableResolver(command, platform, environment));
+    const expanded = expandHomePath(command, homeDirectory);
+    return yield* Effect.promise(async () => executableResolver(expanded, platform, environment));
   });
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
@@ -779,11 +820,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const registrySemaphore = yield* Semaphore.make(1);
   // Long installs must only block operations on the same agent.
   const installPermits = new Map<string, Semaphore.Semaphore>();
-  const withInstallPermit = (agentId: string) => {
+  const installPermit = (agentId: string) => {
     const permit = installPermits.get(agentId) ?? Semaphore.makeUnsafe(1);
     installPermits.set(agentId, permit);
-    return permit.withPermits(1);
+    return permit;
   };
+  const withInstallPermit = (agentId: string) => installPermit(agentId).withPermits(1);
   const preparedBinaryReservations = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
   const runtimeTempDir = input.runtimeTempDir;
@@ -1530,6 +1572,197 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // Every registry version installs into its own directory, so upgrades leave the old ones behind.
+  const isToolsDirShared = input.isToolsDirShared ?? Effect.succeed(false);
+  const npmLeases = new Map<string, number>();
+  const leaseNpmInstall = (agent: AcpRegistryAgent) => {
+    const root = packageInstallRoot(agent, "npx");
+    return Effect.acquireRelease(
+      Effect.sync(() => {
+        npmLeases.set(root, (npmLeases.get(root) ?? 0) + 1);
+      }),
+      () =>
+        Effect.sync(() => {
+          const remaining = (npmLeases.get(root) ?? 1) - 1;
+          if (remaining > 0) npmLeases.set(root, remaining);
+          else npmLeases.delete(root);
+        }),
+    );
+  };
+
+  const readNpmReceiptVersions = Effect.gen(function* () {
+    const versions = new Map<string, Set<string>>();
+    for (const receiptFile of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
+      const receipt = yield* fileSystem
+        .readFileString(path.join(packageReceiptsDirectory, receiptFile))
+        .pipe(Effect.map(decodePackageInstallReceipt), Effect.orElseSucceed(Option.none));
+      if (Option.isNone(receipt) || receipt.value.distribution !== "npx") continue;
+      const agentVersions = versions.get(receipt.value.agentId) ?? new Set<string>();
+      versions.set(
+        receipt.value.agentId,
+        agentVersions.add(encodeURIComponent(receipt.value.agentVersion)),
+      );
+    }
+    return versions;
+  }).pipe(Effect.orElseSucceed(() => new Map<string, Set<string>>()));
+
+  // Best effort, with the agent's install permit held. Another server on the same tools may be running
+  // or installing any version, so check for one before reading the receipts that name the kept ones.
+  const pruneNpmInstalls = Effect.fn("AcpRegistryCatalog.pruneNpmInstalls")(function* (
+    agentId: string,
+  ) {
+    if (yield* isToolsDirShared) return;
+    const keptVersions = (yield* readNpmReceiptVersions).get(agentId);
+    if (keptVersions === undefined) return;
+    const agentRoot = path.join(installsDirectory, agentId);
+    const versions = yield* fileSystem
+      .readDirectory(agentRoot)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const version of versions) {
+      const versionRoot = path.join(agentRoot, version);
+      const npmRoot = path.join(versionRoot, "npm");
+      if (
+        keptVersions.has(version) ||
+        npmLeases.has(npmRoot) ||
+        openTerminalsByNpmRoot.has(npmRoot)
+      ) {
+        continue;
+      }
+      yield* fileSystem.remove(npmRoot, { recursive: true, force: true }).pipe(
+        Effect.andThen(fileSystem.readDirectory(versionRoot)),
+        Effect.flatMap((remaining) =>
+          remaining.length === 0
+            ? fileSystem.remove(versionRoot, { recursive: true })
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    }
+  });
+
+  // A previous run may have upgraded without pruning. Holding each agent's install permit before
+  // forking keeps sessions off the installs being pruned.
+  const npmAgentIds = Array.from((yield* readNpmReceiptVersions).keys());
+  for (const agentId of npmAgentIds) yield* installPermit(agentId).take(1);
+  yield* Effect.forkDetach(
+    Effect.forEach(
+      npmAgentIds,
+      (agentId) =>
+        pruneNpmInstalls(agentId).pipe(Effect.ensuring(installPermit(agentId).release(1))),
+      { discard: true },
+    ),
+  );
+
+  const npmPackageEnvironment = (packageRoot: string, environment: NodeJS.ProcessEnv) => ({
+    ...withoutNpmPrefix(environment, platform),
+    npm_config_prefix: packageRoot,
+  });
+
+  const installNpmPackage = Effect.fn("AcpRegistryCatalog.installNpmPackage")(function* (
+    packageRoot: string,
+    packageSpec: string,
+    managerPath: string,
+    environment: NodeJS.ProcessEnv,
+    extraArgs: ReadonlyArray<string> = [],
+  ) {
+    yield* runCommand(
+      managerPath,
+      ["install", "--global", packageSpec, "--prefix", packageRoot, ...extraArgs],
+      {
+        env: withPreferredPath(
+          npmPackageEnvironment(packageRoot, environment),
+          yield* managerBinDirectory(managerPath),
+          platform,
+        ),
+        timeout: PACKAGE_INSTALL_TIMEOUT,
+        truncatedOutputReason: "install_failed",
+      },
+    );
+  });
+
+  // npm can exit 0 without the native dependency even during repair. Allow later probes to retry,
+  // but bound reinstalls for commands that exit for unrelated reasons.
+  const npmRepairCounts = new Map<string, number>();
+  const repairNpmInstall = Effect.fn("AcpRegistryCatalog.repairNpmInstall")(
+    function* (
+      agent: AcpRegistryAgent,
+      packageSpec: string,
+      managerPath: string,
+      environment: NodeJS.ProcessEnv,
+      previousRepairs: number,
+    ) {
+      const packageRoot = packageInstallRoot(agent, "npx");
+      if ((npmRepairCounts.get(packageRoot) ?? 0) !== previousRepairs) return;
+      const requireUnused = Effect.gen(function* () {
+        if (
+          (yield* isToolsDirShared) ||
+          npmLeases.has(packageRoot) ||
+          (openTerminalsByNpmRoot.get(packageRoot) ?? 0) > 0
+        ) {
+          return yield* new AcpRegistryError({
+            reason: "install_failed",
+            detail: `Did not reinstall ACP Registry agent ${agent.id} because a session, terminal or another T3 Code server may be using it.`,
+          });
+        }
+      });
+      yield* requireUnused;
+      // Installing in place would expose half-replaced files to anything that starts meanwhile.
+      const temporaryRoot = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(packageRoot),
+          prefix: ".npm-repair-",
+        }),
+        (directory) =>
+          fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+      );
+      const stagedRoot = path.join(temporaryRoot, "npm");
+      const previousRoot = path.join(temporaryRoot, "previous");
+      yield* fileSystem.makeDirectory(stagedRoot);
+      yield* installNpmPackage(stagedRoot, packageSpec, managerPath, environment, [
+        "--include=optional",
+      ]);
+      const staged = yield* discoverNpmGlobalPackage(
+        agent,
+        packageSpec,
+        managerPath,
+        stagedRoot,
+        npmPackageEnvironment(stagedRoot, environment),
+      );
+      if (Option.isNone(staged)) {
+        return yield* new AcpRegistryError({
+          reason: "install_failed",
+          detail: `ACP Registry reinstalled ${packageSpec}, but could not resolve its global command.`,
+        });
+      }
+      const swap = fileSystem
+        .rename(packageRoot, previousRoot)
+        .pipe(
+          Effect.andThen(
+            fileSystem
+              .rename(stagedRoot, packageRoot)
+              .pipe(
+                Effect.onError(() =>
+                  fileSystem.rename(previousRoot, packageRoot).pipe(Effect.ignore),
+                ),
+              ),
+          ),
+          Effect.uninterruptible,
+        );
+      yield* requireUnused.pipe(Effect.andThen(swap), npmSwapTurn.withPermits(1));
+      npmRepairCounts.set(packageRoot, previousRepairs + 1);
+    },
+    Effect.scoped,
+    Effect.mapError((cause) =>
+      isAcpRegistryError(cause)
+        ? cause
+        : new AcpRegistryError({
+            reason: "install_failed",
+            detail: "Could not replace the managed npm install.",
+            cause,
+          }),
+    ),
+  );
+
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
     distribution: "npx" | "uvx",
@@ -1560,7 +1793,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     );
     const packageEnvironment =
       distribution === "npx"
-        ? { ...withoutNpmPrefix(environment, platform), npm_config_prefix: packageRoot }
+        ? npmPackageEnvironment(packageRoot, environment)
         : {
             ...environment,
             UV_TOOL_DIR: packageRoot,
@@ -1593,21 +1826,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return existing.value;
     }
 
-    const managerDirectory = yield* managerBinDirectory(managerPath);
-    const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
     if (distribution === "npx") {
-      yield* runCommand(
-        managerPath,
-        ["install", "--global", packageSpec, "--prefix", packageRoot],
-        {
-          env: installEnvironment,
-          timeout: PACKAGE_INSTALL_TIMEOUT,
-          truncatedOutputReason: "install_failed",
-        },
-      );
+      yield* installNpmPackage(packageRoot, packageSpec, managerPath, environment);
     } else {
+      const managerDirectory = yield* managerBinDirectory(managerPath);
       yield* runCommand(managerPath, ["tool", "install", "--force", packageSpec], {
-        env: installEnvironment,
+        env: withPreferredPath(packageEnvironment, managerDirectory, platform),
         timeout: PACKAGE_INSTALL_TIMEOUT,
         truncatedOutputReason: "install_failed",
       });
@@ -1628,6 +1852,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
+      yield* pruneNpmInstalls(agent.id);
       return installed.value;
     }
 
@@ -1976,7 +2201,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     function* (input) {
       const { index: registry } = yield* recentRegistry();
       const ranked = [];
-      const managerAvailability = new Map<string, boolean>();
+      // Agents whose npm or uv is missing stay listed; `prepare` reports the missing runner.
       for (const agent of registry.agents) {
         const distribution = resolveAcpRegistryDistribution({
           agent,
@@ -1985,15 +2210,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
         const rank = searchRank(agent, input.query);
         if (distribution === undefined || rank === undefined) continue;
-        const packageManager = packageManagerFor(distribution.kind);
-        if (packageManager !== undefined) {
-          let available = managerAvailability.get(packageManager);
-          if (available === undefined) {
-            available = (yield* resolveExecutable(packageManager, hostEnvironment)) !== undefined;
-            managerAvailability.set(packageManager, available);
-          }
-          if (!available) continue;
-        }
         ranked.push({ agent, distribution, rank });
       }
       ranked.sort(
@@ -2209,6 +2425,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     let command: string;
     let args: ReadonlyArray<string>;
     let commandBinDirectory: string | undefined;
+    let repairInstall: ResolvedAcpRegistryAgent["repairInstall"];
+    const scope = yield* Effect.scope;
     const effectiveEnvironment = environment ?? hostEnvironment;
     const commandOverride = settings.commandPath.trim();
     if (commandOverride.length > 0) {
@@ -2222,12 +2440,38 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       command = resolvedOverride;
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
+      // The lease is taken under the install permit so a concurrent upgrade cannot prune this version first.
       const installed = yield* withInstallPermit(agent.id)(
         ensureGlobalPackage(
           agent,
           distribution.kind,
           distribution.packageName!,
           effectiveEnvironment,
+        ).pipe(
+          Effect.tap(
+            Effect.fnUntraced(function* (receipt) {
+              if (distribution.kind !== "npx") return;
+              const leaseScope = yield* Scope.fork(scope);
+              yield* leaseNpmInstall(agent).pipe(Scope.provide(leaseScope));
+              // Read under the permit, so a launch from before a concurrent repair may still retry.
+              const previousRepairs = npmRepairCounts.get(packageInstallRoot(agent, "npx")) ?? 0;
+              if (previousRepairs >= 3) return;
+              // Release only the failed launch's lease. Other probes or sessions may still use it.
+              repairInstall = Scope.close(leaseScope, Exit.void).pipe(
+                Effect.andThen(
+                  withInstallPermit(agent.id)(
+                    repairNpmInstall(
+                      agent,
+                      receipt.packageSpec,
+                      receipt.managerPath,
+                      effectiveEnvironment,
+                      previousRepairs,
+                    ).pipe(Effect.andThen(leaseNpmInstall(agent)), Scope.provide(scope)),
+                  ),
+                ),
+              );
+            }),
+          ),
         ),
       );
       command = installed.executablePath;
@@ -2265,6 +2509,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         cwd,
         env: spawnEnvironment,
       },
+      ...(repairInstall === undefined ? {} : { repairInstall }),
     } satisfies ResolvedAcpRegistryAgent;
   });
 

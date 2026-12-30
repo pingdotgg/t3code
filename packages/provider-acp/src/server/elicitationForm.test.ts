@@ -100,13 +100,50 @@ describe("parseElicitationForm", () => {
     });
   });
 
+  it("asks each titled field its own question when a form has several fields", () => {
+    const message =
+      "Audit of web-1: SSH accepts passwords and root login. Two updates are pending.";
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          changes: {
+            type: "array",
+            title: "Which changes should I make?",
+            items: { anyOf: [{ const: "updates", title: "Install updates" }] },
+          },
+          console: {
+            type: "string",
+            title: "Can you reach the provider console?",
+            oneOf: [
+              { const: "yes", title: "Yes" },
+              { const: "no", title: "No" },
+            ],
+          },
+          details: { type: "string", title: "Maintenance window" },
+        },
+      },
+      message,
+    );
+    assert(form !== undefined);
+    // The message follows the first title, so a long one cannot push the question out of view.
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.question),
+      [
+        `Which changes should I make?\n\n${message}`,
+        "Can you reach the provider console?",
+        "Maintenance window",
+      ],
+    );
+  });
+
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
     const form = parseElicitationForm(
       {
         type: "object",
         properties: {
-          targets: { type: "array", minItems: 1, items },
+          targets: { type: "array", minItems: 1, maxItems: 1, items },
           extras: { type: "array", items },
           platforms: { type: "array", minItems: 1, items },
           pair: { type: "array", minItems: 2, items },
@@ -125,6 +162,8 @@ describe("parseElicitationForm", () => {
         ["pair", true, 2],
       ],
     );
+    assert.deepInclude(form.questions[0], { maxSelections: 1 });
+    assert.isUndefined(form.content({ targets: ["web", "mobile"], pair: ["web", "mobile"] }));
     assert.isUndefined(form.content({ targets: ["web"], pair: ["web"] }));
     assert.deepStrictEqual(
       form.content({ targets: ["web"], extras: [], platforms: [], pair: ["web", "mobile"] }),
@@ -161,6 +200,36 @@ describe("parseElicitationForm", () => {
       threshold: 0.5,
     });
     assert.isUndefined(form.content({ limit: "", ratio: "", retries: "", threshold: "0.5" }));
+  });
+
+  it("refuses an integer answer that a JSON number would round", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: { limit: { type: "integer" }, id: { type: "integer" } },
+        required: ["id"],
+      },
+      "Pick a record",
+    );
+    assert(form !== undefined);
+    const sent = (id: string) => form.content({ id })?.id;
+
+    assert.isUndefined(form.content({ id: "9007199254740993" }));
+    assert.isUndefined(form.content({ id: "0x20000000000001" }));
+    assert.isUndefined(form.content({ id: `1.${"0".repeat(400)}1` }));
+    assert.isUndefined(form.content({ id: "1e-400" }));
+    assert.deepStrictEqual(form.content({ limit: "-9007199254740993", id: "9007199254740992" }), {
+      id: 9007199254740992,
+    });
+
+    assert.strictEqual(sent("-9007199254740992"), -9007199254740992);
+    assert.strictEqual(sent("0x20000000000000"), 9007199254740992);
+    assert.strictEqual(sent("12.50e1"), 125);
+    assert.strictEqual(sent("1e23"), 1e23);
+    assert.strictEqual(sent("-0.0"), -0);
+    // Quadratic if trailing zeros are stripped with a backtracking /0+$/.
+    assert.strictEqual(sent(`${"0".repeat(144_000)}1`), 1);
+    assert.strictEqual(sent(`1${"0".repeat(144_000)}e-144000`), 1);
   });
 
   it("lets optional boolean and single-choice fields be skipped", () => {

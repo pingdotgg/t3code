@@ -1,5 +1,7 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { OPEN_MODAL_DIALOG_SELECTOR, OPEN_SHEET_SELECTOR } from "~/lib/openModal";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { splitTransferredFiles } from "./workspaceFileDrop";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -24,14 +26,10 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   '[role="switch"]',
   '[role="tab"]',
 ].join(",");
-// Closed popups can stay mounted; match only open or closing layers.
+
 export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
-  '[role="dialog"][aria-modal="true"]',
-  '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
-  '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
+  OPEN_MODAL_DIALOG_SELECTOR,
+  OPEN_SHEET_SELECTOR,
   '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="select-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="popover-popup"]:is([data-open],[data-ending-style])',
@@ -39,6 +37,14 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
   '[data-context-menu="true"]',
 ].join(",");
+
+/** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */
+export function isComposerBehindModal(doc: Document, chat: { readonly embedded: boolean }) {
+  return (
+    doc.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null ||
+    (!chat.embedded && doc.querySelector(OPEN_SHEET_SELECTOR) !== null)
+  );
+}
 
 /** Thread find leaves Escape to a focused terminal or preview and to an open model picker. */
 export const threadFindTakesEscape = (context: {
@@ -96,7 +102,7 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const base = event.key === " " ? "Space" : (surfaceShortcutKey(event) ?? event.key).toUpperCase();
   const key = event.shiftKey ? `Shift+${base}` : base;
   return event
     .composedPath()
@@ -107,22 +113,40 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
+// Chromium targets a paste at the selection, and a click on empty space can leave that in a nearby
+// button that does not have focus.
+function isPasteIntoUnfocusedControl(event: Event): boolean {
+  if (event.type !== "paste" || !event.isTrusted) return false;
+  let focused = eventDocument(event).activeElement;
+  while (focused) {
+    if (focused.closest(TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+    focused = focused.shadowRoot?.activeElement ?? null;
+  }
+  return true;
+}
+
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+  if (
+    eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
+    !isPasteIntoUnfocusedControl(event)
+  ) {
+    return false;
+  }
   const doc = eventDocument(event);
+  if (doc.fullscreenElement) return false;
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
-  if (event.isComposing) return false;
+  if (event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
+  if (!/^.$/u.test(event.key)) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
@@ -131,9 +155,26 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
-export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
-  if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
-  if (!shouldRedirectInputToComposer(event)) return null;
-  const text = event.clipboardData.getData("text/plain");
-  return text.length > 0 ? text : null;
+export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
+  const read = window.desktopBridge?.takeWslImagePaste;
+  return read &&
+    trusted &&
+    data.files.length === 0 &&
+    data.types.every((type) => type === "text/plain") &&
+    data.getData("text/plain") === ""
+    ? read
+    : undefined;
+}
+
+export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
+  const clipboardData = event.clipboardData;
+  if (!clipboardData) return false;
+  if (!shouldRedirectInputToComposer(event)) return false;
+  if (
+    clipboardData.getData("text/plain").length > 0 ||
+    wslImagePasteReader(clipboardData, event.isTrusted)
+  )
+    return true;
+  const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
+  return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }
