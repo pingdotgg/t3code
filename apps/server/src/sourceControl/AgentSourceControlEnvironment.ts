@@ -1,5 +1,3 @@
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -38,23 +36,16 @@ export const layer = Layer.effect(
     if (Option.isNone(identities) || Option.isNone(drivers)) {
       return none;
     }
-    const lastProvider = yield* Cache.make({
-      capacity: 512,
-      lookup: (_cwd: string) => Effect.succeed<SourceControlProviderKind | undefined>(undefined),
-    });
     return AgentSourceControlEnvironment.of({
       forCheckout: Effect.fn("AgentSourceControlEnvironment.forCheckout")(function* (cwd) {
-        // Git not answering is no sign that the checkout moved to another forge.
-        const identity = yield* identities.value.resolve(cwd).pipe(Effect.option);
-        const gitUnavailable = Option.isNone(identity);
-        const provider = gitUnavailable
-          ? yield* Cache.get(lastProvider, cwd)
-          : identity.value?.provider;
-        yield* Cache.set(lastProvider, cwd, provider);
-        if (provider === undefined) return NONE;
-        const driver = yield* drivers.value.get(provider);
+        // A checkout whose repository cannot be read gets nothing from its forge.
+        const identity = yield* identities.value
+          .resolve(cwd)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (identity?.provider === undefined) return NONE;
+        const driver = yield* drivers.value.get(identity.provider);
         if (driver?.agentEnvironment === undefined) return NONE;
-        return yield* driver.agentEnvironment(cwd, { gitUnavailable });
+        return yield* driver.agentEnvironment(cwd, identity.canonicalKey);
       }),
     });
   }),

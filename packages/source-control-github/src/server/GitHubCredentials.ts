@@ -185,11 +185,13 @@ export class GitHubCredentials extends Context.Service<
   {
     /**
      * The token for a repository on `host`, given as `owner/name` or just its owner. Without one,
-     * or for one Settings have no rule for, it is the host's account.
+     * or for one Settings have no rule for, it is the host's account. With `lastLoginOnStall`, a
+     * chosen login whose lookup gh did not finish keeps the token gh last gave for it.
      */
     readonly get: (
       host: string,
       repository?: string | null,
+      options?: { readonly lastLoginOnStall?: boolean },
     ) => Effect.Effect<GitHubCredential, GitHubCredentialUnavailableError>;
     /** The token saved in Settings for `host`, which outranks every other source. */
     readonly saved: (
@@ -248,6 +250,26 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
+  const cacheKey = (host: string, accounts: ReadonlyArray<string>) =>
+    [host, ...accounts].join("\u0000");
+
+  const invalidateHost = <A, E>(target: Cache.Cache<string, A, E>, host: string) =>
+    Cache.keys(target).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          [...keys].filter((key) => key === host || key.startsWith(`${host}\u0000`)),
+          (key) => Cache.invalidate(target, key),
+          { discard: true },
+        ),
+      ),
+    );
+
+  // Outlives the token cache, until gh says the login is gone or GitHub refuses a token.
+  const lastTokens = yield* Cache.make({
+    capacity: 32,
+    lookup: (_key: string) => Effect.succeed(Option.none<Redacted.Redacted<string>>()),
+  });
+
   const fromGh = (host: string, account: string | undefined) =>
     process
       .run({
@@ -301,6 +323,16 @@ export const make = Effect.gen(function* () {
               new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
             );
           },
+        ),
+        Effect.tap((token) =>
+          account === undefined
+            ? Effect.void
+            : Cache.set(lastTokens, cacheKey(host, [account]), Option.some(Redacted.make(token))),
+        ),
+        Effect.tapErrorTag("GitHubNotSignedInError", () =>
+          account === undefined
+            ? invalidateHost(lastTokens, host)
+            : Cache.invalidate(lastTokens, cacheKey(host, [account])),
         ),
       );
 
@@ -358,9 +390,6 @@ export const make = Effect.gen(function* () {
       Effect.map((token) => token.trim() || null),
     );
 
-  const cacheKey = (host: string, accounts: ReadonlyArray<string>) =>
-    [host, ...accounts].join("\u0000");
-
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
@@ -401,6 +430,23 @@ export const make = Effect.gen(function* () {
           : MISSING_TTL,
   });
 
+  // The error names the login whose own lookup stalled; gh may have just said another is signed out.
+  const lastLogin = Effect.fnUntraced(function* (
+    error: GitHubCliTimeoutError | GitHubCliFailedError,
+  ) {
+    const { host, account } = error;
+    if (account === undefined) return yield* error;
+    const token = yield* Cache.get(lastTokens, cacheKey(host, [account]));
+    if (Option.isNone(token)) return yield* error;
+    return {
+      host,
+      token: token.value,
+      source: "gh",
+      account,
+      fingerprint: yield* fingerprintOf(host, Redacted.value(token.value)),
+    } satisfies GitHubCredential;
+  });
+
   const saved = Effect.fn("GitHubCredentials.saved")(function* (rawHost: string) {
     const host = normalizeHost(rawHost);
     if (!isGitHubHost(host)) return yield* new GitHubNotSignedInError({ host });
@@ -418,15 +464,20 @@ export const make = Effect.gen(function* () {
   });
 
   return GitHubCredentials.of({
-    get: Effect.fn("GitHubCredentials.get")(function* (rawHost, repository) {
+    get: Effect.fn("GitHubCredentials.get")(function* (rawHost, repository, options) {
       const host = normalizeHost(rawHost);
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
       const choice = yield* hostChoice(host);
-      const credential = yield* Cache.get(
-        cache,
-        cacheKey(host, hostAccountsFor(choice, repository)),
-      );
+      const current = Cache.get(cache, cacheKey(host, hostAccountsFor(choice, repository)));
+      const credential = yield* options?.lastLoginOnStall === true
+        ? current.pipe(
+            Effect.catchTags({
+              GitHubCliTimeoutError: lastLogin,
+              GitHubCliFailedError: lastLogin,
+            }),
+          )
+        : current;
       const { account: _hostAccount, ...rules } = choice ?? {};
       return credential.source === "gh" &&
         credential.account !== undefined &&
@@ -438,15 +489,7 @@ export const make = Effect.gen(function* () {
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function (rawHost) {
       const host = normalizeHost(rawHost);
-      return Cache.keys(cache).pipe(
-        Effect.flatMap((keys) =>
-          Effect.forEach(
-            [...keys].filter((key) => key === host || key.startsWith(`${host}\u0000`)),
-            (key) => Cache.invalidate(cache, key),
-            { discard: true },
-          ),
-        ),
-      );
+      return Effect.andThen(invalidateHost(cache, host), invalidateHost(lastTokens, host));
     }),
   });
 });

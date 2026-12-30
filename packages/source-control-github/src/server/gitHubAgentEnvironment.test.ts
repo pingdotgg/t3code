@@ -182,20 +182,21 @@ describe("GitHubAgentEnvironment", () => {
 
   it.effect("repeats only the answers a stalled lookup leaves open", () => {
     let origin = "acme";
-    let gitRuns = 0;
     const stalled = new Set<string>();
     const signedOut = new Set<string>();
     return Effect.gen(function* () {
       const environmentFor = yield* GitHubAgentEnvironment.make;
-      const login = (options?: { readonly gitUnavailable?: boolean }) =>
-        environmentFor("/repo", options).pipe(Effect.map(({ GH_TOKEN }) => GH_TOKEN?.label));
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const login = (repositoryKey = "github.com/acme/web") =>
+        environmentFor("/repo", repositoryKey).pipe(Effect.map(({ GH_TOKEN }) => GH_TOKEN?.label));
       const tokenExpires = TestClock.adjust("6 minutes");
       expect(yield* login()).toBe("github.com/work");
 
-      // The server saw Git stall already, so Git is not waited for again.
-      const runsBefore = gitRuns;
-      expect(yield* login({ gitUnavailable: true })).toBe("github.com/work");
-      expect(gitRuns).toBe(runsBefore);
+      // The server found another repository here, so the remembered remotes are not its own.
+      stalled.add("git remote");
+      expect(yield* login("github.com/personal/web")).toBeUndefined();
+      stalled.clear();
+      expect(yield* login()).toBe("github.com/work");
 
       // A changed remote list counts even when the marks could not be read, and is remembered.
       origin = "personal";
@@ -216,7 +217,16 @@ describe("GitHubAgentEnvironment", () => {
       stalled.clear();
       signedOut.add("work");
       stalled.add("gh home");
-      expect(yield* login()).toBeUndefined();
+      expect(yield* login()).toBe("github.com/home");
+
+      // Any reader of the credential sees a sign-out, not only an agent's turn.
+      signedOut.clear();
+      stalled.clear();
+      yield* tokenExpires;
+      expect(yield* login()).toBe("github.com/work");
+      yield* tokenExpires;
+      signedOut.add("work");
+      expect((yield* credentials.get("github.com", "acme/web")).account).toBe("home");
       yield* tokenExpires;
       stalled.add("gh work");
       expect(yield* login()).toBeUndefined();
@@ -237,7 +247,6 @@ describe("GitHubAgentEnvironment", () => {
               process: {
                 run: (run) => {
                   const account = run.args.at(-1) ?? "";
-                  if (run.command === "git") gitRuns++;
                   if (stalled.has(`${run.command} ${run.command === "gh" ? account : run.args[0]}`))
                     return Effect.fail(
                       new VcsProcessTimeoutError({
