@@ -1,5 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,5 +86,84 @@ it.effect("keeps a sending tool from running until the session says it is approv
         ),
       ),
     );
+  }).pipe(Effect.provide(TandemApprovals.layer)),
+);
+
+const box = EnvironmentId.make("environment-box");
+const CallsToolkit = Toolkit.make(
+  Tool.make("t3_thread_send", {
+    parameters: Schema.Struct({
+      environmentId: OrchestratorMcpEnvironmentTarget,
+      message: Schema.String,
+    }),
+    success: Schema.Struct({ in: Schema.String }),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+  }),
+  Tool.make("t3_settings_update", {
+    parameters: Schema.Struct({ patch: Schema.Record(Schema.String, Schema.Unknown) }),
+    success: Schema.Struct({ in: Schema.String }),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+  }),
+);
+const here = () => Effect.succeed({ in: "here" });
+
+it.effect("checks a send to a linked machine, and only the settings that change access", () =>
+  Effect.gen(function* () {
+    const checked = yield* Ref.make<ReadonlyArray<string>>([]);
+    const approvals = yield* TandemApprovals.TandemApprovals;
+    yield* approvals.serve({
+      check: ({ action, tool }) =>
+        Ref.update(checked, (all) => [...all, `${tool}: ${action}`]).pipe(
+          Effect.as("refused" as const),
+        ),
+      declined: () => Effect.void,
+    });
+    yield* Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const refuses = (name: string, input: Record<string, unknown>) =>
+        Effect.map(
+          server.callTool({ name, arguments: input }),
+          (result) => "isError" in result && result.isError === true,
+        );
+      const send = { message: "Fix it" };
+      const settings = (patch: Record<string, unknown>) => refuses("t3_settings_update", { patch });
+      const server1 = { files: { transport: { type: "stdio", command: "files" } } };
+      assert.isTrue(yield* refuses("t3_thread_send", { ...send, environmentId: box }));
+      // Here, the service knows the target and checks for itself.
+      assert.isFalse(yield* refuses("t3_thread_send", send));
+      assert.isFalse(
+        yield* refuses("t3_thread_send", { ...send, environmentId: caller.environmentId }),
+      );
+      assert.isTrue(yield* settings({ mcpServers: server1 }));
+      assert.isTrue(yield* settings({ projectSettingsOverrides: { p: { mcpServers: server1 } } }));
+      assert.isTrue(yield* settings({ tandemLiveSession: false }));
+      assert.isFalse(yield* settings({ tandemAnswerOnScreen: true }));
+      assert.isFalse(
+        yield* settings({ projectSettingsOverrides: { p: { responseStreamingMode: "off" } } }),
+      );
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provide(
+        McpHttpServer.toolkitRegistration(
+          CallsToolkit,
+          McpToolAccess.toLayer(CallsToolkit, {
+            t3_thread_send: McpToolAccess.reads(here),
+            t3_settings_update: McpToolAccess.reads(here),
+          }),
+        ).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        ),
+      ),
+    );
+    assert.deepStrictEqual(yield* Ref.get(checked), [
+      "t3_thread_send: send",
+      "t3_settings_update: change-access",
+      "t3_settings_update: change-access",
+      "t3_settings_update: change-access",
+    ]);
   }).pipe(Effect.provide(TandemApprovals.layer)),
 );

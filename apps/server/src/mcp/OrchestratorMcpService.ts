@@ -5537,9 +5537,8 @@ const make = Effect.gen(function* () {
               input: { to: target.thread.title, message: input.message },
             })
           : ("free" as const);
-      if (approval === "refused") {
-        return yield* failure("invalid_request", TandemApprovals.NOT_APPROVED);
-      }
+      const refused = TandemApprovals.refusal(approval);
+      if (refused !== undefined) return yield* failure("invalid_request", refused);
       const tandem =
         approval === "approved"
           ? ("final" as const)

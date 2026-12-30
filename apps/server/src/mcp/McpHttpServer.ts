@@ -63,6 +63,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -1858,24 +1859,30 @@ const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(functio
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const tool = options.tool.name;
-      const action = TandemApprovals.irreversibleAction(tool);
-      if (action === undefined) return server.addTool(options);
       return server.addTool({
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-          const thread = Option.getOrUndefined(invocation)?.thread;
-          if (thread !== undefined) {
-            const verdict = yield* approvals.check({
-              threadId: thread.threadId,
-              action,
-              tool,
-              input: payload,
-            });
-            if (verdict === "refused") {
+          const scope = Option.getOrUndefined(invocation);
+          const action = TandemApprovals.irreversibleAction(
+            tool,
+            payload,
+            scope !== undefined &&
+              PeerForwarding.remoteTarget(scope, payload?.environmentId) !== undefined,
+          );
+          if (scope?.thread !== undefined && action !== undefined) {
+            const refused = TandemApprovals.refusal(
+              yield* approvals.check({
+                threadId: scope.thread.threadId,
+                action,
+                tool,
+                input: payload,
+              }),
+            );
+            if (refused !== undefined) {
               return new McpSchema.CallToolResult({
                 isError: true,
-                content: [{ type: "text", text: TandemApprovals.NOT_APPROVED }],
+                content: [{ type: "text", text: refused }],
               });
             }
           }

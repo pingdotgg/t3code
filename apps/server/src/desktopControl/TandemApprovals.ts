@@ -10,8 +10,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
-/** The Hub's tools that send, delete or change access. `t3_thread_send` asks for itself. */
+/** The Hub's tools that send, delete or change access. */
 const IRREVERSIBLE_TOOLS: Readonly<Record<string, TandemIrreversibleAction>> = {
   t3_messaging_send: "send",
   slack_send_message: "send",
@@ -33,8 +34,38 @@ const IRREVERSIBLE_TOOLS: Readonly<Record<string, TandemIrreversibleAction>> = {
   t3_mcp_server_update: "change-access",
 };
 
-export const irreversibleAction = (tool: string): TandemIrreversibleAction | undefined =>
-  Object.hasOwn(IRREVERSIBLE_TOOLS, tool) ? IRREVERSIBLE_TOOLS[tool] : undefined;
+/** Settings for the servers agents can call, and for whether bubbles are checked at all. */
+const ACCESS_SETTINGS = [
+  "mcpServers",
+  "setProjectMcpServer",
+  "removeProjectMcpServer",
+  "tandemLiveSession",
+];
+const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+const changesAccess = (patch: unknown) => {
+  if (!isRecord(patch)) return false;
+  if (ACCESS_SETTINGS.some((key) => Object.hasOwn(patch, key))) return true;
+  const projects = patch["projectSettingsOverrides"];
+  return (
+    isRecord(projects) &&
+    Object.values(projects).some((one) => isRecord(one) && Object.hasOwn(one, "mcpServers"))
+  );
+};
+
+/** What a tool call does that can't be undone. `elsewhere`: it runs on a linked machine. */
+export const irreversibleAction = (
+  tool: string,
+  input: unknown,
+  elsewhere: boolean,
+): TandemIrreversibleAction | undefined => {
+  if (Object.hasOwn(IRREVERSIBLE_TOOLS, tool)) return IRREVERSIBLE_TOOLS[tool];
+  // Here, sendToThread checks for itself, as only it knows whether the target is another thread.
+  if (tool === "t3_thread_send") return elsewhere ? "send" : undefined;
+  if (tool === "t3_settings_update" && isRecord(input) && changesAccess(input["patch"])) {
+    return "change-access";
+  }
+  return undefined;
+};
 
 export interface StepCall {
   readonly threadId: ThreadId;
@@ -44,12 +75,21 @@ export interface StepCall {
   readonly input: unknown;
 }
 
-/** `free`: not a bubble's call, so nothing to check. */
-export type Verdict = "free" | "approved" | "refused";
+/**
+ * `free`: not a bubble's call, so nothing to check. `off-board`: refused, and the session no longer
+ * knows the bubble, so it can't ask about it.
+ */
+export type Verdict = "free" | "approved" | "refused" | "off-board";
 
-/** What a bubble reads when its step had no approval. */
-export const NOT_APPROVED =
+const NOT_APPROVED =
   "Not done: this can't be undone, and the user has not approved it yet. Tandem knows what you want to do and asks them if it has to. Don't try another way. Tell them with tandem_speak_reply what is ready if you haven't, then end your turn: once they approve, you get a message that starts with [Approved by the user].";
+
+const OFF_BOARD =
+  "Not done: this can't be undone, and it needs the user's approval, which nobody can give here: this work is no longer on Tandem's board, as after The Hub restarts. Don't try another way. Tell them with tandem_speak_reply what is ready and that they can ask Tandem for it again, then end your turn.";
+
+/** What a bubble reads instead of its step, unless it may take it. */
+export const refusal = (verdict: Verdict): string | undefined =>
+  verdict === "refused" ? NOT_APPROVED : verdict === "off-board" ? OFF_BOARD : undefined;
 
 interface Answers {
   readonly check: (call: StepCall) => Effect.Effect<Verdict>;
