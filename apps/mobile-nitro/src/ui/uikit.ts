@@ -165,6 +165,7 @@ export async function showCameraError(title: string, error: unknown): Promise<vo
     if (open) t3Platform().openAppSettings();
     return;
   }
+  // Android reports a denial it can still ask about again as undetermined.
   if (permission === "undetermined" && String(error).includes("Camera access was denied.")) return;
   alert(title, m(msg("Could not open the camera.")));
 }

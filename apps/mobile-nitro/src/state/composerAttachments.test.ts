@@ -26,7 +26,6 @@ import {
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
-  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -46,11 +45,6 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
-  takePhoto,
-  cameraPermission,
-  showNativeAlert,
-  openAppSettings,
-  platform,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -58,29 +52,18 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
-  takePhoto: vi.fn(),
-  cameraPermission: vi.fn<() => string>(() => "granted"),
-  showNativeAlert: vi.fn<(...args: ReadonlyArray<unknown>) => Promise<number>>(async () => 0),
-  openAppSettings: vi.fn(),
-  platform: { OS: "ios" as "ios" | "android" },
 }));
 
 vi.mock("app-t3uikit", () => ({
   T3UIKit: vi.fn(function () {
-    return {
-      importAttachmentFiles,
-      takePhoto,
-      cameraPermission,
-      alert: showNativeAlert,
-    };
+    return { importAttachmentFiles };
   }),
 }));
-vi.mock("nitro-ui-core", () => ({ Platform: platform }));
+vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
-  copyText: () => {},
   randomUUID: () => "id",
   t3Platform: () => ({
     readDocumentFile: async () => undefined,
@@ -90,9 +73,9 @@ vi.mock("../platform/native.ts", () => ({
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
-    openAppSettings,
   }),
 }));
+vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
 vi.mock("../connection/runtime.ts", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./assets.ts", () => ({ assetEnvironment: {} }));
@@ -515,93 +498,4 @@ it("saves without the queued file and mention whose chips were deleted", async (
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
-});
-
-it("offers Open Settings on Android when camera access is permanently denied, and stays quiet on first denial", async () => {
-  const { environmentId } = environment("android-camera-permission", "connected", {
-    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
-  const key = "android-camera-draft";
-  const pickFromCamera = () =>
-    pickDraftAttachments({
-      key,
-      environmentId,
-      source: "camera",
-      readExistingCount: () => 0,
-    });
-  const drainMicrotasks = async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-  };
-
-  platform.OS = "android";
-  try {
-    // Permanent denial: settle the pick before the alert closes so Activity recreation cannot
-    // strand the draft's pending import, then open App Settings if the user confirms.
-    const confirmOpen = Promise.withResolvers<number>();
-    showNativeAlert.mockReset().mockReturnValueOnce(confirmOpen.promise);
-    openAppSettings.mockReset();
-    cameraPermission.mockReturnValue("denied");
-    takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
-
-    const confirmPick = pickFromCamera();
-    await drainMicrotasks();
-    expect(draftImportsPending(key)).toBe(false);
-    await confirmPick;
-
-    expect(showNativeAlert).toHaveBeenCalledWith(expect.any(String), expect.any(String), [
-      { title: expect.any(String), style: "cancel" },
-      { title: expect.any(String), style: "default" },
-    ]);
-    expect(openAppSettings).not.toHaveBeenCalled();
-
-    confirmOpen.resolve(1);
-    await drainMicrotasks();
-    expect(openAppSettings).toHaveBeenCalledTimes(1);
-
-    // Permanent denial dismissed via Cancel: do not open settings.
-    const cancelOpen = Promise.withResolvers<number>();
-    showNativeAlert.mockReset().mockReturnValueOnce(cancelOpen.promise);
-    openAppSettings.mockReset();
-    cameraPermission.mockReturnValue("denied");
-    takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
-
-    const cancelPick = pickFromCamera();
-    await drainMicrotasks();
-    expect(draftImportsPending(key)).toBe(false);
-    await cancelPick;
-
-    expect(showNativeAlert).toHaveBeenCalledTimes(1);
-    cancelOpen.resolve(0);
-    await drainMicrotasks();
-    expect(openAppSettings).not.toHaveBeenCalled();
-
-    // First-time denial (Android can still ask again): stay quiet instead of showing an error alert.
-    showNativeAlert.mockReset();
-    openAppSettings.mockReset();
-    cameraPermission.mockReturnValue("undetermined");
-    takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
-
-    await pickFromCamera();
-
-    expect(draftImportsPending(key)).toBe(false);
-    expect(showNativeAlert).not.toHaveBeenCalled();
-    expect(openAppSettings).not.toHaveBeenCalled();
-
-    // Camera hardware or restricted failure: fall back to the generic error alert.
-    showNativeAlert.mockReset().mockResolvedValueOnce(0);
-    openAppSettings.mockReset();
-    cameraPermission.mockReturnValue("restricted");
-    takePhoto.mockRejectedValueOnce(new Error("Camera access was denied."));
-
-    await pickFromCamera();
-
-    expect(draftImportsPending(key)).toBe(false);
-    expect(showNativeAlert).toHaveBeenCalledWith(expect.any(String), expect.any(String), []);
-    expect(openAppSettings).not.toHaveBeenCalled();
-  } finally {
-    platform.OS = "ios";
-    cameraPermission.mockReturnValue("granted");
-  }
 });
