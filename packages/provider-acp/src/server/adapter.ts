@@ -112,6 +112,7 @@ import {
   applyAcpAgentTerminalUpdate,
   decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
+  acpAgentMessageText,
   acpContentBlockDisplayText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
@@ -2223,11 +2224,11 @@ function acpRootSessionUpdateIngestsOutput(
   switch (update.sessionUpdate) {
     case "agent_message_chunk":
     case "agent_thought_chunk":
-      return (acpContentBlockDisplayText(update.content)?.length ?? 0) > 0;
+      return (acpAgentMessageText(update.content)?.length ?? 0) > 0;
     case "agent_message":
     case "agent_thought":
       return (update.content ?? []).some(
-        (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
+        (content) => (acpAgentMessageText(content)?.length ?? 0) > 0,
       );
     case "tool_call":
     case "tool_call_update":
@@ -2268,7 +2269,7 @@ function acpPostSettleContinuationOfferEvidence(
   }
   const update = notification.update;
   if (update.sessionUpdate === "agent_message_chunk") {
-    return (acpContentBlockDisplayText(update.content)?.trim().length ?? 0) > 0;
+    return (acpAgentMessageText(update.content)?.trim().length ?? 0) > 0;
   }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     return parseSessionUpdateEvent(notification).events.some((event) => {
@@ -5119,7 +5120,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
-            const text = acpContentBlockDisplayText(update.content);
+            const text = acpAgentMessageText(update.content);
             if (text !== undefined) {
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
             }
@@ -5129,7 +5130,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.content === undefined) return;
             const text = (update.content ?? [])
               .flatMap((content) => {
-                const display = acpContentBlockDisplayText(content);
+                const display = acpAgentMessageText(content);
                 return display === undefined ? [] : [display];
               })
               .join("\n");
@@ -8578,7 +8579,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const isDisplayableAssistantUpdate =
               (update.sessionUpdate === "agent_message_chunk" &&
-                acpContentBlockDisplayText(update.content) !== undefined) ||
+                acpAgentMessageText(update.content) !== undefined) ||
               (update.sessionUpdate === "agent_message" && update.content !== undefined);
             if (!isDisplayableAssistantUpdate) {
               return;
@@ -8641,14 +8642,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             case "agent_message_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpAgentMessageText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
             }
             case "agent_thought_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpAgentMessageText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
@@ -8660,7 +8661,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.content === undefined) break;
               const text = (update.content ?? [])
                 .flatMap((content) => {
-                  const display = acpContentBlockDisplayText(content);
+                  const display = acpAgentMessageText(content);
                   if (display === undefined) return [];
                   if (update.sessionUpdate !== "user_message") return [display];
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.

@@ -276,6 +276,11 @@ const boundedContentUri = (value: string | null | undefined): string => {
   return uri.toLowerCase().startsWith("data:") ? "" : uri;
 };
 
+// An agent can send its whole reply in one block or stream it in smaller pieces.
+export function acpAgentMessageText(content: EffectAcpSchema.ContentBlock): string | undefined {
+  return content.type === "text" ? content.text : acpContentBlockDisplayText(content);
+}
+
 export function acpContentBlockDisplayText(
   content: EffectAcpSchema.ContentBlock,
 ): string | undefined {

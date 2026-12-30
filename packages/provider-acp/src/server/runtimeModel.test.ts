@@ -4,6 +4,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
   applyAcpAgentTerminalUpdate,
+  acpAgentMessageText,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
   mergeToolCallState,
@@ -1000,6 +1001,16 @@ describe("AcpRuntimeModel", () => {
     expect(state!.outputBytes).toBeLessThanOrEqual(4 * projectedChars);
     expect(state!.outputBytes).toBe(Buffer.byteLength(state!.output));
     expect(state!.output.slice(-projectedChars)).toBe(full.slice(-projectedChars));
+  });
+
+  it("keeps a whole agent reply while bounding tool and embedded resource text", () => {
+    const text = "a".repeat(65_536) + " final line";
+    const block = { type: "text", text } as const;
+    expect(acpAgentMessageText(block)).toBe(text);
+    expect(acpContentBlockDisplayText(block)).toHaveLength(65_536);
+    expect(
+      acpAgentMessageText({ type: "resource", resource: { uri: "file:///report", text } }),
+    ).toHaveLength(65_536);
   });
 
   it("projects binary ACP content without retaining encoded payloads", () => {
