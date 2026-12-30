@@ -69,24 +69,54 @@ export const SKILL_MENTION_PATTERN = new RegExp(
 const MAY_HOLD_CODE = /`|~~~|\n(?: {4}|\t)/;
 
 /**
- * Blanks a message's code, keeping every offset. Sending can strip the first line's indentation,
- * so it never makes that line code: a draft and its sent message must name the same skills.
+ * Drops the mentions, given in text order, that sit in a message's code. Sending can strip the first
+ * line's indentation, so it never makes that line code: a draft and its sent message must agree.
  */
-export function blankMessageCode(text: string): string {
-  if (!MAY_HOLD_CODE.test(text)) return text;
+export function mentionsOutsideCode<T extends { readonly start: number }>(
+  text: string,
+  mentions: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const last = mentions.at(-1);
+  // Code around a mention opens before it, so most text needs no Markdown scan.
+  if (!last || !MAY_HOLD_CODE.test(text.slice(0, last.start))) return mentions;
   const body = text.trimStart();
-  return text.slice(0, text.length - body.length) + blankMarkdownCode(body, false);
+  const offset = text.length - body.length;
+  const prose = blankMarkdownCode(body, false);
+  return mentions.filter(({ start }) => prose[start - offset] !== " ");
 }
 
 function skillMatchesOutsideCode(text: string, pattern: RegExp) {
-  const mentions = Array.from(text.matchAll(pattern), (match) => ({
-    name: match[2] ?? "",
-    start: match.index + (match[1] ?? "").length,
-    end: match.index + match[0].length,
-  }));
-  if (mentions.length === 0) return mentions;
-  const prose = blankMessageCode(text);
-  return mentions.filter(({ start }) => prose[start] !== " ");
+  return mentionsOutsideCode(
+    text,
+    Array.from(text.matchAll(pattern), (match) => ({
+      name: match[2] ?? "",
+      start: match.index + (match[1] ?? "").length,
+      end: match.index + match[0].length,
+    })),
+  );
+}
+
+function closeOpenCodeBlock(text: string): string {
+  const leavesCodeOpen = (value: string) =>
+    mentionsOutsideCode(`${value}\n\nx`, [{ start: value.length + 2 }]).length === 0;
+  if (!leavesCodeOpen(text)) return text;
+  const closed = [/`{3,}/g, /~{3,}/g].map((run) => {
+    let fence = "";
+    for (const [marks] of text.matchAll(run)) if (marks.length > fence.length) fence = marks;
+    return `${text}\n${fence}`;
+  });
+  return closed.find((value) => !leavesCodeOpen(value)) ?? text;
+}
+
+/** Joins separate messages into one prompt in which each still names the skills it names alone. */
+export function joinMessageTexts(texts: ReadonlyArray<string>): string {
+  return texts
+    .filter((text) => text !== "")
+    .reduce((joined, text) => {
+      // Below another message, a first line's indentation would make it code.
+      const next = matchSkillMentions(text).length > 0 ? text.trimStart() : text;
+      return joined === "" ? text : `${closeOpenCodeBlock(joined)}\n\n${next}`;
+    }, "");
 }
 
 /** The skills a message names. `$name` in a code block or inline code is a variable, not a skill. */

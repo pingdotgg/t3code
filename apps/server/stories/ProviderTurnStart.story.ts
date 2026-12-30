@@ -99,6 +99,27 @@ describe("Spec: Provider turn startup", () => {
     );
   });
 
+  it.effect(
+    "[#69300] a steer sent while the run starts stays out of the prompt's open code",
+    () => {
+      const thread = Thread.ref("startup-steer-open-code");
+      return Story.make({
+        name: "startup-steer-open-code",
+        providers: { codex: { scriptOpenSession: true } },
+      })(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "Explain this script:\n```sh\necho hello")),
+        Story.call(Provider.openSession, { threadId: thread }),
+        Story.when(Thread.steer(thread, "$review the result")),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(
+          thread,
+          "Explain this script:\n```sh\necho hello\n```\n\n$review the result",
+        ),
+      );
+    },
+  );
+
   it.effect("carries side-chat context past a rejected prompt and delivers it once", () => {
     const parent = Thread.ref("parent");
     const side = Thread.ref("side");

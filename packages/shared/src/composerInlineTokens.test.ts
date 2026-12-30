@@ -5,6 +5,7 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  joinMessageTexts,
   matchSkillMentions,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
@@ -360,6 +361,23 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens(draft).map((token) => token.value)).toEqual(skills);
     expect(matchSkillMentions(trimMessageText(draft)).map(({ name }) => name)).toEqual(skills);
   });
+
+  it.each([
+    [
+      "Explain:\n```sh\necho $deploy",
+      "$review it",
+      "Explain:\n```sh\necho $deploy\n```\n\n$review it",
+    ],
+    ["~~~~\n```\n$deploy", "$review it", "~~~~\n```\n$deploy\n~~~~\n\n$review it"],
+    ["- a\n  ```\n  $deploy", "$review it", "- a\n  ```\n  $deploy\n\n$review it"],
+    ["```\n$deploy\n```", "    $review it\nnow", "```\n$deploy\n```\n\n$review it\nnow"],
+  ])(
+    "[#69300] keeps a joined message's skill out of the code before it: %j",
+    (first, next, joined) => {
+      expect(joinMessageTexts([first, next])).toBe(joined);
+      expect(matchSkillMentions(joined).map(({ name }) => name)).toEqual(["review"]);
+    },
+  );
 
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([

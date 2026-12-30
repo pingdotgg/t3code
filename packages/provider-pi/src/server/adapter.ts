@@ -8,7 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
-import { blankMessageCode } from "@t3tools/shared/composerInlineTokens";
+import { mentionsOutsideCode } from "@t3tools/shared/composerInlineTokens";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -438,11 +438,9 @@ const PI_SKILL_SIGN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
 
 /** Offsets of the signs that may name a skill, or `undefined` when none of them is in code. */
 function piSkillSigns(text: string): ReadonlyArray<number> | undefined {
-  const signs = Array.from(text.matchAll(PI_SKILL_SIGN), (match) => match.index);
-  if (signs.length === 0) return undefined;
-  const prose = blankMessageCode(text);
-  const outsideCode = signs.filter((index) => prose[index] !== " ");
-  return outsideCode.length === signs.length ? undefined : outsideCode;
+  const signs = Array.from(text.matchAll(PI_SKILL_SIGN), (match) => ({ start: match.index }));
+  const outsideCode = mentionsOutsideCode(text, signs);
+  return outsideCode.length === signs.length ? undefined : outsideCode.map(({ start }) => start);
 }
 
 interface PiThreadState {
