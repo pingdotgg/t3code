@@ -192,22 +192,34 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
 
-const accentedGreekVowels = Map.groupBy("άΆέΈήΉίΊϊΪΐόΌύΎϋΫΰώΏ", foldSearchQuery);
+// Each modern Greek vowel with every form of it. Polytonic forms would triple the GLOB's time.
+const greekVowelForms = new Map(
+  ["αΑάΆ", "εΕέΈ", "ηΗήΉ", "ιΙίΊϊΪΐ", "οΟόΌ", "υΥύΎϋΫΰ", "ωΩώΏ"].flatMap((forms) =>
+    Array.from(forms, (char) => [char, forms] as const),
+  ),
+);
 const hasGreekVowel = (token: string) =>
-  Array.from(token).some((char) => accentedGreekVowels.has(foldSearchQuery(char)));
+  Array.from(token).some((char) => greekVowelForms.has(char));
+// Any other accented letter, as in "οἱ", needs the plain spellings `shortTokenSpellings` lists.
+const isGreekSubstringToken = (token: string) =>
+  hasGreekVowel(token) &&
+  Array.from(token).every(
+    (char) => greekVowelForms.has(char) || char === "ς" || foldSearchQuery(char) === char,
+  );
 
-// Greek letters start with one of these UTF-8 bytes, so other messages skip the slower GLOB.
+// Modern Greek letters start with one of these UTF-8 bytes, so other messages skip the slower GLOB.
 const MESSAGE_HOLDS_GREEK =
   "(instr(CAST(message.text AS BLOB), x'ce') > 0 OR instr(CAST(message.text AS BLOB), x'cf') > 0)";
 
-/** A GLOB pattern for `token` anywhere, in any case and with or without Latin or Greek accents. */
+/** A GLOB pattern for `token` anywhere, in any case and with or without Latin or modern Greek accents. */
 function accentInsensitiveGlob(token: string): string {
   const pattern = Array.from(token, (char) => {
     const letter = foldSearchQuery(char);
-    const accented = accentedForms.get(letter) ?? accentedGreekVowels.get(letter);
-    if (accented !== undefined || /^[a-z]$/.test(letter)) {
-      return `[${letter}${letter.toUpperCase()}${accented?.join("") ?? ""}]`;
+    if (/^[a-z]$/.test(letter)) {
+      return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+    const greekForms = greekVowelForms.get(char);
+    if (greekForms !== undefined) return `[${greekForms}]`;
     if (char === "σ" || char === "ς") return "[σςΣ]";
     const upper = char.toUpperCase();
     if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
@@ -240,7 +252,7 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   // Two Greek vowels have up to 49 spellings, so one GLOB checks them faster than a list.
-  const usesGlob = (token: string) => isLatinSubstringToken(token) || hasGreekVowel(token);
+  const usesGlob = (token: string) => isLatinSubstringToken(token) || isGreekSubstringToken(token);
   const narrowing = short.filter(usesGlob);
   const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
