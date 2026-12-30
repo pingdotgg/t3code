@@ -802,7 +802,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var othersUtterance = ""
   /// The Mac hears again what a call that ended left.
   var isCatchingUp = false {
-    didSet { if !isCatchingUp { listener.forgetReplay() } }
+    didSet {
+      guard !isCatchingUp else { return }
+      listener.forgetReplay()
+      if oldValue { matchEcho() }
+    }
   }
   private(set) var lastLoud: TimeInterval = 0
   let sessionMark = SessionPillMark()
@@ -1658,8 +1662,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Replies are read aloud in the live session, so its microphone has to leave them out.
   var cancelsEcho = false {
     didSet {
-      if cancelsEcho != oldValue, !liveListening, listening || talk == .armed { openMicrophone() }
+      matchEcho()
     }
+  }
+  /// How the microphone was last opened.
+  private var cancelledEcho = false
+
+  /// Opened anew, the recognizer forgets what it was still to hear of what a call left, so that comes
+  /// first.
+  private func matchEcho() {
+    guard cancelsEcho != cancelledEcho, !isCatchingUp, !closing, !liveListening,
+      listening || talk == .armed
+    else { return }
+    openMicrophone()
   }
 
   /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
@@ -1735,6 +1750,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func openMicrophone() {
     microphoneTurn += 1
+    cancelledEcho = cancelsEcho
     let turn = microphoneTurn
     listener.start(
       fast: realtimeActive || endpointer.careful,
@@ -1951,7 +1967,15 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
   /// whether it is listening now, or nil when the pill can't show it.
-  func setListening(_ on: Bool) -> Bool? {
+  func setListening(_ on: Bool, sleeping: Bool = false) -> Bool? {
+    if sleeping, talk == .holding || closing {
+      // A held key opened it, so it goes back to off and not to waiting for its name.
+      resetHeard()
+      stopListening()
+      return false
+    }
+    // First, so that no word is taken before it sleeps.
+    if on { sessionMood.sleeping = sleeping }
     switch ListeningChange.from(
       listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
     {

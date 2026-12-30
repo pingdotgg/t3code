@@ -164,8 +164,7 @@ export class TandemWindows {
         this.microphone.helperGone();
         return DONE;
       case "session-pill":
-        if (op.sleeping !== undefined) this.microphone.sleep(op.sleeping);
-        if (op.asking !== undefined) this.update({ asking: op.asking });
+        this.update({ asking: op.asking });
         return DONE;
       case "status":
         this.update({ working: op.working, status: op.text });
@@ -178,7 +177,7 @@ export class TandemWindows {
         this.cards.clear(op.cardId);
         return DONE;
       case "listening":
-        this.microphone.listen(op.on);
+        this.microphone.listen(op.on, op.sleeping);
         return { ok: true, listening: this.microphone.isOn };
       case "control-key":
         this.microphone.controlKey(op.action);

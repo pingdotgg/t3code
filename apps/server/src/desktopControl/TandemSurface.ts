@@ -241,10 +241,10 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       choose(ask({ op: "reader", title: input.title, text: input.text }), helper.reader(input)),
     // The live session answers on cards, so all this does there is take away a callout nobody drew.
     answer: (text) => choose(Effect.void, helper.answer(text)),
-    listening: (on) =>
+    listening: (on, sleeping = false) =>
       choose(
-        Effect.map(surface.request({ op: "listening", on }), (reply) => reply.listening),
-        helper.listening(on),
+        Effect.map(surface.request({ op: "listening", on, sleeping }), (reply) => reply.listening),
+        helper.listening(on, sleeping),
       ),
     act: (steps, generation) => {
       const act = helper.act(steps, generation);

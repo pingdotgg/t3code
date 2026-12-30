@@ -502,8 +502,9 @@ export class MacHelper extends Context.Service<
     /** Turns the pill's microphone on or off; undefined when the pill can't be seen to turn it on. */
     readonly listening: (
       on: boolean,
+      sleeping?: boolean,
     ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
-    /** The live session's pill asleep or asking; absent where there is no pill. */
+    /** Whether the live session's pill asks; absent where there is no pill. */
     readonly sessionPill?: (
       mood: TandemSessionPill.PillMood,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
@@ -2968,7 +2969,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       sleeping,
       listening,
     });
-    return { listening, ...(live !== null && on ? { sleeping } : {}) };
+    return { listening, ...(live !== null && on ? { sleeping: sleeping && listening } : {}) };
   });
 
   const useThread = Effect.fn("DesktopControl.useThread")(function* (
@@ -3481,8 +3482,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "live-result", callId, summary }, Duration.seconds(10)).pipe(
       Effect.flatMap(done),
     );
-  const listening = (on: boolean) =>
-    request({ op: "listening", on }, Duration.seconds(10)).pipe(
+  const listening = (on: boolean, sleeping = false) =>
+    request({ op: "listening", on, sleeping }, Duration.seconds(10)).pipe(
       Effect.tap(done),
       Effect.flatMap((value) =>
         decodeListening(value).pipe(

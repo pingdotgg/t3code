@@ -373,7 +373,8 @@ Decided by Braden:
 
 **Who owns the state.** The helper owns the microphone, so it is the truth about listening, sleeping
 and off, and reports every change as a `listening` event, whoever made it; the session's board
-follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
+follows. One `listening` request opens the microphone and says whether it sleeps, so no word is taken in
+between, and its answer is what the microphone then does.
 A decision never opens a microphone that is off, because a late one can still rest on words from
 before the user closed it. What it decides about one that is on goes to the helper as a line read at
 once, like the call's: behind a batch, "off" would leave the microphone open, and "sleeping" could

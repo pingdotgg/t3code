@@ -15,15 +15,7 @@ extension Launcher {
   func callLine(_ request: [String: Any]) {
     if let state = request["microphone"] as? String {
       guard sessionVoice, listening else { return }
-      if state == "off" {
-        _ = setListening(false)
-      } else if state == "sleeping", talk == .holding || closing {
-        // A held key opened it, so it goes back to off and not to waiting for its name.
-        resetHeard()
-        stopListening()
-      } else {
-        sessionMood.sleeping = state == "sleeping"
-      }
+      _ = setListening(state != "off", sleeping: state == "sleeping")
       return
     }
     if request["accountChanged"] != nil {
