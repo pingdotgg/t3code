@@ -2529,8 +2529,9 @@ function buildAcpStandardToolTurnItem(input: {
       }
       const pathIsQuery = resolvedPathInfo(toolCall)?.fromQuery === true;
       const searchOutput = textFromUnknown(rawOutput);
+      // A stack frame reads as a grep match, so an error stays raw.
       const grepResults =
-        path === undefined || searchOutput === undefined
+        toolCall.status === "failed" || path === undefined || searchOutput === undefined
           ? undefined
           : parseGrepOutput(searchOutput, path, { searchedFile });
       const pattern = searchToolLabelParts({ input: rawInputRecord }).query ?? path;

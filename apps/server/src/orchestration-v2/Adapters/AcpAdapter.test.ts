@@ -2697,6 +2697,18 @@ describe("AcpAdapter", () => {
           },
         ],
         [
+          "structured-search-failed",
+          {
+            status: "failed",
+            rawInput: { pattern: "needle", path: "src" },
+            rawOutput: "Error:\n    at /repo/search.js:12:34",
+          },
+          {
+            pattern: "needle",
+            results: [{ fileName: "src", preview: "Error:\n    at /repo/search.js:12:34" }],
+          },
+        ],
+        [
           "structured-search-single-file",
           {
             rawInput: { pattern: "name", path: "package.json" },

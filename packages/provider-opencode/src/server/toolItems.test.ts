@@ -256,33 +256,31 @@ describe("openCodeToolTurnItem", () => {
     });
   });
 
-  it("splits grep output into one result per matched line", () => {
-    const item = openCodeToolTurnItem(
-      {
-        id: TurnItemId.make("grep-item"),
-        threadId: ThreadId.make("thread"),
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 0,
-        status: "completed",
-        title: "grep",
-        startedAt: null,
-        completedAt: null,
-        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
-      },
-      {
-        name: "grep",
-        input: { pattern: "export const \\w+", path: "/repo/src" },
-        // Captured from OpenCode 2.4.1.
-        output:
-          'Found 2 matches\n/repo/src/one.ts:\n  Line 1: export const heading = "intro";\n\n\n/repo/src/two.ts:\n  Line 1: export const second = 2;',
-        completedMetadata: undefined,
-      },
-    );
+  it("splits grep output into one result per matched line and keeps a failure raw", () => {
+    const base = {
+      id: TurnItemId.make("grep-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "grep",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+    } as const;
+    const item = openCodeToolTurnItem(base, {
+      name: "grep",
+      input: { pattern: "export const \\w+", path: "/repo/src" },
+      // Captured from OpenCode 2.4.1.
+      output:
+        'Found 2 matches\n/repo/src/one.ts:\n  Line 1: export const heading = "intro";\n\n\n/repo/src/two.ts:\n  Line 1: export const second = 2;',
+      completedMetadata: undefined,
+    });
     expect(item).toMatchObject({
       type: "file_search",
       pattern: "export const \\w+",
@@ -291,5 +289,18 @@ describe("openCodeToolTurnItem", () => {
         { fileName: "/repo/src/two.ts", line: 1, preview: "export const second = 2;" },
       ],
     });
+
+    const error = "Error:\n    at /repo/search.js:12:34";
+    expect(
+      openCodeToolTurnItem(
+        { ...base, status: "failed" },
+        {
+          name: "grep",
+          input: { pattern: "needle", path: "src" },
+          output: error,
+          completedMetadata: undefined,
+        },
+      ),
+    ).toMatchObject({ results: [{ fileName: "src", preview: error }] });
   });
 });

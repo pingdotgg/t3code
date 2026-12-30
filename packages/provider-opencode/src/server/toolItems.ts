@@ -423,6 +423,7 @@ export function openCodeToolTurnItem(
       const pattern = query ?? path;
       const searchRoot = (path ?? pattern)?.trim();
       // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
+      // So does a stack frame in a failed search's error.
       const isListing = tool.name.toLowerCase().includes("glob");
       return {
         ...base,
@@ -438,7 +439,9 @@ export function openCodeToolTurnItem(
           ? {}
           : {
               results: [
-                ...((isListing ? undefined : parseGrepOutput(output, searchRoot)) ?? [
+                ...((isListing || base.status === "failed"
+                  ? undefined
+                  : parseGrepOutput(output, searchRoot)) ?? [
                   { fileName: searchRoot, preview: searchPreview(output) },
                 ]),
               ],
