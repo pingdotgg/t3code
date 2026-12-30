@@ -3407,9 +3407,7 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
         ),
       [WS_METHODS.terminalRun]: Effect.fnUntraced(function* ({ threadId, command }) {
         const cwd = yield* readyThreadWorkspaceRoot(ThreadId.make(threadId));
-        if (cwd === undefined) {
-          return yield* new TerminalWorktreeMissingError({ threadId });
-        }
+        if (cwd === undefined) return yield* new TerminalWorktreeMissingError({ threadId });
         const launch = yield* prepareTerminalLaunch({ threadId, cwd, command });
         return yield* terminalManager
           .run(launch.input)

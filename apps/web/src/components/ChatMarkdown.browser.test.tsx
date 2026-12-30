@@ -825,7 +825,7 @@ describe("ChatMarkdown streaming", () => {
     expect(runButtons()).toHaveLength(0);
 
     await rerender(message("```bash\necho hello\n```"));
-    await act(async () => runButtons()[0]!.click());
+    await userEvent.dblClick(runButtons()[0]!);
     expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
 
     for (const text of [

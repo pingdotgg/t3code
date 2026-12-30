@@ -87,7 +87,6 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     readonly place: (terminalId: string) => void;
     readonly terminalId?: string;
     readonly location?: TerminalLaunchLocation | null;
-    readonly extraEnv?: Record<string, string>;
     readonly stopOnSettle?: boolean;
     readonly size?: { readonly cols: number; readonly rows: number };
   }) => {
@@ -106,7 +105,6 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         env: projectScriptRuntimeEnv({
           project: { cwd: project.workspaceRoot },
           worktreePath: location.worktreePath,
-          ...(input.extraEnv ? { extraEnv: input.extraEnv } : {}),
         }),
         ...input.size,
         ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),

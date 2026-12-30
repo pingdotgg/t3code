@@ -3618,7 +3618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0 &&
     holdsNoAttachedContext &&
     replyTo === null
-      ? parseShellCommand(prompt)
+      ? parseShellCommand(composerSendState.trimmedPrompt)
       : null;
   const draftBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [

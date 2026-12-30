@@ -1759,20 +1759,23 @@ it.layer(
     }),
   );
 
+  const startCommand = Effect.fnUntraced(function* () {
+    const context = yield* createManager(5, { shellResolver: () => "/bin/bash" });
+    const started = yield* nextEvent(context.manager, "started");
+    const running = yield* Effect.forkChild(
+      context.manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
+    );
+    const { terminalId } = yield* started;
+    return { ...context, running, terminalId, pty: context.ptyAdapter.processes[0]! };
+  });
+
   it.effect("returns a finished command's transcript and leaves no terminal behind", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter, logsDir } = yield* createManager(5, {
-        shellResolver: () => "/bin/bash",
-      });
+      const { manager, ptyAdapter, logsDir, running, pty } = yield* startCommand();
       const fs = yield* FileSystem.FileSystem;
-      const started = yield* nextEvent(manager, "started");
-      const running = yield* Effect.forkChild(
-        manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
-      );
-      yield* started;
       expect(ptyAdapter.spawnInputs[0]?.args?.slice(-2)).toEqual(["-c", "npm test"]);
-      ptyAdapter.processes[0]!.emitData("\u001b[31m1 failed\u001b[0m\r\n");
-      ptyAdapter.processes[0]!.emitExit({ exitCode: 3, signal: 0 });
+      pty.emitData("\u001b[31m1 failed\u001b[0m\r\n");
+      pty.emitExit({ exitCode: 3, signal: 0 });
 
       expect(yield* Fiber.join(running)).toBe("```console\n$ npm test\n1 failed\n[exit 3]\n```");
       expect(yield* manager.listMetadata).toEqual([]);
@@ -1782,15 +1785,9 @@ it.layer(
 
   it.effect("closes a command's terminal when its request is dropped during startup", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const started = yield* nextEvent(manager, "started");
+      const { manager, running, pty } = yield* startCommand();
       const closed = yield* nextEvent(manager, "closed");
-      const running = yield* Effect.forkChild(
-        manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
-      );
-      yield* started;
       yield* Fiber.interrupt(running);
-      const pty = ptyAdapter.processes[0]!;
       expect(pty.killSignals).toEqual([]);
       pty.emitExit({ exitCode: 0, signal: 0 });
       yield* closed;
@@ -1800,15 +1797,9 @@ it.layer(
 
   it.effect("hands a slow command over with a log that outlives its terminal", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
+      const { manager, running, terminalId, pty } = yield* startCommand();
       const fs = yield* FileSystem.FileSystem;
-      const started = yield* nextEvent(manager, "started");
       const output = yield* nextEvent(manager, "output");
-      const running = yield* Effect.forkChild(
-        manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
-      );
-      const { terminalId } = yield* started;
-      const pty = ptyAdapter.processes[0]!;
       pty.emitData("still going\r\n");
       yield* output;
       yield* TestClock.adjust("10 seconds");

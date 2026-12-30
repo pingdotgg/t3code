@@ -270,7 +270,8 @@ export function MarkdownCodeBlock({
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  onClick={() => onRunShellCommand(command)}
+                  // A quick command can end before the second click of a double click.
+                  onClick={({ detail }) => detail < 2 && onRunShellCommand(command)}
                   aria-label={gt`Run and send output`}
                 />
               }

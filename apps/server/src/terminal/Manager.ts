@@ -5318,19 +5318,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
 
   const run = Effect.fn("terminal.run")(
-    function* ({
-      command,
-      ...location
-    }: Parameters<TerminalManager["Service"]["run"]>[0]): Effect.fn.Return<string, TerminalError> {
-      const { threadId } = location;
+    function* (
+      input: Parameters<TerminalManager["Service"]["run"]>[0],
+    ): Effect.fn.Return<string, TerminalError> {
+      const { threadId, command } = input;
       const terminalId = `${COMMAND_TERMINAL_PREFIX}${NodeCrypto.randomUUID()}`;
       // Looked up under the lock: a close in between would report a running command as never started.
       const session = yield* withThreadLock(
         threadId,
         openLocked({
-          ...location,
+          ...input,
           terminalId,
-          command,
           // `git log` in a pager would never exit.
           env: { PAGER: "cat", GIT_PAGER: "cat" },
         }).pipe(Effect.andThen(requireSession(threadId, terminalId))),
