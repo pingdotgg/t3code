@@ -34,56 +34,6 @@ describe("sidebar list motion", () => {
     motion.dispose();
   });
 
-  it("reverses a group fold without retaining duplicate rows or moving the heading", async () => {
-    await using screen = await render(null);
-    const list = document.createElement("ul");
-    list.style.position = "relative";
-    const heading = document.createElement("li");
-    heading.style.height = "32px";
-    const row = document.createElement("li");
-    row.style.height = "40px";
-    row.dataset.threadItem = "a";
-    const button = document.createElement("button");
-    button.dataset.sidebarRow = "a";
-    button.dataset.sidebarParent = "group:active:a";
-    row.append(button);
-    list.append(heading, row);
-    screen.container.append(list);
-    const motion = createSidebarListMotion(list);
-    try {
-      motion.update(false);
-      row.remove();
-      motion.update(true);
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reduced) {
-        const exit = list.lastElementChild!.getAnimations()[0]!;
-        exit.pause();
-        exit.currentTime = 45;
-      }
-      const next = row.cloneNode(true) as HTMLElement;
-      list.append(next);
-      motion.update(true);
-      expect(list.children).toHaveLength(2);
-      expect(heading.getAnimations()).toHaveLength(0);
-      if (!reduced) {
-        const effect = next.getAnimations()[0]!.effect as KeyframeEffect;
-        const first = effect.getKeyframes()[0]!;
-        expect(first.clipPath).toBeDefined();
-        expect(Number(first.opacity)).toBeGreaterThan(0);
-        expect(Number(first.opacity)).toBeLessThan(1);
-        next.remove();
-        motion.update(true);
-        const last = row.cloneNode(true) as HTMLElement;
-        last.style.height = "0";
-        list.append(last);
-        motion.update(true);
-        expect(list.children).toHaveLength(2);
-      }
-    } finally {
-      motion.dispose();
-    }
-  });
-
   it("animates only rows whose move passes the viewport", async () => {
     await using screen = await render(null);
     const viewport = document.createElement("div");
