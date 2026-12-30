@@ -281,6 +281,68 @@ describe("buildThreadListItems", () => {
     ).toEqual([0, keyReads.active]);
     expect(layout.items.slice(0, order.length).map((item) => item.thread)).toEqual(order);
   });
+
+  it("does not mark unpinned members of a pinned group as pinned in search results", () => {
+    const group = { id: "group-a", name: "Alpha" };
+    const pinnedAt = "2026-06-01T00:00:00.000Z";
+    const threads = [
+      {
+        ...pinned!,
+        id: ThreadId.make("pinned-member"),
+        title: "Alpha needle pinned",
+        pinnedAt,
+        group,
+      },
+      {
+        ...active!,
+        id: ThreadId.make("unpinned-member"),
+        title: "Alpha needle unpinned",
+        pinnedAt: null,
+        group,
+      },
+      {
+        ...settledOther!,
+        id: ThreadId.make("settled-pinned"),
+        title: "Alpha needle settled",
+        pinnedAt,
+        settledOverride: "settled" as const,
+        group: null,
+      },
+    ];
+
+    const normal = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+    });
+    const searched = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "needle",
+      now: NOW,
+      settledShelfExpanded: true,
+    });
+
+    const pinnedById = (items: ReadonlyArray<ThreadListItem>) =>
+      new Map(items.map((item) => [item.thread.id, item.pinned]));
+
+    expect(pinnedById(normal.items)).toEqual(
+      new Map([
+        [ThreadId.make("pinned-member"), true],
+        [ThreadId.make("unpinned-member"), false],
+        [ThreadId.make("settled-pinned"), false],
+      ]),
+    );
+    expect(pinnedById(searched.items)).toEqual(
+      new Map([
+        [ThreadId.make("pinned-member"), true],
+        [ThreadId.make("unpinned-member"), false],
+        [ThreadId.make("settled-pinned"), false],
+      ]),
+    );
+  });
 });
 
 it("runs a group heading's Pin and Snooze on the group's current threads", () => {
