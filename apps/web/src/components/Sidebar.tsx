@@ -4151,7 +4151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          virtualizeDetails={
+                          deferGroupMenus={
                             outline !== undefined &&
                             !outline.collapsed &&
                             outline.members.length > 40

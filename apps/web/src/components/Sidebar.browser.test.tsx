@@ -1769,7 +1769,7 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
-  it("keeps offscreen group titles navigable and retains the focused action until blur", async () => {
+  it("keeps large group titles visible on a jump and preserves direct Snooze focus", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
     style.textContent =
@@ -1804,18 +1804,24 @@ describe("sidebar thread group rows", () => {
     const action = () =>
       last.querySelector<HTMLButtonElement>('button[aria-label="Snooze thread"]');
     expect(last.textContent).toContain("Member ");
-    expect(action()).toBeNull();
-    last.focus();
-    await expect.poll(action).not.toBeNull();
-    const focused = action()!;
-    focused.focus();
+    const button = action()!;
+    last.scrollIntoView();
+    expect(last.firstElementChild!.checkVisibility({ contentVisibilityAuto: true })).toBe(true);
+    expect(action()).toBe(button);
+    button.focus();
+    await vi.waitFor(() => {
+      expect(action()).not.toBeNull();
+      expect(document.activeElement).toBe(action());
+    });
+    const focused = action();
     first.scrollIntoView();
-    await expect
-      .poll(() => first.querySelector('button[aria-label="Snooze thread"]'))
-      .not.toBeNull();
-    expect(document.activeElement).toBe(focused);
+    await vi.waitFor(() => {
+      expect(first.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+      expect(document.activeElement).toBe(focused);
+    });
     first.focus();
-    await expect.poll(action).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(first));
+    expect(action()).toBe(focused);
   });
 
   // regression: #62559 grouped rows drew the project icon after the layout hid it

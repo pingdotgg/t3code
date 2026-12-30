@@ -95,25 +95,7 @@ export function resolveSidebarRowAccessibility(input: {
 // Each prewarm retains growing thread detail and a live subscription, multiplying heap and server load.
 const SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX = 160;
 
-// A fast scroll can stop with a whole viewport arriving together. Spread the
-// expensive controls across frames while titles stay navigable immediately.
-const pendingRowDetails = new Set<() => void>();
-let rowDetailsFrame: number | undefined;
-function flushRowDetails() {
-  let remaining = 3;
-  for (const activate of pendingRowDetails) {
-    pendingRowDetails.delete(activate);
-    activate();
-    if (--remaining === 0) break;
-  }
-  rowDetailsFrame =
-    pendingRowDetails.size > 0 ? window.requestAnimationFrame(flushRowDetails) : undefined;
-}
-
-export function useSidebarRowSubscriptionLease(
-  isActive: boolean,
-  windowDetails = false,
-): {
+export function useSidebarRowSubscriptionLease(isActive: boolean): {
   readonly leaseLiveStatus: boolean;
   readonly rowRef: (row: HTMLElement | null) => (() => void) | undefined;
 } {
@@ -127,39 +109,10 @@ export function useSidebarRowSubscriptionLease(
       if (row === null || isActive || !canObserve) return undefined;
       // The overscan has to apply to the sidebar's own scroller; a viewport-rooted
       // margin is still clipped by it.
-      let pending: number | undefined;
-      const activate = () => setIsNearViewport(true);
-      const cancel = () => {
-        if (pending !== undefined) window.clearTimeout(pending);
-        pendingRowDetails.delete(activate);
-        pending = undefined;
-      };
-      const stop = observeIntersection(
-        row,
-        (entry) => {
-          // Cancel work for rows that fly through the overscan. A rerender or
-          // a repeated enter must not restart the wait for a stationary row.
-          if (!windowDetails || !entry.isIntersecting) {
-            cancel();
-            setIsNearViewport(entry.isIntersecting);
-          } else if (pending === undefined && !pendingRowDetails.has(activate)) {
-            pending = window.setTimeout(() => {
-              pending = undefined;
-              pendingRowDetails.add(activate);
-              if (rowDetailsFrame === undefined)
-                rowDetailsFrame = window.requestAnimationFrame(flushRowDetails);
-            }, 50);
-          }
-        },
-        {
-          root: row.closest('[data-slot="scroll-area-viewport"]'),
-          rootMargin: windowDetails ? "48px 0px" : `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
-        },
-      );
-      return () => {
-        cancel();
-        stop();
-      };
+      return observeIntersection(row, (entry) => setIsNearViewport(entry.isIntersecting), {
+        root: row.closest('[data-slot="scroll-area-viewport"]'),
+        rootMargin: `${SIDEBAR_ROW_SUBSCRIPTION_OVERSCAN_PX}px 0px`,
+      });
     },
   };
 }
