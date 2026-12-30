@@ -1349,8 +1349,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
   // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
   const nulFileFolders = new Set<string>();
-  // Their last restore failed, so they still hold what a merge started since brought in.
-  const unrestoredSubmodules = new Set<string>();
+  // Submodules whose files a parent's restore wrote last, so its checkpoint decides on their merge.
+  const restoredWithParent = new Set<string>();
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -3861,12 +3861,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
-      // The copy would carry a time from before the merge, and endNewerMerge would end it.
-      const merging = yield* fileSystem
-        .exists(path.join(path.dirname(userIndexPath), "MERGE_HEAD"))
-        .pipe(Effect.orElseSucceed(() => true));
-      if (merging) return false;
-      const unchanged = yield* captureIndexes.unchanged({
+      const isUnchanged = captureIndexes.unchanged({
         location: captureIndexes.locate({
           gitCommonDir,
           checkpointRef: input.toCheckpointRef,
@@ -3891,7 +3886,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         userIndexPath,
         indexConfig,
       });
-      if (!unchanged) return false;
+      // The copy would carry a time from before the merge, and endNewerMerge would end it.
+      const isMerging = fileSystem
+        .exists(path.join(path.dirname(userIndexPath), "MERGE_HEAD"))
+        .pipe(Effect.orElseSucceed(() => true));
+      const [unchanged, merging] = yield* Effect.all([isUnchanged, isMerging], {
+        concurrency: "unbounded",
+      });
+      if (!unchanged || merging) return false;
       // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
       const hasSubmodules = yield* fileSystem
         .exists(path.join(topLevel, ".gitmodules"))
@@ -4055,6 +4057,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      restoredWithParent.delete(input.cwd);
       const excludeKey = (input.excludePaths ?? []).join("\0");
       const rawPrepared =
         input.prepared === undefined ? undefined : preparedRestores.get(input.prepared);
@@ -4161,14 +4164,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     fallbackToHead: false,
                   })
                   .pipe(
-                    Effect.tap(() => Effect.sync(() => unrestoredSubmodules.delete(cwd))),
-                    Effect.catch((cause) => {
-                      unrestoredSubmodules.add(cwd);
-                      return Effect.logWarning("submodule checkpoint restore failed", {
-                        cwd,
-                        cause,
-                      });
-                    }),
+                    Effect.tap((restored) =>
+                      Effect.sync(() => {
+                        if (restored) restoredWithParent.add(cwd);
+                      }),
+                    ),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
+                    ),
                   ),
               { discard: true },
             ),
@@ -4693,11 +4696,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
       if (!(yield* hasGitlinks(input.cwd))) return;
-      // Submodules restore on a best-effort basis, and one without this ref was not restored.
+      // Others failed to restore, have no such ref, or were restored after from their own checkpoint.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
-            submodules.filter((cwd) => !unrestoredSubmodules.has(cwd)),
+            submodules.filter((cwd) => restoredWithParent.delete(cwd)),
             (cwd) =>
               checkpoints.endNewerMerge({ cwd, checkpointRef: input.checkpointRef }).pipe(
                 Effect.catch((cause) =>
