@@ -212,10 +212,14 @@ export function loadWindowsForegroundApi(): Promise<WindowsForegroundApi> {
   return windowsForegroundApiPromise;
 }
 
+export type WindowsForegroundActivationRefusedCode = "WINDOWS_FOREGROUND_ACTIVATION_REFUSED";
+
 export async function activateWindowsForeground(handleBuffer: Buffer): Promise<void> {
   const api = await loadWindowsForegroundApi();
   if (activateWindowsForegroundWithApi(handleBuffer, api)) return;
-  throw new Error("Windows refused to activate the T3 Code window.");
+  throw Object.assign(new Error("Windows refused to activate the T3 Code window."), {
+    code: "WINDOWS_FOREGROUND_ACTIVATION_REFUSED" satisfies WindowsForegroundActivationRefusedCode,
+  });
 }
 
 export async function isWindowsShellHostedForeground(): Promise<boolean> {

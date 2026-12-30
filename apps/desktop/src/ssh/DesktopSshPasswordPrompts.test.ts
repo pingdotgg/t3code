@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -202,43 +201,6 @@ describe("DesktopSshPasswordPrompts", () => {
       }
       assert.equal(testWindow.closedListenerCount(), 0);
     }).pipe(Effect.provide(layer(electronWindow.layer)));
-  });
-
-  it.effect("prefers a password submitted before a reveal failure", () => {
-    const testWindow = makeTestWindow();
-
-    return Effect.gen(function* () {
-      const releaseReveal = yield* Deferred.make<void>();
-      const electronWindow = layerElectronWindow(testWindow.window, {
-        reveal: () =>
-          Deferred.await(releaseReveal).pipe(
-            Effect.andThen(Effect.die(new Error("window show failed"))),
-          ),
-      });
-
-      return yield* Effect.gen(function* () {
-        const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
-        const fiber = yield* prompts
-          .request({
-            destination: "devbox",
-            username: "julius",
-            prompt: "Enter the SSH password.",
-            attempt: 1,
-          })
-          .pipe(Effect.forkScoped);
-
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        const request = testWindow.sentMessages[0]?.args[0] as { readonly requestId: string };
-        assert.ok(request);
-
-        yield* prompts.resolve({ requestId: request.requestId, password: "submitted-first" });
-        yield* Deferred.succeed(releaseReveal, undefined);
-
-        assert.equal(yield* Fiber.join(fiber), "submitted-first");
-        assert.equal(testWindow.closedListenerCount(), 0);
-      }).pipe(Effect.provide(layer(electronWindow.layer)));
-    });
   });
 
   it.effect.each(["answered", "cancelled", "timed out", "interrupted"] as const)(

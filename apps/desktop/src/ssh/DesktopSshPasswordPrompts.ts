@@ -454,14 +454,16 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
         }
         yield* electronWindow.reveal(window.value).pipe(
           Effect.catchDefect((cause) =>
-            Effect.fail(
-              new DesktopSshPromptPresentationError({
-                requestId,
-                destination: input.destination,
-                operation: "reveal-window",
-                cause,
-              }),
-            ),
+            ElectronWindow.isWindowsForegroundActivationRefusal(cause)
+              ? Effect.void
+              : Effect.fail(
+                  new DesktopSshPromptPresentationError({
+                    requestId,
+                    destination: input.destination,
+                    operation: "reveal-window",
+                    cause,
+                  }),
+                ),
           ),
         );
         const unavailableAfterReveal = yield* runPresentationOperation(
