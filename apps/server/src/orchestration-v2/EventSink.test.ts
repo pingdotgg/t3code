@@ -1834,10 +1834,21 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           runEvent("event:foundation-interrupt-guard:run", "run.created", run),
         ],
       });
-      const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
+      const signalItem = (
+        id: TurnItemId,
+        type: "run_interrupt_request" | "run_interrupt_result",
+        status: "completed" | "interrupted" | "cancelled" = "completed",
+        suffix = status,
+      ) =>
         turnItemUpdatedEvent(
-          `event:${id}`,
-          makeTurnItem(threadId, id, now, { type, runId, title: "Interrupt", message: "Stopped" }),
+          `event:${id}:${suffix}`,
+          makeTurnItem(threadId, id, now, {
+            type,
+            status,
+            runId,
+            title: "Interrupt",
+            message: "Stopped",
+          }),
         );
       const completeRun = (suffix: string) =>
         eventSink.writeIfRunCurrent({
@@ -1857,9 +1868,20 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       yield* eventSink.write({ events: [signalItem(requestId, "run_interrupt_request")] });
       const refused = yield* completeRun("refused");
       assert.isFalse(refused.committed);
+      assert.isTrue(refused.rejectedByInterruptRequest);
       assert.deepEqual(refused.storedEvents, []);
 
-      yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
+      // A cancelled prior result (for example after a prepared-run retry) does not pair a live request.
+      yield* eventSink.write({
+        events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
+      });
+      const stillRefused = yield* completeRun("cancelled-result");
+      assert.isFalse(stillRefused.committed);
+      assert.isTrue(stillRefused.rejectedByInterruptRequest);
+
+      yield* eventSink.write({
+        events: [signalItem(resultId, "run_interrupt_result", "interrupted")],
+      });
       assert.isTrue((yield* completeRun("paired")).committed);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

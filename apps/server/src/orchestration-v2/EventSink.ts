@@ -192,6 +192,7 @@ export interface EventSinkV2Shape {
   }) => Effect.Effect<
     {
       readonly committed: boolean;
+      readonly rejectedByInterruptRequest?: true;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
     EventSinkV2Error
@@ -1094,15 +1095,20 @@ const layerBase: Layer.Layer<
               const pending = yield* sql<{ readonly pending: number }>`
                 SELECT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
+                  WHERE thread_id = ${input.threadId}
+                    AND turn_item_id = ${requestId}
+                    AND status <> 'cancelled'
                 ) AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
+                  WHERE thread_id = ${input.threadId}
+                    AND turn_item_id = ${resultId}
+                    AND status <> 'cancelled'
                 ) AS pending
               `;
               if (pending[0]?.pending === 1) {
                 return {
                   committed: false as const,
+                  rejectedByInterruptRequest: true as const,
                   storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
                 };
               }

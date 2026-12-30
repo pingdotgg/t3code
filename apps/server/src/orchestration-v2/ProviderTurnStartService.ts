@@ -651,19 +651,24 @@ export const layer: Layer.Layer<
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
         hasUnpairedRunInterruptRequest: () =>
-          projectionStore
-            .hasUnpairedRunInterruptRequest(
-              input.threadId,
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-request",
-              }),
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-result",
-              }),
-            )
-            .pipe(Effect.catchCause(() => Effect.succeed(false))),
+          projectionStore.getRun(input.threadId, input.runId).pipe(
+            Effect.flatMap((run) =>
+              run?.activeAttemptId !== input.attemptId
+                ? Effect.succeed(false)
+                : projectionStore.hasUnpairedRunInterruptRequest(
+                    input.threadId,
+                    idAllocator.derive.runSignalTurnItem({
+                      runId: input.runId,
+                      signal: "interrupt-request",
+                    }),
+                    idAllocator.derive.runSignalTurnItem({
+                      runId: input.runId,
+                      signal: "interrupt-result",
+                    }),
+                  ),
+            ),
+            Effect.catchCause(() => Effect.succeed(false)),
+          ),
         hasWorkspaceMoved: () =>
           projectionStore.getThread(input.threadId).pipe(
             Effect.map((current) => current.worktreePath !== input.worktreePath),

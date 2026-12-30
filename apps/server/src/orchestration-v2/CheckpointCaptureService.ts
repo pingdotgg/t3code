@@ -272,8 +272,10 @@ export const layer: Layer.Layer<
           }
           // A Stop accepted once the provider's turn had ended stored only its request: the
           // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
+          // A failed run whose terminal committed before Stop persisted its request keeps `failed`
+          // while pairing the unpaired request with its result item.
           const stopSignals =
-            !legacyWaiting && currentRun.status !== "completed"
+            !legacyWaiting && currentRun.status !== "completed" && currentRun.status !== "failed"
               ? []
               : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
                   turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
@@ -284,8 +286,13 @@ export const layer: Layer.Layer<
             ? undefined
             : stopSignals.find((item) => item.type === "run_interrupt_request");
           const settledStatus =
-            stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
-          const settlesRun = legacyWaiting || stopRequest !== undefined;
+            currentRun.status === "failed"
+              ? ("failed" as const)
+              : stopRequest === undefined
+                ? ("completed" as const)
+                : ("interrupted" as const);
+          const settlesRun =
+            legacyWaiting || (stopRequest !== undefined && currentRun.status !== "failed");
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
