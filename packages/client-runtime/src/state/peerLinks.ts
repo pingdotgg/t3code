@@ -324,6 +324,12 @@ export const threadCanMoveNow = (
   thread.source.handoffBlocked !== true &&
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
+/** Whether a machine can take the thread, if need be once the user picks its project. */
+export const canTakeHandoff = (option: {
+  readonly reason: string | null;
+  readonly projectSelectionRequired?: boolean;
+}): boolean => option.reason === null || option.projectSelectionRequired === true;
+
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,
  * else the only one that can. Several with no preference leave the choice blank.
@@ -338,9 +344,7 @@ export const defaultHandoffTarget = <
   options: ReadonlyArray<Option>,
   preferred: EnvironmentId | null | undefined,
 ): Option | undefined => {
-  const movable = options.filter(
-    (option) => option.reason === null || option.projectSelectionRequired,
-  );
+  const movable = options.filter(canTakeHandoff);
   return (
     movable.find((option) => option.environmentId === preferred) ??
     (movable.length === 1 ? movable[0] : undefined)
