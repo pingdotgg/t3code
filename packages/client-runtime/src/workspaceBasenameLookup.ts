@@ -318,6 +318,7 @@ function literalDirectory(operand: string, workspaceRoot: string): string | null
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
   if (isNetworkPath(path)) return null;
+  // In a path written with `/`, Git Bash's `/c/` included, a backslash is a shell escape.
   return path.includes("\\") && !isWindowsAbsolutePath(written) ? null : path;
 }
 
