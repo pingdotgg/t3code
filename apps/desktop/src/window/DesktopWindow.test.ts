@@ -79,6 +79,11 @@ function makeFakeBrowserWindow() {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
+  const webContentsOn = vi.fn(
+    (eventName: string, listener: (...args: readonly unknown[]) => void) => {
+      webContentsListeners.set(eventName, listener);
+    },
+  );
   const webContents = {
     id: 1,
     session: {
@@ -100,9 +105,7 @@ function makeFakeBrowserWindow() {
       zoomLevel = level;
     }),
     isLoadingMainFrame: vi.fn(() => false),
-    on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
-      webContentsListeners.set(eventName, listener);
-    }),
+    on: webContentsOn,
     once: vi.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
     mainFrame: { isDestroyed: () => false, visibilityState: "visible" },
     openDevTools: vi.fn(),
@@ -181,6 +184,7 @@ function makeFakeBrowserWindow() {
     setFullScreen: window.setFullScreen,
     setOpacity: window.setOpacity,
     webContentsListeners,
+    webContentsOn,
     webContentsOnce: webContents.once,
     windowListeners,
   };
@@ -261,6 +265,7 @@ function layerTest(input: {
   readonly onWindowCreate?: Effect.Effect<void>;
   readonly openedExternalUrls?: unknown[];
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
+  readonly onOpenLinkInNewTab?: (url: string) => void;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
@@ -393,6 +398,7 @@ function layerTest(input: {
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
           prepareWebview: () => Effect.void,
+          openLinkInNewTab: (_contents, url) => Effect.sync(() => input.onOpenLinkInNewTab?.(url)),
           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
           reapplyZoom: () =>
@@ -1329,6 +1335,61 @@ describe("DesktopWindow", () => {
         second.setBounds({ x: 900, y: 150, width: 620, height: 500 });
         assert.deepEqual(position(open(4)), { x: 0, y: 81 });
       }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("offers to open a Browser page's web links in a new tab or the system browser", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const newTabs: string[] = [];
+      const openedExternalUrls: unknown[] = [];
+      const menus: Electron.MenuItemConstructorOptions[][] = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        openedExternalUrls,
+        onOpenLinkInNewTab: (url) => newTabs.push(url),
+        onPopupTemplate: ({ template }) => Effect.sync(() => void menus.push([...template])),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const guest = {
+          getType: () => "webview",
+          isDestroyed: () => false,
+          focus: () => undefined,
+          on: (name: string, listener: (...args: readonly unknown[]) => void) => {
+            listeners.set(name, listener);
+          },
+        };
+        // The window attaches more than one; `webContentsListeners` keeps only the last.
+        for (const [name, listener] of fakeWindow.webContentsOn.mock.calls) {
+          if (name === "did-attach-webview") listener({}, guest);
+        }
+        const openMenu = (linkURL: string) => {
+          listeners.get("context-menu")!(
+            { preventDefault: () => undefined },
+            { linkURL, misspelledWord: "", mediaType: "none", editFlags: {} },
+          );
+          return menus.at(-1)!;
+        };
+        const click = (label: string, menu: Electron.MenuItemConstructorOptions[]) =>
+          (menu.find((item) => item.label === label)!.click as () => void)();
+
+        const menu = openMenu("https://example.com/paper");
+        click("Open Link in New Tab", menu);
+        click("Open Link in System Browser", menu);
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(newTabs, ["https://example.com/paper"]);
+        assert.deepEqual(openedExternalUrls, ["https://example.com/paper"]);
+
+        const labels = openMenu("mailto:a@example.com").map((item) => item.label);
+        assert.notInclude(labels, "Open Link in New Tab");
+        assert.notInclude(labels, "Open Link in System Browser");
+      }).pipe(Effect.provide(layer));
     }),
   );
 

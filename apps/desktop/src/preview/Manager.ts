@@ -3913,6 +3913,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       { discard: true },
     );
   });
+  const openLinkInNewTab = Effect.fn("PreviewManager.openLinkInNewTab")(function* (
+    wc: Electron.WebContents,
+    url: string,
+  ) {
+    const tabId = yield* tabIdForWebContents(wc.id);
+    if (tabId !== null) yield* emitOpenLink({ tabId, url, background: false });
+  });
   const emitFindResult = Effect.fn("PreviewManager.emitFindResult")(function* (
     event: DesktopPreviewFindResultEvent,
   ) {
@@ -3972,6 +3979,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     readArtifact,
     updateAnnotationVoice,
     prepareWebview,
+    openLinkInNewTab,
     reapplyZoom,
     refresh,
     stopLoading,
@@ -4189,6 +4197,11 @@ export class PreviewManager extends Context.Service<
       webContentsId: number,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
+    /** Opens `url` in a tab beside the one showing `webContents`. */
+    readonly openLinkInNewTab: (
+      webContents: Electron.WebContents,
+      url: string,
+    ) => Effect.Effect<void>;
     readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goBack: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goForward: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
@@ -4369,6 +4382,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     closeTab: operations.closeTab,
     registerWebview: operations.registerWebview,
     prepareWebview: operations.prepareWebview,
+    openLinkInNewTab: operations.openLinkInNewTab,
     navigate: operations.navigate,
     goBack: operations.goBack,
     goForward: operations.goForward,

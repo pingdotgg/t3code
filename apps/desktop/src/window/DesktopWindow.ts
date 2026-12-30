@@ -867,6 +867,28 @@ export const make = Effect.gen(function* () {
           menuTemplate.push({ type: "separator" });
         }
 
+        // Popups are windows of their own, with no tab to open another beside.
+        if (
+          isBrowserContents &&
+          contents.getType() === "webview" &&
+          Option.isSome(ElectronShell.parseWebExternalUrl(params.linkURL))
+        ) {
+          menuTemplate.push(
+            {
+              label: m(msg("Open Link in New Tab")),
+              click: () => {
+                void runPromise(previewManager.openLinkInNewTab(contents, params.linkURL));
+              },
+            },
+            {
+              label: m(msg("Open Link in System Browser")),
+              click: () => {
+                void runPromise(electronShell.openExternal(params.linkURL));
+              },
+            },
+          );
+        }
+
         if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
           menuTemplate.push(
             {

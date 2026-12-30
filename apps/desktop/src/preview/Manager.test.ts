@@ -1783,6 +1783,8 @@ describe("PreviewManager", () => {
         });
 
         expect(yield* openBlankLink).toBe(false);
+        yield* manager.openLinkInNewTab(contents, "https://example.com/menu");
+        expect(yield* Queue.take(openLinks)).toBe(false);
 
         yield* host.handleCommandLine(
           JSON.stringify({
