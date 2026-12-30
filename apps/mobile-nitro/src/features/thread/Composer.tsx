@@ -936,9 +936,7 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
-    const { text } = readComposerDraft(draftKey);
-    const saved = readDraftSelection(draftKey, text);
-    latestReplaceDraft.current(text, saved?.start, saved?.end);
+    latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
