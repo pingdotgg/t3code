@@ -83,7 +83,13 @@ const AgentCloseResult = Schema.Union([
       data: Schema.Struct({ code: Schema.Literal("SESSION_NOT_FOUND") }),
     }),
   }),
-  Schema.Struct({ error: Schema.Struct({ message: Schema.String }) }),
+  Schema.Struct({
+    error: Schema.Struct({
+      message: Schema.String,
+      code: Schema.optionalKey(Schema.Unknown),
+      data: Schema.optionalKey(Schema.Unknown),
+    }),
+  }),
 ]);
 
 const CLOSE_TIMEOUT_SECONDS = 15;
@@ -128,7 +134,11 @@ export const releaseAgentDeviceSession =
               session,
               reason: "refused",
               diagnostics: boundDiagnostics(body.error.message),
-              cause: body.error,
+              // Schema.Defect sends an Error's name and message only, so code and data stay here.
+              cause: Object.assign(new Error(body.error.message), {
+                code: body.error.code,
+                data: body.error.data,
+              }),
             })
           : Effect.void,
       ),
