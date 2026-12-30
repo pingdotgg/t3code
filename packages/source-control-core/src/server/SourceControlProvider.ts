@@ -12,6 +12,7 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts/sourceControl";
+import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -115,7 +116,7 @@ export function sourceControlRefFromInput(input: {
 }
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
-  const remote = url?.trim() ?? "";
+  const remote = decodeGitRemotePathSeparators(url?.trim() ?? "");
   const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
     ? remote.split("?", 1)[0]!
     : /^https?:\/\//iu.test(remote)

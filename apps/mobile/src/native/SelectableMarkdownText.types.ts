@@ -1,3 +1,4 @@
+import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
@@ -102,6 +103,7 @@ export interface SelectableMarkdownTextProps {
   readonly renderImage?: MarkdownImageRenderer;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly localFileLinks?: boolean;
+  readonly appLinkContext?: AppLinkContext;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   /** The host whose files inline code names; paths it does not have stay code. */

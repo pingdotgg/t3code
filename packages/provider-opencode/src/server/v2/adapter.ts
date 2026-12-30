@@ -229,6 +229,8 @@ interface ActiveTurn {
   unsent: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
+  /** OpenCode queued `promptId`, so it runs even if its request is cut off. */
+  promptQueued: boolean;
   /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
   awaitingFirstMessage: boolean;
   /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
@@ -335,6 +337,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** Sends cut off before OpenCode queued them, by ID. True once it queued one after its turn ended. */
+  readonly abortedSends: Map<string, boolean>;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
   directory: string;
   /** The event stream was down and may have missed a move. */
@@ -1159,6 +1163,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       starts: 0,
+      abortedSends: new Map(),
       directory,
       directoryInvalidation: undefined,
       agent: "build",
@@ -2084,6 +2089,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedJobs: undefined,
       unsent: false,
       promptId: undefined,
+      promptQueued: false,
       awaitingFirstMessage: false,
       goalShowStarts: undefined,
       steers: new Map(),
@@ -4680,6 +4686,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* emitSubagent(call);
         }
       }
+      if (event.type === "session.inbox.enqueued") {
+        if (state.active?.promptId === event.data.inboxID) {
+          state.active.promptQueued = true;
+          state.active.unsent = false;
+          // Requests arrive in order closely enough that an older cut-off send is not still on its way.
+          state.abortedSends.clear();
+        } else if (state.abortedSends.has(event.data.inboxID)) {
+          state.abortedSends.set(event.data.inboxID, true);
+        }
+      }
       if (
         event.type === "session.inbox.enqueued" &&
         state.subagent !== undefined &&
@@ -4696,6 +4712,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "session.inbox.cancelled" || event.type === "session.inbox.delivered") {
         const report = state.reports.get(event.data.inboxID);
         state.reports.delete(event.data.inboxID);
+        if (event.type === "session.inbox.cancelled") state.abortedSends.delete(event.data.inboxID);
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
@@ -4758,6 +4775,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const started =
         event.type === "session.execution.started" || event.type === "unreadable.execution.started";
+      const stoppedSends = started
+        ? [...state.abortedSends].filter(([, queued]) => queued).map(([id]) => id)
+        : [];
+      if (stoppedSends.length > 0) {
+        for (const id of stoppedSends) state.abortedSends.delete(id);
+        // Stop already ended this prompt's turn, so its run is stopped instead of offered as a continuation.
+        if (state.active === undefined) {
+          markUnsettled(state);
+          yield* client.session
+            .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+            .pipe(
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.ignore({ log: true }),
+              Effect.forkIn(sessionScope),
+            );
+          return;
+        }
+      }
       if (state.subagent !== undefined && state.active === undefined && started) {
         if ((yield* takeReports(state)).stopped) {
           // Interrupting this wake also sends a cancellation report to the next parent.
@@ -6430,6 +6465,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.active === turn ? finishTurn(state, { status: "completed" }) : Effect.void,
         ),
       );
+      // A cancelled start aborts the request, which usually never arrives and so starts nothing Stop could end.
+      const cutOff = Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          if (state.active !== turn || turn.unsent || turn.promptQueued) return;
+          turn.unsent = true;
+          state.abortedSends.set(id, false);
+        }),
+      );
       const text = (turnInput.bareCommand?.text ?? turnInput.message.text).trim();
       const bare =
         turnInput.bareCommand !== undefined || turnInput.message.attachments.length === 0;
@@ -6437,12 +6480,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (goalCommand?.type === "show") {
         if (!sending()) return;
         if (!busy.has(sessionId)) turn.goalShowStarts = state.starts;
-        yield* readGoal(state);
+        yield* readGoal(state).pipe(cutOff);
         return yield* finishControl;
       }
       if (bare && text === "/compact") {
         if (!sending()) return;
-        return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
+        return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid, cutOff);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
@@ -6481,6 +6524,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   error._tag === "CommandExecutionError" && error.message === "No goal is set.",
                 () => Effect.void,
               ),
+              cutOff,
             );
             return yield* finishControl;
           }
@@ -6608,7 +6652,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
           recordAppNotes(state.deliveredAppNotes, appNotes);
         }),
-      );
+      ).pipe(cutOff);
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
