@@ -8210,6 +8210,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           backgroundWaitChange = Deferred.makeUnsafe<void>();
           return Deferred.succeed(changed, undefined);
         });
+        const markQueryStopping = (query: ClaudeLiveQueryContext) => {
+          query.stopping = true;
+          // A forced close can leave the stream open, with no more frames to wake a wait.
+          return signalBackgroundWaitChange;
+        };
         const trackBackgroundWaits = (live: ClaudeLiveQueryContext, message: SDKMessage) => {
           const waits = live.openBackgroundWaits;
           if (message.type === "system" && message.subtype === "permission_denied") {
@@ -8915,7 +8920,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             current?.query === liveQuery.query ? [true, null] : [false, current],
           );
           if (!ownedLiveQuery) return;
-          liveQuery.stopping = true;
+          yield* markQueryStopping(liveQuery);
           yield* liveQuery.query.close.pipe(
             Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
             Effect.ignore,
@@ -14387,7 +14392,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               providerTurnId: context.providerTurnId,
               plugin: focusedPlugin,
             });
-            liveQuery.stopping = true;
+            yield* markQueryStopping(liveQuery);
             yield* finalizeActiveTurn({
               context,
               status: "failed",
@@ -16102,7 +16107,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const preInitFailure =
               status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
             if (preInitFailure) {
-              liveQuery.stopping = true;
+              yield* markQueryStopping(liveQuery);
               yield* Ref.update(queryContext, (current) =>
                 current?.query === liveQuery.query ? null : current,
               );
@@ -17523,7 +17528,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (closingExisting !== null) {
             // A process that already exited was not stopped, so its subagents end as failed.
-            if (!closingExisting.streamEnded) closingExisting.stopping = true;
+            if (!closingExisting.streamEnded) yield* markQueryStopping(closingExisting);
             yield* closingExisting.query.close.pipe(Effect.ignore);
             if (closingExisting.nativeThreadId !== nativeThreadId) {
               yield* resetBackgroundTaskStateForNativeThreadProcess(
@@ -18914,7 +18919,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
 
-          existing.stopping = true;
+          yield* markQueryStopping(existing);
           yield* existing.query.close.pipe(Effect.ignore);
           const closed = yield* Deferred.await(existing.closed).pipe(
             Effect.timeoutOption("10 seconds"),
@@ -20075,6 +20080,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             stop.accepted = true;
           }),
+          // Claude's stream can trail the HTTP wait by 18 seconds on a busy session.
+          backgroundWaitTimeoutMs: 45_000,
           awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(function* ({
             providerThread,
             taskIds,

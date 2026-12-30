@@ -2641,9 +2641,8 @@ const make = Effect.gen(function* () {
         needsUserAction,
       })
       .pipe(
-        // Claude's stream can trail the HTTP wait by 18 seconds on a busy session.
         Effect.timeout(
-          input.awaited && providerThread.driver === "claudeAgent" ? "45 seconds" : "15 seconds",
+          (input.awaited ? runtime.value.backgroundWaitTimeoutMs : undefined) ?? 15_000,
         ),
         Effect.mapError(
           (cause) =>
