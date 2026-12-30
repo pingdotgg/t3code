@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { hasTandemBoard } from "@t3tools/client-runtime/tandem-board";
 import {
   formatTandemModelSelection,
   hasTandemPill,
@@ -34,6 +35,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 import { TandemCursorSections } from "./TandemCursorSections.tsx";
+import { TandemBoardSection } from "./TandemBoardSection.tsx";
 import { TandemOpenTasksSection } from "./TandemOpenTasksSection.tsx";
 import { TandemVoiceSection } from "./TandemVoiceSection.tsx";
 
@@ -185,6 +187,9 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
             onChange={(value) => save({ tandemLiveSession: value })}
           />
         </GroupedSection>
+      ) : null}
+      {hasTandemBoard(config) ? (
+        <TandemBoardSection key="board" environmentId={environmentId} label={label} />
       ) : null}
       <GroupedSection
         key="answers-memory"

@@ -92,6 +92,8 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
+To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its thread, end it, clear it once it's done, or stop everything.
+
 It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or Gemini Flash through Antigravity, or a small GPT model through Codex. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
 
 ## Hearing replies

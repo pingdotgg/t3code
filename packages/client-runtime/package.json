@@ -23,6 +23,7 @@
     "./tandem-settings": "./src/tandemSettings.ts",
     "./tandem-voice": "./src/tandemVoice.ts",
     "./tandem-tasks": "./src/tandemTasks.ts",
+    "./tandem-board": "./src/tandemBoard.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",

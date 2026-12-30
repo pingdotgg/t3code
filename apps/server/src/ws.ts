@@ -195,6 +195,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ClickFinder from "./desktopControl/ClickFinder.ts";
 import * as DesktopControl from "./desktopControl/DesktopControl.ts";
+import * as TandemSession from "./desktopControl/TandemSession.ts";
 import * as TandemTaskLedger from "./desktopControl/TandemTaskLedger.ts";
 import * as TruSphereVoiceClient from "./desktopControl/TruSphereVoiceClient.ts";
 import { UNAVAILABLE_VOICE_AVAILABILITY } from "@t3tools/contracts/tandemVoice";
@@ -1332,6 +1333,9 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.desktopUseThread,
   WS_METHODS.desktopTandemTasksList,
   WS_METHODS.desktopTandemTasksUpdate,
+  WS_METHODS.desktopTandemBoardSubscribe,
+  WS_METHODS.desktopTandemBubblePop,
+  WS_METHODS.desktopTandemSessionStop,
   WS_METHODS.desktopTandemVoiceAvailability,
   WS_METHODS.desktopTandemVoiceState,
   WS_METHODS.desktopTandemVoicePreview,
@@ -2384,6 +2388,7 @@ export const layerServerConfigWsRpc = (options: {
       const desktopLauncher = yield* Effect.serviceOption(DesktopControl.DesktopLauncher);
       const clickFinder = yield* Effect.serviceOption(ClickFinder.ClickFinder);
       const tandemTasks = yield* Effect.serviceOption(TandemTaskLedger.TandemTaskLedger);
+      const tandemSession = yield* Effect.serviceOption(TandemSession.TandemSession);
       const tandemVoiceClient = yield* Effect.serviceOption(
         TruSphereVoiceClient.TruSphereVoiceClient,
       );
@@ -2648,6 +2653,14 @@ export const layerServerConfigWsRpc = (options: {
           ),
         [WS_METHODS.desktopTandemTasksUpdate]: (input) =>
           TandemTaskLedger.fromOption(tandemTasks, (ledger) => ledger.update(input)),
+        [WS_METHODS.desktopTandemBoardSubscribe]: () =>
+          Stream.unwrap(
+            TandemSession.fromOption(tandemSession, ({ boards }) => Effect.succeed(boards)),
+          ),
+        [WS_METHODS.desktopTandemBubblePop]: ({ bubbleId }) =>
+          TandemSession.fromOption(tandemSession, ({ pop }) => Effect.as(pop(bubbleId), {})),
+        [WS_METHODS.desktopTandemSessionStop]: () =>
+          TandemSession.fromOption(tandemSession, ({ stop }) => Effect.as(stop, {})),
         [WS_METHODS.desktopTandemVoiceAvailability]: (input) =>
           Option.match(tandemVoiceClient, {
             onNone: () => Effect.succeed(UNAVAILABLE_VOICE_AVAILABILITY),

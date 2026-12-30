@@ -47,6 +47,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.desktopUseThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemTasksList]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopTandemTasksUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopTandemBubblePop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopTandemSessionStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemVoicePreview]: AuthOrchestrationOperateScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,

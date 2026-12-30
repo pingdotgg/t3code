@@ -3,6 +3,7 @@ import {
   tandemCursorColorLabel,
   tandemCursorStyleLabel,
 } from "@t3tools/client-runtime/contract-labels";
+import { hasTandemBoard } from "@t3tools/client-runtime/tandem-board";
 import {
   formatTandemModelSelection,
   hasTandemPill,
@@ -44,6 +45,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { TandemBoardSection } from "./components/TandemBoardSection";
 import { TandemOpenTasksSection } from "./components/TandemOpenTasksSection";
 import { TandemVoiceRows } from "./components/TandemVoiceRows";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -243,6 +245,12 @@ function TandemMacSettings({
           </>
         ) : null}
       </SettingsSection>
+      {hasTandemBoard(config) ? (
+        <TandemBoardSection
+          environmentId={mac.environmentId}
+          title={title(gt`Tandem live session`)}
+        />
+      ) : null}
       <SettingsSection
         title={title(gt`Answers & memory`)}
         footer={footer(null, "tandemAnswerOnScreen", "tandemMemoryEnabled", "tandemMemory")}

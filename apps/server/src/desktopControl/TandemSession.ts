@@ -3,6 +3,7 @@
  * memory only, and the bubble board, and carries out what a decision source makes of them.
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import type {
   TandemAction,
   TandemBoard,
@@ -16,6 +17,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -444,6 +446,17 @@ export const make = Effect.gen(function* () {
     outputs: Stream.fromPubSub(outputs),
   });
 });
+
+const unavailable = new DesktopControlUnavailableError({
+  reason: "Tandem's live session is not available on this server.",
+});
+
+/** Runs a client's request on the session, for a server that may have none. */
+export const fromOption = <A, E, R>(
+  session: Option.Option<TandemSession["Service"]>,
+  use: (session: TandemSession["Service"]) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | DesktopControlUnavailableError, R> =>
+  Option.isNone(session) ? Effect.fail(unavailable) : use(session.value);
 
 export const layer = Layer.effect(TandemSession, make).pipe(
   Layer.provide(

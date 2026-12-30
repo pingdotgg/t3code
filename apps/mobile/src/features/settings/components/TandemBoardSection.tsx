@@ -1,0 +1,73 @@
+import { useAtomValue } from "@effect/atom-react";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import {
+  isTandemBubbleWorking,
+  tandemBubbleLine,
+  tandemBubblePopLabel,
+} from "@t3tools/client-runtime/tandem-board";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useGT, useMessages } from "gt-react-native";
+
+import { useEnvironmentQuery } from "../../../state/query";
+import { tandemBoard } from "../../../state/tandemTasks";
+import { useAtomCommand } from "../../../state/use-atom-command";
+import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
+import { SettingsSelectRow } from "./SettingsSelectRow";
+
+/** What one Mac's live session is working on, kept current while the page is open. */
+export function TandemBoardSection({
+  environmentId,
+  title,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const canWrite = useAtomValue(tandemBoard.pop.permissionAtom(environmentId));
+  const { data, error } = useEnvironmentQuery(tandemBoard.board({ environmentId, input: {} }));
+  const pop = useAtomCommand(tandemBoard.pop);
+  const stop = useAtomCommand(tandemBoard.stop);
+  const bubbles = data?.bubbles ?? [];
+  return (
+    <SettingsSection
+      title={title}
+      footer={
+        error ??
+        (bubbles.length === 0
+          ? gt`Nothing running. Talk to the pill to start something.`
+          : undefined)
+      }
+    >
+      {bubbles.map((bubble) => (
+        <SettingsSelectRow
+          key={bubble.id}
+          label={bubble.goal}
+          value={tandemBubbleLine(bubble)}
+          actions={[
+            ...(bubble.threadId === null ? [] : [{ id: "open", title: gt`Open thread` }]),
+            ...(canWrite ? [{ id: "pop", title: m(tandemBubblePopLabel(bubble)) }] : []),
+          ]}
+          onSelect={(id) => {
+            if (id === "pop") void pop({ environmentId, input: { bubbleId: bubble.id } });
+            else if (bubble.threadId !== null) {
+              navigation.dispatch(
+                StackActions.push("Thread", { environmentId, threadId: bubble.threadId }),
+              );
+            }
+          }}
+        />
+      ))}
+      {bubbles.some(isTandemBubbleWorking) ? (
+        <SettingsRow
+          icon="stop.fill"
+          label={gt`Stop all`}
+          disabled={!canWrite}
+          onPress={() => void stop({ environmentId, input: {} })}
+        />
+      ) : null}
+    </SettingsSection>
+  );
+}

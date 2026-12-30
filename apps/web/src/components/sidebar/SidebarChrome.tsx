@@ -68,6 +68,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useDesktopLauncher } from "../../state/desktopControl";
+import { TandemBoardButton } from "../tandem/TandemBoardPanel";
 import { TandemTaskLedgerButton } from "../tandem/TandemTaskLedgerPanel";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -405,6 +406,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               />
             </SidebarMenuItem>
           )}
+          <TandemBoardButton />
           <TandemTaskLedgerButton />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem

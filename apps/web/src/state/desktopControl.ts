@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createClickFinderStatusQuery } from "@t3tools/client-runtime/state/click-finder-status";
+import { createTandemBoardAtoms } from "@t3tools/client-runtime/tandem-board";
 import { hasTandemPill } from "@t3tools/client-runtime/tandem-settings";
 import {
   createEnvironmentRpcCommand,
@@ -24,6 +25,8 @@ const desktopUseThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:desktop:use-thread",
   tag: WS_METHODS.desktopUseThread,
 });
+
+export const tandemBoard = createTandemBoardAtoms(connectionAtomRuntime);
 
 export const desktopTandemTasksList = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:desktop:tandem-tasks-list",

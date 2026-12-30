@@ -13,6 +13,7 @@ import {
   TandemVoiceState,
   TruSphereVoiceAvailability,
 } from "./tandemVoice.ts";
+import { TandemBoard } from "./tandemSession.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -816,6 +817,9 @@ export const WS_METHODS = {
   desktopUseThread: "desktop.useThread",
   desktopTandemTasksList: "desktop.tandemTasksList",
   desktopTandemTasksUpdate: "desktop.tandemTasksUpdate",
+  desktopTandemBoardSubscribe: "desktop.tandemBoardSubscribe",
+  desktopTandemBubblePop: "desktop.tandemBubblePop",
+  desktopTandemSessionStop: "desktop.tandemSessionStop",
   desktopTandemVoiceAvailability: "desktop.tandemVoiceAvailability",
   desktopTandemVoiceState: "desktop.tandemVoiceState",
   desktopTandemVoicePreview: "desktop.tandemVoicePreview",
@@ -1286,6 +1290,28 @@ const WsDesktopUseThreadRpc = Rpc.make(WS_METHODS.desktopUseThread, {
 const WsDesktopTandemTasksListRpc = Rpc.make(WS_METHODS.desktopTandemTasksList, {
   payload: TandemTaskListInput,
   success: TandemTasksSnapshot,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Tandem's live session board now, then after every change. */
+const WsDesktopTandemBoardSubscribeRpc = Rpc.make(WS_METHODS.desktopTandemBoardSubscribe, {
+  payload: Schema.Struct({}),
+  success: TandemBoard,
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+/** Takes one bubble off the board, ending its work. */
+const WsDesktopTandemBubblePopRpc = Rpc.make(WS_METHODS.desktopTandemBubblePop, {
+  payload: Schema.Struct({ bubbleId: Schema.String }),
+  success: Schema.Struct({}),
+  error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
+});
+
+/** Stops what every bubble is doing; they stay on the board. */
+const WsDesktopTandemSessionStopRpc = Rpc.make(WS_METHODS.desktopTandemSessionStop, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({}),
   error: Schema.Union([DesktopControlUnavailableError, EnvironmentAuthorizationError]),
 });
 
@@ -3625,6 +3651,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsDesktopUseThreadRpc,
   WsDesktopTandemTasksListRpc,
   WsDesktopTandemTasksUpdateRpc,
+  WsDesktopTandemBoardSubscribeRpc,
+  WsDesktopTandemBubblePopRpc,
+  WsDesktopTandemSessionStopRpc,
   WsDesktopTandemVoiceAvailabilityRpc,
   WsDesktopTandemVoiceStateRpc,
   WsDesktopTandemVoicePreviewRpc,
