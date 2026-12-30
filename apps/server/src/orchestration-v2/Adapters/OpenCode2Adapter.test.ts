@@ -1336,13 +1336,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["shell", "job", "saved", "fallback", "settled", "exited"] as const)(
+  it.effect.each(["shell", "job", "fallback", "settled", "exited"] as const)(
     "recovers only owned native shells using %s inventory",
     (discovery) =>
       Effect.gen(function* () {
-        const awaited = discovery === "job" || discovery === "saved";
+        const awaited = discovery === "job";
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const runId = idAllocator.derive.run({ threadId, ordinal: 7 });
         const id = "sh_recovered";
         const info = shellInfo(id, {
           status: discovery === "settled" ? "exited" : "running",
@@ -1400,14 +1399,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             external: true,
             ...(awaited
               ? {
-                  lastRunOrdinal: discovery === "saved" ? 8 : 7,
+                  lastRunOrdinal: 7,
                   pendingBackgroundTasks: [
                     {
                       taskId: id,
                       kind: "command" as const,
                       description: info.command,
                       awaited: true,
-                      ...(discovery === "saved" ? { runId } : {}),
                     },
                   ],
                 }
@@ -1457,7 +1455,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           discovery === "exited" ? "retained finished" : "retained",
         );
         assert.equal(cmds.at(-1)?.id, cmds[0]?.id);
-        assert.isTrue(cmds.every((c) => c.runId === (awaited ? runId : null)));
+        assert.isTrue(
+          cmds.every(
+            (c) => c.runId === (awaited ? idAllocator.derive.run({ threadId, ordinal: 7 }) : null),
+          ),
+        );
         const deltas = harness.eventsOf("command_output.delta").map((d) => ({
           threadId: d.threadId,
           itemId: d.itemId,
@@ -3391,8 +3393,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...shellOut("", 0),
             execOk(),
-            ...promptSeq(),
-            execOk(),
             ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
@@ -3413,14 +3413,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...(server === "dropped" ? { processExit: Effect.never } : {}),
           },
         );
-        const { turn, terminal } = yield* thread.turn("build");
-        assert.equal(terminal.status, "completed");
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
         yield* session.awaitBackgroundTasks!({
           providerThread: thread.currentProviderThread(),
           taskIds: [id],
           awaited: true,
         });
-        assert.equal((yield* thread.turn("one more note")).terminal.status, "completed");
         gate.release("server-gone");
         yield* harness.awaitEventOf(
           "turn_item.updated",
@@ -3431,29 +3429,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) =>
-              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true, task.runId]),
+              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true]),
             ),
-          server === "exited" ? [[threadId, id, true, turn.runId]] : [],
+          server === "exited" ? [[threadId, id, true]] : [],
         );
+        if (server === "exited") {
+          // A delegated task whose run no longer lists the work ends before the loss can hold it.
+          const events = harness.events();
+          const listed = events.findLastIndex(
+            (e) =>
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === id) === true,
+          );
+          const cleared = events.findIndex(
+            (e, index) =>
+              index > listed &&
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.isAbove(
+            cleared,
+            events.findIndex((e) => e.type === "background_work.lost"),
+          );
+        }
       }),
   );
 
-  it.effect("keeps a thread loaded until its lost background command is reported", () =>
+  it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
+      const runId = RunId.make("run:build");
+      const info = shellInfo(id);
       const attempts = yield* Queue.unbounded<void>();
       const { harness, thread, session } = yield* openResumed(
         [
           ...promptSeq(),
-          execStart(),
-          ...toolOk(
-            "call-shell",
-            "shell",
-            { command: "sleep 600", background: true },
-            [{ type: "text", text: "Launched" }],
-            { shellID: id },
-          ),
-          ...shellOut("", 0),
           execOk(),
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
@@ -3468,6 +3478,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ],
         {
           version: "2.2.1",
+          lastRunOrdinal: 4,
+          pendingBackgroundTasks: [{ taskId: id, kind: "command", runId, awaited: true }],
+          shellRecovery: [
+            ...req("shell.list", "<any>", dirResp([info])),
+            ...req("shell.get", { id }, dirResp(info)),
+            ...shellOut("", 0),
+          ],
           beforeResponse: (p) =>
             p === "/api/session/active"
               ? Queue.offer(attempts, undefined).pipe(Effect.asVoid)
@@ -3484,9 +3501,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* TestClock.adjust("30 seconds");
       const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
       assert.deepEqual(
-        lost.tasks.map((task) => task.taskId),
-        [id],
+        lost.tasks.map((task) => [task.taskId, task.runId, task.awaited]),
+        [[id, runId, true]],
       );
+      const interrupted = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "command_execution" && event.turnItem.status === "interrupted",
+      );
+      assert.equal(interrupted.turnItem.runId, runId);
       assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
     }),
   );

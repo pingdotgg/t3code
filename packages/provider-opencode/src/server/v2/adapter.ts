@@ -308,8 +308,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
-  /** Commands that died with the server, on the root thread until the agent is told. */
-  readonly lostShells: Array<OrchestrationV2PendingBackgroundTask>;
+  /** Work that died with the server, on the root thread until the agent is told. */
+  readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
   pendingScriptDiscovery?: Set<string>;
   readonly imageJobs: Map<
@@ -1149,7 +1149,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
-      lostShells: [],
+      lostTasks: [],
       imageJobs: new Map(),
       goalRevision: 0,
       goalFresh: false,
@@ -2236,8 +2236,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
-      const allTasks = backgroundTasks(state);
       const current = state.providerThread.pendingBackgroundTasks ?? [];
+      const running = backgroundTasks(state);
+      // Leaving the roster ends the run's wait, so lost work stays listed until it is reported.
+      const unreported =
+        state.active === undefined
+          ? state.lostTasks.filter(
+              ({ taskId }) =>
+                current.some((task) => task.taskId === taskId) &&
+                !running.some((task) => task.taskId === taskId),
+            )
+          : [];
+      const allTasks = running.concat(unreported);
       if (
         state.publishedBackgroundWork === hasBackground(state) &&
         current.length === allTasks.length &&
@@ -2588,9 +2598,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               yield* emitShell(id, "interrupted");
               shells.delete(id);
               if (shell.serverExited === true && lost !== undefined) {
-                // The roster is cleared before the loss is reported. A later turn may have finished.
-                const runId = shell.turn?.input.runId ?? shell.recoveredRunId ?? null;
-                root.lostShells.push(runId === null ? lost : { ...lost, runId });
+                // A new session first sees a recovered shell on the turn that resumed it.
+                const runId = shell.recoveredRunId ?? null;
+                root.lostTasks.push(runId === null ? lost : { ...lost, runId });
               }
               return;
             }
@@ -4777,11 +4787,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
     let reconnected = yield* Deferred.make<void>();
-    const emitLost = Effect.fnUntraced(function* (
-      state: ThreadState,
-      tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-    ) {
-      const lost = [...tasks, ...state.lostShells.splice(0)];
+    const emitLost = Effect.fnUntraced(function* (state: ThreadState) {
+      const lost = state.lostTasks.splice(0);
       if (lost.length === 0) return;
       yield* emit({
         type: "background_work.lost",
@@ -4790,6 +4797,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         providerThreadId: state.providerThread.id,
         tasks: lost,
       });
+      yield* syncRoster(state);
     });
 
     const failAll = Effect.fnUntraced(function* (message: string) {
@@ -4810,7 +4818,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const wake of state.wakes.splice(0)) wake.dropped = true;
         state.reports.clear();
         yield* syncRosterAncestors(state);
-        yield* emitLost(state, []);
+        yield* emitLost(state);
       }
       yield* setSessionStatus("error", message);
       yield* Queue.end(events);
@@ -5039,7 +5047,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .toSorted(([left], [right]) => callsAbove(right).length - callsAbove(left).length);
       const background = [...threads.values()].filter(
         (state) =>
-          state.subagent === undefined && (hasBackground(state) || state.lostShells.length > 0),
+          state.subagent === undefined && (hasBackground(state) || state.lostTasks.length > 0),
       );
       const marked = [...threads.values()].some((state) => state.unsettled);
       if (
@@ -5070,29 +5078,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
       const settleLost = Effect.fnUntraced(function* (state: ThreadState, ending?: ActiveTurn) {
         const roster = state.providerThread.pendingBackgroundTasks ?? [];
-        const lost = new Set<string>();
-        for (const call of runningCalls(state)) {
+        const lost = runningCalls(state).filter((call) => {
           // The ending turn settles its own foreground calls.
-          if (!call.background && call.turn === ending) continue;
+          if (!call.background && call.turn === ending) return false;
           const child = call.child?.sessionId;
-          if (child === undefined || !(child in active)) {
-            lost.add(call.nativeId);
-            yield* settleCall(call, "interrupted", LOST_BACKGROUND);
-          }
+          return child === undefined || !(child in active);
+        });
+        // A server that only dropped its stream still reports a finished subagent to the agent.
+        if (serverExited) {
+          state.lostTasks.unshift(
+            ...roster.filter((task) => lost.some((call) => call.nativeId === task.taskId)),
+          );
         }
+        for (const call of lost) yield* settleCall(call, "interrupted", LOST_BACKGROUND);
         const sessions = sessionsOf(state);
         for (const session of sessions) {
           discardWakes(session, session.wakes.splice(0));
           session.reports.clear();
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
-        return roster.filter((task) => lost.has(task.taskId));
       });
-      // A server that only dropped its stream still reports a finished subagent to the agent.
-      const reportLost = (
-        state: ThreadState,
-        tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-      ) => emitLost(state, serverExited ? tasks : []);
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
@@ -5111,10 +5116,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (sessionId in active) {
               return yield* clearHeldEnd(turn);
             }
-            const lost = settlesLost ? yield* settleLost(state, turn) : [];
+            if (settlesLost) yield* settleLost(state, turn);
             if (ended?.outcome === "missing") {
               yield* finishTurn(state, { status: "interrupted" }, "broken");
-              return yield* reportLost(state, lost);
+              return yield* emitLost(state);
             }
             const terminal: TurnTerminal =
               ended?.outcome === "succeeded"
@@ -5135,14 +5140,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               terminal,
               ended?.idleID === undefined ? undefined : { idleID: ended.idleID },
             );
-            yield* reportLost(state, lost);
+            yield* emitLost(state);
           }),
         );
       }
       for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) yield* reportLost(state, yield* settleLost(state));
+          for (const state of background) {
+            yield* settleLost(state);
+            yield* emitLost(state);
+          }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
@@ -6620,7 +6628,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() =>
         [...threads.values()].some(
-          (state) => owesWork(state) || state.leftovers.size > 0 || state.lostShells.length > 0,
+          (state) => owesWork(state) || state.leftovers.size > 0 || state.lostTasks.length > 0,
         ),
       ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
@@ -6629,7 +6637,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = nativeId == null ? undefined : threads.get(nativeId);
           return (
             state !== undefined &&
-            (hasBackground(state) || state.leftovers.size > 0 || state.lostShells.length > 0)
+            (hasBackground(state) || state.leftovers.size > 0 || state.lostTasks.length > 0)
           );
         }),
       backgroundTaskProbeAfterStop: (providerThread) =>
@@ -7370,7 +7378,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state === undefined ||
           state.active !== undefined ||
           hasBackground(state) ||
-          state.lostShells.length > 0
+          state.lostTasks.length > 0
         ) {
           return;
         }
