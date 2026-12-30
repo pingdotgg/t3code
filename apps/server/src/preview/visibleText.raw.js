@@ -54,13 +54,16 @@ function visibleText(maxNodes, roles) {
   // something inside the control or an open shadow root.
   const maskedLabels = new Map();
   const outer = new Map();
-  function composedElements(root, out = []) {
-    if (root.shadowRoot) composedElements(root.shadowRoot, out);
-    for (const el of root.querySelectorAll("*")) {
-      out.push(el);
-      if (el.shadowRoot) composedElements(el.shadowRoot, out);
+  function composedElements(root) {
+    const found = new Set([root]);
+    for (const el of found) {
+      for (const child of el.children) found.add(child);
+      for (const child of el.shadowRoot?.children ?? []) found.add(child);
+      if (el.localName === "slot")
+        for (const child of el.assignedElements({ flatten: true })) found.add(child);
     }
-    return out;
+    found.delete(root);
+    return found;
   }
   function namedByMasked(element) {
     const labels = [...(element.labels ?? [])];
