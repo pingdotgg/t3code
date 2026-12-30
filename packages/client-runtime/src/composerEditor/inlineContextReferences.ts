@@ -8,6 +8,7 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
@@ -55,17 +56,25 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
+const HIDDEN_MODEL_PREFIX = "model\u0000:";
+
 /** The first line of an unsent prompt, with its chips as plain text; empty without any text. */
 export function draftPromptPreview(
   prompt: string,
   labelFor: Parameters<typeof replaceComposerContextReferences>[1],
 ): string {
-  return (
+  const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
+  // Only the user's own text names models: chip labels hide `model:` from the scan, and quotes expand after it.
+  const prose = replaceComposerContextReferences(prompt, (reference) =>
+    labelFor(reference).replaceAll("model:", HIDDEN_MODEL_PREFIX),
+  );
+  return firstLine(
     assistantCitationsToPlainText(
-      composerFileLinksToPlainText(replaceComposerContextReferences(prompt, labelFor)),
-    )
-      .trim()
-      .split("\n", 1)[0] ?? ""
+      composerModelMentionsToPlainText(
+        firstLine(composerFileLinksToPlainText(prose)),
+        (_source, { model }) => model,
+      ).replaceAll(HIDDEN_MODEL_PREFIX, "model:"),
+    ),
   );
 }
 
