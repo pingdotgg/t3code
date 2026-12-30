@@ -3341,7 +3341,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(
         harness
           .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "call_gap")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId?.endsWith(":call_gap"))
           .map((e) => e.turnItem.status),
         ["interrupted"],
       );
@@ -3369,7 +3369,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, "call-background"]],
+          [[threadId, `attempt:${threadId}:1:call-background`]],
         );
       }),
   );
@@ -4340,7 +4340,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
-            e.turnItem.nativeItemRef?.nativeId === "call-image" ? [e.turnItem] : [],
+            e.turnItem.nativeItemRef?.nativeId?.endsWith(":call-image") ? [e.turnItem] : [],
           );
         assert.deepEqual(
           items.map((i) => i.status),
@@ -4536,15 +4536,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.isFalse(
           all.some(
-            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.startsWith("call-todo-"),
+            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.includes("call-todo-"),
           ),
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-denied"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-denied")),
           { type: "dynamic_tool", status: "failed" },
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-malformed"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-malformed")),
           { type: "dynamic_tool", status: "completed" },
         );
         const dyn = all.filter((i) => i.type === "dynamic_tool");
@@ -6072,9 +6072,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              ["call-background", undefined],
+              [`attempt:${threadId}:1:call-background`, undefined],
               ["sh_root", undefined],
-              ["sh_child", "call-background"],
+              ["sh_child", `attempt:${threadId}:1:call-background`],
             ],
           ],
         ],
