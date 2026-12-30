@@ -1,18 +1,20 @@
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
-  type ProviderDriverKind,
-  type ServerSettings,
-  UsageLimitSourceConfig,
-  settingsSecretLiteral,
-  type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import {
+  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  UsageLimitSourceConfig,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import { hubRoutes, planUsageWindows, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -25,7 +27,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -443,6 +448,40 @@ export function hubPoolResetAt(
     earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
   }
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
+/** Whether a read newer than `since` shows an account the hub routes the model to with room. */
+export function hubRouteOpen(
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  driver: ProviderDriverKind,
+  model: string,
+  since: number,
+  now: number,
+): boolean {
+  const routes = hubRoutes(sources, driver, model, { requireListedModel: true });
+  return sources
+    .flatMap((source) => source.accounts)
+    .filter(routes)
+    .some(({ driver: accountDriver, usageLimits }) => {
+      if (usageLimits.unavailable || !(Date.parse(usageLimits.checkedAt) > since)) return false;
+      const windows = planUsageWindows(accountDriver, usageLimits.windows);
+      const hasPlan =
+        accountDriver === "claudeAgent" &&
+        windows.some((w) => w.id === "five_hour" || w.id === "seven_day");
+      const applicable = windows.filter(
+        (w) =>
+          !(hasPlan && w.id === "monthly_spend") &&
+          windowLimitsModel(w, model) &&
+          (!w.modelIds || w.modelIds.includes(model)) &&
+          (!w.providerIds || w.providerIds.includes(model.split("/")[0] ?? "")),
+      );
+      return (
+        applicable.length > 0 &&
+        applicable.every(
+          (w) => w.overageAllowed || w.usedPercent < 100 || Date.parse(w.resetsAt ?? "") <= now,
+        )
+      );
+    });
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

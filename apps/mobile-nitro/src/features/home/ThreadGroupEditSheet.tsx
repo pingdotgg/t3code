@@ -1,11 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   editedThreadGroup,
   groupIconColorLabels,
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
-import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts";
+import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -14,7 +13,6 @@ import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
 import { Button } from "../../ui/Button.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ThreadGroupGlyph } from "../../ui/ProjectFavicon.tsx";
@@ -23,31 +21,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { editThreadGroup, threadGroupDraft } from "./threadGroupActions.ts";
-
-export function ThreadGroupTint(props: {
-  readonly color: ProjectIconColor;
-  readonly heading?: boolean;
-  readonly end: boolean;
-  readonly inset?: number;
-}) {
-  const enabled = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
-  const theme = useTheme();
-  const inset = props.inset ?? 8;
-  return enabled ? (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{ position: "absolute", left: inset, right: inset, top: 0, bottom: 0 }}
-      style={{
-        background: PROJECT_ICON_COLORS[props.color] + (theme.appearance === "dark" ? "1a" : "14"),
-        cornerRadius: props.heading || props.end ? 10 : 0,
-        maskedCorners: [
-          ...(props.heading ? (["topLeft", "topRight"] as const) : []),
-          ...(props.end ? (["bottomLeft", "bottomRight"] as const) : []),
-        ],
-      }}
-    />
-  ) : null;
-}
 
 export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
   if (icon.kind !== "lucide") return <ThreadGroupGlyph icon={icon} size={size} />;

@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { createContext, use, useMemo, useState, type Dispatch, type ReactNode } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";

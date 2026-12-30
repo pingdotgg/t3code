@@ -1,11 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { PullRequestComment } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { PullRequestComment } from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -92,7 +93,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
                 },
               )}.`;
   const unchanged = draft === null || draft === original;
-  const invalid = params.field === "title" && value.trim().length === 0;
+  const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = async () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;

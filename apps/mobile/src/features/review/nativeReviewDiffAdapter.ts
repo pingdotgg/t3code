@@ -1,3 +1,4 @@
+import { wordDiffCannotStayWithinCoverage } from "@t3tools/client-runtime/word-diff-coverage";
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 import { diffChangeMarker, findDiffExcerptInRows } from "@t3tools/shared/diffExcerpt";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -5,7 +6,7 @@ import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
 import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
@@ -344,7 +345,7 @@ function trimWordDiffRanges(
   content: string,
   ranges: NonNullable<NativeReviewDiffRow["wordDiffRanges"]>,
 ): NonNullable<NativeReviewDiffRow["wordDiffRanges"]> {
-  return pipe(
+  return Function.pipe(
     ranges,
     Arr.flatMap((range) => {
       let start = Math.max(0, range.start);
@@ -416,6 +417,15 @@ function addNativeWordDiffRanges(
     if (!deletedRow?.content || !addedRow?.content) continue;
 
     comparisonCount += 1;
+    if (
+      wordDiffCannotStayWithinCoverage(
+        deletedRow.content,
+        addedRow.content,
+        NATIVE_REVIEW_MAX_WORD_DIFF_COVERAGE,
+      )
+    ) {
+      continue;
+    }
     const ranges = computeWordAltDiffRanges({
       deletionLine: deletedRow.content,
       additionLine: addedRow.content,
@@ -548,7 +558,12 @@ function insertFileComments(
   for (const comment of comments) {
     // A refresh can move the quoted lines; follow them before trusting the stored indices.
     const found =
-      findDiffExcerptInRows(file.sourceRows, comment.diff, comment.startIndex).found ?? comment;
+      findDiffExcerptInRows(
+        file.sourceRows,
+        comment.diff,
+        comment.startIndex,
+        comment.endIndex - comment.startIndex + 1,
+      ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;

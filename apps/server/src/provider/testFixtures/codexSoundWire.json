@@ -1,0 +1,43 @@
+{
+  "capturedWith": {
+    "cli": "codex-cli 0.179.0",
+    "model": "gpt-6-luna"
+  },
+  "wavHex": "524946462600000057415645666d74201000000001000100c05d000080bb00000200100064617461020000000000",
+  "item": {
+    "id": "sound-call",
+    "arguments": {},
+    "type": "mcpToolCall",
+    "server": "codex_apps",
+    "tool": "sound.get_audio_result",
+    "status": "completed",
+    "result": {
+      "content": [
+        {
+          "type": "resource_link",
+          "uri": "sediment://test-wav",
+          "name": "music-1s-abcdef123456.wav",
+          "mimeType": "audio/wav",
+          "size": 46,
+          "_meta": {
+            "openai/downloadUrl": "https://sdmnttest.oaiusercontent.com/wav?sig=private"
+          }
+        },
+        {
+          "type": "resource_link",
+          "uri": "sediment://test-dat",
+          "name": "music-1s-abcdef123456.dat",
+          "mimeType": "application/octet-stream",
+          "size": 13985,
+          "_meta": {
+            "openai/downloadUrl": "https://sdmnttest.oaiusercontent.com/dat?sig=private"
+          }
+        },
+        {
+          "type": "text",
+          "text": "Completed"
+        }
+      ]
+    }
+  }
+}

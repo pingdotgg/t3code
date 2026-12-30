@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
@@ -66,6 +66,18 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     // provider), and an inherited value of the same name must not stand in for it.
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
+  }
+  // Drivers keep this copy for the instance's lifetime, while the server re-reads its own PATH
+  // when a CLI is installed. An inherited PATH stays live so the instance finds that CLI too.
+  if (windows && !environment.some((variable) => variable.name.toUpperCase() === "PATH")) {
+    const key = Object.keys(next).find((name) => name.toUpperCase() === "PATH");
+    if (key !== undefined) {
+      Object.defineProperty(next, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => hostEnv.PATH ?? hostEnv[key],
+      });
+    }
   }
   return next;
 });

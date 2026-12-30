@@ -12,7 +12,9 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -21,7 +23,7 @@ import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 import { describeServerProcess, writeTriageSession } from "../triage/triageSession.ts";
 import { baseDirFlag } from "./config.ts";
 import { interactiveStdin } from "./consoleStdin.ts";
-import { resolveCliCommand } from "./invocation.ts";
+import { resolveCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 interface TriageAgent {
   readonly id: "claude" | "codex" | "antigravity";
@@ -67,14 +69,9 @@ export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentU
   override get message(): string {
     return `\`${this.agent}\` is not installed or was not found on PATH.`;
   }
-}
 
-export class TriageAgentChoiceRequiredError extends Schema.TaggedError<TriageAgentChoiceRequiredError>()(
-  "TriageAgentChoiceRequiredError",
-  {},
-) {
-  override get message(): string {
-    return "Multiple supported agent CLIs are installed and there is no terminal to ask which to use. Re-run with --agent claude, --agent codex, or --agent antigravity.";
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -248,7 +245,27 @@ export const triageCommand = Command.make("triage", {
       } else if (installed.length > 1) {
         // The picker needs terminal output too, or its invisible prompt hangs.
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
-          return yield* new TriageAgentChoiceRequiredError();
+          const modelArgs = Option.match(flags.model, {
+            onNone: () => [],
+            onSome: (model) => ["--model", model],
+          });
+          const rerunCommands = yield* Effect.forEach(installed, (agent) =>
+            resolveHostCliHint("triage", flags.baseDir, ["--agent", agent.id, ...modelArgs]),
+          );
+          process.exitCode = 1;
+          yield* Console.error(
+            [
+              "Multiple supported agent CLIs are installed and this shell is not an interactive terminal.",
+              "",
+              "Re-run with one of:",
+              ...rerunCommands.map((command) => `  ${command}`),
+              "",
+              ...describeTriageFiles(session),
+              "",
+              "Or paste the prompt file into any coding agent to run triage by hand.",
+            ].join("\n"),
+          );
+          return;
         }
         const picked = yield* pickAgent(installed);
         if (picked === undefined) {

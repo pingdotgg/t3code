@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { copyOfInstalledTheme, MAX_THEME_FILE_BYTES } from "@t3tools/client-runtime/theme-editor";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -9,33 +10,20 @@ import {
   getCustomThemes,
   installCustomTheme,
   removeCustomTheme,
-  renameTheme,
-  themeIdFromName,
   updateCustomTheme,
   withInstalledThemeId,
   type ThemeDefinition,
 } from "../../themePalette";
 import {
-  humanizeThemeName,
-  numberedThemeName,
   pairVsCodeThemes,
   parseThemeImport,
   resolveThemeLabelCollisions,
-  truncateThemeName,
 } from "@t3tools/shared/vscodeThemeImport";
-import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { ThemeSearchSection } from "./ThemeSearchSection";
 import { type M, useMessages, msg, T, useGT } from "gt-react";
-
-/**
- * The guard runs on the size before the bytes are ever read: a large file
- * would otherwise be pulled into memory, highlighted, and rendered, which
- * locks the UI for as long as that takes.
- */
-const MAX_THEME_FILE_BYTES = 256 * 1024;
 
 /** Highlighting rebuilds markup per keystroke; fall back to plain text for oversized pastes. */
 const MAX_HIGHLIGHTED_JSON_LENGTH = 20_000;
@@ -49,11 +37,6 @@ function describeOversizedThemeFile(bytes: number, m: M): string | null {
 
 function isThemeIdTaken(themeId: string): boolean {
   return getCustomThemes().some((existing) => existing.id === themeId);
-}
-
-// A copy's name can belong to a theme installed under the id that name used to derive.
-function isCopyNameTaken(copy: ThemeDefinition): boolean {
-  return isThemeIdTaken(withInstalledThemeId(copy, getCustomThemes()).id);
 }
 
 function escapeJsonHtml(value: string): string {
@@ -113,7 +96,10 @@ function ThemeJsonEditor({
   const gt = useGT();
   const highlightRef = useRef<HTMLPreElement>(null);
   const isPlainText = value.length > MAX_HIGHLIGHTED_JSON_LENGTH;
-  const highlightedJson = isPlainText ? "" : highlightJson(value);
+  // Browsers collapse one trailing newline in <pre><code>, whereas <textarea> renders a blank line box;
+  // a lone trailing \r needs two \n so HTML doesn't fold \r\n into a single newline.
+  const trailingNewline = value.endsWith("\r") ? "\n\n" : value.endsWith("\n") ? "\n" : "";
+  const highlightedJson = isPlainText ? "" : `${highlightJson(value)}${trailingNewline}`;
 
   const syncScroll = (event: UIEvent<HTMLTextAreaElement>) => {
     const highlightElement = highlightRef.current;
@@ -368,37 +354,11 @@ function ThemeImportBody({
     readThemeFiles([...event.dataTransfer.files]);
   };
 
-  const versionedCopy = (
-    theme: ThemeDefinition,
-    preferredName?: string | null,
-  ): ThemeDefinition => {
-    // renameTheme leaves the collection behind: updating a collection replaces every theme in it.
-    if (preferredName) {
-      const name = truncateThemeName(preferredName).trimEnd();
-      if (
-        name &&
-        name.toLowerCase() !== theme.label.toLowerCase() &&
-        !isReservedThemeId(themeIdFromName(name))
-      ) {
-        const candidate = renameTheme(theme, name);
-        if (!isCopyNameTaken(candidate)) return candidate;
-      }
-    }
-    for (let copy = 1; copy < 100; copy += 1) {
-      const candidate = renameTheme(theme, numberedThemeName(theme.label, ` (${copy})`));
-      if (!isCopyNameTaken(candidate)) return candidate;
-    }
-    throw new Error(m(msg`Too many copies of "${{ label: theme.label }}".`));
-  };
-
   const resolveConflicts = (mode: "update" | "copy") => {
     if (!conflicts) return;
     const resolved: ThemeDefinition[] = [];
     const failures: string[] = [];
-    const preferredName =
-      conflicts.length === 1 && conflictFileName
-        ? humanizeThemeName(conflictFileName.replace(/\.[^.]+$/, ""))
-        : null;
+    const copyFileName = conflicts.length === 1 ? conflictFileName : null;
     for (const theme of conflicts) {
       try {
         const existingTheme =
@@ -411,7 +371,7 @@ function ThemeImportBody({
         resolved.push(
           mode === "update"
             ? updateCustomTheme(themeToUpdate)
-            : installCustomTheme(versionedCopy(theme, preferredName)),
+            : installCustomTheme(copyOfInstalledTheme(theme, getCustomThemes(), copyFileName)),
         );
       } catch (cause) {
         failures.push(
@@ -564,7 +524,7 @@ function ThemeImportBody({
                 <p className="text-sm font-medium">
                   <T>Theme file</T>
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p dir="ltr" className="truncate text-xs text-muted-foreground">
                   {fileName ?? gt`Drop T3 Code or VS Code .json files`}
                 </p>
               </div>

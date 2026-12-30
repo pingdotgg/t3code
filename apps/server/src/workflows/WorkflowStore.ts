@@ -1,16 +1,14 @@
+import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
 import {
-  type MilestoneEvent,
-  MilestoneId,
   type WorkflowCounts,
   type WorkflowRunProgress,
+  type WorkflowRunReference,
+  type WorkflowRunSubject,
   WorkflowReferenceKind,
   WorkflowRun,
-  type WorkflowRunReference,
   WorkflowRunStatus,
-  type WorkflowRunSubject,
   WorkflowStep,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -23,7 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -31,6 +29,22 @@ export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 export type SignalAddress =
   | { readonly runId: string; readonly wait: string }
   | { readonly workflow: string; readonly channel: string };
+
+/**
+ * One kept copy of a signal. A wait is handed the copy it read and no other: an id can be kept
+ * again, for another address or with another value, once its copy has expired or been dropped.
+ */
+export interface SignalCopy {
+  readonly signalId: string;
+  readonly address: SignalAddress;
+  readonly valueJson: string;
+  readonly expiresAt: string;
+}
+
+/** A kept copy with who sent it. The sender is undefined for one kept before signals kept theirs. */
+export interface KeptSignal extends SignalCopy {
+  readonly sender: SignalSender | undefined;
+}
 
 /**
  * Who sent a signal and when it was received, as the server saw it. A question's answer is stamped
@@ -139,13 +153,6 @@ interface ReferenceRow {
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
 
-const cutGraphemes = (text: string, maxLength: number): string => {
-  const prefix = graphemePrefix(text, maxLength);
-  if (prefix || maxLength <= 0 || !text) return prefix;
-  // Keep some text even when the first cluster exceeds the whole budget.
-  return text.slice(0, splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength);
-};
-
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
 const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
@@ -156,7 +163,7 @@ const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
     .trim();
   if (line.length <= kept) return line;
   // One short of `kept`, so the ellipsis keeps it within.
-  return `${cutGraphemes(line, kept - 1)}…`;
+  return `${graphemePrefix(line, kept - 1)}…`;
 };
 const shortenResult = (result: Schema.Json): Schema.Json => {
   if (typeof result === "string") return listedLine(result);
@@ -208,15 +215,15 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
-const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
+const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
 const DETAIL_KEPT = 2_000;
-export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
+export const detailCut = (text: string) => graphemePrefix(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
-const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
+const subjectTitle = (title: string) => graphemePrefix(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
 );
@@ -229,6 +236,20 @@ const senderText = (sender: SignalSender) =>
     answeredAt: sender.answeredAt,
   });
 const senderOf = (text: string) => jsonValue(text) as unknown as SignalSender;
+interface MailRow {
+  readonly signal_id: string;
+  readonly address: string;
+  readonly value_json: string;
+  readonly expires_at: string;
+  readonly sender_json: string | null;
+}
+const keptSignal = (mail: MailRow, address: SignalAddress): KeptSignal => ({
+  signalId: mail.signal_id,
+  valueJson: mail.value_json,
+  address,
+  expiresAt: mail.expires_at,
+  sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
+});
 // A tuple, so no name or key can be read as part of the other.
 const mailAddress = (address: SignalAddress) =>
   JSON.stringify(
@@ -236,6 +257,12 @@ const mailAddress = (address: SignalAddress) =>
       ? ["run", address.runId, address.wait]
       : ["key", address.workflow, address.channel],
   );
+const addressOf = (text: string): SignalAddress => {
+  const [kind, first, second] = JSON.parse(text) as [string, string, string];
+  return kind === "run" ? { runId: first, wait: second } : { workflow: first, channel: second };
+};
+export const sameAddress = (left: SignalAddress, right: SignalAddress) =>
+  mailAddress(left) === mailAddress(right);
 // Smallest string above every key starting with `prefix` in SQLite's UTF-8 byte order, or null when none exists.
 export const prefixUpperBound = (prefix: string): string | null => {
   const normalized = prefix.toWellFormed();
@@ -256,6 +283,7 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    /** True only for the caller that recorded this run. */
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -264,7 +292,7 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<boolean>;
     readonly runStatus: (
       runId: string,
       status: "running" | "waiting",
@@ -314,14 +342,22 @@ export class WorkflowStore extends Context.Service<
     readonly runTags: (runId: string, tags: ReadonlyArray<string>) => Effect.Effect<void>;
     /** What the run is about from now on, in place of anything it said before. */
     readonly runSubject: (runId: string, subject: ReferenceInput) => Effect.Effect<void>;
-    /** Marks the step running and returns how many times it has now been started. */
+    /**
+     * Marks the step running and returns how many times it has now been started. `messageId` is
+     * the message an agent step is about to send.
+     */
     readonly stepStarted: (
       runId: string,
       name: string,
       kind: WorkflowStep["kind"],
+      messageId?: string,
     ) => Effect.Effect<number>;
+    /** The running agent step is about to send another message. */
+    readonly stepMessage: (runId: string, name: string, messageId: string) => Effect.Effect<void>;
     /** Takes back the start of a step that something outside it cut off: it was no try. */
     readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
+    /** Forgets the step's earlier tries, so its next start counts as its first. */
+    readonly stepTriesReset: (runId: string, name: string) => Effect.Effect<void>;
     readonly stepEnded: (
       runId: string,
       name: string,
@@ -348,12 +384,13 @@ export class WorkflowStore extends Context.Service<
     /**
      * Claims an open wait for one wake and keeps what it is woken with. False when something else
      * already claimed it. A signal's id is recorded with the claim, so a retry never claims twice.
+     * With `unlessKept`, false as well while a copy of the signal is kept: that copy is the signal.
      */
     readonly waitSignalled: (
       runId: string,
       name: string,
       woke: Schema.Json,
-      signalId?: string,
+      signal?: { readonly id: string; readonly unlessKept: boolean },
     ) => Effect.Effect<boolean>;
     /** Waits claimed a while ago whose runs are still not past them: their wake is redone. */
     readonly waitsToWake: Effect.Effect<ReadonlyArray<WaitRow>>;
@@ -361,10 +398,10 @@ export class WorkflowStore extends Context.Service<
     readonly waitsClaimed: (runId: string) => Effect.Effect<ReadonlyArray<WaitRow>>;
     /**
      * Hands one buffered signal to one wait, or to none: the claim and the removal happen
-     * together. `gone` when the signal is expired or absent, `claimed` when the wait was already woken.
+     * together. `gone` when this copy is expired or absent, `claimed` when the wait was already woken.
      */
     readonly mailDeliver: (
-      signalId: string,
+      copy: SignalCopy,
       runId: string,
       name: string,
       woke: Schema.Json,
@@ -481,24 +518,16 @@ export class WorkflowStore extends Context.Service<
       readonly expiresAt: string;
       /** Kept beside the value, never in it: the wait that takes the signal may be a question. */
       readonly sender: SignalSender;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<boolean>;
     /** The oldest signal kept for any of these addresses, but `passed`. It stays until `mailDelete`. */
     readonly mailNext: (
       addresses: ReadonlyArray<SignalAddress>,
       passed?: ReadonlySet<string>,
-    ) => Effect.Effect<
-      | {
-          readonly signalId: string;
-          readonly valueJson: string;
-          readonly address: SignalAddress;
-          /** Undefined for a signal kept before signals kept their sender. */
-          readonly sender: SignalSender | undefined;
-        }
-      | undefined
-    >;
-    /** Who sent the kept signal and when it came. Undefined when none is kept, or it kept neither. */
-    readonly mailSender: (signalId: string) => Effect.Effect<SignalSender | undefined>;
-    readonly mailDelete: (signalId: string) => Effect.Effect<void>;
+    ) => Effect.Effect<KeptSignal | undefined>;
+    /** The copy kept under this id that has not expired. */
+    readonly mailKept: (signalId: string) => Effect.Effect<KeptSignal | undefined>;
+    /** Drops this copy and no other: one kept under its id since stays. */
+    readonly mailDelete: (copy: SignalCopy) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
     readonly runExists: (runId: string) => Effect.Effect<boolean>;
@@ -536,7 +565,7 @@ export class WorkflowStore extends Context.Service<
     readonly triggerSet: (triggerId: string, nextAt: string) => Effect.Effect<void>;
     /** Forgets every trigger but these, so one that comes back starts over. */
     readonly triggerIds: Effect.Effect<ReadonlyArray<string>>;
-    readonly triggersKeep: (triggerIds: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly triggersKeep: (triggerIds: ReadonlySet<string>) => Effect.Effect<void>;
     /** The hook's token: the one kept for it, or `fresh` from now on. */
     readonly hookToken: (hookId: string, fresh: string) => Effect.Effect<string>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
@@ -592,6 +621,28 @@ export interface PlaceRow {
   readonly name: string;
   readonly state: "queued" | "returning";
 }
+
+/**
+ * Gives the turn a message started to the step that sent it, and says whether there is one: a
+ * running step of a run that has not ended. A step cut off while it launched never recorded its
+ * turn, and cancelling its run can only stop a turn that is recorded.
+ */
+export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* (turn: {
+  readonly messageId: string;
+  readonly threadId: string;
+  readonly turnId: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql`
+    UPDATE workflow_steps
+    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId}
+    WHERE status = 'running' AND message_id = ${turn.messageId} AND EXISTS (
+      SELECT 1 FROM workflow_runs r WHERE r.run_id = workflow_steps.run_id AND r.ended_at IS NULL
+    )
+    RETURNING name
+  `;
+  return rows.length > 0;
+});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -931,9 +982,10 @@ export const make = Effect.gen(function* () {
           ON CONFLICT DO NOTHING
           RETURNING run_id
         `.pipe(Effect.orDie);
-      if (inserted.length === 0) return;
+      if (inserted.length === 0) return false;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
+      return true;
     }),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
       const at = yield* now;
@@ -1092,7 +1144,7 @@ export const make = Effect.gen(function* () {
       return true;
     }),
     runTitle: Effect.fn("WorkflowStore.runTitle")(function* (runId, title) {
-      const kept = cutGraphemes(title, 200);
+      const kept = graphemePrefix(title, 200);
       yield* write(runId, sql`UPDATE workflow_runs SET title = ${kept} WHERE run_id = ${runId}`);
     }),
     runTags: Effect.fn("WorkflowStore.runTags")(function* (runId, tags) {
@@ -1125,14 +1177,14 @@ export const make = Effect.gen(function* () {
       );
     }),
     // Progress is cached by watchers. Once a step write commits, its notification must go out.
-    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind) {
+    stepStarted: Effect.fn("WorkflowStore.stepStarted")(function* (runId, name, kind, messageId) {
       const at = yield* now;
       const rows = yield* sql<{ attempts: number | bigint }>`
-        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at)
-        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at})
+        INSERT INTO workflow_steps (run_id, name, kind, status, attempts, started_at, message_id)
+        VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${messageId ?? null})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at
+            started_at = excluded.started_at, message_id = excluded.message_id
         RETURNING attempts
       `.pipe(
         Effect.orDie,
@@ -1141,6 +1193,11 @@ export const make = Effect.gen(function* () {
       );
       return Number(rows[0]?.attempts ?? 1);
     }),
+    stepMessage: Effect.fn("WorkflowStore.stepMessage")(function* (runId, name, messageId) {
+      yield* sql`
+        UPDATE workflow_steps SET message_id = ${messageId} WHERE run_id = ${runId} AND name = ${name}
+      `.pipe(Effect.orDie);
+    }),
     stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
       yield* write(
         runId,
@@ -1148,6 +1205,12 @@ export const make = Effect.gen(function* () {
           UPDATE workflow_steps SET attempts = attempts - 1
           WHERE run_id = ${runId} AND name = ${name} AND status = 'running' AND attempts > 0
         `,
+      );
+    }),
+    stepTriesReset: Effect.fn("WorkflowStore.stepTriesReset")(function* (runId, name) {
+      yield* write(
+        runId,
+        sql`UPDATE workflow_steps SET attempts = 0 WHERE run_id = ${runId} AND name = ${name}`,
       );
     }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
@@ -1211,19 +1274,24 @@ export const make = Effect.gen(function* () {
       );
     }),
     waitSignalled: Effect.fn("WorkflowStore.waitSignalled")(
-      function* (runId, name, woke, signalId) {
+      function* (runId, name, woke, signal) {
         const at = yield* now;
         const [taken] = yield* claimWait(runId, name, woke, at);
-        if (taken !== undefined && signalId !== undefined) {
+        if (taken !== undefined && signal !== undefined) {
+          const keep = yield* idsKeptUntil;
+          const copy = sql`SELECT expires_at FROM workflow_mail WHERE signal_id = ${signal.id}`;
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
-            VALUES (${signalId}, MAX(${yield* idsKeptUntil}, COALESCE(
-              (SELECT expires_at FROM workflow_mail WHERE signal_id = ${signalId}), ''
-            )))
+            ${
+              signal.unlessKept
+                ? sql`SELECT ${signal.id}, ${keep} WHERE NOT EXISTS (${copy} AND expires_at > ${at})`
+                : sql`SELECT ${signal.id}, MAX(${keep}, COALESCE((${copy}), '')) WHERE true`
+            }
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
           `;
-          // The id already woke a wait, so this one is not claimed: the transaction undoes it.
+          // The id already woke a wait, or its kept copy is the one to deliver, so this one is
+          // not claimed: the transaction undoes it.
           if (receipt.length === 0) return yield* Effect.fail("seen" as const);
         }
         return taken;
@@ -1260,7 +1328,8 @@ export const make = Effect.gen(function* () {
         SELECT ${waitColumns} FROM workflow_waits WHERE run_id = ${runId} AND woke_json IS NOT NULL
       `.pipe(Effect.orDie);
     }),
-    mailDeliver: Effect.fn("WorkflowStore.mailDeliver")(function* (signalId, runId, name, woke) {
+    mailDeliver: Effect.fn("WorkflowStore.mailDeliver")(function* (copy, runId, name, woke) {
+      const signalId = copy.signalId;
       const outcome = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -1274,17 +1343,21 @@ export const make = Effect.gen(function* () {
             }
             const [claimed] = yield* claimWait(runId, name, woke, at);
             if (claimed === undefined) return "claimed" as const;
-            const taken = yield* sql<{ expires_at: string }>`
+            // Only the copy that was read: one kept under the id since is another signal, and `woke`
+            // is not what it says.
+            const taken = yield* sql`
               DELETE FROM workflow_mail
-              WHERE signal_id = ${signalId} AND expires_at > ${at} RETURNING expires_at
+              WHERE signal_id = ${signalId} AND expires_at > ${at}
+                AND expires_at = ${copy.expiresAt} AND address = ${mailAddress(copy.address)}
+                AND value_json = ${copy.valueJson}
+              RETURNING signal_id
             `;
             // Failing undoes the claim: the wait stays open for a signal that is still there.
-            const copy = taken[0];
-            if (copy === undefined) return yield* Effect.fail("gone" as const);
+            if (taken.length === 0) return yield* Effect.fail("gone" as const);
             const keep = yield* idsKeptUntil;
             const receipt = yield* sql`
               INSERT INTO workflow_signals (signal_id, kept_until)
-              VALUES (${signalId}, ${copy.expires_at > keep ? copy.expires_at : keep})
+              VALUES (${signalId}, ${copy.expiresAt > keep ? copy.expiresAt : keep})
               ON CONFLICT (signal_id) DO NOTHING
               RETURNING signal_id
             `;
@@ -1715,59 +1788,68 @@ export const make = Effect.gen(function* () {
       WHERE watch_json IS NOT NULL AND signalled_at IS NULL ORDER BY opened_at
     `.pipe(Effect.orDie),
     mailPut: Effect.fn("WorkflowStore.mailPut")(function* (mail) {
-      yield* sql
+      const put = sql`
+        INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
+        VALUES (
+          ${mail.signalId}, ${mailAddress(mail.address)}, ${mail.valueJson},
+          ${mail.expiresAt}, ${senderText(mail.sender)}
+        )
+        ON CONFLICT (signal_id) DO NOTHING
+        RETURNING signal_id
+      `;
+      return yield* sql
         .withTransaction(
-          Effect.andThen(
-            sql`
-              INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
-              VALUES (
-                ${mail.signalId}, ${mailAddress(mail.address)}, ${mail.valueJson},
-                ${mail.expiresAt}, ${senderText(mail.sender)}
-              )
-              ON CONFLICT (signal_id) DO NOTHING
-            `,
+          Effect.gen(function* () {
+            let kept = (yield* put).length > 0;
+            if (!kept) {
+              // An expired copy the sweep has not reached yet holds its id no longer.
+              const expired = yield* sql`
+                DELETE FROM workflow_mail
+                WHERE signal_id = ${mail.signalId} AND expires_at <= ${yield* now}
+                RETURNING signal_id
+              `;
+              kept = expired.length > 0 && (yield* put).length > 0;
+            }
             // A copy kept by a retry that raced the first delivery outlives no receipt of it.
-            sql`
+            yield* sql`
               UPDATE workflow_signals SET kept_until = ${mail.expiresAt}
               WHERE signal_id = ${mail.signalId} AND kept_until < ${mail.expiresAt}
-            `,
-          ),
+            `;
+            return kept;
+          }),
         )
         .pipe(Effect.orDie);
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
+      const exclude =
+        passed.size === 0
+          ? sql``
+          : sql`AND signal_id NOT IN (SELECT value FROM json_each(${jsonText([...passed])}))`;
       // One query, so a newer signal to one address does not go before an older one to another.
-      // The first `passed.size + 1` rows hold at least one that was not passed.
-      const rows = yield* sql<{
-        signal_id: string;
-        address: string;
-        value_json: string;
-        sender_json: string | null;
-      }>`
-        SELECT signal_id, address, value_json, sender_json FROM workflow_mail
+      const [mail] = yield* sql<MailRow>`
+        SELECT signal_id, address, value_json, expires_at, sender_json FROM workflow_mail
         WHERE ${sql.in("address", addresses.map(mailAddress))} AND expires_at > ${at}
-        ORDER BY rowid LIMIT ${passed.size + 1}
+        ${exclude}
+        ORDER BY rowid LIMIT 1
       `.pipe(Effect.orDie);
-      const mail = rows.find((row) => !passed.has(row.signal_id));
       const address = addresses.find((each) => mailAddress(each) === mail?.address);
       if (mail === undefined || address === undefined) return undefined;
-      return {
-        signalId: mail.signal_id,
-        valueJson: mail.value_json,
-        address,
-        sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
-      };
+      return keptSignal(mail, address);
     }),
-    mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
-      const rows = yield* sql<{ sender_json: string | null }>`
-        SELECT sender_json FROM workflow_mail WHERE signal_id = ${signalId}
+    mailKept: Effect.fn("WorkflowStore.mailKept")(function* (signalId) {
+      const [mail] = yield* sql<MailRow>`
+        SELECT signal_id, address, value_json, expires_at, sender_json FROM workflow_mail
+        WHERE signal_id = ${signalId} AND expires_at > ${yield* now}
       `.pipe(Effect.orDie);
-      const kept = rows[0]?.sender_json;
-      return kept === undefined || kept === null ? undefined : senderOf(kept);
+      return mail === undefined ? undefined : keptSignal(mail, addressOf(mail.address));
     }),
-    mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (signalId) {
-      yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`.pipe(Effect.orDie);
+    mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (copy) {
+      yield* sql`
+        DELETE FROM workflow_mail
+        WHERE signal_id = ${copy.signalId} AND expires_at = ${copy.expiresAt}
+          AND address = ${mailAddress(copy.address)} AND value_json = ${copy.valueJson}
+      `.pipe(Effect.orDie);
     }),
     mailExpire: Effect.gen(function* () {
       const at = yield* DateTime.now;
@@ -1815,14 +1897,13 @@ export const make = Effect.gen(function* () {
       const prefixEnd = prefix === null ? null : prefixUpperBound(prefix);
       const open = (kind: string) =>
         sql`w.signalled_at IS NULL AND w.request_json IS NOT NULL AND json_extract(w.request_json, '$.kind') = ${kind}`;
-      // With no filter that narrows the runs first, start from the open questions, which are
-      // few, rather than probe the waits of every run ever kept. With one, that filter reads less.
+      // A cursor alone can leave most of the history to scan. Start from the open questions
+      // on every page unless another filter narrows the runs first.
       const openQuestionOf = (kind: string) =>
         filter.workflow === undefined &&
         filter.status === undefined &&
         filter.subject === undefined &&
         filter.keyPrefix === undefined &&
-        filter.before === undefined &&
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
@@ -1925,7 +2006,7 @@ export const make = Effect.gen(function* () {
     triggersKeep: Effect.fn("WorkflowStore.triggersKeep")(function* (triggerIds) {
       const kept = yield* sql<{ trigger_id: string }>`SELECT trigger_id FROM workflow_triggers`;
       for (const { trigger_id } of kept) {
-        if (triggerIds.includes(trigger_id)) continue;
+        if (triggerIds.has(trigger_id)) continue;
         yield* sql`DELETE FROM workflow_triggers WHERE trigger_id = ${trigger_id}`;
       }
     }, Effect.orDie),
@@ -1978,7 +2059,7 @@ export const make = Effect.gen(function* () {
     referenceNoted: Effect.fn("WorkflowStore.referenceNoted")(function* (runId, step, reference) {
       const at = yield* now;
       const addressJson = jsonText(reference.address);
-      const title = cutGraphemes(reference.title, REFERENCE_TITLE_KEPT);
+      const title = graphemePrefix(reference.title, REFERENCE_TITLE_KEPT);
       const changed = yield* sql
         .withTransaction(
           Effect.gen(function* () {

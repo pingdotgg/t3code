@@ -2,16 +2,27 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
-  expandGithubEmojiAliases,
+  expandGithubEmojiAliasesInMarkdown,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
-import { resolveRelativeArtifactLink } from "@t3tools/client-runtime/pull-request-references";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  resolveChangeRequestMediaUrl,
+  resolveRelativeArtifactLink,
+} from "@t3tools/client-runtime/pull-request-references";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
-import { createContext, memo, useCallback, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
@@ -27,6 +38,7 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { markdownReferenceDefinitions } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -41,29 +53,30 @@ import { openImagePreview } from "../files/openImagePreview.ts";
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
 
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-function findMarkdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
-}
-
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
+
+const ForgeChangeRequestContext = createContext<{
+  readonly provider: string;
+  readonly url: string;
+} | null>(null);
+
+/** Names the change request or issue the markdown inside belongs to, whose forge its root-relative URLs mean. */
+export function ForgeChangeRequest(props: {
+  readonly changeRequest: { readonly provider: string; readonly url: string } | null;
+  readonly children: ReactNode;
+}) {
+  const provider = props.changeRequest?.provider;
+  const url = props.changeRequest?.url;
+  const value = useMemo(
+    () => (provider === undefined || url === undefined ? null : { provider, url }),
+    [provider, url],
+  );
+  return (
+    <ForgeChangeRequestContext.Provider value={value}>
+      {props.children}
+    </ForgeChangeRequestContext.Provider>
+  );
+}
 
 function useForgeMediaLocation(): ForgeMediaLocation | null {
   const explicit = useContext(ForgeMediaContext);
@@ -205,7 +218,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={14} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -279,42 +292,52 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   const environmentId = params?.environmentId;
   const projectId = params?.projectId;
   const location = useForgeMediaLocation();
+  const changeRequest = useContext(ForgeChangeRequestContext);
+  const resolveUrl = useCallback(
+    (url: string) =>
+      changeRequest === null ? url : resolveChangeRequestMediaUrl(url, changeRequest),
+    [changeRequest],
+  );
 
   const onLinkPress = useMemo(
     () => (href: string) => {
-      const url = normalizeMarkdownLinkDestination(href);
-      if (WEB_URL.test(url)) {
+      const destination = normalizeMarkdownLinkDestination(href);
+      const artifactLink = resolveRelativeArtifactLink(destination, props.artifactUrl);
+      const url = resolveUrl(destination);
+      if (artifactLink) {
+        openUrl(artifactLink);
+      } else if (WEB_URL.test(url)) {
         const web = url.startsWith("//") ? `https:${url}` : url;
         if (environmentId === undefined || projectId === undefined) openUrl(web);
         else openThreadPullRequest(navigation, { environmentId, projectId }, web);
       } else if (/^(?:mailto|tel):/i.test(url)) {
         openUrl(url);
-      } else {
-        const link = resolveRelativeArtifactLink(url, props.artifactUrl);
-        if (link) openUrl(link);
       }
     },
-    [navigation, environmentId, projectId, props.artifactUrl],
+    [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const expanded = useMemo(() => expandGithubEmojiAliasesInMarkdown(props.text), [props.text]);
   const segments = useMemo(
-    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions),
-    [expanded],
+    () => splitPullRequestBody(expanded, markdownReferenceDefinitions, resolveUrl),
+    [expanded, resolveUrl],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
 
   const renderImage = useCallback(
-    (image: MarkdownImage) => (
-      <ForgeInlineImage
-        url={image.url}
-        alt={image.alt}
-        location={location}
-        gallery={gallery.items}
-        galleryIndex={forgeGalleryIndex(gallery, image.url)}
-      />
-    ),
-    [location, gallery],
+    (image: MarkdownImage) => {
+      const url = resolveUrl(image.url);
+      return (
+        <ForgeInlineImage
+          url={url}
+          alt={image.alt}
+          location={location}
+          gallery={gallery.items}
+          galleryIndex={forgeGalleryIndex(gallery, url)}
+        />
+      );
+    },
+    [location, gallery, resolveUrl],
   );
 
   const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
@@ -323,6 +346,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         return (
           <Markdown
             key={segment.id}
+            variant="forge"
             text={segment.text}
             onLinkPress={onLinkPress}
             onTaskListItemPress={props.onTaskListItemPress}
@@ -368,6 +392,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
     return (
       <Markdown
+        variant="forge"
         text={segments[0].text}
         onLinkPress={onLinkPress}
         onTaskListItemPress={props.onTaskListItemPress}
