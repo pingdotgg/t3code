@@ -496,7 +496,7 @@ it.effect(
       navigateMain: (url: string) =>
         Effect.sync(() => {
           navigated.push(url);
-          if (navigated.length === 2) secondDelivered.resolve();
+          if (navigated.length === 3) secondDelivered.resolve();
         }),
     } as unknown as DesktopWindow.DesktopWindow["Service"];
     return Effect.gen(function* () {
@@ -512,11 +512,16 @@ it.effect(
         "t3code-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
       listeners.get("open-url")!(event, "t3code-dev://app/welcome#agents:machine-id");
-      assert.equal(event.preventDefault.mock.calls.length, 1);
+      listeners.get("open-url")!(
+        event,
+        "t3code-dev://app/#/settings/providers?environmentId=env-1&instanceId=work&code=secret",
+      );
+      assert.equal(event.preventDefault.mock.calls.length, 2);
       yield* Effect.promise(() => secondDelivered.promise);
       assert.deepEqual(navigated, [
-        "t3code-dev://app/settings/providers?instanceId=work",
-        "t3code-dev://app/welcome#agents:machine-id",
+        "t3code-dev://app/#/settings/providers?instanceId=work",
+        "t3code-dev://app/#/welcome#agents:machine-id",
+        "t3code-dev://app/#/settings/providers?environmentId=env-1&instanceId=work",
       ]);
     }).pipe(
       Effect.scoped,
@@ -543,7 +548,7 @@ it.effect.each(["startup", "early-open-url", "early-second-instance"] as const)(
     const navigated: string[] = [];
     const delivered = Promise.withResolvers<string>();
     const rawUrl = "t3code-dev://app/settings/providers?instanceId=work&code=never-forward";
-    const expectedUrl = "t3code-dev://app/settings/providers?instanceId=work";
+    const expectedUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
     const electronApp = {
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {

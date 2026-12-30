@@ -31,7 +31,7 @@ import {
 import { isProviderSignInActive, providerNames } from "@t3tools/client-runtime/provider-sign-in";
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
-import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
+import { buildProviderAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -205,10 +205,10 @@ function ManagedCodexSetup({
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
   const clientCallback = !handoff && prefersClientCallback(local);
   const remoteWeb = clientCallback && !window.desktopBridge;
-  const returnUrl = new URL(window.location.href);
-  if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
-  if (returnUrl.pathname === "/settings/providers")
-    returnUrl.searchParams.set("instanceId", instanceId);
+  const returnUrl = buildProviderAuthReturnUrl(window.location.href, {
+    environmentId,
+    instanceId,
+  });
   const needsManualCallback = remoteWeb;
   const callbackHelpId = useId();
   const [callbackHelpOpen, setCallbackHelpOpen] = useState(false);
@@ -407,10 +407,10 @@ function ManagedCodexSetup({
     if (pendingRef.current) return;
     setTransferFailed(false);
     setRequestedMethodId(methodId);
-    const returnUrl = new URL(window.location.href);
-    if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
-    if (returnUrl.pathname === "/settings/providers")
-      returnUrl.searchParams.set("instanceId", instanceId);
+    const returnUrl = buildProviderAuthReturnUrl(window.location.href, {
+      environmentId,
+      instanceId,
+    });
     const { clientCallback, remoteWeb, primaryAuthEnvironmentId } =
       readChatGptSignInRouting(environmentId);
     if (primaryAuthEnvironmentId) {
@@ -425,7 +425,7 @@ function ManagedCodexSetup({
               instanceId,
               environmentId,
               attemptId,
-              returnUrl: returnUrl.toString(),
+              returnUrl: returnUrl ?? window.location.href,
               profile,
             },
           };
@@ -450,7 +450,7 @@ function ManagedCodexSetup({
           input: {
             instanceId,
             methodId,
-            returnUrl: returnUrl.toString(),
+            ...(returnUrl ? { returnUrl } : {}),
             callbackMode: clientCallback ? "client" : "server",
           },
         }),
@@ -602,11 +602,11 @@ function ManagedCodexSetup({
   );
 
   const handoffUrl =
-    needsManualCallback && url && auth?.flowId && providerAuthReturnUrl(returnUrl.toString())
+    needsManualCallback && url && auth?.flowId && returnUrl
       ? codexAuthHandoffUrl(
           {
             authorizationUrl: url,
-            returnUrl: returnUrl.toString(),
+            returnUrl,
             environmentId,
             instanceId,
             flowId: auth.flowId,

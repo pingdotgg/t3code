@@ -1510,10 +1510,10 @@ describe("DesktopWindow", () => {
           platform: "darwin",
         });
 
-        const coldFirstUrl = "t3code-dev://app/welcome#agents:machine-1";
-        const coldSecondUrl = "t3code-dev://app/settings/providers?instanceId=work";
-        const reopenUrl = "t3code-dev://app/welcome#agents:machine-2";
-        const warmUrl = "t3code-dev://app/settings/providers?instanceId=personal";
+        const coldFirstUrl = "t3code-dev://app/#/welcome#agents:machine-1";
+        const coldSecondUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
+        const reopenUrl = "t3code-dev://app/#/welcome#agents:machine-2";
+        const warmUrl = "t3code-dev://app/#/settings/providers?instanceId=personal";
 
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
@@ -1613,8 +1613,8 @@ describe("DesktopWindow", () => {
           platform: "win32",
         });
 
-        const splashReturnUrl = "t3code-dev://app/settings/providers?instanceId=work";
-        const concurrentReturnUrl = "t3code-dev://app/welcome#agents:machine-3";
+        const splashReturnUrl = "t3code-dev://app/#/settings/providers?instanceId=work";
+        const concurrentReturnUrl = "t3code-dev://app/#/welcome#agents:machine-3";
 
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
