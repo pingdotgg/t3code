@@ -172,6 +172,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           </SelectGroupLabel>
           {onAutoEnvironment && (
             <SelectItem
+              selectionStyle="check"
               value={AUTO_VALUE}
               onClick={() => {
                 if (autoEnvironmentLabel) onAutoEnvironment?.();
@@ -193,6 +194,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               <Fragment key={env.environmentId}>
                 {showPinnedBreak ? <SelectSeparator /> : null}
                 <SelectItem
+                  selectionStyle="check"
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
                   disabled={

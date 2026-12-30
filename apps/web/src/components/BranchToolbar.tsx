@@ -446,6 +446,7 @@ const RunContextSelector = memo(function RunContextSelector({
               >
                 {onAutoEnvironment && (
                   <MenuRadioItem
+                    selectionStyle="check"
                     value="auto"
                     disabled={envLocked}
                     closeOnClick
@@ -471,6 +472,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     <Fragment key={env.environmentId}>
                       {showPinnedBreak ? <MenuSeparator /> : null}
                       <MenuRadioItem
+                        selectionStyle="check"
                         data-pin-item-id={env.environmentId}
                         disabled={
                           envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
@@ -542,6 +544,7 @@ const RunContextSelector = memo(function RunContextSelector({
               }}
             >
               <MenuRadioItem
+                selectionStyle="check"
                 disabled={envModeLocked || forceNewWorktree}
                 value="local"
                 closeOnClick
@@ -555,14 +558,24 @@ const RunContextSelector = memo(function RunContextSelector({
                   <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
                 </span>
               </MenuRadioItem>
-              <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
+              <MenuRadioItem
+                selectionStyle="check"
+                disabled={envModeLocked}
+                value="worktree"
+                closeOnClick
+              >
                 <span className="flex min-w-0 items-center gap-1.5">
                   <FolderGit2Icon className="size-3" />
                   <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
                 </span>
               </MenuRadioItem>
               {previousWorktreeLabel ? (
-                <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
+                <MenuRadioItem
+                  selectionStyle="check"
+                  disabled={envModeLocked}
+                  value="previous-worktree"
+                  closeOnClick
+                >
                   <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
                 </MenuRadioItem>
               ) : null}
