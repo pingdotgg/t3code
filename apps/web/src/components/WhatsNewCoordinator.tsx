@@ -15,6 +15,10 @@ import {
   whatsNew,
   whatsNewDialogAtom,
 } from "~/whatsNew";
+import {
+  isRecentThreadSwitcherOpen,
+  subscribeToRecentThreadSwitcherOpen,
+} from "./recentThreads/recentThreadVisitsStore";
 
 const LazyWhatsNewDialog = lazy(() =>
   import("./WhatsNewDialog").then((module) => ({ default: module.WhatsNewDialog })),
@@ -36,7 +40,7 @@ const OPEN_POPUP_SELECTOR = [
   .map((slot) => `[data-slot="${slot}"]`)
   .concat('[data-slot="sidebar"][data-mobile="true"]')
   .map((selector) => `${selector}:is([data-open],[data-ending-style])`)
-  .concat('[data-context-menu="true"]', '[data-slot="command-overlay-popup"]')
+  .concat('[data-context-menu="true"]')
   .join(",");
 
 const readAfterUpdates = () =>
@@ -86,11 +90,13 @@ export function WhatsNewCoordinator() {
           request !== null ||
           document.visibilityState !== "visible" ||
           !document.hasFocus() ||
+          isRecentThreadSwitcherOpen() ||
           document.querySelector(OPEN_POPUP_SELECTOR) !== null,
       );
     };
     tryOpen();
     const unsubscribe = subscribeLocalStorageKey(WHATS_NEW_AFTER_UPDATES_KEY, tryOpen);
+    const unsubscribeSwitcher = subscribeToRecentThreadSwitcherOpen(tryOpen);
     window.addEventListener("focus", tryOpen);
     window.addEventListener("storage", tryOpen);
     document.addEventListener("visibilitychange", tryOpen);
@@ -104,6 +110,7 @@ export function WhatsNewCoordinator() {
     });
     return () => {
       unsubscribe();
+      unsubscribeSwitcher();
       window.removeEventListener("focus", tryOpen);
       window.removeEventListener("storage", tryOpen);
       document.removeEventListener("visibilitychange", tryOpen);
