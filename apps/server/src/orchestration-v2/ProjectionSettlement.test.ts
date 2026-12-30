@@ -521,11 +521,12 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       const choose = (settleThread: boolean | null, pullRequests: ReadonlyArray<typeof link>) =>
         orchestrator.dispatch({
           type: "thread.pull-request.merge-settlement",
-          commandId: CommandId.make(`merge-choice-${settleThread}`),
+          commandId: CommandId.make(`merge-choice-${settleThread}-${pullRequests.length}`),
           threadId: held,
           pullRequests,
           settleThread,
         });
+      yield* choose(null, [link]);
       yield* choose(false, [link]);
       yield* choose(true, [canceled]);
       yield* choose(null, [link, canceled]);
