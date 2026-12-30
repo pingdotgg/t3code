@@ -722,6 +722,11 @@ describe("ThreadTitleRegenerationService", () => {
           3,
         ],
         [
+          "echoed-prompt",
+          "Codex CLI command failed: user\nThe login page returns HTTP 404 after deploy: model not found\nERROR: unexpected status 503 Service Unavailable: overloaded",
+          3,
+        ],
+        [
           "forbidden",
           "Codex CLI command failed: unexpected status 403 Forbidden: model: gpt-6-luna",
           1,

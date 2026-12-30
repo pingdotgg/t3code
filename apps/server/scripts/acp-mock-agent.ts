@@ -46,7 +46,6 @@ const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
-const rejectModel = process.env.T3_ACP_REJECT_MODEL;
 const failDeleteSession = process.env.T3_ACP_FAIL_DELETE_SESSION === "1";
 const advertisedAuthMethodId = process.env.T3_ACP_AUTH_METHOD_ID?.trim();
 const initializeAuthMethodId =
@@ -228,6 +227,9 @@ const program = Effect.gen(function* () {
   // While the load reply is delayed, send one more replay update this often, like a long history.
   const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
     Config.withDefault(0),
+  );
+  const rejectModel = yield* Config.String("T3_ACP_REJECT_MODEL").pipe(
+    Config.withDefault(undefined),
   );
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();

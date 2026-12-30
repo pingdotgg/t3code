@@ -445,6 +445,10 @@ function failureReason(cause: unknown): CopilotSdkError["reason"] {
   return "request_failed";
 }
 
+/** The runtime refuses a model by message only. */
+export const isCopilotModelRejection = (cause: unknown) =>
+  isCopilotSdkError(cause) && /\bModel "[^"]+" is not available\b/u.test(errorText(cause.cause));
+
 export const copilotCall = <A>(operation: string, call: () => Promise<A>) =>
   Effect.tryPromise({
     try: call,
