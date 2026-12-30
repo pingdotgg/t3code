@@ -1205,12 +1205,11 @@ export const layer = Layer.effect(
                     .pipe(Effect.map(({ runs }) => runs)),
             ),
           );
-      const clearSetupError = (error: string) =>
-        sql`
+      const clearSetupError = sql`
           UPDATE scheduled_tasks SET last_run_status = 'succeeded', last_run_error = NULL
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
-            AND last_run_status = 'failed' AND last_run_error = ${error}
+            AND last_run_status = 'failed'
             AND NOT ${awaitsPreparationRetry}
           RETURNING task_id
         `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
@@ -1271,7 +1270,7 @@ export const layer = Layer.effect(
                 item.failure.message === restoredError,
           )
         ) {
-          yield* clearSetupError(restoredError);
+          yield* clearSetupError;
         }
       }
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
@@ -1419,6 +1418,8 @@ export const layer = Layer.effect(
           return yield* finished;
         }
         // A cancelled queued run never delivered its message, so it fails like any other end.
+        // Read only the items this outcome needs; a long-lived task thread holds tens of
+        // thousands. A setup stopped before the turn started left its one command interrupted.
         const setup =
           run.workspacePreparation !== undefined &&
           run.startedAt === null &&
@@ -1542,10 +1543,7 @@ export const layer = Layer.effect(
         const scheduledRetry = retriesPreparation && (updated[0] ?? stillThisRun).retrying === 1;
         const canRetrySetup =
           (setup && failure?.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
-          (stoppedSetup &&
-            turnItems.some(
-              (item) => item.type === "command_execution" && item.input === "Preparing workspace",
-            ));
+          (stoppedSetup && turnItems.length > 0);
         if ((scheduledRetry || canRetrySetup) && latestExecutedRun(runs)?.id === run.id) {
           const retry = yield* threadManagement
             .streamStoredEventsFrom({ threadId, afterSequence })
@@ -1567,7 +1565,7 @@ export const layer = Layer.effect(
             if (event.type === "thread.deleted") return yield* finished;
             // A save can cancel the automatic retry during the wait. Check the slot in SQL.
             if (event.type === "run.updated" && event.payload.status === "preparing") {
-              yield* clearSetupError(error);
+              yield* clearSetupError;
             }
           }
           continue;
