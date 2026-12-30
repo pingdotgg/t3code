@@ -26,7 +26,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import { isShortInterimNarration } from "@t3tools/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -377,8 +377,8 @@ function resultOfRun(
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const turnItem = items.findLast((item) => item.type === "assistant_message") ?? null;
-  // Each delivered steer closes a segment. Keep its last substantive answer, never
-  // duplicating the terminal reply when a trailing steer got no answer.
+  // Only a delivered steer separates answers. A short decision without phase metadata
+  // still belongs in the report even if the timeline would fold it away.
   const earlierReplies: AssistantItem[] = [];
   let answer: AssistantItem | undefined;
   for (const item of items) {
@@ -391,7 +391,8 @@ function resultOfRun(
       item.status === "completed" &&
       !item.streaming &&
       item.delivery !== "async" &&
-      (item.phase === "final_answer" || (item.phase === undefined && isSubstantiveReply(item)))
+      (item.phase === "final_answer" ||
+        (item.phase === undefined && !isShortInterimNarration(item.text.trim())))
     ) {
       answer = item;
     }

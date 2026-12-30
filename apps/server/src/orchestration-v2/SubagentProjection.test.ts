@@ -405,7 +405,12 @@ it("exposes the provider failure rather than a progress message from the failed 
 it("orders a task's assistant messages by turn item, not by timestamps", () => {
   const { projection, run } = taskFixture();
   const at = DateTime.makeUnsafe("2026-07-24T10:05:00.000Z");
-  const message = (id: string, text: string, ordinal: number) => {
+  const message = (
+    id: string,
+    text: string,
+    ordinal: number,
+    role: "assistant" | "user" = "assistant",
+  ) => {
     const artifacts = makeSubagentConversationArtifacts({
       messageId: MessageId.make(id),
       turnItemId: TurnItemId.make(id),
@@ -414,7 +419,7 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
       providerThreadId: null,
       providerTurnId: null,
       nativeItemRef: null,
-      role: "assistant",
+      role,
       text,
       ordinal,
       now: at,
@@ -437,6 +442,29 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   assert.equal(result.text, "All steps passed.");
   assert.equal(result.messageId, report.message.id);
   assert.equal(result.turnItemId, report.turnItem.id);
+  const steer = message("steer", "Did the tests pass?", 4, "user").turnItem;
+  const first = message("decision", "不批准", 2);
+  const decision = first.turnItem;
+  const update = message("update", "Let me check the tests.", 3);
+  const followup = message("followup", "TESTS_PASSED", 5);
+  if (steer.type !== "user_message" || decision.type !== "assistant_message")
+    assert.fail("Expected a user steer and an assistant reply");
+  for (const reply of [decision, { ...decision, phase: "final_answer" as const }]) {
+    const steered = subagentResultForRun(
+      {
+        ...projection,
+        messages: [first.message, update.message, followup.message],
+        turnItems: [followup.turnItem, { ...steer, inputIntent: "steer" }, update.turnItem, reply],
+      },
+      run,
+    );
+    assert.equal(steered.text, "不批准\n\nTESTS_PASSED");
+    assert.deepEqual(
+      steered.earlierReplies.map((item) => item.id),
+      [reply.id],
+    );
+  }
+
   const reported = { runAttemptId: run.activeAttemptId, ordinal: 1, model: "gpt-5.4-mini" };
   assert.equal(
     subagentResultForRun(
