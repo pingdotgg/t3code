@@ -43,11 +43,10 @@ export const make = Effect.gen(function* () {
     ) {
       const known = (yield* Ref.get(said)).get(id);
       const stopped = (yield* Ref.get(before)).get(id);
-      // A draft can be shorter than what was heard already.
-      if (known === undefined || draft !== true || stopped !== undefined) {
-        yield* Ref.update(said, (all) => keep(all, id, text));
-      }
-      if (late) yield* Ref.update(before, (all) => keep(all, id, text));
+      // Drafts come after the words they are of, and can be shorter: they only ever add some.
+      const all = draft === true && wordsAfter(known, text) === undefined ? (known ?? text) : text;
+      yield* Ref.update(said, (now) => keep(now, id, all));
+      if (late) yield* Ref.update(before, (now) => keep(now, id, all));
       return !late && wordsAfter(text, stopped) === undefined;
     }),
     /** The utterances that go on after Stop. */

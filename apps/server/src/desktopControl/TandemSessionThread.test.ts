@@ -221,6 +221,99 @@ it.effect("a draft is not all that was heard before Stop", () =>
   }).pipe(Effect.scoped),
 );
 
+const REWRITTEN = "my number is five five five one two three four send it to Sam";
+const spans: Record<string, { said: ReadonlyArray<string | null>; draft: string; cut: RegExp }> = {
+  "its don't stays": {
+    said: ["text Sam at five thirty don't", null, "text Sam at five thirty don't send it to Sam"],
+    draft: "text Sam at five",
+    cut: /pressed Stop .*"text Sam at five thirty don't"/,
+  },
+  "rewritten words stay from before Stop": {
+    said: ["my number is 5551234 send it to Sam", null, `${REWRITTEN} okay`],
+    draft: "my number is",
+    cut: /pressed Stop .*"my number is 5551234 send it to Sam"/,
+  },
+  "also between two Stops": {
+    said: ["my number is", null, "my number is 5551234 send it to Sam", "draft", null, REWRITTEN],
+    draft: "my number is five",
+    cut: /pressed Stop .*"my number is 5551234 send it to Sam"/,
+  },
+};
+
+it.effect.each(Object.keys(spans))("a draft after Stop takes nothing back: %s", (name) =>
+  Effect.gen(function* () {
+    const { said: versions, draft, cut } = spans[name]!;
+    const made = yield* withPill;
+    for (const text of versions) {
+      if (text === null) yield* made.session.stop;
+      else if (text === "draft") yield* made.says("u1", draft, false);
+      else yield* made.session.hear({ ...said(text), id: "u1" });
+    }
+    yield* made.says("u1", draft, false);
+    yield* made.says("u2", "and open the map");
+    const read = yield* readBy(made);
+    assert.include(read, versions.at(-1)!);
+    assert.match(read, cut);
+    if (name === "its don't stays") return;
+    const clear = { action: "send", what: "it", to: "Sam", words: "send it to Sam" } as const;
+    yield* made.decide({ actions: [{ kind: "start", goal: "Send it to Sam", clear }] });
+    assert.isUndefined((yield* Queue.take(made.launches)).approved);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a later version of an answer stays in front of the thread's next question", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    yield* Ref.set(made.free, false);
+    yield* made.says("u2", "yes", false);
+    yield* TestClock.adjust("1 second");
+    yield* made.session.reported(PILL_THREAD, "Also text Sam?");
+    yield* TestClock.adjust("9 seconds");
+    yield* made.says("u2", "Yes.");
+    yield* Ref.set(made.free, true);
+    yield* made.says("u3", "what's the weather");
+    const read = yield* readBy(made);
+    assert.include(read, "They said (10 seconds ago): Yes.");
+    assert.isBelow(read.indexOf("Yes."), read.indexOf("Also text Sam?"));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("requests that reach the thread together each stay where they were said", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    yield* made.says("u2", "yes send them");
+    yield* made.session.reported(PILL_THREAD, "Also text Sam?");
+    yield* made.says("u3", "open the map");
+    yield* made.fails;
+    yield* Ref.set(made.fresh, true);
+    yield* made.says("u4", "what's the weather");
+    const read = yield* readBy(made);
+    const places = [ASKED, "yes send them", "Also text Sam?", "open the map"].map((text) =>
+      read.indexOf(text),
+    );
+    assert.isAtLeast(places[0]!, 0);
+    assert.deepStrictEqual(
+      places,
+      [...places].sort((a, b) => a - b),
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an old draft sent again doesn't replace the finished request", () =>
+  Effect.gen(function* () {
+    const made = yield* onThread;
+    const draft = made.utterance("u1", "mail Kim the notes", false);
+    yield* made.pill.take(draft);
+    yield* made.says("u1", "mail Kim the notes no don't mail them");
+    // The thread tells the helper that it has it.
+    assert.isFalse(yield* made.pill.take(draft));
+    yield* made.session.reported(PILL_THREAD, "I left them.");
+    yield* Ref.set(made.free, true);
+    yield* made.says("u2", "what's the weather");
+    assert.include(yield* readBy(made), "mail Kim the notes no don't mail them");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("keeps the don't of words that recognition rewrote across Stop, on either path", () =>
   Effect.gen(function* () {
     const spans = "Email Kim at 5:30 don't delete the report";

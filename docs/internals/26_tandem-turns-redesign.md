@@ -201,11 +201,14 @@ is kept until one can be read or the thread takes it. When it is older than the 
 hears, both are told its age.
 
 That talk is one log, trimmed only from its oldest end, so an answer never goes before its question.
-A line is left out of a question only when the question holds those same words. The helpers don't
-end an utterance at Stop, and the server doesn't cut one there: drafts are shorter than what was
-heard, and recognition merges and rewrites words, so a cut can lose a "don't". Whoever decides gets
-all of it, with what had been heard as Stop came. The server lets a word of it approve a step only
-when everything heard before Stop still stands in front of it.
+A later version of a line keeps its place, or a yes would answer what was asked after it. A line is
+left out of a question only when the question holds those same words and the thread asked nothing
+after them. The helpers don't end an utterance at Stop, and the server doesn't cut one there: drafts
+are shorter than what was heard, and recognition merges and rewrites words, so a cut can lose a
+"don't". Whoever decides gets all of it, with what had been heard as Stop came. The server lets a
+word of it approve a step only when everything heard before Stop still stands in front of it. Words
+said before Stop but first recognized after it, while the user talks on, can't be told apart from
+new ones and count as new.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
