@@ -120,6 +120,7 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSecretSources } from "./SecretSourceInput";
+import { DevinCloudSettings } from "./DevinCloudSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
@@ -802,6 +803,13 @@ export function EnvironmentProviderSettings({
         environmentId={environmentId}
         environmentLabel={environmentLabel}
         sources={settings.usageLimitSources}
+        readOnly={readOnly}
+      />
+
+      <DevinCloudSettings
+        key={`devin-cloud:${environmentId}`}
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
         readOnly={readOnly}
       />
 

@@ -128,6 +128,10 @@ import {
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
 import { SrpRequestError } from "@t3tools/contracts/srp";
+import {
+  DevinCloudRequestError,
+  type DevinCloudGateVerdict as DevinCloudGateVerdictWire,
+} from "@t3tools/contracts/devinCloud";
 import { WorkflowRequestError } from "@t3tools/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -199,6 +203,14 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as SrpService from "./srp/SrpService.ts";
+import * as DevinCloudService from "./devin-cloud/DevinCloudService.ts";
+import {
+  acceptDevinCloudProposal,
+  gateDevinCloudProposal,
+  type DevinCloudGateVerdict,
+} from "./devin-cloud/DevinCloudGate.ts";
+import * as DevinWikiImport from "./devin-cloud/DevinWikiImport.ts";
+import * as DevinSshHostService from "./devin-cloud/DevinSshHostService.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -3502,6 +3514,97 @@ const layerWsRpc = (
         // The service's messages are built from its own attributes, so they are safe to send.
         const toSrpRequestError = (error: SrpService.SrpProposalError) =>
           new SrpRequestError({ message: error.message });
+        const devinCloud = yield* DevinCloudService.DevinCloudService;
+        const devinWikiImport = yield* DevinWikiImport.DevinWikiImport;
+        const devinSsh = yield* DevinSshHostService.DevinSshHostService;
+        // Service messages are built without the settings key; safe to send.
+        const toDevinCloudRequestError = (error: { readonly message: string }) =>
+          new DevinCloudRequestError({ message: error.message });
+        const toGateVerdictWire = (verdict: DevinCloudGateVerdict): DevinCloudGateVerdictWire => ({
+          decision: verdict.decision,
+          sessionId: verdict.sessionId,
+          changedPaths: [...verdict.changedPaths],
+          pullRequestUrls: [...verdict.pullRequestUrls],
+          reasons: [...verdict.reasons],
+          ...(verdict.preflight === undefined
+            ? {}
+            : {
+                preflight: {
+                  status: verdict.preflight.status,
+                  touchedContracts: [...verdict.preflight.touchedContracts],
+                  warnings: verdict.preflight.warnings.map((warning) => ({ ...warning })),
+                  coveredBy: [...verdict.preflight.coveredBy],
+                  gate: verdict.preflight.gate,
+                  requiredAction: verdict.preflight.requiredAction,
+                },
+              }),
+        });
+        const toSessionWire = (session: DevinCloudService.DevinCloudSession) => ({
+          sessionId: session.sessionId,
+          ...(session.url === undefined ? {} : { url: session.url }),
+          status: session.status,
+          ...(session.statusDetail === undefined ? {} : { statusDetail: session.statusDetail }),
+          ...(session.acusConsumed === undefined ? {} : { acusConsumed: session.acusConsumed }),
+          ...(session.title === undefined ? {} : { title: session.title }),
+          ...(session.isArchived === undefined ? {} : { isArchived: session.isArchived }),
+          pullRequests: session.pullRequests.map((pr) => ({
+            ...(pr.url === undefined ? {} : { url: pr.url }),
+            ...(pr.state === undefined ? {} : { state: pr.state }),
+          })),
+          ...(session.structuredOutput === undefined
+            ? {}
+            : { structuredOutput: session.structuredOutput }),
+          apiVersion: session.apiVersion,
+        });
+        const toWikiStatusWire = (status: DevinWikiImport.DevinWikiImportStatus) => ({
+          ...(status.repoName === undefined ? {} : { repoName: status.repoName }),
+          ...(status.lastCheckedAt === undefined ? {} : { lastCheckedAt: status.lastCheckedAt }),
+          ...(status.lastImportedAt === undefined ? {} : { lastImportedAt: status.lastImportedAt }),
+          autoUpdate: status.autoUpdate,
+          lastChange:
+            status.lastChange === null
+              ? null
+              : {
+                  added: [...status.lastChange.added],
+                  changed: [...status.lastChange.changed],
+                  removed: [...status.lastChange.removed],
+                },
+          ...(status.lastError === undefined ? {} : { lastError: status.lastError }),
+        });
+        const toSshTestWire = (result: DevinSshHostService.DevinSshTestHostResult) => ({
+          hostId: result.hostId,
+          ok: result.ok,
+          ...(result.devinVersion === undefined ? {} : { devinVersion: result.devinVersion }),
+          ...(result.authStatus === undefined ? {} : { authStatus: result.authStatus }),
+          detail: result.detail,
+        });
+        const toSshSessionWire = (session: DevinSshHostService.DevinSshSession) => ({
+          sessionId: session.sessionId,
+          hostId: session.hostId,
+          status: session.status,
+          ...(session.remoteCwd === undefined ? {} : { remoteCwd: session.remoteCwd }),
+          startedAt: session.startedAt,
+          ...(session.finishedAt === undefined ? {} : { finishedAt: session.finishedAt }),
+          ...(session.exitCode === undefined ? {} : { exitCode: session.exitCode }),
+          output: session.output,
+          ...(session.error === undefined ? {} : { error: session.error }),
+        });
+        const gateDevinCloud = (input: {
+          readonly sessionId: string;
+          readonly cwd: string;
+          readonly diff?: string | undefined;
+          readonly changedPaths?: ReadonlyArray<string> | undefined;
+        }) =>
+          devinCloud.getSession(input.sessionId).pipe(
+            Effect.map((session) =>
+              gateDevinCloudProposal({
+                repositoryRoot: input.cwd,
+                session,
+                ...(input.diff === undefined ? {} : { diff: input.diff }),
+                ...(input.changedPaths === undefined ? {} : { changedPaths: input.changedPaths }),
+              }),
+            ),
+          );
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
@@ -4822,6 +4925,140 @@ const layerWsRpc = (
             srp.generateProposal(input.cwd).pipe(Effect.mapError(toSrpRequestError)),
           [WS_METHODS.srpApplyProposal]: (input) =>
             srp.applyProposal(input).pipe(Effect.mapError(toSrpRequestError)),
+          [WS_METHODS.srpSearchKnowledge]: (input) =>
+            srp
+              .searchKnowledge({
+                repositoryRoot: input.cwd,
+                query: input.query,
+                ...(input.limit === undefined ? {} : { limit: input.limit }),
+              })
+              .pipe(Effect.mapError(toSrpRequestError)),
+          [WS_METHODS.devinCloudListSessions]: (input) =>
+            Effect.zipWith(
+              devinCloud.listSessions(input.first === undefined ? {} : { first: input.first }),
+              devinCloud.apiVersion,
+              (sessions, apiVersion) => ({
+                sessions: sessions.map(toSessionWire),
+                configured: true,
+                apiVersion,
+              }),
+            ).pipe(
+              // No key is a setup state for the UI, not an error.
+              Effect.catchTags({
+                DevinCloudNotConfiguredError: () =>
+                  Effect.succeed({ sessions: [], configured: false }),
+              }),
+              Effect.mapError(toDevinCloudRequestError),
+            ),
+          [WS_METHODS.devinCloudCreateSession]: (input) =>
+            devinCloud
+              .createSession({
+                prompt: input.prompt,
+                ...(input.cwd === undefined ? {} : { repositoryRoot: input.cwd }),
+                ...(input.title === undefined ? {} : { title: input.title }),
+                ...(input.repos === undefined ? {} : { repos: input.repos }),
+                ...(input.maxAcuLimit === undefined ? {} : { maxAcuLimit: input.maxAcuLimit }),
+              })
+              .pipe(Effect.map(toSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudGetSession]: (input) =>
+            devinCloud
+              .getSession(input.sessionId)
+              .pipe(Effect.map(toSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudSendMessage]: (input) =>
+            devinCloud
+              .sendMessage({ sessionId: input.sessionId, message: input.message })
+              .pipe(Effect.map(toSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudTerminateSession]: (input) =>
+            devinCloud
+              .terminateSession({
+                sessionId: input.sessionId,
+                ...(input.archive === undefined ? {} : { archive: input.archive }),
+              })
+              .pipe(Effect.map(toSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudGateProposal]: (input) =>
+            gateDevinCloud(input).pipe(
+              Effect.map(toGateVerdictWire),
+              Effect.mapError(toDevinCloudRequestError),
+            ),
+          [WS_METHODS.devinCloudAcceptProposal]: (input) =>
+            gateDevinCloud(input).pipe(
+              Effect.flatMap((verdict) =>
+                Effect.try({
+                  try: () => acceptDevinCloudProposal({ verdict, approved: input.approved }),
+                  catch: (cause) =>
+                    toDevinCloudRequestError({
+                      message: cause instanceof Error ? cause.message : String(cause),
+                    }),
+                }),
+              ),
+              Effect.map((outcome) => ({
+                accepted: outcome.accepted,
+                verdict: toGateVerdictWire(outcome.verdict),
+              })),
+              Effect.mapError(toDevinCloudRequestError),
+            ),
+          [WS_METHODS.devinCloudImportWiki]: (input) =>
+            Effect.zipWith(
+              devinWikiImport.importWiki({
+                repositoryRoot: input.cwd,
+                repoName: input.repoName,
+              }),
+              srp.projectState(input.cwd),
+              (imported, state) => ({
+                repoName: imported.repoName,
+                importedAt: imported.importedAt,
+                written: [...imported.written],
+                removed: [...imported.removed],
+                state,
+              }),
+            ).pipe(Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudWikiImportStatus]: (input) =>
+            devinWikiImport
+              .wikiImportStatus(input.cwd)
+              .pipe(Effect.map(toWikiStatusWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudCheckWikiUpdate]: (input) =>
+            devinWikiImport.checkWikiUpdate(input.cwd).pipe(
+              Effect.map((status) => ({ ...toWikiStatusWire(status), changed: status.changed })),
+              Effect.mapError(toDevinCloudRequestError),
+            ),
+          [WS_METHODS.devinCloudSshTestHost]: (input) =>
+            devinSsh
+              .testHost(input.hostId)
+              .pipe(Effect.map(toSshTestWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudSshStartSession]: (input) =>
+            devinSsh
+              .startSession({
+                hostId: input.hostId,
+                prompt: input.prompt,
+                ...(input.cwd === undefined ? {} : { repositoryRoot: input.cwd }),
+                ...(input.remoteCwd === undefined ? {} : { remoteCwd: input.remoteCwd }),
+              })
+              .pipe(Effect.map(toSshSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudSshGetSession]: (input) =>
+            devinSsh
+              .getSession(input.sessionId)
+              .pipe(Effect.map(toSshSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudSshTerminateSession]: (input) =>
+            devinSsh
+              .terminateSession(input.sessionId)
+              .pipe(Effect.map(toSshSessionWire), Effect.mapError(toDevinCloudRequestError)),
+          [WS_METHODS.devinCloudSshGateProposal]: (input) =>
+            devinSsh
+              .gateProposal({
+                sessionId: input.sessionId,
+                repositoryRoot: input.cwd,
+                ...(input.remoteCwd === undefined ? {} : { remoteCwd: input.remoteCwd }),
+                ...(input.approved === undefined ? {} : { approved: input.approved }),
+              })
+              .pipe(
+                Effect.map((result) => ({
+                  verdict: toGateVerdictWire(result.verdict),
+                  diff: result.diff,
+                  diffTruncated: result.diffTruncated,
+                  accepted: result.accepted,
+                })),
+                Effect.mapError(toDevinCloudRequestError),
+              ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>

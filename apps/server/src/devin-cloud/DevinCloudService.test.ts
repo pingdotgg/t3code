@@ -103,7 +103,12 @@ const layerFromSettings = (
         ServerSettings.ServerSettingsService.of({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
-            devinCloud: { apiKey, organizationId },
+            devinCloud: {
+              apiKey,
+              organizationId,
+              wikiAutoUpdate: { enabled: true, intervalMinutes: 60 },
+              sshHosts: [],
+            },
           }),
         } as never),
       ),
@@ -291,7 +296,12 @@ describe("DevinCloudService v1 fallback", () => {
 
   it("declares apiKey as a settings secret, empty by default", () => {
     expect(secretSettingsFields(DevinCloudSettings)).toEqual(["apiKey"]);
-    expect(DEFAULT_SERVER_SETTINGS.devinCloud).toEqual({ apiKey: "", organizationId: "" });
+    expect(DEFAULT_SERVER_SETTINGS.devinCloud).toEqual({
+      apiKey: "",
+      organizationId: "",
+      wikiAutoUpdate: { enabled: true, intervalMinutes: 60 },
+      sshHosts: [],
+    });
   });
 });
 

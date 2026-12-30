@@ -64,6 +64,19 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   // Applying writes the reviewed .srp/ files, as running the project does.
   [WS_METHODS.srpApplyProposal]: AuthOrchestrationOperateScope,
+  // Running a cloud agent session is running work on this environment, as a thread is.
+  [WS_METHODS.devinCloudCreateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSendMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudTerminateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudAcceptProposal]: AuthOrchestrationOperateScope,
+  // Importing writes the generated .srp/knowledge files directly.
+  [WS_METHODS.devinCloudImportWiki]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudCheckWikiUpdate]: AuthOrchestrationOperateScope,
+  // SSH sessions run the host's Devin CLI, as running a thread does; the gate can accept.
+  [WS_METHODS.devinCloudSshTestHost]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshStartSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshTerminateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshGateProposal]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,

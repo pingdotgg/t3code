@@ -1145,6 +1145,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(legacy.devinCloud, {
           apiKey: SECRET_REDACTED,
           organizationId: "org-test",
+          wikiAutoUpdate: { enabled: true, intervalMinutes: 60 },
+          sshHosts: [],
         });
         assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
@@ -1173,6 +1175,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(echoed.devinCloud, {
           apiKey: usageReference,
           organizationId: "org-test",
+          wikiAutoUpdate: { enabled: true, intervalMinutes: 60 },
+          sshHosts: [],
         });
         assert.deepEqual(echoed.cloudSpeechCredentials, {
           openai: usageReference,

@@ -27,5 +27,10 @@ export function createSrpEnvironmentAtoms<R, E>(
       label: "environment-data:srp:apply-proposal",
       tag: WS_METHODS.srpApplyProposal,
     }),
+    // Search over imported/generated documentation in `.srp/`; reads only.
+    searchKnowledge: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:srp:search-knowledge",
+      tag: WS_METHODS.srpSearchKnowledge,
+    }),
   };
 }

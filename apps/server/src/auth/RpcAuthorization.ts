@@ -76,6 +76,27 @@ export const RPC_REQUIRED_SCOPES = {
   // Generating a proposal writes nothing; it is held for human review.
   [WS_METHODS.srpGenerateProposal]: AuthOrchestrationReadScope,
   [WS_METHODS.srpApplyProposal]: AuthOrchestrationOperateScope,
+  [WS_METHODS.srpSearchKnowledge]: AuthOrchestrationReadScope,
+  [WS_METHODS.devinCloudListSessions]: AuthOrchestrationReadScope,
+  [WS_METHODS.devinCloudGetSession]: AuthOrchestrationReadScope,
+  // Gating judges evidence only; it accepts and writes nothing.
+  [WS_METHODS.devinCloudGateProposal]: AuthOrchestrationReadScope,
+  // Creating, messaging, terminating and accepting run a cloud agent, as running a thread does.
+  [WS_METHODS.devinCloudCreateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSendMessage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudTerminateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudAcceptProposal]: AuthOrchestrationOperateScope,
+  // Importing writes the generated .srp/knowledge files directly.
+  [WS_METHODS.devinCloudImportWiki]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudWikiImportStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.devinCloudCheckWikiUpdate]: AuthOrchestrationOperateScope,
+  // SSH: reading a session is a read; testing, starting, terminating and
+  // gating (which can record acceptance) run work, as a thread does.
+  [WS_METHODS.devinCloudSshGetSession]: AuthOrchestrationReadScope,
+  [WS_METHODS.devinCloudSshTestHost]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshStartSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshTerminateSession]: AuthOrchestrationOperateScope,
+  [WS_METHODS.devinCloudSshGateProposal]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,

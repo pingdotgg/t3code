@@ -1,6 +1,7 @@
 import type {
   SrpApplyOutcome,
   SrpDiffPreflight,
+  SrpKnowledgeSearchResult,
   SrpProjectState,
   SrpProposal,
 } from "@t3tools/contracts/srp";
@@ -14,6 +15,7 @@ import {
   proposeSessionSummary,
   readSrp,
   scanAgentSurface,
+  searchKnowledge,
   validateSrp,
   type ApplyResult,
   type GenerateOptions,
@@ -110,6 +112,12 @@ export class SrpService extends Context.Service<
       readonly approved: boolean;
     }) => Effect.Effect<SrpApplyOutcome, SrpProposalError>;
     readonly validate: (repositoryRoot: string) => Effect.Effect<ValidationResult, SrpServiceError>;
+    /** Term search over declared knowledge, imported DeepWiki pages included. */
+    readonly searchKnowledge: (input: {
+      readonly repositoryRoot: string;
+      readonly query: string;
+      readonly limit?: number | undefined;
+    }) => Effect.Effect<SrpKnowledgeSearchResult, SrpServiceError>;
     readonly preflightPaths: (input: {
       readonly repositoryRoot: string;
       readonly changedPaths: ReadonlyArray<string>;
@@ -235,6 +243,34 @@ const pruneExpired = (
 ): Map<string, HeldProposal> =>
   new Map(Array.from(held).filter(([, entry]) => entry.expiresAtMs > nowMs));
 
+const searchKnowledgeService: SrpService["Service"]["searchKnowledge"] = Effect.fn(
+  "SrpService.searchKnowledge",
+)(function* (input) {
+  return yield* attempt("read", input.repositoryRoot, () => {
+    const result = searchKnowledge(
+      input.repositoryRoot,
+      input.query,
+      input.limit === undefined ? {} : { limit: input.limit },
+    );
+    return {
+      query: result.query,
+      totalPages: result.totalPages,
+      hits: result.hits.map((hit) => ({
+        id: hit.id,
+        slug: hit.slug,
+        title: hit.title,
+        file: hit.file,
+        score: hit.score,
+        excerpt: hit.excerpt,
+        refs: [...hit.refs],
+        ...(hit.source === undefined ? {} : { source: hit.source }),
+        ...(hit.importedAt === undefined ? {} : { importedAt: hit.importedAt }),
+        ...(hit.repository === undefined ? {} : { repository: hit.repository }),
+      })),
+    } satisfies SrpKnowledgeSearchResult;
+  });
+});
+
 const scanAgentSurfaceService: SrpService["Service"]["scanAgentSurface"] = Effect.fn(
   "SrpService.scanAgentSurface",
 )(function* (repositoryRoot) {
@@ -349,6 +385,7 @@ const make = Effect.gen(function* () {
     generateProposal,
     applyProposal,
     validate,
+    searchKnowledge: searchKnowledgeService,
     preflightPaths,
     preflightDiff: preflightDiffService,
     scanAgentSurface: scanAgentSurfaceService,

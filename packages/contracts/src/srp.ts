@@ -125,6 +125,32 @@ export const SrpApplyOutcome = Schema.Struct({
 });
 export type SrpApplyOutcome = typeof SrpApplyOutcome.Type;
 
+/**
+ * One matched knowledge page (manual or imported, provenance declared).
+ * Excerpts point at the record file; they are not the page itself.
+ */
+export const SrpKnowledgeSearchHit = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  slug: TrimmedNonEmptyString,
+  title: Schema.String,
+  file: Schema.String,
+  score: NonNegativeInt,
+  excerpt: Schema.String,
+  /** Contract identities the page references (`x-refs`), when detected. */
+  refs: Schema.Array(Schema.String),
+  source: Schema.optionalKey(Schema.String),
+  importedAt: Schema.optionalKey(Schema.String),
+  repository: Schema.optionalKey(Schema.String),
+});
+export type SrpKnowledgeSearchHit = typeof SrpKnowledgeSearchHit.Type;
+
+export const SrpKnowledgeSearchResult = Schema.Struct({
+  query: Schema.String,
+  hits: Schema.Array(SrpKnowledgeSearchHit),
+  totalPages: NonNegativeInt,
+});
+export type SrpKnowledgeSearchResult = typeof SrpKnowledgeSearchResult.Type;
+
 export class SrpRequestError extends Schema.TaggedError<SrpRequestError>()("SrpRequestError", {
   message: Schema.String,
 }) {}

@@ -350,7 +350,9 @@
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
     "./srp": "./src/srp.ts",
-    "./state/srp": "./src/state/srp.ts"
+    "./state/srp": "./src/state/srp.ts",
+    "./devin-cloud": "./src/devinCloud.ts",
+    "./state/devin-cloud": "./src/state/devinCloud.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

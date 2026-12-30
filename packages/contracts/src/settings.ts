@@ -1,5 +1,6 @@
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
+import { DevinSshHosts } from "./devinCloud.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -1078,6 +1079,16 @@ export type AntigravitySettings = typeof AntigravitySettings.Type;
  * The key is a settings secret like provider credentials: stored apart
  * from settings, redacted for clients, never echoed back.
  */
+/** Polling, not a webhook: the server re-checks imported DeepWiki docs on this interval. */
+export const DevinWikiAutoUpdateSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  intervalMinutes: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(5),
+    Schema.isLessThanOrEqualTo(1440),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(60))),
+});
+export type DevinWikiAutoUpdateSettings = typeof DevinWikiAutoUpdateSettings.Type;
+
 export const DevinCloudSettings = makeProviderSettingsSchema(
   {
     apiKey: SettingsSecretValue.pipe(
@@ -1104,6 +1115,28 @@ export const DevinCloudSettings = makeProviderSettingsSchema(
           placeholder: "org-...",
           clearWhenEmpty: "omit",
         },
+      }),
+    ),
+    wikiAutoUpdate: DevinWikiAutoUpdateSettings.pipe(
+      Schema.withDecodingDefault(
+        Effect.succeed(Schema.decodeSync(DevinWikiAutoUpdateSettings)({})),
+      ),
+      Schema.annotateKey({
+        title: "DeepWiki auto-update",
+        description: "Poll imported DeepWiki documentation and reimport pages that changed.",
+        providerSettingsForm: { hidden: true },
+      }),
+    ),
+    // Remote hosts running their own Devin CLI over system ssh; the
+    // DevinCloudSettings section edits this list, not the provider form.
+    // A host names a command this server runs, so saving one takes
+    // provider authority (see requiredScopesForServerSettingsPatch).
+    sshHosts: DevinSshHosts.pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({
+        title: "Devin SSH hosts",
+        description: "Remote hosts whose Devin CLI runs over system ssh under SRP.",
+        providerSettingsForm: { hidden: true },
       }),
     ),
   },
@@ -2452,6 +2485,23 @@ export const ServerSettingsPatch = Schema.Struct({
       elevenlabs: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
+  // Partial Devin Cloud settings; the key is a settings secret, redacted for clients.
+  devinCloud: Schema.optionalKey(
+    Schema.Struct({
+      apiKey: Schema.optionalKey(SettingsSecretValue),
+      organizationId: Schema.optionalKey(TrimmedString),
+      wikiAutoUpdate: Schema.optionalKey(
+        Schema.Struct({
+          enabled: Schema.optionalKey(Schema.Boolean),
+          intervalMinutes: Schema.optionalKey(
+            Schema.Int.check(Schema.isGreaterThanOrEqualTo(5), Schema.isLessThanOrEqualTo(1440)),
+          ),
+        }),
+      ),
+      // The whole host list replaces the saved one, so removals stick.
+      sshHosts: Schema.optionalKey(DevinSshHosts),
+    }),
+  ),
   speechModelId: Schema.optionalKey(Schema.String),
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
@@ -2671,6 +2721,8 @@ export function requiredScopesForServerSettingsPatch(
   }
   // A reference can name any secret the store holds; choosing where one goes is provider authority.
   if (containsSecretReference(patch)) changesProviders = true;
+  // A Devin SSH host names a host and command this server runs over ssh, like a provider binary.
+  if (patch.devinCloud?.sshHosts !== undefined) changesProviders = true;
   // Removing a secret provider also clears the settings fields that read from it.
   if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
     changesSettings = true;

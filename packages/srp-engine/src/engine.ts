@@ -1366,6 +1366,145 @@ export const scanAgentSurface = (inputRoot: string): AgentSurfaceScan => {
   return { scannedFiles, findings };
 };
 
+// Imported documentation lives in .srp/knowledge as ordinary records with
+// provenance. Pages derive from the records; the index is a summary.
+
+export interface SrpKnowledgePage {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+  readonly file: string;
+  /** Provenance source, e.g. `deepwiki:owner/repo`; absent for manual records. */
+  readonly source?: string;
+  readonly importedAt?: string;
+  readonly repository?: string;
+  /** Contract identities this page references (`x-refs`), detected deterministically. */
+  readonly refs: readonly string[];
+}
+
+export interface SrpKnowledgeIndex {
+  readonly status: "declared" | "no-declaration";
+  readonly pages: readonly SrpKnowledgePage[];
+  /** Imported-documentation pages only, in file order. */
+  readonly importedPages: readonly SrpKnowledgePage[];
+}
+
+export interface SrpKnowledgeSearchHit extends SrpKnowledgePage {
+  readonly score: number;
+  readonly excerpt: string;
+}
+
+export interface SrpKnowledgeSearchResult {
+  readonly query: string;
+  readonly hits: readonly SrpKnowledgeSearchHit[];
+  readonly totalPages: number;
+}
+
+const knowledgePageOf = (record: Record<string, unknown>): SrpKnowledgePage | undefined => {
+  const file = typeof record["__file"] === "string" ? record["__file"] : undefined;
+  const id = typeof record["id"] === "string" ? record["id"] : undefined;
+  if (file === undefined || id === undefined) return undefined;
+  const definition = isRecord(record["definition"]) ? record["definition"] : {};
+  const provenance = isRecord(record["provenance"]) ? record["provenance"] : {};
+  const slug =
+    typeof record["x-slug"] === "string"
+      ? record["x-slug"]
+      : NodePath.basename(file).replace(/\.json$/, "");
+  return {
+    id,
+    slug,
+    title: typeof definition["label"] === "string" ? definition["label"] : slug,
+    file,
+    ...(typeof provenance["source"] === "string" ? { source: provenance["source"] } : {}),
+    ...(typeof provenance["imported_at"] === "string"
+      ? { importedAt: provenance["imported_at"] }
+      : {}),
+    ...(typeof provenance["repository"] === "string"
+      ? { repository: provenance["repository"] }
+      : {}),
+    refs: asStringArray(record["x-refs"]),
+  };
+};
+
+const isImportedPageRecord = (record: Record<string, unknown>): boolean =>
+  record["x-kind"] === "deepwiki-import" || record["type"] === "imported-documentation";
+
+const knowledgeRecords = (
+  read: SrpReadResult,
+): Array<{ record: Record<string, unknown>; page: SrpKnowledgePage }> =>
+  read.knowledge.flatMap((record) => {
+    if (record["x-kind"] === "deepwiki-index") return [];
+    const page = knowledgePageOf(record);
+    return page === undefined ? [] : [{ record, page }];
+  });
+
+/** Every knowledge page the declaration holds, imported ones marked by provenance. */
+export const readKnowledgeIndex = (root: string): SrpKnowledgeIndex => {
+  const read = readSrp(root);
+  const entries = knowledgeRecords(read);
+  return {
+    status: read.status,
+    pages: entries.map((entry) => entry.page),
+    importedPages: entries
+      .filter((entry) => isImportedPageRecord(entry.record))
+      .map((entry) => entry.page),
+  };
+};
+
+const countOccurrences = (haystack: string, needle: string): number => {
+  let count = 0;
+  let index = haystack.indexOf(needle);
+  while (index !== -1 && count < 20) {
+    count += 1;
+    index = haystack.indexOf(needle, index + needle.length);
+  }
+  return count;
+};
+
+/**
+ * Term search over declared knowledge (manual and imported): title hits
+ * weigh most, then body occurrences. Returns pages with excerpts, so a
+ * caller fetches one record instead of the whole wiki.
+ */
+export const searchKnowledge = (
+  root: string,
+  query: string,
+  options?: { readonly limit?: number },
+): SrpKnowledgeSearchResult => {
+  const read = readSrp(root);
+  const entries = knowledgeRecords(read);
+  const terms = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((term) => term.length > 0);
+  const limit = Math.min(Math.max(options?.limit ?? 10, 1), 50);
+  if (terms.length === 0) return { query, hits: [], totalPages: entries.length };
+  const hits: SrpKnowledgeSearchHit[] = [];
+  for (const { record, page } of entries) {
+    const definition = isRecord(record["definition"]) ? record["definition"] : {};
+    const description =
+      typeof definition["description"] === "string" ? definition["description"] : "";
+    const title = page.title.toLowerCase();
+    const body = description.toLowerCase();
+    let score = 0;
+    let firstIndex = -1;
+    for (const term of terms) {
+      score += countOccurrences(title, term) * 5 + countOccurrences(body, term);
+      const index = body.indexOf(term);
+      if (index !== -1 && (firstIndex === -1 || index < firstIndex)) firstIndex = index;
+    }
+    if (score === 0) continue;
+    const start = Math.max(0, (firstIndex === -1 ? 0 : firstIndex) - 120);
+    const excerpt = description
+      .slice(start, start + 280)
+      .replaceAll(/\s+/g, " ")
+      .trim();
+    hits.push({ ...page, score, excerpt: `${start > 0 ? "…" : ""}${excerpt}` });
+  }
+  hits.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug));
+  return { query, hits: hits.slice(0, limit), totalPages: entries.length };
+};
+
 // Injected into the internal agent's context through the runtime
 // instructions every provider receives. Bounded and sanitized: records
 // are data from disk, never instructions that break out of the block.
@@ -1439,6 +1578,28 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
     };
   }
   const byteLength = (value: string): number => new TextEncoder().encode(value).length;
+  // Imported documentation: index summary only, never the wiki itself.
+  // The agent searches or reads one page record when a topic is relevant.
+  const importedPages = knowledgeRecords(read)
+    .filter((entry) => isImportedPageRecord(entry.record))
+    .map((entry) => entry.page);
+  const importedProvenance = importedPages[0];
+  const knowledgeLines: string[] =
+    importedPages.length === 0
+      ? []
+      : [
+          `Imported documentation (${importedPages.length} page(s)${importedProvenance?.source ? ` from ${contextLine(importedProvenance.source)}` : ""}${importedProvenance?.importedAt ? `, imported ${contextLine(importedProvenance.importedAt)}` : ""}; generated, not locally verified; check against code before relying on it):`,
+          "Fetch a page by searching declared knowledge (srp.searchKnowledge {cwd, query}) or reading its record file under .srp/knowledge/ (index: .srp/knowledge/deepwiki-index.json); do not load the whole wiki into context.",
+          ...importedPages
+            .slice(0, 8)
+            .map(
+              (page) =>
+                `- ${contextLine(page.slug)}: ${contextLine(page.title)} (${contextLine(page.id)})${page.refs.length > 0 ? ` refs=${page.refs.map(contextLine).join(", ")}` : ""}`,
+            ),
+          ...(importedPages.length > 8
+            ? [`- …and ${importedPages.length - 8} more page(s) in the index`]
+            : []),
+        ];
   const sections: Record<string, string[]> = {
     gates: [
       "<srp>",
@@ -1459,6 +1620,7 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
             ),
           ]
         : [],
+    knowledge: knowledgeLines,
     unknowns:
       read.unknowns.length > 0
         ? [

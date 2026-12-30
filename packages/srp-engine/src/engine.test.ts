@@ -17,7 +17,9 @@ import {
   preflight,
   proposeInstincts,
   proposeSessionSummary,
+  readKnowledgeIndex,
   readSrp,
+  searchKnowledge,
   scanAgentSurface,
   validateSrp,
 } from "./engine.ts";
@@ -442,6 +444,57 @@ describe("srp-engine", () => {
     const root = fixtureRepo();
     const scan = scanAgentSurface(root);
     expect(scan.findings.map((finding) => finding.rule)).toEqual(["missing-approval-gate"]);
+  });
+
+  it("indexes and searches imported knowledge, context stays in budget", () => {
+    const root = fixtureRepo();
+    NodeFS.mkdirSync(NodePath.join(root, ".srp", "knowledge"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, ".srp", "manifest.yaml"),
+      "repository:\n  id: urn:srp:example.org:repository:fixture\n",
+    );
+    for (let page = 0; page < 30; page += 1) {
+      NodeFS.writeFileSync(
+        NodePath.join(root, ".srp", "knowledge", `deepwiki-example-repo-page-${page}.json`),
+        JSON.stringify({
+          id: `urn:srp:example.org:knowledge:example-repo/deepwiki-example-repo-page-${page}`,
+          type: "imported-documentation",
+          "x-kind": "deepwiki-import",
+          "x-slug": `deepwiki-example-repo-page-${page}`,
+          "x-refs": page === 3 ? ["urn:srp:example.org:contract:fixture/contracts"] : [],
+          definition: {
+            label: `Page ${page}`,
+            description:
+              page === 3
+                ? "The gateway routes widget requests. BODY_ONLY_MARKER"
+                : `Filler documentation page ${page} about unrelated machinery.`,
+          },
+          provenance: {
+            source: "deepwiki:example/repo",
+            imported_at: "2026-12-30T00:00:00.000Z",
+            repository: "example/repo",
+          },
+          generated_by: "deepwiki-import",
+        }),
+      );
+    }
+    const index = readKnowledgeIndex(root);
+    expect(index.importedPages).toHaveLength(30);
+    const search = searchKnowledge(root, "gateway widget");
+    expect(search.hits[0]?.slug).toBe("deepwiki-example-repo-page-3");
+    expect(search.hits[0]?.refs).toEqual(["urn:srp:example.org:contract:fixture/contracts"]);
+    expect(search.hits[0]?.excerpt).toContain("gateway");
+    expect(search.totalPages).toBe(30);
+    expect(searchKnowledge(root, "nonexistent-term").hits).toEqual([]);
+
+    const context = buildAgentContext(root);
+    expect(context.text).toContain("Imported documentation (30 page(s)");
+    expect(context.text).toContain("deepwiki-index.json");
+    expect(context.text).toContain("srp.searchKnowledge");
+    expect(context.text).not.toContain("BODY_ONLY_MARKER");
+    expect(context.budget.usedBytes).toBeLessThanOrEqual(context.budget.maxBytes);
+    expect(context.budget.sections["knowledge"]).toBeGreaterThan(0);
+    expect(validateSrp(root).ok).toBe(true);
   });
 
   it("context declares roles and a visible budget", () => {

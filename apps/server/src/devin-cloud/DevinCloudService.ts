@@ -452,45 +452,46 @@ export const layer = (config: DevinCloudConfig) =>
   Layer.effect(DevinCloudService, make(Effect.succeed(config)));
 
 /**
- * Service reading T3 settings (`devinCloud.apiKey` / `organizationId`),
- * the same settings-secret pattern provider credentials use: the key is
- * stored apart from settings, redacted for clients, and resolved here
- * per operation. No key set: operations fail not-configured, send nothing.
+ * Settings credential source shared by cloud sessions and wiki import:
+ * resolved per operation; no key means `undefined` and nothing is sent.
  */
+export const configSourceFromSettings = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const resolver = yield* SecretResolver.SecretResolver;
+  return Effect.gen(function* () {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new DevinCloudError({
+            operation: "configure",
+            detail: "could not read T3 settings",
+            cause,
+          }),
+      ),
+    );
+    const { apiKey, organizationId } = current.devinCloud;
+    if (typeof apiKey === "string" && apiKey.trim().length === 0) return undefined;
+    const key = yield* requireSettingsSecret(resolver, apiKey).pipe(
+      Effect.mapError(
+        (cause) =>
+          new DevinCloudError({
+            operation: "configure",
+            detail: "the Devin API key in T3 settings could not be read",
+            cause,
+          }),
+      ),
+    );
+    if (key.trim().length === 0) return undefined;
+    return {
+      apiKey: Redacted.make(key),
+      organizationId: organizationId.length > 0 ? organizationId : undefined,
+    } satisfies DevinCloudConfig;
+  });
+});
+
 export const layerFromSettings = Layer.effect(
   DevinCloudService,
   Effect.gen(function* () {
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const resolver = yield* SecretResolver.SecretResolver;
-    const configSource = Effect.gen(function* () {
-      const current = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new DevinCloudError({
-              operation: "configure",
-              detail: "could not read T3 settings",
-              cause,
-            }),
-        ),
-      );
-      const { apiKey, organizationId } = current.devinCloud;
-      if (typeof apiKey === "string" && apiKey.trim().length === 0) return undefined;
-      const key = yield* requireSettingsSecret(resolver, apiKey).pipe(
-        Effect.mapError(
-          (cause) =>
-            new DevinCloudError({
-              operation: "configure",
-              detail: "the Devin API key in T3 settings could not be read",
-              cause,
-            }),
-        ),
-      );
-      if (key.trim().length === 0) return undefined;
-      return {
-        apiKey: Redacted.make(key),
-        organizationId: organizationId.length > 0 ? organizationId : undefined,
-      } satisfies DevinCloudConfig;
-    });
-    return yield* make(configSource);
+    return yield* make(yield* configSourceFromSettings);
   }),
 );

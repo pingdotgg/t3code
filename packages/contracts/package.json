@@ -28,6 +28,7 @@
     "./desktopAppActivation": "./src/desktopAppActivation.ts",
     "./desktopBootstrap": "./src/desktopBootstrap.ts",
     "./desktopBrowser": "./src/desktopBrowser.ts",
+    "./devinCloud": "./src/devinCloud.ts",
     "./device": "./src/device.ts",
     "./editor": "./src/editor.ts",
     "./environment": "./src/environment.ts",

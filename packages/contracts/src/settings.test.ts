@@ -9,10 +9,12 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientServerSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -34,9 +36,75 @@ const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
   ),
 );
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+const decodeClientServerSettingsPatch = Schema.decodeSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("Devin Cloud settings patch", () => {
+  it("decodes a partial devinCloud patch from clients without dropping fields", () => {
+    const patch = {
+      devinCloud: {
+        apiKey: "cog_fixture",
+        organizationId: "org-fixture",
+        wikiAutoUpdate: { enabled: false, intervalMinutes: 15 },
+      },
+    };
+    expect(decodeServerSettingsPatch(patch)).toEqual(patch);
+    expect(decodeClientServerSettingsPatch(patch)).toEqual(patch);
+    // Partial nested patches stay partial: no defaults are invented.
+    expect(
+      decodeServerSettingsPatch({ devinCloud: { wikiAutoUpdate: { enabled: false } } }),
+    ).toEqual({ devinCloud: { wikiAutoUpdate: { enabled: false } } });
+    expect(() =>
+      decodeServerSettingsPatch({ devinCloud: { wikiAutoUpdate: { intervalMinutes: 1 } } }),
+    ).toThrow();
+  });
+
+  it("decodes Devin SSH hosts, refuses injection shapes and any password field", () => {
+    const host = {
+      id: "desktop",
+      label: "Desktop",
+      host: "desktop.local",
+      user: "marcus",
+      port: 2222,
+      identityFile: "/home/marcus/.ssh/id_ed25519",
+      remoteCwd: "/srv/repo",
+      devinCommand: "devin",
+    };
+    expect(decodeServerSettingsPatch({ devinCloud: { sshHosts: [host] } })).toEqual({
+      devinCloud: { sshHosts: [host] },
+    });
+    expect(decodeServerSettings({}).devinCloud.sshHosts).toEqual([]);
+    for (const bad of [
+      { ...host, host: "-oProxyCommand=touch /tmp/pwned" },
+      { ...host, user: "-oProxyCommand=x" },
+      { ...host, devinCommand: "devin; rm -rf /" },
+      { ...host, port: 70000 },
+    ]) {
+      expect(() => decodeServerSettingsPatch({ devinCloud: { sshHosts: [bad] } })).toThrow();
+    }
+    // A password is not a field: it is dropped, never stored.
+    const withPassword = decodeServerSettingsPatch({
+      devinCloud: { sshHosts: [{ ...host, password: "hunter2" }] },
+    });
+    expect(JSON.stringify(withPassword)).not.toContain("hunter2");
+    expect(() => decodeServerSettingsPatch({ devinCloud: { sshHosts: [host, host] } })).toThrow();
+  });
+
+  it("saving an SSH host takes provider authority, as it names a command the server runs", () => {
+    const scopes = requiredScopesForServerSettingsPatch(
+      decodeServerSettingsPatch({
+        devinCloud: { sshHosts: [{ id: "d", label: "D", host: "d.local" }] },
+      }),
+    );
+    expect(scopes).toContain("providers:manage");
+    const plain = requiredScopesForServerSettingsPatch(
+      decodeServerSettingsPatch({ devinCloud: { organizationId: "org-x" } }),
+    );
+    expect(plain).not.toContain("providers:manage");
+  });
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {

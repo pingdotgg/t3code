@@ -7,7 +7,7 @@ import {
 } from "@t3tools/srp-engine/engine";
 import * as Schema from "effect/Schema";
 
-import type { DevinCloudSession } from "./DevinCloudService.ts";
+import type { DevinCloudPullRequest } from "./DevinCloudService.ts";
 
 /**
  * SRP gate for Devin Cloud results (unofficial fork addition; SRP by
@@ -16,9 +16,16 @@ import type { DevinCloudSession } from "./DevinCloudService.ts";
  * still needs explicit human approval. Nothing here merges or writes.
  */
 
+/** What the gate judges; cloud and SSH sessions both reduce to this. */
+export interface DevinCloudProposalSession {
+  readonly sessionId: string;
+  readonly pullRequests: ReadonlyArray<DevinCloudPullRequest>;
+  readonly structuredOutput?: unknown;
+}
+
 export interface DevinCloudProposalInput {
   readonly repositoryRoot: string;
-  readonly session: DevinCloudSession;
+  readonly session: DevinCloudProposalSession;
   /** Unified diff of the session's change, when the caller fetched it. */
   readonly diff?: string | undefined;
   /** Changed paths, when there is no diff (e.g. from structured output). */
@@ -53,7 +60,7 @@ export class DevinCloudProposalBlockedError extends Schema.TaggedError<DevinClou
   }
 }
 
-const structuredChangedPaths = (session: DevinCloudSession): ReadonlyArray<string> => {
+const structuredChangedPaths = (session: DevinCloudProposalSession): ReadonlyArray<string> => {
   const output = session.structuredOutput;
   if (typeof output !== "object" || output === null) return [];
   const paths = (output as Record<string, unknown>)["changed_paths"];
@@ -72,10 +79,14 @@ export const gateDevinCloudProposal = (input: DevinCloudProposalInput): DevinClo
   const pullRequestUrls = input.session.pullRequests.flatMap((pr) =>
     pr.url === undefined ? [] : [pr.url],
   );
-  const changedPaths =
-    input.diff !== undefined
-      ? changedPathsFromDiff(input.diff)
-      : (input.changedPaths ?? structuredChangedPaths(input.session));
+  // Diff paths and caller-reported paths union: an SSH diff cannot
+  // show untracked files, and they must not vanish from the verdict.
+  const changedPaths = [
+    ...new Set([
+      ...(input.diff !== undefined ? changedPathsFromDiff(input.diff) : []),
+      ...(input.changedPaths ?? structuredChangedPaths(input.session)),
+    ]),
+  ];
   const base = { sessionId: input.session.sessionId, changedPaths, pullRequestUrls };
 
   if (input.diff !== undefined) {
