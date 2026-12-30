@@ -68,13 +68,20 @@ export function ThreadGuestShareScreen() {
   const { environmentId, threadId } = params;
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
   // Read the share as the detail has it; from the thread list the detail loads only now.
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  // Only the share, not the whole thread: a running agent changes the thread many times a second.
+  const guestShare = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (thread) => thread?.projection.thread.guestShare ?? null,
+  );
+  const threadLoaded = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (thread) => thread !== null,
+  );
   const threadDeleted = useAtomValue(
     environmentThreadDetails.statusAtom(threadRef),
     (status) => status === "deleted",
   );
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
-  const guestShare = thread?.projection.thread.guestShare ?? null;
   const shareExpired = useDeadlinePassed(
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
@@ -87,7 +94,14 @@ export function ThreadGuestShareScreen() {
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
   const copied = copiedAt !== null && !copyEnded;
   const creating = state.status === "creating";
-  const threadLoaded = thread !== null;
+  const createdAtMs = state.status === "created" ? Date.parse(state.share.createdAt) : null;
+  const threadMovedOn = useAtomValue(
+    environmentThreadDetails.threadAtom(threadRef),
+    (thread) =>
+      thread !== null &&
+      createdAtMs !== null &&
+      DateTime.toEpochMillis(thread.projection.thread.updatedAt) >= createdAtMs,
+  );
 
   const create = async () => {
     if (hasPendingMessages) {
@@ -124,10 +138,7 @@ export function ThreadGuestShareScreen() {
     state.status === "created" &&
     !createdExpired &&
     !threadDeleted &&
-    (thread === null ||
-      DateTime.toEpochMillis(thread.projection.thread.updatedAt) <
-        Date.parse(state.share.createdAt) ||
-      (activeShare?.id === state.share.id && activeShare.guestName === null))
+    (!threadMovedOn || (activeShare?.id === state.share.id && activeShare.guestName === null))
       ? state
       : null;
 
