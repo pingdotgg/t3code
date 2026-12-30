@@ -1,5 +1,4 @@
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -19,7 +18,7 @@ export function ScopedSwitchRow(props: {
    * the section's footer.
    */
   readonly description?: string;
-  readonly state: ScopedSwitch<MatrixEnvironment>;
+  readonly state: ScopedSwitch;
   /**
    * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
    * a spinner when this takes long.
