@@ -135,6 +135,7 @@ export function CustomSnoozeDialog() {
                           }
                         >
                           {date.toLocaleDateString(locale, {
+                            calendar: "gregory",
                             month: "short",
                             day: "numeric",
                             year: "numeric",
@@ -244,6 +245,7 @@ export function CustomSnoozeDialog() {
           <DialogFooter>
             <Button
               type="button"
+              size="multiline"
               variant="ghost-muted"
               className="sm:mr-auto"
               onClick={() => {

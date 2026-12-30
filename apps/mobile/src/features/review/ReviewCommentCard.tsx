@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react-native";
+import { useMessages, useLocale } from "gt-react-native";
 import { memo, useMemo, useState } from "react";
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { ScrollView, StyleSheet, Text as NativeText, View, type ColorValue } from "react-native";
@@ -8,6 +8,7 @@ import {
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
+import { useDiffColorOverrides } from "../diffs/useDiffColorOverrides";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -65,7 +66,11 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     () => buildReviewParsedDiff(patch, `thread-review-comment:${props.comment.id}`, messages),
     [patch, props.comment.id, messages],
   );
-  const nativeReviewDiffData = useMemo(() => buildNativeReviewDiffData(parsedDiff), [parsedDiff]);
+  const locale = useLocale();
+  const nativeReviewDiffData = useMemo(
+    () => buildNativeReviewDiffData({ parsedDiff, locale, resolve: messages }),
+    [parsedDiff, locale, messages],
+  );
   const compactNativeRows = useMemo(() => {
     const rows = nativeReviewDiffData.rows.filter((row) => row.kind !== "file");
     return rows.length > 0 ? rows : buildNativeReviewSnippetRows(props.comment);
@@ -116,9 +121,10 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ),
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
+  const diffColors = useDiffColorOverrides();
   const nativeReviewDiffTheme = useMemo(
-    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
-    [appearanceScheme, appTheme, themeId],
+    () => ({ ...createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme), ...diffColors }),
+    [appearanceScheme, appTheme, diffColors, themeId],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
   const nativeThemeJson = useMemo(

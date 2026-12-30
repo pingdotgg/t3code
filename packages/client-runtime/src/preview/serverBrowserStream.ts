@@ -5,8 +5,8 @@ import {
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
-} from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+} from "@t3tools/contracts/preview";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
@@ -33,7 +33,7 @@ export interface PreviewStreamControl {
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string =>
   !control
     ? resolve(msg("Connecting..."))
@@ -65,6 +65,8 @@ export type PreviewStreamInput =
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
+      /** The dialog the person saw; another may have opened since. */
+      readonly dialogId?: string | undefined;
       readonly accept: boolean;
       readonly promptText?: string;
       readonly authChallengeId?: string | undefined;
@@ -210,6 +212,25 @@ export const previewStreamModifiers = (event: {
   (event.ctrlKey ? 2 : 0) |
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
+
+/**
+ * Whether a key held with Ctrl or Cmd would edit the hidden input that forwards keys to the page.
+ * That edit puts the input's sentinel in its undo history, and undo then types it into the page.
+ */
+export const previewStreamShortcutEditsInput = (event: {
+  readonly key: string;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly shiftKey: boolean;
+}): boolean =>
+  (event.ctrlKey || event.metaKey) &&
+  (event.key === "Backspace" ||
+    event.key === "Delete" ||
+    (event.key.toLowerCase() === "z" &&
+      event.ctrlKey !== event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey));
 
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
@@ -595,7 +616,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   setup.need === "sandbox"
     ? resolve(

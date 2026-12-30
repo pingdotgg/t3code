@@ -29,6 +29,7 @@ import {
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
 
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
@@ -115,6 +116,7 @@ const applicationActiveChanges = Stream.callback<
 );
 
 const layerWakeups = Wakeups.layer({
+  appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,
@@ -218,4 +220,5 @@ export const layer = Layer.mergeAll(
   layerPlatformConnectionSource,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentOwnedData.layer,
 );

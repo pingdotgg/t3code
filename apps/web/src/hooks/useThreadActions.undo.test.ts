@@ -1,4 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -32,6 +34,10 @@ const router = vi.hoisted(() => {
       },
     },
   };
+});
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
 });
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/session", async (original) => ({
@@ -285,5 +291,50 @@ describe("settle and snooze Undo", () => {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, reason: "user" },
     });
+  });
+});
+
+describe("Undo of a snooze that replaced an earlier wake time", () => {
+  const earlierWake = "2100-01-08T00:00:00.000Z";
+  const newWake = "2100-01-01T00:00:00.000Z";
+
+  it("restores it, and wakes the selected thread that had none", async () => {
+    const awake = { ...target, threadId: ThreadId.make("awake") };
+    const { snoozeThread } = useThreadActions();
+    threadShell.snoozedUntil = earlierWake;
+    await snoozeThread(target, newWake);
+    threadShell.snoozedUntil = null;
+    await snoozeThread(awake, newWake);
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Snoozed", count: 2 });
+
+    commands.snooze.mockClear();
+    await currentUndo()();
+    expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, snoozedUntil: earlierWake },
+    });
+    expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: awake.environmentId,
+      input: { threadId: awake.threadId, reason: "user" },
+    });
+  });
+
+  it("wakes the thread when the server says the earlier time has passed", async () => {
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    threadShell.snoozedUntil = earlierWake;
+    await useThreadActions().snoozeThread(target, newWake);
+    commands.snooze.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new Error(`Thread thread snooze wake time ${earlierWake} is not in the future.`),
+        ),
+      ),
+    );
+    await currentUndo()();
+    expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, reason: "user" },
+    });
+    expect(add).not.toHaveBeenCalled();
   });
 });

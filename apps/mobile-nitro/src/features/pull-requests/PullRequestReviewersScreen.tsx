@@ -15,8 +15,9 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestReviewerCandidate,
   PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -26,7 +27,6 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -183,7 +183,7 @@ export function PullRequestReviewersScreen() {
       {pr !== null && !listCandidates ? (
         <ReviewerById params={params} allowed={allowed} />
       ) : (
-        <ScrollPage gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        <ScrollPage lazy gap={12} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
           <Text key="hint" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {m(
               msg(
@@ -215,18 +215,6 @@ export function PullRequestReviewersScreen() {
                     selected={requested}
                     disabled={!allowed}
                     leading={<Avatar actor={person} size={32} />}
-                    trailing={
-                      requested ? (
-                        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Text fontSize={12} color={theme.muted}>
-                            {m(msg({ context: "reviewer state" })`Requested`)}
-                          </Text>
-                          <Icon name="checkmark" size={14} color={theme.icon} />
-                        </View>
-                      ) : (
-                        <Icon name="plus" size={16} color={theme.iconMuted} />
-                      )
-                    }
                     onPress={() =>
                       setDraft((current) =>
                         toggleSelection(current, id, person, person.isRequested),
@@ -314,7 +302,7 @@ function ReviewerById(props: {
   };
   const enabled = props.allowed && id.trim() !== "" && !busy;
   return (
-    <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+    <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
       <Text key="hint" fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(msg("This provider accepts a reviewer ID but cannot list candidates."))}
       </Text>
