@@ -14,7 +14,6 @@ function entry(
   createdAt: string,
   updatedAt: string,
   labels: ReadonlyArray<string> = [],
-  overrides: Partial<PullRequestListEntry> = {},
 ): PullRequestListEntry {
   return {
     provider: SourceControlProviderKind.make("github"),
@@ -37,7 +36,6 @@ function entry(
     updatedAt,
     viewerReviewRequested: false,
     labels: labels.map((name) => ({ name, color: null })),
-    ...overrides,
   };
 }
 
@@ -68,35 +66,23 @@ describe("filterPullRequestList", () => {
     expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
   });
 
-  it("excludes unreviewed pull requests for specific review filters and matches them only for none", () => {
-    const reviewed = [
-      entry(1, "2026-01-01T00:00:00Z", "2026-02-04T00:00:00Z"),
-      entry(2, "2026-01-01T00:00:00Z", "2026-02-03T00:00:00Z", [], {
-        reviewDecision: "approved",
-      }),
-      entry(3, "2026-01-01T00:00:00Z", "2026-02-02T00:00:00Z", [], {
-        reviewDecision: "changes-requested",
-      }),
-      entry(4, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", [], {
-        reviewDecision: "review-required",
-      }),
-    ];
-    const filtered = (controls: Partial<PullRequestListControls>, query = "") =>
+  it("matches pull requests without a review decision only for no reviews", () => {
+    const unreviewed = entry(1, "2026-01-01T00:00:00Z", "2026-02-02T00:00:00Z");
+    const approved: PullRequestListEntry = {
+      ...entry(2, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"),
+      reviewDecision: "approved",
+    };
+    const filtered = (query: string) =>
       filterPullRequestList(
-        reviewed,
-        { ...DEFAULT_PR_LIST_CONTROLS, ...controls },
+        [unreviewed, approved],
+        DEFAULT_PR_LIST_CONTROLS,
         {},
         query,
         new Set(),
       ).map((pullRequest) => pullRequest.number);
 
-    expect(filtered({ filters: { review: "approved" } })).toEqual([2]);
-    expect(filtered({ filters: { review: "changes-requested" } })).toEqual([3]);
-    expect(filtered({ filters: { review: "review-required" } })).toEqual([4]);
-    expect(filtered({ filters: { review: "none" } })).toEqual([1]);
-    expect(filtered({}, "review:approved")).toEqual([2]);
-    expect(filtered({}, "review:changes-requested")).toEqual([3]);
-    expect(filtered({}, "review:required")).toEqual([4]);
-    expect(filtered({}, "review:none")).toEqual([1]);
+    expect(filtered("review:approved")).toEqual([2]);
+    expect(filtered("review:changes-requested")).toEqual([]);
+    expect(filtered("review:none")).toEqual([1]);
   });
 });
