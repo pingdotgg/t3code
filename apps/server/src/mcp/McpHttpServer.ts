@@ -731,27 +731,42 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     ...lists,
   });
   const hasDiagnostics =
-    bounded.consoleEntries.some((entry) => entry.level === "error" || entry.level === "warn") ||
-    bounded.networkEntries.some((entry) => entry.failed || (entry.status ?? 0) >= 400);
+    bounded.consoleEntries.some(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "level" in entry &&
+        (entry.level === "error" || entry.level === "warn"),
+    ) ||
+    bounded.networkEntries.some(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        (("failed" in entry && entry.failed === true) ||
+          ("status" in entry && typeof entry.status === "number" && entry.status >= 400)),
+    );
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
-    const diagnosticSpace = hasDiagnostics &&
-      (ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS || visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS);
-    // Leave enough room for failure evidence before shedding the diagnostic lists.
-    const key = lists.actionTimeline.length > 0
-      ? "actionTimeline"
-      : diagnosticSpace
-        ? ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS ? "accessibilityTree" : "visibleText"
-        : shedOrder.find((candidate) => lists[candidate].length > 0) ??
-          (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
+    const diagnosticTrim = !hasDiagnostics
+      ? undefined
+      : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
+        ? "accessibilityTree"
+        : visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
+          ? "visibleText"
+          : undefined;
+    // Leave room for failure evidence before shedding the diagnostic lists.
+    const key =
+      (lists.actionTimeline.length > 0 ? "actionTimeline" : diagnosticTrim) ??
+      shedOrder.find((candidate) => lists[candidate].length > 0) ??
+      (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
+        ? "visibleText"
+        : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
+          ? "accessibilityTree"
+          : visibleTextChars > 0
             ? "visibleText"
-            : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
+            : ariaTreeChars > 0
               ? "accessibilityTree"
-              : visibleTextChars > 0
-                ? "visibleText"
-                : ariaTreeChars > 0
-                  ? "accessibilityTree"
-                  : undefined);
+              : undefined);
     if (key === undefined) break;
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
