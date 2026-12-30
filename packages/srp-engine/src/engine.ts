@@ -91,7 +91,7 @@ export interface ApplyResult {
 export interface PreflightWarning {
   readonly contract: string;
   readonly changedPath: string;
-  /** Critical only for a declared-breaking contract; never a block. */
+  /** Critical only for a declared-breaking contract. */
   readonly severity: "warning" | "critical";
   readonly evidence: string;
 }
@@ -101,6 +101,10 @@ export interface PreflightResult {
   readonly touchedContracts: readonly string[];
   readonly warnings: readonly PreflightWarning[];
   readonly coveredBy: readonly string[];
+  /** "blocked": stop, record/propose, get human approval first. */
+  readonly gate: "blocked" | "clear";
+  /** What must happen before the change may proceed; null when clear. */
+  readonly requiredAction: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -1024,7 +1028,14 @@ const pathUnderPrefix = (path: string, prefix: string): boolean => {
 export const preflight = (root: string, changedPaths: readonly string[]): PreflightResult => {
   const read = readSrp(root);
   if (read.status === "no-declaration") {
-    return { status: "no-declaration", touchedContracts: [], warnings: [], coveredBy: [] };
+    return {
+      status: "no-declaration",
+      touchedContracts: [],
+      warnings: [],
+      coveredBy: [],
+      gate: "clear",
+      requiredAction: null,
+    };
   }
   const touched = new Set<string>();
   const warnings: PreflightWarning[] = [];
@@ -1052,24 +1063,29 @@ export const preflight = (root: string, changedPaths: readonly string[]): Prefli
           );
         }
       } else {
-        // A contract declared breaking, touched without an approved
-        // covering System Change, is critical. Severity is loudness
-        // only: the diff is still shown, never blocked.
+        // A contract touched without an approved covering System
+        // Change closes the gate. A contract declared breaking is
+        // also critical severity.
         const severity = contract.compatibility === "incompatible" ? "critical" : "warning";
         warnings.push({
           contract: contract.identity,
           changedPath: normalized,
           severity,
-          evidence: `${normalized} is under a path declared by ${contract.file} (compatibility=${contract.compatibility}); no approved System Change in .srp/changes/ covers ${contract.identity}. ${severity === "critical" ? "Critical severity: the contract is declared breaking. Still warning only, not a block" : "Warning only, not a block"}: declare the change or record why it is compatible.`,
+          evidence: `${normalized} is under a path declared by ${contract.file} (compatibility=${contract.compatibility}); no approved System Change in .srp/changes/ covers ${contract.identity}. GATE BLOCKED${severity === "critical" ? " (critical: the contract is declared breaking)" : ""}: stop before proceeding, record a formal unknown or propose a System Change declaring compatibility and consumers, and get human approval. Do not rename, tighten or otherwise change the contract on assumption.`,
         });
       }
     }
   }
+  const blocked = warnings.length > 0;
   return {
     status: "declared",
     touchedContracts: [...touched].sort(),
     warnings,
     coveredBy: [...coveredBy].sort(),
+    gate: blocked ? "blocked" : "clear",
+    requiredAction: blocked
+      ? "Stop: a declared contract is touched without an approved covering System Change. Record a formal unknown or propose a System Change declaring compatibility and consumers, and get human approval before proceeding."
+      : null,
   };
 };
 
@@ -1369,10 +1385,12 @@ const contextLine = (value: string): string =>
 const PROCESS_GATE_LINES: readonly string[] = [
   "Process gates:",
   "- Before acting, including before clarifying or exploring, consult the declared contracts, formal unknowns and agent limits in this block and in .srp/agent-contract.yaml. A limit you have not read still binds.",
+  "- Contract gate: changing a declared contract (rename, tighten, remove, change meaning) without an approved System Change in .srp/changes/ covering it is blocked, not warned. Stop before the edit, record a formal unknown or propose the System Change declaring compatibility and consumers, and get human approval. A user request to make the change is not the approval of its compatibility; tests passing locally do not prove consumers survive.",
   "- No completion claim without fresh verification evidence you ran and read in this session: name the command or check, its result, and what it covers and does not cover. Expecting a pass is not evidence.",
   "- A report from an agent or subagent is a claim, not evidence. The diff and the verification output are the evidence; check them before repeating the claim.",
   "Known rationalizations, and the declared response:",
   '- "Too simple to consult the declaration": simplicity is not an exemption; consult first, the declaration is short.',
+  '- "The preflight is only a warning": it is a gate. Stop and declare, or do not touch the contract.',
   '- "I remember the contract": memory is not the declaration; read the record.',
   '- "Tests should pass": run them, or say plainly they were not run.',
   '- "The subagent said it is done": read the diff and the evidence yourself.',

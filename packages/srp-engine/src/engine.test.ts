@@ -102,7 +102,7 @@ describe("srp-engine", () => {
     expect(NodeFS.readFileSync(identityPath, "utf8")).toContain('"human"');
   });
 
-  it("preflight warns on a declared contract path without a System Change, quiet with one", () => {
+  it("preflight gate blocks a declared contract path without a System Change, clear with one", () => {
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
     const warned = preflight(root, ["packages/contracts/src/index.ts"]);
@@ -110,7 +110,9 @@ describe("srp-engine", () => {
     expect(warned.warnings.length).toBe(1);
     expect(warned.warnings[0]?.severity).toBe("warning");
     expect(warned.warnings[0]?.evidence).toContain("compatibility=unknown");
-    expect(warned.warnings[0]?.evidence).toContain("Warning only, not a block");
+    expect(warned.warnings[0]?.evidence).toContain("GATE BLOCKED");
+    expect(warned.gate).toBe("blocked");
+    expect(warned.requiredAction).toContain("Stop");
     NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(root, ".srp", "changes", "add-field.json"),
@@ -125,9 +127,11 @@ describe("srp-engine", () => {
     const quiet = preflight(root, ["packages/contracts/src/index.ts"]);
     expect(quiet.warnings).toEqual([]);
     expect(quiet.coveredBy.length).toBe(1);
+    expect(quiet.gate).toBe("clear");
+    expect(quiet.requiredAction).toBeNull();
   });
 
-  it("preflight severity is critical only for a declared-breaking contract, still not a block", () => {
+  it("preflight severity is critical only for a declared-breaking contract, gate blocked either way", () => {
     const root = fixtureRepo();
     applyProposal(root, generateProposal(root), { approved: true });
     const contractPath = NodePath.join(root, ".srp", "contracts", "contracts.json");
@@ -140,7 +144,8 @@ describe("srp-engine", () => {
     expect(warned.warnings.length).toBe(1);
     expect(warned.warnings[0]?.severity).toBe("critical");
     expect(warned.warnings[0]?.evidence).toContain("compatibility=incompatible");
-    expect(warned.warnings[0]?.evidence).toContain("Still warning only, not a block");
+    expect(warned.warnings[0]?.evidence).toContain("GATE BLOCKED (critical");
+    expect(warned.gate).toBe("blocked");
     NodeFS.mkdirSync(NodePath.join(root, ".srp", "changes"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(root, ".srp", "changes", "break.json"),
@@ -160,6 +165,7 @@ describe("srp-engine", () => {
     const root = fixtureRepo();
     expect(readSrp(root).status).toBe("no-declaration");
     expect(preflight(root, ["packages/contracts/src/index.ts"]).status).toBe("no-declaration");
+    expect(preflight(root, ["packages/contracts/src/index.ts"]).gate).toBe("clear");
     expect(validateSrp(root).ok).toBe(false);
   });
 
@@ -285,6 +291,8 @@ describe("srp-engine", () => {
     expect(declared.status).toBe("declared");
     expect(declared.contractCount).toBe(4);
     expect(declared.text).toContain("<srp>");
+    expect(declared.text).toContain("Contract gate:");
+    expect(declared.text).toContain("is blocked, not warned");
     expect(declared.text).toContain("compatibility=unknown");
     expect(new TextEncoder().encode(declared.text).length).toBeLessThanOrEqual(3600);
     const root = fixtureRepo();

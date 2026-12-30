@@ -99,7 +99,7 @@ function buildTurnDiffResult(
 /**
  * SRP preflight of the turn's diff against the repository's declared
  * contracts, attached to the diff result. Absent without a `.srp/`
- * declaration; warnings only, never a block. A preflight failure must
+ * declaration; the gate verdict rides along. A preflight failure must
  * not fail the diff itself.
  */
 function srpPreflightForDiff(
@@ -114,6 +114,8 @@ function srpPreflightForDiff(
       touchedContracts: [...result.touchedContracts],
       warnings: result.warnings.map((warning) => ({ ...warning })),
       coveredBy: [...result.coveredBy],
+      gate: result.gate,
+      requiredAction: result.requiredAction,
     };
   } catch {
     return undefined;

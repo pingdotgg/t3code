@@ -54,7 +54,7 @@ export type SrpProjectState = typeof SrpProjectState.Type;
  * How loudly an uncovered contract touch is surfaced. "critical" is
  * reserved for a contract declared breaking (compatibility
  * "incompatible") touched without an approved covering System Change.
- * Severity never blocks: both values render as a warning banner.
+ * Severity is loudness; the gate verdict below is what blocks.
  */
 export const SrpPreflightSeverity = Schema.Literals(["warning", "critical"]);
 export type SrpPreflightSeverity = typeof SrpPreflightSeverity.Type;
@@ -71,15 +71,20 @@ export const SrpPreflightWarning = Schema.Struct({
 export type SrpPreflightWarning = typeof SrpPreflightWarning.Type;
 
 /**
- * Diff preflight against declared contracts. Warning only, never a
- * block: a touched contract without a covering System Change is
- * surfaced with evidence for a human to judge.
+ * Diff preflight against declared contracts. A touched contract
+ * without an approved covering System Change closes the gate:
+ * "blocked" means stop, record a formal unknown or propose the
+ * System Change, and get human approval before proceeding.
  */
 export const SrpDiffPreflight = Schema.Struct({
   status: SrpRepositoryStatus,
   touchedContracts: Schema.Array(TrimmedNonEmptyString),
   warnings: Schema.Array(SrpPreflightWarning),
   coveredBy: Schema.Array(TrimmedNonEmptyString),
+  // Optional so a payload from before the gate existed still decodes;
+  // readers treat absence as "clear". The engine always sends it.
+  gate: Schema.optionalKey(Schema.Literals(["blocked", "clear"])),
+  requiredAction: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type SrpDiffPreflight = typeof SrpDiffPreflight.Type;
 
