@@ -2035,6 +2035,14 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           );
         }
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
+        // `callTool` drops the reply, so a decline would run the tool as if nobody had answered.
+        if (requestContext?.inputResponses !== undefined) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: "tool_call cannot carry a reply. Send it to the tool that asked.",
+            }),
+          );
+        }
         // A sessionless client is asked by answering its call, and `callTool` carries neither that
         // answer nor the reply. Claiming elicitation would turn the lost question into a decline.
         // Any other client can be asked by a direct call, so going through here gets it no push.

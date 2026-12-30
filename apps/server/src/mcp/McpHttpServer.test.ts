@@ -911,6 +911,15 @@ it.effect(
         expect(yield* call(canAsk, {}, proxied)).toMatchObject({
           structuredContent: { answer: "declined" },
         });
+        // A decline that tool_call would lose does not reach the tool as a first call.
+        expect(
+          yield* call(
+            canAsk,
+            { inputResponses: { go: { action: "decline" } }, requestState: "state-1" },
+            proxied,
+            { "t3-tool-exposure": "deferred-proxy" },
+          ),
+        ).toBeUndefined();
         expect(runs).toBe(8);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
