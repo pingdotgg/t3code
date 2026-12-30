@@ -2007,7 +2007,7 @@ function startAnnotation(
       shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
     if (!submission) return;
     event.preventDefault();
-    submitAnnotation(submission);
+    if (!event.repeat) submitAnnotation(submission);
   };
 
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });

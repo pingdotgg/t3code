@@ -7,7 +7,6 @@ interface AnnotationKeyboardEvent {
   readonly ctrlKey: boolean;
   readonly shiftKey: boolean;
   readonly altKey: boolean;
-  readonly repeat: boolean;
   readonly isComposing: boolean;
   readonly keyCode?: number;
 }
@@ -21,7 +20,6 @@ export function resolveAnnotationSubmission(
     event.key !== "Enter" ||
     event.shiftKey ||
     event.altKey ||
-    event.repeat ||
     event.isComposing ||
     event.keyCode === 229
   ) {

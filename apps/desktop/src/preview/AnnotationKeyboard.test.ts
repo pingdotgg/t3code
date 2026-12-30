@@ -11,7 +11,6 @@ const keyboardEvent = (
   ctrlKey: false,
   shiftKey: false,
   altKey: false,
-  repeat: false,
   isComposing: false,
   ...overrides,
 });
@@ -26,15 +25,8 @@ describe("resolveAnnotationSubmission", () => {
     ).toBeNull();
   });
 
-  it("ignores Alt+Enter and repeated Enter submissions", () => {
+  it("ignores Alt+Enter and an Enter the input method owns", () => {
     expect(resolveAnnotationSubmission(keyboardEvent({ altKey: true }), true)).toBeNull();
-    expect(
-      resolveAnnotationSubmission(keyboardEvent({ metaKey: true, altKey: true }), true),
-    ).toBeNull();
-    expect(resolveAnnotationSubmission(keyboardEvent({ repeat: true }), true)).toBeNull();
-    expect(
-      resolveAnnotationSubmission(keyboardEvent({ ctrlKey: true, repeat: true }), true),
-    ).toBeNull();
     expect(resolveAnnotationSubmission(keyboardEvent({ keyCode: 229 }), true)).toBeNull();
   });
 });

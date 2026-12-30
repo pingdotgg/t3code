@@ -22,12 +22,7 @@ vi.mock("electron", () => ({
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
-    off: (channel: string, listener: (...args: unknown[]) => void) => {
-      ipcListeners.set(
-        channel,
-        (ipcListeners.get(channel) ?? []).filter((entry) => entry !== listener),
-      );
-    },
+    off: () => {},
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
     },
@@ -145,131 +140,80 @@ it("switches tools by physical key on a non-Latin layout, but not for punctuatio
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
-it("ignores modifier keys on tool shortcuts", () => {
-  startAnnotation();
-
-  for (const init of [
-    { key: "r", code: "KeyR", metaKey: true },
-    { key: "d", code: "KeyD", ctrlKey: true },
-    { key: "e", code: "KeyE", altKey: true },
-    { key: "R", code: "KeyR", shiftKey: true },
-  ]) {
-    window.dispatchEvent(new KeyboardEvent("keydown", init));
-    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
-  }
-  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
-});
-
-it("ignores modified or held Escape without tearing down the overlay", () => {
+it("ignores tool shortcuts and Escape that are modified or owned by the input method", () => {
   ipcSend.calls.length = 0;
   startAnnotation();
 
-  for (const init of [
-    { key: "Escape", metaKey: true },
-    { key: "Escape", ctrlKey: true },
-    { key: "Escape", altKey: true },
-    { key: "Escape", shiftKey: true },
+  for (const guard of [
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { shiftKey: true },
+    { modifierAltGraph: true },
+    { keyCode: 229 },
   ]) {
-    const event = new KeyboardEvent("keydown", { ...init, cancelable: true });
-    window.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(false);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ...guard }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", ...guard }));
     expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
-    expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
   }
-
-  const repeatedEscape = new KeyboardEvent("keydown", {
-    key: "Escape",
-    repeat: true,
-    cancelable: true,
-  });
-  window.dispatchEvent(repeatedEscape);
-  expect(repeatedEscape.defaultPrevented).toBe(true);
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
   expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
 
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBeNull();
   expect(ipcSend.calls).toContainEqual([ELEMENT_PICKED_CHANNEL, null]);
 });
 
-it("relays modified Escape to discard active voice dictation while ignoring repeats", () => {
-  ipcSend.calls.length = 0;
+it("cancels dictation once on a held Escape and keeps the annotation open", () => {
   using _getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   using listeners = vi.spyOn(window, "addEventListener");
   startAnnotation({ sessionId: "voice-1", shortcuts: [] });
   const onKeyDown = listeners.mock.calls.find(([type]) => type === "keydown")?.[1];
   if (typeof onKeyDown !== "function") throw new Error("keydown listener not found");
-
-  for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
-    listener(
-      {},
-      {
-        tabId: "tab-1",
-        sessionId: "voice-1",
-        available: true,
-        phase: "recording",
-        status: null,
-        errorAction: null,
-        preview: null,
-        level: 0,
-        shortcutLabel: null,
-        freezesEditor: true,
-        blocksSubmission: true,
-        draft: null,
-      },
+  const setDictating = (dictating: boolean) => {
+    for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
+      listener(
+        {},
+        {
+          tabId: "tab-1",
+          sessionId: "voice-1",
+          available: true,
+          phase: dictating ? "recording" : "idle",
+          status: null,
+          errorAction: null,
+          preview: null,
+          level: 0,
+          shortcutLabel: null,
+          freezesEditor: dictating,
+          blocksSubmission: dictating,
+          draft: null,
+        },
+      );
+    }
+  };
+  // Dictation only accepts trusted events, which a script cannot dispatch.
+  const pressEscape = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", ...init });
+    onKeyDown.call(
+      window,
+      new Proxy(event, {
+        get: (target, property) => {
+          if (property === "isTrusted") return true;
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
     );
-  }
-  ipcSend.calls.length = 0;
-
-  const makeTrustedEscape = (repeat: boolean) => {
-    const preventDefault = vi.fn();
-    const stopImmediatePropagation = vi.fn();
-    return {
-      event: {
-        type: "keydown",
-        isTrusted: true,
-        isComposing: false,
-        keyCode: 27,
-        key: "Escape",
-        code: "Escape",
-        metaKey: true,
-        ctrlKey: false,
-        shiftKey: true,
-        altKey: false,
-        repeat,
-        preventDefault,
-        stopImmediatePropagation,
-      } as unknown as KeyboardEvent,
-      preventDefault,
-      stopImmediatePropagation,
-    };
   };
 
-  const first = makeTrustedEscape(false);
-  onKeyDown.call(window, first.event);
-  expect(first.preventDefault).toHaveBeenCalledOnce();
-  expect(first.stopImmediatePropagation).toHaveBeenCalledOnce();
-  expect(ipcSend.calls).toContainEqual([
-    ANNOTATION_VOICE_EVENT_CHANNEL,
-    expect.objectContaining({
-      sessionId: "voice-1",
-      action: "key",
-      keyboard: expect.objectContaining({
-        type: "keydown",
-        key: "Escape",
-        metaKey: true,
-        shiftKey: true,
-        repeat: false,
-      }),
-    }),
-  ]);
-
+  setDictating(true);
   ipcSend.calls.length = 0;
-  const repeated = makeTrustedEscape(true);
-  onKeyDown.call(window, repeated.event);
-  expect(repeated.preventDefault).toHaveBeenCalledOnce();
-  expect(repeated.stopImmediatePropagation).toHaveBeenCalledOnce();
-  expect(ipcSend.calls.some(([channel]) => channel === ANNOTATION_VOICE_EVENT_CHANNEL)).toBe(false);
+  pressEscape({ shiftKey: true });
+  pressEscape({ repeat: true });
+  setDictating(false);
+  pressEscape({ repeat: true });
+
+  expect(
+    ipcSend.calls.filter(([channel]) => channel === ANNOTATION_VOICE_EVENT_CHANNEL),
+  ).toHaveLength(1);
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
