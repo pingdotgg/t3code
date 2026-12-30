@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -18,7 +18,7 @@ import {
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -31,6 +31,7 @@ import {
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
   subscribeToHardwareKeyboardCommandRegistrations,
+  threadJumpHints,
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands.ts";
 
@@ -82,7 +83,11 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
-    if (activeRoute.name !== "Chats" && activeRoute.name !== "Thread") {
+    if (
+      activeRoute.name !== "Chats" &&
+      activeRoute.name !== "OverflowChats" &&
+      activeRoute.name !== "Thread"
+    ) {
       for (const cmd of commands) {
         if (cmd.startsWith("thread.jump.")) commands.delete(cmd);
       }
@@ -103,6 +108,10 @@ export function HardwareKeyboardCommandProvider() {
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
+      if (command === "threadJumpHold" || command === "threadJumpRelease") {
+        threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
       if (handleCommandPaletteKey(command)) return;
       if (command === "commandPalette") {
         openCommandPalette();
@@ -113,13 +122,13 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
+        const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
           onDismiss: () => {},
         });
-        setTimeout(() => hideToast(), 2_500);
+        setTimeout(dismiss, 2_500);
         return;
       }
 

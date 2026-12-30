@@ -6,6 +6,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -36,8 +37,9 @@ export function WelcomeScreen(props: {
   const { appearance } = useTheme();
   const colors = palettes[appearance];
   const { width, height } = useViewControllerSize(useRootContext());
-  const insets = useSafeArea("top", "bottom", "left", "right");
-  const availableHeight = Math.max(0, height - insets.top - insets.bottom);
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
+  const availableHeight = Math.max(0, height - insets.top - bottomInset);
   const artWidth = Math.min(600, Math.max(0, width - insets.left - insets.right));
   return (
     <ScrollView
@@ -53,7 +55,7 @@ export function WelcomeScreen(props: {
           paddingTop: insets.top,
           paddingLeft: insets.left,
           paddingRight: insets.right,
-          paddingBottom: insets.bottom + 24,
+          paddingBottom: bottomInset + 24,
         }}
       >
         <WelcomeIntro

@@ -5,10 +5,10 @@ Run Grok Build locally in T3 Code through the bundled Cursor SDK.
 ## Prerequisites and sign-in
 
 - **Node.js 22.13+** on the environment's machine.
-- A **paid Grok Build plan** via browser sign-in or `CURSOR_API_KEY`.
-- Open **Settings → Providers → Grok Build** and choose **Sign in** (works on remote environments and configured mobile instances too).
+- A **paid Grok Build plan** via browser sign-in or an API key.
+- Open **Settings → Providers → Grok Build** and choose **Sign in** (works on remote environments and configured mobile instances too), or **Use API key**.
 
-Each Grok Build instance keeps its own login separate from the desktop app and CLI. A configured `CURSOR_API_KEY` overrides browser sign-in. **Change account** or **Sign out** stops running threads for that instance while keeping history (to revoke a key early, delete it in your account dashboard).
+Each Grok Build instance keeps its own login separate from the desktop app and CLI. An API key replaces browser sign-in until you remove it. **Switch account** or **Sign out** stops running threads for that instance while keeping history (to revoke a key early, delete it in your account dashboard).
 
 ## Upgrading
 
@@ -23,6 +23,26 @@ Threads from the retired Grok Build ACP integration remain readable in T3 Code. 
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
 - **Cloud agents**: Not yet supported—runs operate locally in your T3 Code workspace.
 - **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation when the SDK's Auto-review is enabled, while **Auto-accept edits** cannot start on Windows.
+
+## Sandbox blocked on Ubuntu
+
+Ubuntu 23.10 and later use AppArmor to block the sandbox that restricted modes need, so turns fail with "Grok Build could not start its command sandbox on this host". Allow it once on the machine that runs T3 Code:
+
+1. Save this as `/etc/apparmor.d/t3-cursor-sandbox`:
+
+   ```text
+   abi <abi/4.0>,
+   include <tunables/global>
+
+   profile t3-cursor-sandbox /**/node_modules/@cursor/sdk-linux-*/bin/cursorsandbox flags=(unconfined) {
+     userns,
+   }
+   ```
+
+2. Load it: `sudo apparmor_parser -r /etc/apparmor.d/t3-cursor-sandbox`
+3. Restart T3 Code. Until then, turns keep failing.
+
+The profile keeps working after T3 Code updates and leaves Ubuntu's restriction on for other programs. It matches by path, so any program saved at a matching path is allowed too. To avoid the setup, use **Full access**, which runs without the sandbox.
 
 ## MCP servers and plugins
 

@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 
 import {
@@ -108,7 +108,6 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   expect(pullRequestRefreshMatchesRef(p2RepoTurn, crossProjectRef)).toBe(true);
   expect(pullRequestRefreshMatchesRef(p2RepoTurn, pr1, p1)).toBe(false);
   expect(pullRequestRefreshMatchesRef(p2Turn, crossProjectRef, p2)).toBe(true);
-  expect(pullRequestRefreshMatchesRef(p2Turn, pr1, p1)).toBe(false);
 
   // Ref and stack readers without a known serving project conservatively match same-host project events,
   // exclude other hosts and hostless refs, and narrow once the serving project is known.

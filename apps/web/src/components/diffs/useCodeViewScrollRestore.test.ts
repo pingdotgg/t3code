@@ -10,6 +10,7 @@ function renderedFile(topLineNumber: number) {
   const row = {
     getAttribute: (name: string) =>
       name === "data-line" ? String(topLineNumber) : "change-addition",
+    closest: () => null,
     getBoundingClientRect: () => rect(33),
     nextElementSibling: null,
   };
@@ -17,8 +18,52 @@ function renderedFile(topLineNumber: number) {
     id: "notes.txt",
     element: {
       getBoundingClientRect: () => rect(-500, 2000),
-      shadowRoot: { elementFromPoint: () => ({ closest: () => row }) },
+      // The menu that switches the diff still covers it when the viewer detaches.
+      shadowRoot: { elementsFromPoint: () => [{ closest: () => null }, { closest: () => row }] },
     } as unknown as HTMLElement,
+  };
+}
+
+function splitRow(lineNumber: number, lineType: string, pane: "deletions" | "additions") {
+  return {
+    getAttribute: (name: string) => (name === "data-line" ? String(lineNumber) : lineType),
+    closest: (selector: string) =>
+      selector === (pane === "deletions" ? "[data-deletions]" : "[data-additions]") ? {} : null,
+    getBoundingClientRect: () => rect(33),
+    nextElementSibling: null,
+  };
+}
+
+function splitViewer(hits: Partial<Record<number, ReturnType<typeof splitRow>>>) {
+  const instance = {
+    scrollHeight: 10_000,
+    height: 500,
+    scrollTop: 644,
+    getHeight: () => instance.height,
+    getScrollHeight: () => instance.scrollHeight,
+    getScrollTop: () => instance.scrollTop,
+    getRenderedItems: () => [
+      {
+        id: "notes.txt",
+        element: {
+          getBoundingClientRect: () => rect(-500, 2000),
+          shadowRoot: {
+            elementsFromPoint: (x: number) => [{ closest: () => hits[x] ?? null }],
+          },
+        } as unknown as HTMLElement,
+      },
+    ],
+    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+    getContainerElement: () => ({ getBoundingClientRect: () => rect(0) }) as unknown as HTMLElement,
+  };
+  const targets: CodeViewScrollTarget[] = [];
+  return {
+    instance,
+    targets,
+    getInstance: () => instance,
+    scrollTo: (target: CodeViewScrollTarget) => {
+      targets.push(target);
+    },
   };
 }
 
@@ -57,7 +102,7 @@ function viewer(scrollHeight: number, height = 500, topLineNumber: number | null
 
 function mount(
   scopeKey: string,
-  view: ReturnType<typeof viewer>,
+  view: Parameters<ReturnType<typeof createCodeViewScrollRestore>["attach"]>[0],
   settled = true,
   loadMore: (() => void) | null = null,
 ) {
@@ -89,12 +134,38 @@ describe("createCodeViewScrollRestore", () => {
     const left = mount("line-scope", first);
     first.instance.scrollTop = 644;
     left.onScroll(644, first.instance);
-    left.leave();
+    left.attach(null);
 
     const again = viewer(10_160);
     mount("line-scope", again);
     expect(again.targets).toEqual([
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+    ]);
+  });
+
+  it("anchors split diff scroll restore to the additions pane when the midpoint hits the gutter", () => {
+    const first = splitViewer({ 450: splitRow(24, "change-addition", "additions") });
+    const left = mount("split-add", first);
+    left.onScroll(644, first.instance);
+    left.attach(null);
+
+    const again = viewer(10_160);
+    mount("split-add", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 24, side: "additions", align: "start" },
+    ]);
+  });
+
+  it("falls back to the deletions pane and keeps its side for a context row", () => {
+    const first = splitViewer({ 150: splitRow(9, "context", "deletions") });
+    const left = mount("split-ctx-del", first);
+    left.onScroll(644, first.instance);
+    left.attach(null);
+
+    const again = viewer(10_160);
+    mount("split-ctx-del", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 9, side: "deletions", align: "start" },
     ]);
   });
 });

@@ -1,10 +1,7 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
-import type {
-  DevicePlatform,
-  DeviceServiceState,
-  DeviceSummary,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { DevicePlatform, DeviceSummary } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { groupDevices } from "@t3tools/client-runtime/state/device";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -14,6 +11,7 @@ import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
+  startPanelOpen,
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
@@ -113,7 +111,7 @@ export function DevicePanel(props: {
     ? state.hosts.find((host) => host.id === activeDevice.hostId)
     : undefined;
 
-  const grouped = groupDevices(state);
+  const grouped = groupDevices(state.devices);
   const stoppable = state.devices.filter((device) => device.booted && !device.physical);
 
   const startOperation = (pending: DeviceSummary | null) => {
@@ -130,6 +128,7 @@ export function DevicePanel(props: {
     const device = state.devices.find((candidate) => deviceKey(candidate) === value);
     if (!device) return;
     const settleOperation = startOperation(device);
+    const openPanel = startPanelOpen();
     // The new session's snapshot arrives before `open` resolves; the picker reveals it below.
     const untrack = trackUserDeviceOpen(environmentId, threadId, {
       hostId: device.hostId,
@@ -160,12 +159,14 @@ export function DevicePanel(props: {
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
-        useRightPanelStore.getState().openDevice(props.threadRef, {
-          hostId: result.value.hostId,
-          deviceId: result.value.deviceId,
-          platform: device.platform,
-          name: device.name,
-        });
+        openPanel(() =>
+          useRightPanelStore.getState().openDevice(props.threadRef, {
+            hostId: result.value.hostId,
+            deviceId: result.value.deviceId,
+            platform: device.platform,
+            name: device.name,
+          }),
+        );
       }
       settleOperation(null);
     }
@@ -298,7 +299,11 @@ export function DevicePanel(props: {
               />
             ))}
           </div>
-          <DeviceHostUpdates state={state} environmentId={environmentId} />
+          <DeviceHostUpdates
+            state={state}
+            environmentId={environmentId}
+            activeHostId={activeDevice?.hostId}
+          />
           {bootingDevices.length > 0 ? (
             <div role="status" className="border-b px-3 py-2 text-xs text-muted-foreground">
               <T>
@@ -381,17 +386,19 @@ export function DevicePanel(props: {
                 {hostReady && grouped.length > 0 ? (
                   <div className="w-full space-y-6 text-left">
                     {grouped.map((group) => (
-                      <section key={group.platform} className="space-y-3">
+                      <section key={group.kind} className="space-y-3">
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
                           <Smartphone className="size-4 shrink-0" />
                           <h3 className="font-medium">
-                            {group.devices.some((device) => device.physical)
-                              ? group.platform === "ios"
-                                ? gt`iOS Devices`
-                                : gt`Android Devices`
-                              : group.platform === "ios"
-                                ? gt`iOS Simulators`
-                                : gt`Android Emulators`}
+                            {group.kind === "running"
+                              ? gt({ context: "device state" })`Running`
+                              : group.devices.some((device) => device.physical)
+                                ? group.kind === "ios"
+                                  ? gt`iOS Devices`
+                                  : gt`Android Devices`
+                                : group.kind === "ios"
+                                  ? gt`iOS Simulators`
+                                  : gt`Android Emulators`}
                           </h3>
                         </div>
                         <DiscoveryList>
@@ -404,11 +411,14 @@ export function DevicePanel(props: {
                                 <Smartphone className="size-4" />
                               </span>
                               <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
+                                <span
+                                  dir="auto"
+                                  className="truncate text-sm font-medium text-foreground"
+                                >
                                   {device.name}
                                 </span>
                                 <span className="flex min-w-0 gap-1 text-xs text-muted-foreground">
-                                  <span className="truncate">
+                                  <span dir="auto" className="truncate">
                                     {state.hosts.find((host) => host.id === device.hostId)?.label}
                                   </span>
                                   <span className="shrink-0">
@@ -616,15 +626,4 @@ function DeviceDiscoveryWarning(props: {
       </span>
     </div>
   );
-}
-
-function groupDevices(state: DeviceServiceState) {
-  const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-  for (const platform of ["ios", "android"] as const) {
-    const devices = state.devices
-      .filter((device) => device.platform === platform)
-      .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
-    if (devices.length > 0) groups.push({ platform, devices });
-  }
-  return groups;
 }

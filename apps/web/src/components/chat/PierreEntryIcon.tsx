@@ -59,8 +59,10 @@ const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   zip: ["#d47628", "#ffa359"],
 };
 
-// Every icon references the one shared sprite, so it is in the document before any renders.
-ensurePierreIconSprite();
+// Every icon references the one shared sprite. The first icon to mount adds it, before paint.
+function attachPierreIconSprite(node: SVGSVGElement | null) {
+  if (node) ensurePierreIconSprite(node.ownerDocument);
+}
 
 export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   pathValue: string;
@@ -82,6 +84,7 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;
   return (
     <svg
+      ref={attachPierreIconSprite}
       aria-hidden="true"
       data-pierre-icon={icon.name}
       data-icon-token={icon.token}

@@ -95,7 +95,31 @@ describe("blocks that a list item or quote cannot hold", () => {
   });
 });
 
+describe("editing a pasted diff", () => {
+  it("keeps a line inside the hunk literal and turns one after it into a list", () => {
+    using editor = makeEditor("@@ -1,2 +1,2 @@\n fn\n-before\n+after\nitem\nprose");
+    placeCaret(editor, "-before", 1);
+    editor.view.dispatch(editor.state.tr.insertText("  "));
+    placeCaret(editor, "item");
+    editor.view.dispatch(editor.state.tr.insertText("- "));
+    expect(storedDraft(editor)).toBe("@@ -1,2 +1,2 @@\n fn\n-  before\n+after\n- item\n\nprose");
+  });
+});
+
 describe("Enter in a list item", () => {
+  it.each([
+    [
+      "- first\n- [x] middle\n  - child\n- last",
+      "- first\n- [ ] \n- [x] middle\n  - child\n- last",
+    ],
+    ["+ [X]\tab", "+ [ ]\t\n+ [X]\tab"],
+  ])("keeps the checked item on the original line for %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, value.includes("middle") ? "middle" : "ab", 0);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
   it.each([
     [
       "8. Plan\n9. Build\n   - Test\n     - Deep",
@@ -116,6 +140,7 @@ describe("Enter in a list item", () => {
   it.each([
     ["9. Build\n   - Test", "9. Bu\n10. ild\n    - Test"],
     ["99. Build\n    - Test\n      - Deep", "99. Bu\n100. ild\n     - Test\n       - Deep"],
+    ["9. Build\n   5. Keep\n   6. Next", "9. Bu\n10. ild\n    5. Keep\n    6. Next"],
   ])("keeps nested items under the item it splits off as 10 in %j", (value, expected) => {
     using editor = makeEditor(value);
     placeCaret(editor, "Build", 2);
@@ -125,11 +150,69 @@ describe("Enter in a list item", () => {
 
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
+    ["* [x] parent\n  * [x] ", "* [x] parent\n* "],
     ["* [ ] ", ""],
   ])("continues or leaves the task list from %j", (value, expected) => {
     using editor = makeEditor(value);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     expect(splitOrLiftListItem(editor, () => true)).toBe(true);
     expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    [
+      "1. Plan\n   1. First\n   2. \n   3. Third\n2. Next",
+      "1. Plan\n   1. First\n2. \n   1. Third\n3. Next",
+    ],
+    ["1. Plan\n   1) First\n   2) \n   3) Third", "1. Plan\n   1) First\n2. \n   1) Third"],
+    [
+      "9. Plan\n   1. First\n   2. \n   3. Third\n      - Deep",
+      "9. Plan\n   1. First\n10. \n    1. Third\n       - Deep",
+    ],
+    ["1. Plan\n   3. \n   4. Fourth", "1. Plan\n2. \n   1. Fourth"],
+    ["1. First\n2. \n3. Third", "1. First\n\n3. Third"],
+  ])("restarts remaining nested ordered items when Enter lifts %j", (value, expected) => {
+    using editor = makeEditor(value);
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (caret < 0 && node.type.name === "paragraph" && node.content.size === 0) caret = pos + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
+    );
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it("keeps an existing nested ordered start on multi-item lifts and empty checkbox items", () => {
+    const keepStart = (editor: Editor) => {
+      let start: number | undefined;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "orderedList" && node.firstChild?.textContent === "Keep") {
+          start = node.attrs.start;
+        }
+      });
+      return start;
+    };
+
+    using ranged = makeEditor("1. Plan\n   1. \n      5. Keep\n   2. Middle\n   3. Third");
+    let from = -1;
+    let to = -1;
+    ranged.state.doc.descendants((node, pos) => {
+      if (from < 0 && node.type.name === "paragraph" && node.content.size === 0) from = pos + 1;
+      if (to < 0 && node.isText && node.text === "Middle") to = pos + node.nodeSize;
+    });
+    ranged.view.dispatch(
+      ranged.state.tr.setSelection(TextSelection.create(ranged.state.doc, from, to)),
+    );
+    expect(splitOrLiftListItem(ranged, () => true)).toBe(true);
+    expect(keepStart(ranged)).toBe(5);
+    expect(serializeEditorDoc(ranged.state.doc).value).toContain("5. Keep");
+
+    using task = makeEditor("1. Plan\n   1. [ ] \n      5. Keep\n   2. Third");
+    placeCaret(task, "[ ]", 4);
+    expect(splitOrLiftListItem(task, () => true)).toBe(true);
+    expect(keepStart(task)).toBe(5);
+    expect(serializeEditorDoc(task.state.doc).value).toContain("5. Keep");
   });
 });
