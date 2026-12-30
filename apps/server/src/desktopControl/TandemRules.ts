@@ -92,6 +92,8 @@ export interface AskPacket {
   readonly cut?: ReadonlyArray<{ readonly before: string }> | undefined;
   /** What was said in Tandem's own thread, which had the pill for a while, and since. */
   readonly thread?: ReadonlyArray<ThreadLine> | undefined;
+  /** What the model told the user last, if they may still be on it. */
+  readonly replied?: string | undefined;
   readonly changed: ReadonlyArray<string>;
 }
 
@@ -180,6 +182,11 @@ export const askText = (packet: AskPacket) => {
       : [
           `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
         ]),
+    ...(packet.replied === undefined
+      ? []
+      : [
+          `[You told them] "${packet.replied}" They heard it, so give another reply only for what this doesn't answer, or to put it right.`,
+        ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
 };
@@ -234,6 +241,10 @@ export const CALLED_BACK =
 /** The chat still holds what it was asked before. */
 export const STOPPED =
   "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again. Whatever they were asked before that is closed too, so a yes now answers none of it.";
+
+/** For the model whose reply was held back. */
+export const spokeInstead = (text: string) =>
+  `Your last reply was not said, because they were being told this at that moment: "${text}". Give your reply again only if it tells them something this does not.`;
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

@@ -2902,11 +2902,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       // Windows shows replies only on the live session's cards. Without them a reply there is only
       // heard, and fails when it can't be.
       const pill = platform === "darwin" || cards !== undefined;
+      const { enabled } = yield* tandemVoice.state;
+      if (caller.threadId !== undefined && Option.isSome(liveSession)) {
+        const aloud = liveTalking || input.aloud === true || enabled;
+        // A reply the session is still thinking of would cut this one off.
+        if (aloud) yield* liveSession.value.telling?.(caller.threadId, text) ?? Effect.void;
+      }
       // The live session with voice on says things instead of writing them, unless it can't.
-      const said =
-        cards !== undefined && (yield* tandemVoice.state).enabled
-          ? yield* replyVoice.say(text, true)
-          : undefined;
+      const said = cards !== undefined && enabled ? yield* replyVoice.say(text, true) : undefined;
       if (cards !== undefined) {
         if (said?.spoken !== true) yield* cards.answer(text, caller.threadId);
         // The callout the agent drew to answer in; the card has its place now.

@@ -34,7 +34,7 @@ import * as TandemBubbleEvents from "./TandemBubbleEvents.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemConflict from "./TandemConflict.ts";
-import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
+import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemHandover from "./TandemHandover.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReading from "./TandemReading.ts";
@@ -44,11 +44,13 @@ import {
   leftBoard,
   recentText,
   STOPPED,
+  spokeInstead,
   stoppedDuring,
   wantsApproval,
   withApprovals,
 } from "./TandemRules.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
+import * as TandemReplies from "./TandemReplies.ts";
 import * as TandemScreenLine from "./TandemScreenLine.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemStop from "./TandemStop.ts";
@@ -104,6 +106,8 @@ export class TandemSession extends Context.Service<
       text: string,
       requestedAt?: number,
     ) => Effect.Effect<void>;
+    /** A thread begins to say this aloud. */
+    readonly telling?: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     /** Tandem told the user this. Said aloud, the microphone may hear it too. */
     readonly told: (text: string, aloud: boolean) => Effect.Effect<void>;
     readonly taskNews: (news: TaskNews) => Effect.Effect<void>;
@@ -149,6 +153,7 @@ export const make = Effect.gen(function* () {
   const thread = yield* TandemThreadPath.make;
   const handover = yield* TandemHandover.make;
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
+  const replies = yield* TandemReplies.make;
   /** The words that no decision has read. */
   const unread = yield* Ref.make(TandemUnread.NOTHING_UNREAD);
   const typed = yield* Ref.make(false);
@@ -190,6 +195,7 @@ export const make = Effect.gen(function* () {
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   /** News for whoever decides next: the call takes it at once, as a report on its bubble. */
   const tell = Effect.fnUntraced(function* (line: string, bubbleId?: string) {
+    yield* replies.newsCame;
     if ((yield* call.live) === undefined) return yield* Ref.update(news, (all) => [...all, line]);
     if (bubbleId === undefined) return;
     yield* Ref.update(handed, (all) => [...all, { line, bubbleId, asks: false }]);
@@ -201,6 +207,7 @@ export const make = Effect.gen(function* () {
     bubbleId: string,
     refused?: TandemIrreversibleAction,
   ) {
+    yield* replies.newsCame;
     const { listening } = (yield* SubscriptionRef.get(state)).board;
     if (listening !== "off" && (yield* call.answers)) {
       yield* Ref.update(handed, (all) => [...all, { line, bubbleId, asks: true, refused }]);
@@ -225,6 +232,7 @@ export const make = Effect.gen(function* () {
     // Not from Stop itself, which waits for the board, and a decision can hold that for seconds.
     const toldStop = (yield* Ref.get(asked))?.stoppedAt ?? -Infinity;
     yield* Ref.update(unread, TandemUnread.asked);
+    const knows = yield* replies.knows;
     const about = callId === undefined ? "all" : open.mac?.typed === true ? "typed" : "news";
     yield* Ref.set(asked, {
       // Typed words never change, whatever the call still makes of the spoken ones.
@@ -234,6 +242,7 @@ export const make = Effect.gen(function* () {
       changedFrom: null,
       about,
       stoppedAt: stopNow.at,
+      knows,
     });
     const { shown, ...recent } = TandemTranscript.recentWords(
       words,
@@ -251,6 +260,7 @@ export const make = Effect.gen(function* () {
         ...recent,
         screen: yield* screenLine.summary,
         thread: yield* thread.talk(fresh, shown),
+        replied: yield* replies.lastSince(Math.max(stopNow.at, now - TandemTranscript.WINDOW_MS)),
         changed: stopNow.at > toldStop ? [STOPPED, ...changed] : changed,
       },
     };
@@ -417,6 +427,31 @@ export const make = Effect.gen(function* () {
     yield* carryOut(applied.effects, false);
   });
 
+  /** A call's question can't be dated, so it counts as knowing all that the call was told. */
+  const withoutOldReply = Effect.fnUntraced(function* (
+    effects: ReadonlyArray<TandemBoardLogic.SessionEffect>,
+    { words, changedFrom }: Pick<TandemReading.Basis, "words" | "changedFrom">,
+    knew?: TandemReplies.Knows,
+  ) {
+    const reply = effects.findLast((effect) => effect.kind === "reply");
+    if (reply === undefined) return effects;
+    const verdict = yield* replies.judge(
+      reply.text,
+      Math.min(words, changedFrom ?? words),
+      knew ?? (yield* replies.knows),
+    );
+    if (verdict === "says") return effects;
+    if (verdict !== "repeats") {
+      const now = yield* SubscriptionRef.get(state);
+      const speaker = verdict.threadId && TandemBoardLogic.bubbleOfThread(now, verdict.threadId);
+      // A call hears news of bubbles only, and a reply it can't be asked for again is not held back.
+      if (speaker === undefined && (yield* call.live) !== undefined) return effects;
+      yield* replies.reported;
+      yield* consult(spokeInstead(verdict.text), speaker?.id ?? "");
+    }
+    return effects.filter(({ kind }) => kind !== "reply");
+  });
+
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const { from } = input;
     // Before this adds any: what was rewritten so far can only undo older ones.
@@ -524,7 +559,10 @@ export const make = Effect.gen(function* () {
     }
     yield* handover.decided(board, applied.state.board, actions, read.words);
     if (from === undefined) yield* thread.talkRead;
-    yield* carryOut(applied.effects, basis?.typed === true);
+    yield* carryOut(
+      yield* withoutOldReply(applied.effects, read, from ? undefined : fromFallback?.knows),
+      basis?.typed === true,
+    );
     if (from !== undefined) {
       yield* Ref.update(handed, (all) =>
         all.filter(
@@ -538,7 +576,7 @@ export const make = Effect.gen(function* () {
     yield* PubSub.publish(outputs, { kind: "decided" });
     if (from === undefined) yield* call.settled;
   }, lock.withPermits(1));
-  const source = yield* fallback.open(situation, decide);
+  const source: DecisionSource = yield* fallback.open(situation, decide);
   const call: TandemCallSource.CallSource = yield* calls.open({
     on: Stream.unwrap(
       Effect.map(settings.subscribeChanges, (changes) =>
@@ -656,6 +694,7 @@ export const make = Effect.gen(function* () {
         all.map((one) => (one.words > from ? { ...one, rewritten: true } : one)),
       );
       yield* Ref.update(decidedTo, (to) => Math.min(to, from));
+      yield* replies.rewritten(from);
     }
     // An approval rests on neither words that changed nor words whose end was never heard.
     const lost = heard.cutFrom ?? from;
@@ -920,11 +959,16 @@ export const make = Effect.gen(function* () {
     reported: Effect.fn("TandemSession.reported")(function* (threadId, text, requestedAt) {
       const now = yield* SubscriptionRef.get(state);
       const bubble = TandemBoardLogic.bubbleOfThread(now, threadId);
-      if (bubble === undefined) return yield* thread.answered(threadId, text, requestedAt);
-      yield* SubscriptionRef.set(state, TandemBoardLogic.reported(now, bubble.id, text));
-      // It may say that a step is ready, which only the orchestrator can approve or ask about.
-      yield* consult(`${bubble.id} (${bubble.goal}) told the user: ${text}`, bubble.id);
+      if (bubble === undefined) {
+        yield* thread.answered(threadId, text, requestedAt);
+      } else {
+        yield* SubscriptionRef.set(state, TandemBoardLogic.reported(now, bubble.id, text));
+        // It may say that a step is ready, which only the orchestrator can approve or ask about.
+        yield* consult(`${bubble.id} (${bubble.goal}) told the user: ${text}`, bubble.id);
+      }
+      yield* replies.reported;
     }, lock.withPermits(1)),
+    telling: replies.telling,
     told: Effect.fn("TandemSession.told")(function* (text, aloud) {
       if (aloud) yield* call.tell({ type: "spoke", text });
       const at = yield* Clock.currentTimeMillis;
