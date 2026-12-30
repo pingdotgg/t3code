@@ -590,6 +590,25 @@ const withAudit =
       );
     });
 
+/** Schema failures occur before the toolkit handler can spend its budget or log the call. */
+export const auditedInvalidArguments = Effect.fn("McpToolAccess.auditedInvalidArguments")(
+  function* (name: string) {
+    const failure = new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "Invalid arguments for " +
+        name +
+        ". Check the advertised parameter names, types and limits, then retry.",
+    });
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    if (Option.isNone(scope)) return failure;
+    return yield* withAudit(name, AUDIT, () => Effect.fail(failure))({}).pipe(
+      Effect.flip,
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope.value),
+    );
+  },
+);
+
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other

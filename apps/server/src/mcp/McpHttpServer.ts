@@ -66,6 +66,7 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as GuardrailAuditService from "../guardrails/GuardrailAuditService.ts";
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as Kev from "../bots/Kev.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
@@ -211,6 +212,8 @@ import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
 import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
 import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
 import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
+import * as GuardrailsHandlers from "./toolkits/guardrails/handlers.ts";
+import { GuardrailsToolkit } from "./toolkits/guardrails/tools.ts";
 import * as DecisionEngineHandlers from "./toolkits/decisionEngine/handlers.ts";
 import { DecisionEngineToolkit } from "./toolkits/decisionEngine/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
@@ -1847,7 +1850,11 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   A,
   E,
   R,
->(toolkit: Toolkit.Toolkit<Tools>, registration: Effect.Effect<A, E, R>) {
+>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  registration: Effect.Effect<A, E, R>,
+  validation: "audited" | "protocol",
+) {
   const server = yield* McpServer.McpServer;
   const tools: Record<string, Tool.Any> = toolkit.tools;
   const advertisingServer = McpServer.McpServer.of({
@@ -1859,6 +1866,24 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
+              handle:
+                validation === "audited"
+                  ? (payload) =>
+                      options.handle(payload).pipe(
+                        Effect.catchTags({
+                          InvalidParams: () =>
+                            McpToolAccess.auditedInvalidArguments(tool.name).pipe(
+                              Effect.map(
+                                (failure) =>
+                                  new McpSchema.CallToolResult({
+                                    isError: true,
+                                    content: [{ type: "text", text: encodeJsonText(failure) }],
+                                  }),
+                              ),
+                            ),
+                        }),
+                      )
+                  : options.handle,
               tool: new McpSchema.Tool({
                 ...options.tool,
                 inputSchema: advertisedJsonSchema(tool),
@@ -1890,13 +1915,18 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  validation: "audited" | "protocol" = "protocol",
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              validation,
+            ),
           ),
         ),
       ),
@@ -2065,6 +2095,12 @@ const layerDecisionEngineToolkit = toolkitRegistration(
   ),
 );
 
+export const layerGuardrailsToolkit = toolkitRegistration(
+  GuardrailsToolkit,
+  GuardrailsHandlers.layer,
+  "audited",
+).pipe(Layer.provide(GuardrailAuditService.layer));
+
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -2232,6 +2268,7 @@ export const layerTools = Layer.mergeAll(
   layerBotConfigureToolkit,
   layerMessagingToolkit,
   layerDecisionEngineToolkit,
+  layerGuardrailsToolkit,
   layerDesktopToolkit,
   layerExtensionToolkit,
 );
