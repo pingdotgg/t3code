@@ -120,11 +120,6 @@ const STYLE = css`
     font-size: 13px;
     color: #a3a3a3;
   }
-  .source {
-    margin-top: 10px;
-    font-size: 13px;
-    color: #a3a3a3;
-  }
   .range hr {
     flex: 1;
     height: 1px;
@@ -216,9 +211,6 @@ const duration = (minutes: number) => {
   return hours === 0 ? `${minutes} min` : `${hours} h ${minutes % 60} min`;
 };
 
-/** Earlier T3 Connect days come from `0005_october_november_2026.sql`, which nothing measured. */
-const MEASURED_SINCE = Date.UTC(2026, 11, 1);
-
 const STATE_NAMES = {
   working: "Working",
   problems: "Problems",
@@ -295,6 +287,7 @@ const publicPage = (title: string, body: Html) =>
     // People leave this page open during an outage.
     head: html`<meta http-equiv="refresh" content="60" />
       <meta name="description" content="Uptime and current problems of T3 Connect and T3 Code." />
+      <link rel="alternate" type="application/atom+xml" title="T3 Code Status" href="/feed.xml" />
       <style>
         ${STYLE}
       </style>`,
@@ -331,7 +324,7 @@ export const renderStatus = (
     ? banner("working", "All systems working")
     : banner("unknown", "No problems reported yet");
   return publicPage(
-    open[0] ? `${open[0].title} - T3 Code status` : "T3 Code status",
+    open[0] ? `${open[0].title} - T3 Code Status` : "T3 Code Status",
     html` ${
         open.length > 0
           ? open.map((incident) => openIncident(incident, now))
@@ -341,14 +334,6 @@ export const renderStatus = (
         ${uptime.map((service) => serviceRow(service, serviceState(service, open)))}
       </div>
       ${
-        uptime.some(({ days }) =>
-          days.some(({ at, checks }) => checks > 0 && at < MEASURED_SINCE),
-        ) &&
-        html`<p class="source">
-          T3 Connect's days before 1 December 2026 come from our incident records, not from checks.
-        </p>`
-      }
-      ${
         past.length > 0 &&
         html`<section class="past">
           <h2>Past incidents</h2>
@@ -356,7 +341,7 @@ export const renderStatus = (
         </section>`
       }
       <footer>
-        <span>As of ${clock(now)} UTC. Checked every minute.</span
+        <span>As of ${clock(now)} UTC. Checked every minute.</span><a href="/feed.xml">RSS</a
         ><a href="/status.json">status.json</a
         ><a href="https://github.com/pingdotgg/t3code/issues">GitHub issues</a>
       </footer>`,
@@ -365,7 +350,7 @@ export const renderStatus = (
 
 export const renderUnknown = (now: number): string =>
   publicPage(
-    "T3 Code status",
+    "T3 Code Status",
     html` <section class="summary">
         ${banner("unknown", "We can't confirm the current status")}
         <div class="card">

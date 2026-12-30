@@ -147,6 +147,28 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
   };
 }
 
+/** The roster's entry for work that also has a turn item, listed under the item's native id or its own. */
+export function rosterTaskOfItem(
+  item: Pick<OrchestrationV2TurnItem, "nativeItemRef">,
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): OrchestrationV2PendingBackgroundTask | undefined {
+  const nativeId = item.nativeItemRef?.nativeId;
+  if (nativeId == null) return undefined;
+  return tasks.find((task) => task.taskId === nativeId || task.nativeItemId === nativeId);
+}
+
+/** One entry for work that has both: the item describes it, and only the roster may know it is awaited. */
+export function withRosterTask(
+  work: Work,
+  task: OrchestrationV2PendingBackgroundTask | undefined,
+): Work {
+  return {
+    ...(task?.runId === undefined ? {} : { runId: task.runId }),
+    ...work,
+    ...(task?.awaited === true ? { awaited: true as const } : {}),
+  };
+}
+
 const MAX_NOTE_ENTRIES = 10;
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
@@ -837,7 +859,10 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn, or
+ * `restartNoteRead` on a cut one, proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -856,6 +881,7 @@ function continuationNote(
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
+    current.restartNoteRead !== true &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
@@ -950,7 +976,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (candidate.restartNoteRead === true ||
+        deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(

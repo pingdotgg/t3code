@@ -82,7 +82,7 @@ export function PullRequestInlineCommentScreen() {
     const written = await store.flush();
     pending.current = false;
     setBusy(false);
-    if (written) navigation.goBack();
+    if (written && navigation.isFocused()) navigation.goBack();
   };
 
   const remove = async () => {

@@ -16,6 +16,7 @@ import {
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  resolveAddProjectPath,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 
@@ -50,6 +51,24 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository when given a clone command", () => {
+    const url = "https://github.com/octocat/Hello-World.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+    expect(normalizePastedCloneUrl(`gh repo clone ${url}`)).toBe(url);
+    expect(normalizePastedCloneUrl("gh repo clone octocat/Hello-World")).toBe(url);
+    expect(normalizePastedCloneUrl("gh repo clone octocat_acme/notes")).toBe(
+      "https://github.com/octocat_acme/notes.git",
+    );
+    for (const unchanged of [
+      `git clone --depth 1 ${url}`,
+      `gh repo clone ${url} folder`,
+      "git clone demo.git",
+      "gh repo clone _org/repo",
+    ]) {
+      expect(normalizePastedCloneUrl(unchanged)).toBe(unchanged);
+    }
+  });
+
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
       ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "t3code"],
@@ -69,6 +88,10 @@ describe("add project shared logic", () => {
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
 
     for (const [pageUrl, repositoryUrl] of [
+      [
+        "https://bitbucket.org/workspace/repo#markdown-header-installation",
+        "https://bitbucket.org/workspace/repo",
+      ],
       [
         "https://bitbucket.org/workspace/repo/pull-requests/5",
         "https://bitbucket.org/workspace/repo",
@@ -110,6 +133,7 @@ describe("add project shared logic", () => {
         "https://source.tanstack.com/TanStack/router/settings",
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
+      ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",
@@ -125,6 +149,8 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
+      ["https://gitea.com/gitea/tea/projects/1", "https://gitea.com/gitea/tea"],
+      ["https://gitea.com/gitea/-/projects/1", "https://gitea.com/gitea/-/projects/1"],
       // Below a mount path this is a repository named `wiki`.
       [
         "https://forgejo.example.test/git/owner/wiki",
@@ -201,7 +227,12 @@ describe("add project shared logic", () => {
 
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
+      "?at=main#usage",
       "src",
+      "raw/main/README.md",
+      "annotate/main/README.md",
+      "history-node/main/README.md",
+      "diff/README.md?diff1=aaaaaaa&diff2=bbbbbbb",
       "branches/",
       "branch/feature/login",
       "pull-requests/?state=MERGED",
@@ -318,11 +349,19 @@ describe("add project shared logic", () => {
 
     expect(pick("/Users/me/code")).toBe("/Users/me/code/repo");
     expect(pick("/Users/me/code/")).toBe("/Users/me/code/repo");
+    expect(pick("/Users/me/code ")).toBe("/Users/me/code /repo");
     expect(pick("/Users/me/repo")).toBe("/Users/me/repo/");
     expect(pick("/Users/me/Repo")).toBe("/Users/me/Repo/repo");
     expect(pick("C:\\Projects\\Repo", false)).toBe("C:\\Projects\\Repo\\");
     expect(pick("C:\\Projects", false)).toBe("C:\\Projects\\repo");
     expect(pick("/")).toBe("/repo");
+  });
+
+  it("ignores a stray space after a typed path but not one inside its last folder name", () => {
+    const resolve = (rawPath: string) => resolveAddProjectPath({ rawPath, platform: "Linux" });
+    expect(resolve("/srv/demo ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo/ ")).toEqual({ ok: true, path: "/srv/demo" });
+    expect(resolve("/srv/demo / ").ok).toBe(false);
   });
 
   it("finds existing projects by normalized path in the target environment", () => {
