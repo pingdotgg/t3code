@@ -5965,6 +5965,13 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           { id: "bg-cmd", processId: "4242" },
           { id: "bg-missing", processId: "4243" },
         ];
+        const monitor = {
+          type: "dynamicToolCall",
+          id: "persistent-monitor",
+          namespace: "grok",
+          tool: "monitor",
+          arguments: { persistent: true, command: "tail -f" },
+        } as const;
         const {
           harness,
           thread,
@@ -5984,6 +5991,15 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                     ...command,
                     command: BG_COMMAND,
                     status: "inProgress",
+                  });
+                }
+                // Keep the turn routable after close so late commands exercise the unload guard.
+                if (mode === "closed") {
+                  yield* controller.emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId,
+                    item: { ...monitor, status: "inProgress" },
                   });
                 }
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
@@ -6023,6 +6039,12 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           archive: mode === "archive",
           awaitClosed: mode === "closed",
         });
+        const lateOutput = controller.emitNotification("item/commandExecution/outputDelta", {
+          threadId: nativeThreadId(),
+          turnId: "fake-codex-turn-1",
+          itemId: "bg-cmd",
+          delta: "late output",
+        });
         if (mode === "closed") {
           const fiber = yield* unload.pipe(Effect.forkScoped);
           yield* Deferred.await(unsubscribing);
@@ -6036,6 +6058,8 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           if (mode === "unsubscribed" || mode === "notSubscribed") {
             // Subscription state alone does not prove the native thread was unloaded.
             assert.isTrue(yield* hasPendingBackgroundWork);
+            yield* lateOutput;
+            yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "late output");
             yield* controller.emitCommand({
               threadId: nativeThreadId(),
               turnId: "fake-codex-turn-1",
@@ -6063,7 +6087,8 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           (e) =>
             e.turnItem.nativeItemRef?.nativeId === "bg-cmd" && e.turnItem.status === "interrupted",
         );
-        // A late item/completed after unload must not wake or reopen the command.
+        // Late output and completions must not reopen a command after unload.
+        yield* lateOutput;
         for (const command of commands) {
           yield* controller.emitCommand({
             threadId: nativeThreadId(),
@@ -6073,7 +6098,27 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
             status: "completed",
           });
         }
+        if (mode === "closed") {
+          assert.isTrue(yield* hasPendingBackgroundWork);
+          yield* controller.emitItem({
+            phase: "completed",
+            threadId: nativeThreadId(),
+            turnId: "fake-codex-turn-1",
+            item: {
+              ...monitor,
+              status: "completed",
+              result: { content: [{ type: "text", text: "stopped" }] },
+            },
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.nativeItemRef?.nativeId === monitor.id &&
+              e.turnItem.status === "completed",
+          );
+        }
         assert.isEmpty(continuationRequests);
+        assert.isEmpty(harness.eventsOf("command_output.delta"));
         assert.isFalse(yield* hasPendingBackgroundWork);
         assert.isFalse(
           harness

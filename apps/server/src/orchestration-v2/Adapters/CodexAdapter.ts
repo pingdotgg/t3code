@@ -6425,7 +6425,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const context =
               (yield* Ref.get(activeTurns)).get(payload.turnId) ??
               (yield* Ref.get(settledTurns)).get(payload.turnId);
-            if (context === undefined) return;
+            if (context === undefined || context.commandItemsClosed) return;
             yield* emitProviderEvent({
               type: "command_output.delta",
               driver: CODEX_PROVIDER,
