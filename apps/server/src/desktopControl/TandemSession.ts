@@ -87,8 +87,11 @@ export class TandemSession extends Context.Service<
     readonly hear: (words: TandemReading.Words) => Effect.Effect<boolean>;
     /** The pill opened: gets a source ready, trying again after a failure. */
     readonly opened: Effect.Effect<void>;
-    /** One line about the screen, for the next decision, and the utterance it was read for. */
-    readonly screen: (summary: string, utterance?: string) => Effect.Effect<void>;
+    /** Takes one line about the screen, for the next decision, and the utterance it is read for. */
+    readonly screen: (
+      look: Effect.Effect<string | undefined>,
+      utterance?: string,
+    ) => Effect.Effect<void>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
     /** A turn of the pill's thread ended, so the call may take the microphone now. */
     readonly turnEnded?: Effect.Effect<void>;
@@ -160,6 +163,9 @@ export const make = Effect.gen(function* () {
   const callWords = yield* Ref.make<ReadonlyArray<TandemReading.CallWords>>([]);
   /** The call has decided on every spoken word before this one. */
   const decidedTo = yield* Ref.make(0);
+  const accountChanges = yield* Ref.make(0);
+  /** The utterances that began under another account. */
+  const othersWords = yield* Ref.make<ReadonlySet<string>>(new Set());
   /** Whether a steer that is on its way is a conflict, by the call's decision id. */
   const judging = yield* Ref.make(new Map<string, Fiber.Fiber<string | undefined>>());
   /** The first word that was rewritten since approvals that wait for their words were last looked at. */
@@ -529,24 +535,34 @@ export const make = Effect.gen(function* () {
       if (open.mac !== undefined) return Option.none();
       const { path } = (yield* SubscriptionRef.get(state)).board;
       if (path === "thread" && !(yield* thread.isFree)) return Option.none();
+      const others = yield* Ref.get(othersWords);
+      // What was said under another account stays with the fallback and the pill's thread.
+      const owed = TandemUnread.owed(open);
+      const lost = owed?.said.some(({ id }) => others.has(id)) === true ? undefined : owed;
       // It reads what was lost as it begins.
-      yield* Ref.set(unread, { ...open, lost: undefined });
+      if (lost === owed) yield* Ref.set(unread, { ...open, lost: undefined });
       const words = TandemTranscript.recentWords(
         yield* Ref.get(transcript),
         yield* Clock.currentTimeMillis,
-        {
-          after: yield* Ref.get(stopped),
-          keep: TandemUnread.firstOf(open),
-          also: TandemUnread.owed(open),
-        },
+        { after: yield* Ref.get(stopped), keep: TandemUnread.firstOf(open), also: lost },
+        (_, source) => others.has(source),
       );
-      const handled = yield* thread.handled;
-      yield* thread.handledRead;
+      const last = yield* thread.handled;
+      const handled = last?.otherAccount === true ? undefined : last;
+      if (handled !== undefined) yield* thread.handledRead;
       const recent = `${words.settled} ${words.tentative}`.trim();
       return Option.some({
-        screen: yield* screenLine.summary,
+        screen: yield* screenLine.summaryUnder(yield* Ref.get(accountChanges)),
         recent: handled === undefined ? recent : `${handledText(handled)}\n\n${recent}`.trim(),
       });
+    }),
+    accountChanged: Effect.gen(function* () {
+      yield* Ref.update(accountChanges, (count) => count + 1);
+      const { words } = yield* Ref.get(transcript);
+      const { lost } = yield* Ref.get(unread);
+      const ids = [...words.map(({ source }) => source), ...(lost?.said ?? []).map(({ id }) => id)];
+      yield* Ref.set(othersWords, new Set(ids));
+      yield* thread.accountChanged;
     }),
     decide,
     steering,
@@ -577,6 +593,7 @@ export const make = Effect.gen(function* () {
     const { startedAt: began } = yield* Ref.updateAndGet(speech, (now) =>
       now.id === words.id ? now : { id: words.id, startedAt: at },
     );
+    if (words.otherAccount) yield* Ref.update(othersWords, (ids) => new Set(ids).add(words.id));
     const utterance = TandemTranscript.split(words.text);
     const said = {
       utterance,
@@ -742,7 +759,8 @@ export const make = Effect.gen(function* () {
     if (requests.length === 0) return;
     const ids = requests.map(({ id }) => id);
     const text = requests.map((one) => one.text).join("\n\n");
-    yield* thread.asked({ id: ids.join(), text });
+    const others = yield* Ref.get(othersWords);
+    yield* thread.asked({ id: ids.join(), text, otherAccount: ids.some((id) => others.has(id)) });
     const { board } = yield* SubscriptionRef.get(state);
     const already = yield* handover.already(ids, board);
     yield* PubSub.publish(outputs, {
@@ -853,8 +871,13 @@ export const make = Effect.gen(function* () {
     already: Effect.fn("TandemSession.already")(function* (utterance) {
       return yield* handover.already([utterance], (yield* SubscriptionRef.get(state)).board);
     }),
-    screen: Effect.fn("TandemSession.screen")(function* (summary, utterance) {
-      if (yield* screenLine.read(summary, utterance)) yield* call.tell({ type: "screen", summary });
+    screen: Effect.fn("TandemSession.screen")(function* (look, utterance) {
+      const account = yield* Ref.get(accountChanges);
+      const summary = yield* look;
+      if (summary === undefined) return;
+      const isNew = yield* screenLine.read(summary, account, utterance);
+      if (!isNew || account !== (yield* Ref.get(accountChanges))) return;
+      yield* call.tell({ type: "screen", summary });
     }),
     reported: Effect.fn("TandemSession.reported")(function* (threadId, text) {
       const now = yield* SubscriptionRef.get(state);

@@ -69,6 +69,8 @@ export class TandemCallConnection {
   /** The call was told who is talking to it, so the microphone is its own. */
   joined = false;
   isLive = false;
+  /** The account changed since, so what it heard is not for the next call. */
+  otherAccount = false;
   /** Audio the call was sent that is in none of its words yet. */
   readonly unheard = new UnheardAudio();
 

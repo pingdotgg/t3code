@@ -55,6 +55,7 @@ const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
   text: event.text,
   typed: false,
   rev: event.kind === "utterance" ? event.rev : undefined,
+  otherAccount: event.otherAccount,
   call: event.call,
   ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
 });
@@ -75,12 +76,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   // heard meanwhile must not wait for that.
   const aside = (request: Effect.Effect<void>) =>
     Effect.asVoid(Effect.forkIn(request, scope, { startImmediately: true }));
-  const look = (utterance?: string) =>
-    aside(
-      Effect.flatMap(pill.screen, (summary) =>
-        summary === undefined ? Effect.void : session.screen(summary, utterance),
-      ),
-    );
+  const look = (utterance?: string) => aside(session.screen(pill.screen, utterance));
   if (pill.thread !== undefined) yield* session.joined?.(pill.thread) ?? Effect.void;
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;

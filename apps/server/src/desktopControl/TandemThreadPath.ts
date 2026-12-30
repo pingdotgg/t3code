@@ -17,6 +17,8 @@ export interface PillThread {
 export interface Handled {
   readonly request: string;
   readonly answer?: string;
+  /** Some of it was said before the TruSphere account changed, so the next call is not told. */
+  readonly otherAccount?: boolean;
 }
 
 export const make = Effect.gen(function* () {
@@ -38,18 +40,27 @@ export const make = Effect.gen(function* () {
     isFree: Effect.flatMap(Ref.get(pill), ({ isFree }) => isFree),
     joined: (thread: PillThread) => Ref.set(pill, thread),
     /** The user's whole request went to the thread, which the helper can send more than once. */
-    asked: Effect.fnUntraced(function* ({ id, text: request }: { id: string; text: string }) {
+    asked: Effect.fnUntraced(function* ({
+      id,
+      text: request,
+      otherAccount,
+    }: {
+      readonly id: string;
+      readonly text: string;
+      readonly otherAccount?: boolean | undefined;
+    }) {
       const key = `${id}\n${request}`;
       const again = yield* Ref.modify(requests, (all) =>
         all.includes(key) ? [true, all] : [false, [...all.slice(-KEPT), key]],
       );
-      if (!again) yield* Ref.set(last, { request });
+      if (!again) yield* Ref.set(last, { request, ...(otherAccount ? { otherAccount } : {}) });
     }),
     /** Some thread told the user this. */
     answered: Effect.fnUntraced(function* (threadId: ThreadId, answer: string) {
       if ((yield* (yield* Ref.get(pill)).id) !== threadId) return;
       yield* Ref.update(last, (now) => now && { ...now, answer });
     }),
+    accountChanged: Ref.update(last, (now) => now && { ...now, otherAccount: true }),
     /** For the session's next question, until a decision has read it. */
     handled: Effect.tap(Ref.get(last), (now) => Ref.set(shown, now)),
     handledRead: Effect.flatMap(Ref.get(shown), (read) =>

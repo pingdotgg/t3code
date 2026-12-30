@@ -100,6 +100,29 @@ struct TandemCallWords {
   }
 }
 
+/// Which of the audio the Mac was given to hear is from before the TruSphere account last changed, by
+/// its position: words come late, and a call's audio can be heard again after it.
+struct OtherAccountAudio {
+  private var end: Int64 = 0
+  private var replayComes = false
+
+  mutating func changed(at position: Int64) {
+    end = position
+    replayComes = true
+  }
+
+  /// The Mac was given what a call that ended had left.
+  mutating func replayed(through position: Int64) {
+    if replayComes { end = position }
+    replayComes = false
+  }
+
+  /// The new account's call has the microphone.
+  mutating func joined() { replayComes = false }
+
+  func holds(_ position: Int64) -> Bool { position < end }
+}
+
 /// Where the microphone's audio goes, and the part of it that no settled word covers yet. The
 /// microphone's thread asks for every buffer, so nothing is lost or heard twice when it changes.
 final class TandemCallAudio {

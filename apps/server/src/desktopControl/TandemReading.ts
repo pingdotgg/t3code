@@ -22,6 +22,8 @@ export interface Words {
   readonly quietMs?: number;
   /** This Mac's count of the utterance's versions; the call counts its own. */
   readonly rev?: number | undefined;
+  /** Some of them were said before the TruSphere account changed, however late they were heard. */
+  readonly otherAccount?: boolean | undefined;
   /** Set when the cluster call heard them, and so decides on them. */
   readonly call?: HeardByCall | undefined;
 }

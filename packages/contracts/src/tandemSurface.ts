@@ -112,6 +112,8 @@ export const TandemSurfaceEvent = Schema.Union([
     event: Schema.Literals(["transcript", "utterance"]),
     id: Schema.String,
     text: Schema.String,
+    /** Some of it was said before the last `accountChanged` line. */
+    otherAccount: Schema.optionalKey(Schema.Boolean),
     call: HeardByCall,
   }),
   /** The helper's event of the same name (`HelperCall` in the server's TandemCallSource.ts). */
