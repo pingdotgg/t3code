@@ -3889,18 +3889,36 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ...refusedReviewer,
         path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "checkSuites"],
       };
+      const answer = coreResponse({
+        commits: {
+          nodes: [
+            {
+              commit: {
+                checkSuites: null,
+                statusCheckRollup: {
+                  state: "FAILURE",
+                  contexts: {
+                    nodes: [checkRun({ name: "build", conclusion: "FAILURE" })],
+                    pageInfo: lastPage,
+                  },
+                },
+              },
+            },
+          ],
+        },
+      });
       mockedExecute.mockImplementation((call) => {
         const errors =
           call.kind === "graphql" && call.variables?.["requestedReviewers"]
             ? [refusedReviewer, suites]
             : [suites];
-        return Effect.succeed(output(encodeJson({ ...coreResponse(), errors })));
+        return Effect.succeed(output(encodeJson({ ...answer, errors })));
       });
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const detail = yield* cli
         .getPullRequestDetail({ ...pullRequestInput, repository: "acme/withheld" })
         .pipe(Effect.provideService(PullRequestWatchSweep, true));
-      expect(detail.number).toBe(7);
+      expect(detail.checksState).toBe("failing");
       expect(detail.workflowRuns).toBeUndefined();
       expect(variablesOf("PullRequestWatchDetail").map((v) => v["requestedReviewers"])).toEqual([
         100, 0,
