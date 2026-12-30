@@ -52,6 +52,11 @@ export function setNotificationBadge(count: number, source: keyof typeof badgeCo
   showNotificationBadge(badgeCounts.threads + badgeCounts.messaging);
 }
 
+/** Forgets the thread alerts after the desktop app already cleared its badge on focus. */
+export function resetThreadBadge() {
+  badgeCounts.threads = 0;
+}
+
 function showNotificationBadge(count: number) {
   const bridge = window.desktopBridge;
   let image: string | null = null;

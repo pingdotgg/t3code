@@ -1,5 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
+import { pingActivity, pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import { messageReference } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { readReceiptSummary, receiptsOf } from "@t3tools/client-runtime/state/team-relay-presence";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   teamRelayConversationKey,
   teamRelayForwardComment,
@@ -11,24 +17,12 @@ import {
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
-import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 
-import { syncSidebarModeForSection } from "~/sidebarModeStore";
-import { buildThreadRouteParams } from "~/threadRoutes";
-import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
-import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
-
-import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { cn } from "~/lib/utils";
-import { useEnvironmentQuery } from "~/state/query";
-import { teamRelayEnvironment } from "~/state/teamRelay";
-import { useAtomCommand } from "~/state/use-atom-command";
+import { WorkspacePaneContext } from "../split/splitViewContext";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -46,21 +40,22 @@ import {
   type RelayDrafts,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
-import { WorkspacePaneContext } from "../split/splitViewContext";
-import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
 import { TeamRelayForwardDialog } from "./TeamRelayForwardDialog";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
-import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
 import {
   TeamRelayReadReceiptLine,
   TeamRelayTypingIndicator,
   usePresenceClock,
 } from "./TeamRelayPresence";
-import { presenceOf } from "./teamRelayAvatar.logic";
+import { TeamRelayPeopleProvider, TeamRelayPersonPopover } from "./TeamRelayProfile";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
+import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
+import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
+import { markMessagingConversationOnScreen } from "./messagingOnScreen";
+import { presenceOf } from "./teamRelayAvatar.logic";
 import {
   channelTimeline,
   cursorBefore,
@@ -71,16 +66,25 @@ import {
   saveBase64File,
   activeWriteWindows,
 } from "./teamRelayChat.logic";
-import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
 import {
   cachedTeamRelayImagePreview,
   loadTeamRelayImagePreview,
 } from "./teamRelayImagePreview.logic";
+import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
+import { useSavedMessages } from "./usePingSidebar";
 import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
+import { cn } from "~/lib/utils";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { syncSidebarModeForSection } from "~/sidebarModeStore";
+import { useEnvironmentQuery } from "~/state/query";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
 
 export interface TeamRelayJump {
   readonly key: number;
   readonly messageId: string;
+  readonly thread?: boolean;
   /** The `fetchAround` page holding the message, when the server could fetch it. */
   readonly page: TeamRelayChatHistory | null;
 }
@@ -129,6 +133,9 @@ export function TeamRelayConversationPane({
   const [inviting, setInviting] = useState<{ readonly rootId?: string } | null>(null);
   const reader = useTeamRelayChatAction(environmentId);
   const conversationKey = teamRelayConversationKey(conversation);
+  const scope = pingScope(environmentId, overview.me);
+  const activity = useAtomValue(pingActivity(scope));
+  const { saved, toggleSaved } = useSavedMessages(scope);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
   useEffect(
@@ -143,7 +150,9 @@ export function TeamRelayConversationPane({
   const [removing, setRemoving] = useState<TeamRelayChatMessage | null>(null);
   const [forwarding, setForwarding] = useState<TeamRelayChatMessage | null>(null);
   const linkedReply = jump?.page?.messages.find((message) => message.id === jump.messageId)?.rootId;
-  const [threadRoot, setThreadRoot] = useState<string | null>(linkedReply ?? null);
+  const [threadRoot, setThreadRoot] = useState<string | null>(
+    linkedReply ?? (jump?.thread ? jump.messageId : null),
+  );
   const list = useRef<LegendListRef>(null);
   const [awayFromEnd, setAwayFromEnd] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -315,7 +324,16 @@ export function TeamRelayConversationPane({
         ...(rootId !== undefined && alsoToChannel ? { alsoToChannel: true } : {}),
       };
     }
-    const ok = (await act(input)) !== null;
+    const result = await act(input);
+    const ok = result !== null;
+    if (ok && input._tag !== "edit") {
+      activity.sent({
+        key: conversationKey,
+        ...(result.eventId ? { messageId: result.eventId } : {}),
+        ...(rootId ? { rootId } : {}),
+        excerpt: confidential ? "" : submit.content.slice(0, 120),
+      });
+    }
     if (ok && rootId === undefined) setEditing(null);
     return ok;
   };
@@ -355,6 +373,12 @@ export function TeamRelayConversationPane({
   };
 
   const handlers: TeamRelayMessageHandlers = {
+    isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
+    onSave: (message) =>
+      toggleSaved({
+        ...messageReference({ conversationKey, overview, message }),
+        savedAt: Date.now(),
+      }),
     messageLink: (message) => {
       const location = router.buildLocation({
         to: "/ping/chat",
@@ -364,6 +388,11 @@ export function TeamRelayConversationPane({
     },
     onReply: (messageId, invoker) => {
       threadInvoker.current = invoker;
+      activity.visitThread(
+        conversationKey,
+        messageId,
+        items.find((item) => item.id === messageId)?.message.content ?? "",
+      );
       setThreadRoot(messageId);
       setSourceShown(null);
     },
@@ -668,15 +697,7 @@ export function TeamRelayConversationPane({
                         ) : null
                       }
                       drafts={drafts}
-                      draftKey={
-                        editing
-                          ? null
-                          : JSON.stringify([
-                              environmentId,
-                              overview.me,
-                              teamRelayConversationKey(conversation),
-                            ])
-                      }
+                      draftKey={editing ? null : conversationKey}
                       environmentId={environmentId}
                       overview={overview}
                       groupId={groupId}

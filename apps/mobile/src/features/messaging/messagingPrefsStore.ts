@@ -51,6 +51,7 @@ const store = createMessagingPrefsStore(appAtomRegistry, {
 
 export const {
   read: readMessagingPrefs,
+  setLayout: updatePingLayout,
   setNotifyLevel: updateConversationNotifyLevel,
   toggleMute: flipConversationMute,
   togglePin: flipPinnedConversation,

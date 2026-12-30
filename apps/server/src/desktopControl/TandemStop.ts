@@ -6,6 +6,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
+import { type Counted, counted, revOf, type Words } from "./TandemReading.ts";
 import { type Cut, split, wordKey } from "./TandemTranscript.ts";
 
 /** The helper sends an utterance again for a few seconds, so older ones are done with. */
@@ -17,8 +18,8 @@ const wordsAfter = (start: string | undefined, text: string | undefined) => {
   const [first, all] = [keysOf(start), keysOf(text)];
   return first.every((word, index) => word === all[index]) ? all.length - first.length : undefined;
 };
-const keep = (all: ReadonlyMap<string, string>, id: string, text: string) =>
-  new Map([...[...all].filter(([one]) => one !== id).slice(-KEPT), [id, text]]);
+const keep = <A>(all: ReadonlyMap<string, A>, id: string, value: A) =>
+  new Map([...[...all].filter(([one]) => one !== id).slice(-KEPT), [id, value]]);
 
 export const make = Effect.gen(function* () {
   const at = yield* Ref.make(-Infinity);
@@ -26,6 +27,7 @@ export const make = Effect.gen(function* () {
   const said = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
   /** The same as Stop came, with what recognition still made of the words before it. */
   const before = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const versions = yield* Ref.make<ReadonlyMap<string, Counted>>(new Map());
 
   return {
     /** When Stop came last. No word said and no approval given before it counts. */
@@ -38,11 +40,18 @@ export const make = Effect.gen(function* () {
     }),
     /** Whether an utterance has words now that it did not have before Stop. */
     heard: Effect.fnUntraced(function* (
-      { id, text, draft }: { readonly id: string; readonly text: string; readonly draft?: boolean },
+      words: Pick<Words, "id" | "text" | "draft" | "rev" | "call">,
       late: boolean,
     ) {
-      const known = (yield* Ref.get(said)).get(id);
+      const { id, text, draft } = words;
       const stopped = (yield* Ref.get(before)).get(id);
+      if (revOf(words) !== undefined) {
+        const [is, newest] = counted((yield* Ref.get(versions)).get(id), words);
+        // The helper sends a version again until it hears that it arrived.
+        if (is !== "newer") return !late && wordsAfter(text, stopped) === undefined;
+        yield* Ref.update(versions, (now) => keep(now, id, newest));
+      }
+      const known = (yield* Ref.get(said)).get(id);
       // Drafts come after the words they are of, and can be shorter: they only ever add some.
       const all = draft === true && wordsAfter(known, text) === undefined ? (known ?? text) : text;
       yield* Ref.update(said, (now) => keep(now, id, all));

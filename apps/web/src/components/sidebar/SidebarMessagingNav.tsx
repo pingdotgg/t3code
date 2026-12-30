@@ -1,4 +1,3 @@
-import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -12,7 +11,7 @@ import { openTargetBeside } from "../split/openInSplit";
 import { MessagingSignInPrompt } from "../teamRelay/MessagingSignInPrompt";
 import { openMessagingDialog, type MessagingDialog } from "../teamRelay/messagingDialog";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
-import { channelTitle, displayName, parseConversationKey } from "../teamRelay/teamRelayChat.logic";
+import { parseConversationKey } from "../teamRelay/teamRelayChat.logic";
 import { TeamRelayConversationList } from "../teamRelay/TeamRelayConversationList";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -35,7 +34,6 @@ export function SidebarMessagingHeader({
   readonly onNavigate: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const environmentId = useTeamRelayChatEnvironmentId();
@@ -43,10 +41,6 @@ export function SidebarMessagingHeader({
   const connected = environmentId !== null && status?.state === "connected";
   const signedOut =
     environmentId === null || status?.state === "unbound" || status?.state === "not-configured";
-  const overview = useEnvironmentQuery(
-    connected ? teamRelayEnvironment.chatOverview({ environmentId, input: {} }) : null,
-    messages,
-  );
   const onChat = pathname === CHAT_PATH;
 
   const openDialog = (
@@ -65,43 +59,18 @@ export function SidebarMessagingHeader({
       openDialog("search", { initialQuery: trimmed });
       return;
     }
-    const data = overview.data;
-    if (data !== null) {
-      const needle = trimmed.toLowerCase();
-      const matchedChannel = data.channels.find(
-        (channel) =>
-          channel.member &&
-          !channel.archived &&
-          channel.kind !== "t3_thread" &&
-          channelTitle(channel, data).toLowerCase().includes(needle),
-      );
-      if (matchedChannel) {
-        const conversationKey = teamRelayConversationKey({
-          _tag: "group",
-          groupId: matchedChannel.groupId,
-        });
-        onNavigate();
-        openTargetBeside(
-          { kind: "messaging-chat", environmentId, conversationKey },
-          { position: splitPosition, title: channelTitle(matchedChannel, data) },
-        );
-        return;
-      }
-      const matchedPeer = data.confidentialPeers.find((peer) =>
-        displayName(peer.peer, data.people).toLowerCase().includes(needle),
-      );
-      if (matchedPeer) {
-        const conversationKey = teamRelayConversationKey({
-          _tag: "confidential",
-          peer: matchedPeer.peer,
-        });
-        onNavigate();
-        openTargetBeside(
-          { kind: "messaging-chat", environmentId, conversationKey },
-          { position: splitPosition, title: displayName(matchedPeer.peer, data.people) },
-        );
-        return;
-      }
+    const first = document.querySelector<HTMLAnchorElement>("[data-conversation-key]");
+    const conversationKey = first?.dataset.conversationKey;
+    if (
+      first &&
+      conversationKey &&
+      openTargetBeside(
+        { kind: "messaging-chat", environmentId, conversationKey },
+        { position: splitPosition, title: first.title },
+      )
+    ) {
+      onNavigate();
+      return;
     }
     openDialog("search", { initialQuery: trimmed });
   };
@@ -114,12 +83,23 @@ export function SidebarMessagingHeader({
       value={searchQuery}
       onChange={onSearchQueryChange}
       onKeyDown={(event) => {
+        if (event.key === "Escape") onSearchQueryChange("");
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          const links = event.currentTarget.ownerDocument.querySelectorAll<HTMLElement>(
+            "[data-conversation][href]",
+          );
+          const choice = links[event.key === "ArrowDown" ? 0 : links.length - 1];
+          if (choice) {
+            event.preventDefault();
+            choice.focus();
+          }
+        }
         if (event.key === "Enter") {
           event.preventDefault();
           handleEnter(event.altKey ? (event.shiftKey ? "bottom" : "right") : undefined);
         }
       }}
-      placeholder={gt({ context: "search messaging placeholder" })`Search Ping`}
+      placeholder={gt`Find a conversation…`}
       ariaLabel={gt`Search Ping`}
       clearAriaLabel={gt`Clear Ping search`}
       actions={
@@ -254,6 +234,8 @@ function SidebarConversations({
       overview={overview.data}
       selected={selected}
       searchQuery={searchQuery}
+      key={JSON.stringify([environmentId, overview.data.me])}
+      onOverviewChanged={overview.refresh}
       onSelect={onNavigate}
       onDialog={openDialog}
     />

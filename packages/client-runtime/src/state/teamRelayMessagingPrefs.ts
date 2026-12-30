@@ -3,6 +3,7 @@ import type {
   MessagingNotifications,
 } from "@t3tools/contracts/settings";
 import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
+import { EMPTY_SECTIONS, type PingLayout } from "./pingSidebar.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
@@ -19,6 +20,13 @@ import {
   type MessagingReminderItem,
   type SavedMessagingItem,
 } from "./teamRelayMessagingActions.ts";
+
+export function messagingLayout(prefs: MessagingConversationPrefs, scope: string): PingLayout {
+  return {
+    ...(prefs.sections?.[scope] ?? EMPTY_SECTIONS),
+    pinnedConversations: prefs.pinnedConversations,
+  };
+}
 
 export const MESSAGING_PREFS_FILE = "messaging-prefs.json";
 
@@ -88,6 +96,11 @@ export function createMessagingPrefsStore(
       input: ConversationNotifyInput & { readonly level: MessagingConversationNotify },
     ) => save(withConversationNotifyLevel(read(), input)),
     toggleMute: (input: ConversationNotifyInput) => save(toggleConversationMute(read(), input)),
+    setLayout: (scope: string, layout: PingLayout) => {
+      const prefs = read();
+      const { pinnedConversations, ...sections } = layout;
+      save({ ...prefs, pinnedConversations, sections: { ...prefs.sections, [scope]: sections } });
+    },
     togglePin: (conversationKey: string) => save(togglePinnedConversation(read(), conversationKey)),
     toggleSaved: (item: SavedMessagingItem): boolean => {
       const result = toggleSavedMessage(read(), item);

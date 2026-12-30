@@ -1,3 +1,4 @@
+import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
@@ -158,7 +159,7 @@ export function TeamRelayThreadDrawer({
           <div className="chat-content-lane">
             <TeamRelayComposer
               drafts={drafts}
-              draftKey={JSON.stringify([environmentId, overview.me, groupId, rootId])}
+              draftKey={draftId("g:" + groupId, rootId)}
               environmentId={environmentId}
               overview={overview}
               groupId={groupId}

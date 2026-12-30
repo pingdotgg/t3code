@@ -59,3 +59,21 @@ describe("playNotificationSound", () => {
     expect(audio.started).toBe(2);
   });
 });
+
+describe("resetThreadBadge", () => {
+  it("drops the thread count without sending, so unread Messaging alone is shown next", async () => {
+    const setNotificationBadge = vi.fn(async () => undefined);
+    vi.stubGlobal("window", {
+      desktopBridge: { getClientPlatform: () => "darwin", setNotificationBadge },
+    });
+    const notifications = await import("./threadNotifications");
+    notifications.setNotificationBadge(2);
+    notifications.setNotificationBadge(3, "messaging");
+    expect(setNotificationBadge).toHaveBeenLastCalledWith({ count: 5, image: null });
+    setNotificationBadge.mockClear();
+    notifications.resetThreadBadge();
+    expect(setNotificationBadge).not.toHaveBeenCalled();
+    notifications.setNotificationBadge(4, "messaging");
+    expect(setNotificationBadge).toHaveBeenCalledExactlyOnceWith({ count: 4, image: null });
+  });
+});

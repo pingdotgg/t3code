@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
+import { type Counted, counted, type Words } from "./TandemReading.ts";
 import { lateRequest } from "./TandemRules.ts";
 import { split, WINDOW_MS } from "./TandemTranscript.ts";
 import type { Said } from "./TandemUnread.ts";
@@ -37,10 +38,16 @@ interface Line extends Spoken {
   readonly at: number;
   /** When the first one came that was for the thread, if this is. */
   readonly began: number;
+  /** What had been heard of it as the thread gave its next answer. */
+  readonly before?: string | undefined;
 }
 
+/** It went on after the thread's next answer, and wasn't only written differently. */
+const wentOn = ({ before, text }: Line) =>
+  before !== undefined && split(text).length > split(before).length;
+
 /** What was said between the user and the thread, and since. */
-export interface ThreadLine extends Pick<Line, "text" | "cut"> {
+export interface ThreadLine extends Pick<Line, "text" | "cut" | "before"> {
   /** `heard` is what the question holds itself, but said before the last of these lines. */
   readonly by: Line["by"] | "heard";
   readonly secondsAgo: number;
@@ -71,11 +78,12 @@ const linesOf = (
         text: line.text,
         secondsAgo: Math.round((now - line.at) / 1000),
         ...(line.cut === undefined ? {} : { cut: line.cut }),
+        ...(wentOn(line) ? { before: line.before } : {}),
       }));
 
 export const make = Effect.gen(function* () {
   /** The newest version it was given of each utterance. */
-  const given = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const given = yield* Ref.make<ReadonlyMap<string, Counted>>(new Map());
   const retries = yield* Ref.make(false);
   const pill = yield* Ref.make<PillThread>({
     isFree: Effect.succeed(true),
@@ -88,6 +96,7 @@ export const make = Effect.gen(function* () {
   const read = yield* Ref.make<ReadonlySet<string>>(new Set());
   /** The thread wasn't told of the last Stop yet, or was with these utterances. */
   const stop = yield* Ref.make<"untold" | ReadonlyArray<string>>([]);
+  const stoppedAt = yield* Ref.make(-Infinity);
 
   const say = Effect.fnUntraced(function* (by: "user" | "since", spoken: Spoken) {
     const now = yield* Clock.currentTimeMillis;
@@ -97,7 +106,8 @@ export const make = Effect.gen(function* () {
       const otherAccount = spoken.otherAccount || older.some((line) => line.otherAccount);
       const began = older.find((line) => line.by === by)?.began ?? now;
       const [first] = older;
-      const line = { ...spoken, by, at: first?.at ?? spoken.at ?? now, began, otherAccount };
+      const at = first?.at ?? spoken.at ?? now;
+      const line = { ...spoken, by, at, began, otherAccount, before: first?.before };
       if (first === undefined) return [...all.slice(-KEPT), line];
       // It keeps its place, or a yes would answer what was asked after it.
       return all.flatMap((one) => (one === first ? [line] : older.includes(one) ? [] : [one]));
@@ -108,11 +118,12 @@ export const make = Effect.gen(function* () {
     /** Whether the thread was given any version of this utterance, so the rest is for it too. */
     has: (id: string) => Effect.map(Ref.get(given), (all) => all.has(id)),
     /** Whether that is no older than what it has: the helper can send an old draft again. */
-    give: ({ id, rev = 0 }: { readonly id: string; readonly rev?: number | undefined }) =>
+    give: (words: Pick<Words, "id" | "rev" | "call">) =>
       Ref.modify(given, (all) => {
-        if (rev < (all.get(id) ?? rev)) return [false, all];
-        const others = [...all].filter(([one]) => one !== id);
-        return [true, new Map([...others.slice(-KEPT), [id, rev]])];
+        const [is, newest] = counted(all.get(words.id), words);
+        if (is === "older") return [false, all];
+        const others = [...all].filter(([one]) => one !== words.id);
+        return [true, new Map([...others.slice(-KEPT), [words.id, newest]])];
       }),
     isFree: Effect.flatMap(Ref.get(pill), ({ isFree }) => isFree),
     joined: (thread: PillThread) => Ref.set(pill, thread),
@@ -125,6 +136,10 @@ export const make = Effect.gen(function* () {
     answered: Effect.fnUntraced(function* (threadId: ThreadId, text: string, requestedAt?: number) {
       if ((yield* (yield* Ref.get(pill)).id) !== threadId) return;
       const at = yield* Clock.currentTimeMillis;
+      // It has asked something new since, which a yes can be for.
+      if (requestedAt !== undefined && requestedAt > (yield* Ref.get(stoppedAt))) {
+        yield* Ref.set(stop, []);
+      }
       yield* Ref.update(log, (all) => {
         const asked = all.filter(({ by }) => by === "user");
         const starts = asked.map(({ began }) => began).filter((one) => one <= (requestedAt ?? at));
@@ -133,7 +148,10 @@ export const make = Effect.gen(function* () {
         const from = Math.max(...starts);
         const otherAccount = asked.some((line) => line.began >= from && line.otherAccount);
         const line = { ids: [], by: "tandem" as const, text, at, began: at, otherAccount };
-        return [...all.slice(-KEPT), line];
+        const heard = all.map((one) =>
+          one.by === "tandem" || wentOn(one) ? one : { ...one, before: one.text },
+        );
+        return [...heard.slice(-KEPT), line];
       });
     }),
     /** The user said this to the session, which can be the answer to what the thread asked. */
@@ -170,6 +188,7 @@ export const make = Effect.gen(function* () {
     /** Nothing said before it can be approved after it. */
     stopped: Effect.gen(function* () {
       yield* Ref.set(log, []);
+      yield* Ref.set(stoppedAt, yield* Clock.currentTimeMillis);
       if ((yield* (yield* Ref.get(pill)).id) !== undefined) yield* Ref.set(stop, "untold");
     }),
     /** Whether the thread learns of the last Stop with these words, in every version of them. */
