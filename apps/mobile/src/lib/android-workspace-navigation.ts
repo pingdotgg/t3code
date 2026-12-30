@@ -74,7 +74,7 @@ export function returnToAndroidWorkspaceList(
   returnToRoute(navigation, state, state ? androidWorkspaceBackTarget(state) : -1);
 }
 
-/** Leaves a thread that is being archived or deleted, unless another page is in front of it. */
+/** Closes a thread being archived or deleted, with its own pages, unless another page is in front. */
 export function leaveRemovedThread(
   navigation: RootStackNavigation & { readonly goBack: () => void },
   thread: NonNullable<ReactNavigation.RootParamList["Thread"]>,

@@ -146,6 +146,10 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
+// The list and an open thread's title menu share these, so neither repeats the other's request.
+const latestPendingActions = new Map<string, { readonly action: ThreadListAction }>();
+const titleRegenerationInFlightThreadKeys = new Set<string>();
+
 function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
@@ -155,7 +159,6 @@ function useThreadActionExecutor(
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
-  const latestPendingActions = useRef(new Map<string, { readonly action: ThreadListAction }>());
 
   const executeAction = async (
     action: ThreadListAction,
@@ -169,12 +172,12 @@ function useThreadActionExecutor(
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
     // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-    if (latestPendingActions.current.get(key)?.action === action) {
+    if (latestPendingActions.get(key)?.action === action) {
       return false;
     }
 
     const pending = { action };
-    latestPendingActions.current.set(key, pending);
+    latestPendingActions.set(key, pending);
     selectionHaptic();
     const succeeded = await (async () => {
       if (
@@ -243,7 +246,7 @@ function useThreadActionExecutor(
       onCompleted?.(action, thread);
       return true;
     })();
-    if (latestPendingActions.current.get(key) === pending) latestPendingActions.current.delete(key);
+    if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
     return succeeded;
   };
 
@@ -337,11 +340,8 @@ export function useThreadListActions(): {
     reportFailure: false,
   });
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
-  const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell, onStarted?: () => void) =>
-    executeAction("archive", thread, onStarted);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -746,7 +746,7 @@ export function useThreadListActions(): {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not regenerate title"))))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.current.has(key)) {
+    if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.has(key)) {
       return false;
     }
     if (!environmentConfigLoaded(thread.environmentId)) {
@@ -761,7 +761,7 @@ export function useThreadListActions(): {
       return false;
     }
 
-    titleRegenerationInFlightThreadKeys.current.add(key);
+    titleRegenerationInFlightThreadKeys.add(key);
     selectionHaptic();
     return (async () => {
       const result = await regenerateTitle({
@@ -787,7 +787,7 @@ export function useThreadListActions(): {
       }
       return true;
     })().finally(() => {
-      titleRegenerationInFlightThreadKeys.current.delete(key);
+      titleRegenerationInFlightThreadKeys.delete(key);
     });
   };
   const renameThread = (thread: EnvironmentThreadShell) => {
@@ -988,9 +988,6 @@ export function useThreadListActions(): {
     appAtomRegistry.set(threadDropBusyAtom, false);
     return moved;
   };
-
-  const confirmDeleteThread = (thread: EnvironmentThreadShell, onStarted?: () => void) =>
-    confirmThreadDeletion(m, executeAction, thread, onStarted);
 
   const settleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
     const threads = deduplicateLiveThreads(inputThreads);
@@ -1437,10 +1434,7 @@ export function useThreadListActions(): {
     const eligible: EnvironmentThreadShell[] = [];
     for (const thread of threads) {
       const key = scopedThreadKey(thread.environmentId, thread.id);
-      if (
-        thread.titleRegeneration != null ||
-        titleRegenerationInFlightThreadKeys.current.has(key)
-      ) {
+      if (thread.titleRegeneration != null || titleRegenerationInFlightThreadKeys.has(key)) {
         continue;
       }
       if (!hasThreadOperationPermission(thread)) {
@@ -1457,7 +1451,7 @@ export function useThreadListActions(): {
         );
         continue;
       }
-      titleRegenerationInFlightThreadKeys.current.add(key);
+      titleRegenerationInFlightThreadKeys.add(key);
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
@@ -1484,7 +1478,7 @@ export function useThreadListActions(): {
           }
           succeededCount += 1;
         })().finally(() => {
-          titleRegenerationInFlightThreadKeys.current.delete(key);
+          titleRegenerationInFlightThreadKeys.delete(key);
         });
       }),
     );
@@ -1750,11 +1744,11 @@ export function useThreadListActions(): {
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
     archiveThread: useStableCallback((thread: EnvironmentThreadShell, onStarted?: () => void) =>
-      archiveThread(liveThread(thread), onStarted),
+      executeAction("archive", liveThread(thread), onStarted),
     ),
     confirmDeleteThread: useStableCallback(
       (thread: EnvironmentThreadShell, onStarted?: () => void) =>
-        confirmDeleteThread(liveThread(thread), onStarted),
+        confirmThreadDeletion(m, executeAction, liveThread(thread), onStarted),
     ),
     settleThread: useStableCallback((thread: EnvironmentThreadShell) =>
       settleThread(liveThread(thread)),

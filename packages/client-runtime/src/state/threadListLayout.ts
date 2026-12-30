@@ -20,12 +20,14 @@ import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
+import { canShareWithGuest } from "./guestShare.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -142,23 +144,48 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  if (snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now))) return null;
+  // The thread's usage-limit notice wakes this snooze, so the title does not offer to.
+  const recovering = snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now));
   return {
     pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
-    primary: snoozed
-      ? "unsnoozeThread"
-      : thread.settledOverride === "settled"
-        ? "unsettleThread"
-        : "settleThread",
+    primary: recovering
+      ? null
+      : snoozed
+        ? "unsnoozeThread"
+        : thread.settledOverride === "settled"
+          ? "unsettleThread"
+          : "settleThread",
     snooze: !snoozed && canSnooze(thread, { now }),
     settleSnoozed:
       snoozed &&
+      !recovering &&
       canSettleSnoozedThread({
         settledOverride: thread.settledOverride,
         settlementSupported: true,
       }),
   } as const;
 }
+
+/** The list row's other actions on one thread, in the order its title menu shows them. */
+export function threadTitleRowActions(
+  thread: EnvironmentThreadShell,
+  config: ServerConfig,
+  permitted: { readonly operate: boolean; readonly share: boolean },
+) {
+  if (!permitted.operate) return [];
+  return [
+    "rename",
+    ...(canMarkThreadUnread(thread) ? (["mark-unread"] as const) : []),
+    "regenerate-title",
+    "copy-thread",
+    "copy-thread-id",
+    ...(config.environment.capabilities.threadAutoSettleOptOut ? (["auto-settle"] as const) : []),
+    ...(canShareWithGuest(permitted.share, config) ? (["share-guest"] as const) : []),
+    "archive",
+    "delete",
+  ] as const;
+}
+export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
 
 export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
   const shown = resolveSnoozePresets(now, { presets }, resolve);

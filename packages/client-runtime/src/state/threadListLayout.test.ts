@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -20,6 +21,7 @@ import {
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
   threadTitleActions,
+  threadTitleRowActions,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -31,11 +33,66 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
-it("offers the matching pin action in the title menu only for eligible threads", () => {
+it("offers title menu actions only for eligible threads", () => {
   const thread = active!;
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+
+  const resetAt = "2026-06-02T01:00:00.000Z";
+  const limited = {
+    ...thread,
+    snoozedUntil: resetAt,
+    snoozedAt: NOW,
+    runtime: {
+      ...thread.runtime!,
+      status: "failed" as const,
+      lastErrorClass: "usage_limit" as const,
+      usageLimitResetAt: resetAt,
+    },
+    limitRecovery: { runId: thread.latestRun!.runId, resetAt, snooze: true, autoResume: false },
+  };
+  expect(threadTitleActions({ ...limited, limitRecovery: null }, NOW)?.primary).toBe(
+    "unsnoozeThread",
+  );
+  expect(threadTitleActions(limited, NOW)).toEqual({
+    pin: "pinThread",
+    primary: null,
+    snooze: false,
+    settleSnoozed: false,
+  });
+});
+
+it("offers the row's other actions in the title menu only where they work", () => {
+  const config = (enabled: boolean) =>
+    ({
+      environment: { capabilities: { threadAutoSettleOptOut: enabled } },
+      settings: { guestSharingEnabled: enabled },
+    }) as unknown as ServerConfig;
+  const permitted = { operate: true, share: true };
+  const [running, finished] = [active!, settledOther!];
+  expect(threadTitleRowActions(finished, config(true), permitted)).toEqual([
+    "rename",
+    "mark-unread",
+    "regenerate-title",
+    "copy-thread",
+    "copy-thread-id",
+    "auto-settle",
+    "share-guest",
+    "archive",
+    "delete",
+  ]);
+  expect(threadTitleRowActions(running, config(false), permitted)).toEqual([
+    "rename",
+    "regenerate-title",
+    "copy-thread",
+    "copy-thread-id",
+    "archive",
+    "delete",
+  ]);
+  expect(threadTitleRowActions(finished, config(true), { ...permitted, operate: false })).toEqual(
+    [],
+  );
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

@@ -371,11 +371,12 @@ describe("thread reorder connection availability", () => {
 
 describe("thread action undo", () => {
   it("rejects a concurrent archive request without sending another mutation", async () => {
-    const actions = useThreadListActions();
     const thread = makeThread();
     const started = vi.fn();
-    const first = actions.archiveThread(thread, started);
-    expect(await actions.archiveThread(thread, started)).toBe(false);
+    const first = useThreadListActions().archiveThread(thread, started);
+    // An open thread closes here, before the server answers.
+    expect(started).toHaveBeenCalledOnce();
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
     expect(await first).toBe(true);
     expect(started).toHaveBeenCalledOnce();
     expect(state.requests.map(({ action }) => action)).toEqual(["archive"]);
