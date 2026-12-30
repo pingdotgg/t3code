@@ -230,8 +230,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     attachments: Schema.optional(
       Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8)).annotate({
-        description:
-          "Pending ids from `t3_attachment_prepare_upload`, after posting the bytes. Ids from sent messages fail: upload the file again.",
+        description: "Fresh t3_attachment_prepare_upload ids, not sent ones.",
       }),
     ),
     outputSchema: Schema.optional(
