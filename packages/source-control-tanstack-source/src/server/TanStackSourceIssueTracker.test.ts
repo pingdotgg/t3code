@@ -91,6 +91,100 @@ describe("TanStackSourceIssueTracker", () => {
     });
   });
 
+  it.effect("matches single and multi-label filters case-insensitively", () => {
+    const { tracker, paths } = withApi({
+      "/repos/TanStack/ai/labels": [
+        { name: "bug", color: "d73a4a", description: null },
+        { name: "docs", color: "0075ca", description: null },
+      ],
+      "/repos/TanStack/ai/issues?label=docs&state=open": {
+        items: [
+          { ...row(10, "open", 20), labels: ["docs", "bug"] },
+          { ...row(11, "open", 10), labels: ["docs"] },
+        ],
+        next: null,
+      },
+      "/repos/TanStack/ai/issues?label=bug&state=open": {
+        items: [{ ...row(12, "open", 30), labels: ["bug"] }],
+        next: null,
+      },
+    });
+    return Effect.gen(function* () {
+      const issues = yield* tracker;
+      const multi = yield* issues.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["docs", "Bug"],
+        limit: 10,
+        sort: "created",
+      });
+      assert.deepStrictEqual(
+        multi.items.map((issue) => issue.key),
+        ["10"],
+      );
+      const single = yield* issues.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["Bug"],
+        limit: 10,
+        sort: "created",
+      });
+      assert.deepStrictEqual(
+        single.items.map((issue) => issue.key),
+        ["12"],
+      );
+      const missing = yield* issues.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["Bug", "missing"],
+        limit: 10,
+        sort: "created",
+      });
+      assert.deepStrictEqual(missing, { items: [], nextCursor: null });
+      // Labels were cached after the first read and missing did not query /issues.
+      assert.deepStrictEqual(paths, [
+        "/repos/TanStack/ai/labels",
+        "/repos/TanStack/ai/issues?label=docs&state=open",
+        "/repos/TanStack/ai/issues?label=bug&state=open",
+      ]);
+
+      // When one repo carries both spellings, skip `?label=` narrowing so neither casing is lost.
+      const ambiguous = withApi({
+        "/repos/TanStack/ai/labels": [
+          { name: "Bug", color: "d73a4a", description: null },
+          { name: "bug", color: "d73a4a", description: null },
+        ],
+        "/repos/TanStack/ai/issues?state=open": {
+          items: [
+            { ...row(20, "open", 20), labels: ["Bug"] },
+            { ...row(21, "open", 10), labels: ["bug"] },
+            { ...row(22, "open", 5), labels: ["docs"] },
+          ],
+          next: null,
+        },
+      });
+      const both = yield* (yield* ambiguous.tracker).listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["Bug"],
+        limit: 10,
+        sort: "created",
+      });
+      assert.deepStrictEqual(
+        both.items.map((issue) => issue.key),
+        ["20", "21"],
+      );
+      assert.deepStrictEqual(ambiguous.paths, [
+        "/repos/TanStack/ai/labels",
+        "/repos/TanStack/ai/issues?state=open",
+      ]);
+    });
+  });
+
   it.effect("reads comments, events and the pull requests that fix it, hiding held entries", () => {
     const { tracker } = withApi({
       "/user": { username: "alice" },

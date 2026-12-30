@@ -439,11 +439,14 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             ? Number(reference[2])
             : undefined;
         // Each is its own clause: an assignee filter must narrow "assigned to me", not replace it.
+        // Merged filter candidates fold casing across scopes, so match case-insensitively.
         const clauses: LinearApi.IssueFilter[] = [
           ...(input.assignee === undefined
             ? []
-            : [{ assignee: { displayName: { eq: input.assignee } } }]),
-          ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
+            : [{ assignee: { displayName: { eqIgnoreCase: input.assignee } } }]),
+          ...(input.labels ?? []).map((name) => ({
+            labels: { some: { name: { eqIgnoreCase: name } } },
+          })),
         ];
         const filter: LinearApi.IssueFilter = {
           team: { key: { eq: team } },

@@ -570,6 +570,7 @@ describe("ForgejoIssueTracker", () => {
       ).toEqual(["42"]);
       expect(paths).toEqual([
         "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&created_by=julius&limit=50&page=2",
+        "repos/acme/web/labels?limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&labels=bug%2Cp1&assigned_by=theo&limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&assigned_by=theo&limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&assigned_by=theo&limit=50&page=1",
@@ -610,6 +611,82 @@ describe("ForgejoIssueTracker", () => {
       expect(afterClose.items.map((item) => item.key)).toEqual(["43", "45"]);
       expect(afterClose.nextCursor).toBeNull();
     }),
+  );
+
+  it.effect(
+    "matches label filters case-insensitively across repo and org spellings and caches scope labels",
+    () =>
+      Effect.gen(function* () {
+        const paths: string[] = [];
+        const api = yield* tracker((input) => {
+          paths.push(input.path);
+          const [route] = input.path.split("?");
+          if (route === "repos/acme/web/labels") {
+            return {
+              stdout: encode([
+                { id: 3, name: "bug", color: "d73a4a" },
+                { id: 4, name: "p1", color: "ffffff" },
+              ]),
+              stderr: "x-total-count: 2\n",
+            };
+          }
+          if (route === "orgs/acme/labels") {
+            return {
+              stdout: encode([{ id: 9, name: "Bug", color: "ff0000" }]),
+              stderr: "x-total-count: 1\n",
+            };
+          }
+          if (route === "repos/acme/web/assignees") {
+            return { stdout: encode([{ login: "theo" }]) };
+          }
+          return {
+            stdout: encode([
+              {
+                ...ISSUE,
+                number: 42,
+                labels: [
+                  { id: 3, name: "bug", color: "d73a4a" },
+                  { id: 4, name: "p1", color: "ffffff" },
+                ],
+              },
+              {
+                ...ISSUE,
+                number: 44,
+                labels: [
+                  { id: 9, name: "Bug", color: "ff0000" },
+                  { id: 4, name: "p1", color: "ffffff" },
+                ],
+              },
+              { ...ISSUE, number: 45, labels: [{ id: 3, name: "bug", color: "d73a4a" }] },
+            ]),
+          };
+        });
+        const base = {
+          cwd: "/w",
+          host: "forgejo.test:3000",
+          scope: "acme/web",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          limit: 50,
+        } as const;
+
+        // Opening candidates warms the scope label cache, so listing needs no extra label reads.
+        yield* api.listCandidates!({ cwd: "/w", host: "forgejo.test:3000", scope: "acme/web" });
+        paths.length = 0;
+
+        const both = yield* api.listIssues({ ...base, labels: ["Bug", "P1"] });
+        expect(both.items.map((item) => item.key)).toEqual(["42", "44"]);
+        expect(paths).toEqual([
+          "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&labels=bug%2CBug%2Cp1&limit=50&page=1",
+        ]);
+
+        // A label absent from the full scope list short-circuits without hitting /issues.
+        paths.length = 0;
+        const missing = yield* api.listIssues({ ...base, labels: ["Bug", "missing"] });
+        expect(missing).toEqual({ items: [], nextCursor: null });
+        expect(paths).toEqual([]);
+      }),
   );
 
   it.effect("writes organization labels by id, preferring the repository's label of a name", () =>

@@ -3,7 +3,10 @@
  * number. Notes, label events, linked merge requests and awards are separate endpoints, joined
  * into the detail.
  */
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -51,6 +54,13 @@ import {
 const KIND = IssueTrackerKind.make("gitlab");
 /** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
+const MAX_LABEL_PAGES = 10;
+const LABELS_CACHE_TTL = Duration.minutes(5);
+
+interface CachedScopeLabels {
+  readonly names: ReadonlyArray<string>;
+  readonly truncated: boolean;
+}
 
 const CAPABILITIES: IssueCapabilities = {
   create: true,
@@ -482,6 +492,100 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           decode: (raw) => decodeTemplateJson(entry, raw),
         });
 
+    const readScopeLabels = Effect.fn("GitLabIssueTracker.readScopeLabels")(function* (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly scope: string;
+    }): Effect.fn.Return<CachedScopeLabels, IssueTrackerError> {
+      const names: string[] = [];
+      let page = 1;
+      let truncated = false;
+      for (let count = 0; count < MAX_LABEL_PAGES; count++) {
+        const result = yield* read({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "listIssues",
+          path: paged(`projects/${projectPath(input.scope)}/labels`, page),
+          includeHeaders: true,
+          decode: (raw) => {
+            const { body, nextPage } = splitPagedResponse(raw);
+            return Result.map(decodeProjectLabelsJson(body), (labels) => ({
+              labels,
+              nextPage: nextPage === undefined && labels.length >= PAGE_SIZE ? page + 1 : nextPage,
+            }));
+          },
+        });
+        for (const label of result.labels) names.push(label.name);
+        if (result.nextPage == null || result.nextPage <= page) break;
+        if (count + 1 === MAX_LABEL_PAGES) truncated = true;
+        page = result.nextPage;
+      }
+      return { names, truncated };
+    });
+
+    const labelCacheKey = (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly scope: string;
+    }) => JSON.stringify([input.cwd, input.host, input.scope]);
+    const labelReads = yield* Cache.makeWith(
+      (key: string) => {
+        const [cwd, host, scope] = JSON.parse(key) as [string, string, string];
+        return readScopeLabels({ cwd, host, scope }).pipe(
+          Effect.tap((labels) => Cache.set(cachedScopeLabels, key, labels)),
+        );
+      },
+      { capacity: Infinity, timeToLive: () => Duration.zero },
+    );
+    const cachedScopeLabels: Cache.Cache<string, CachedScopeLabels, IssueTrackerError> =
+      yield* Cache.makeWith((key: string) => Cache.get(labelReads, key), {
+        capacity: 256,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? LABELS_CACHE_TTL : Duration.zero),
+      });
+
+    /**
+     * GitLab's `labels` query parameter matches titles case-sensitively on PostgreSQL and ANDs
+     * them. Map each requested label to the project's canonical spelling.
+     */
+    const resolveFilterLabels = Effect.fn("GitLabIssueTracker.resolveFilterLabels")(function* (
+      input: { readonly cwd: string; readonly host: string; readonly scope: string },
+      labels: ReadonlyArray<string>,
+      refresh: boolean,
+    ): Effect.fn.Return<{
+      readonly queryLabels: ReadonlyArray<string>;
+      readonly impossible: boolean;
+    }> {
+      const key = labelCacheKey(input);
+      const scope = yield* (
+        refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (scope === null) return { queryLabels: labels, impossible: false };
+      const exact = new Set(scope.names);
+      const byLower = new Map<string, string>();
+      for (const name of scope.names) {
+        const folded = name.toLowerCase();
+        if (!byLower.has(folded)) byLower.set(folded, name);
+      }
+      const queryLabels: string[] = [];
+      const seen = new Set<string>();
+      for (const label of labels) {
+        const matched = exact.has(label) ? label : byLower.get(label.toLowerCase());
+        if (matched !== undefined) {
+          if (!seen.has(matched)) {
+            seen.add(matched);
+            queryLabels.push(matched);
+          }
+          continue;
+        }
+        if (!scope.truncated) return { queryLabels: [], impossible: true };
+        if (!seen.has(label)) {
+          seen.add(label);
+          queryLabels.push(label);
+        }
+      }
+      return { queryLabels, impossible: false };
+    });
+
     return {
       kind: KIND,
       capabilities: CAPABILITIES,
@@ -495,6 +599,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         }
         const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
         const text = input.query?.trim() ?? "";
+        const labels = input.labels ?? [];
+        let queryLabels = labels;
+        if (labels.length > 0) {
+          const resolved = yield* resolveFilterLabels(
+            input,
+            labels,
+            input.cursor === undefined && input.refresh === true,
+          );
+          if (resolved.impossible) return { items: [], nextCursor: null };
+          queryLabels = resolved.queryLabels;
+        }
         const alsoAssignedTo =
           input.involvement === "assigned" && input.assignee !== undefined
             ? input.viewer.toLowerCase()
@@ -509,9 +624,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             // GitLab's own `search` matches title and description, URL-encoded like every other
             // value here, so no text in it can become a parameter of its own.
             ...(text.length === 0 ? [] : [["search", text] as const]),
-            ...(input.labels === undefined || input.labels.length === 0
-              ? []
-              : [["labels", input.labels.join(",")] as const]),
+            ...(queryLabels.length === 0 ? [] : [["labels", queryLabels.join(",")] as const]),
             ...(input.assignee === undefined
               ? []
               : [["assignee_username", input.assignee] as const]),
@@ -887,6 +1000,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ],
           { concurrency: 2 },
         ).pipe(
+          Effect.tap(([labels]) =>
+            labels.length < PAGE_SIZE
+              ? Cache.set(cachedScopeLabels, labelCacheKey(input), {
+                  names: labels.map((label) => label.name),
+                  truncated: false,
+                })
+              : Effect.void,
+          ),
           Effect.map(([labels, assignees]) => ({
             labels,
             assignees,

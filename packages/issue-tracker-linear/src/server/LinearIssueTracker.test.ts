@@ -193,8 +193,8 @@ describe("LinearIssueTracker", () => {
             // "Assigned to me" survives an assignee filter: both must hold.
             assignee: { displayName: { eq: "julius" } },
             and: [
-              { assignee: { displayName: { eq: "theo" } } },
-              { labels: { some: { name: { eq: "Bug" } } } },
+              { assignee: { displayName: { eqIgnoreCase: "Theo" } } },
+              { labels: { some: { name: { eqIgnoreCase: "bug" } } } },
             ],
           });
           expect(variables.orderBy).toBe("createdAt");
@@ -221,8 +221,8 @@ describe("LinearIssueTracker", () => {
         state: "open",
         involvement: "assigned",
         viewer: "julius",
-        labels: ["Bug"],
-        assignee: "theo",
+        labels: ["bug"],
+        assignee: "Theo",
         sort: "created",
         limit: 50,
       });

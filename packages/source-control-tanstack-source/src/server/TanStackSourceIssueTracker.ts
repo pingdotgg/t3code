@@ -11,7 +11,10 @@ import {
   type IssueTrackerApi,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { definition } from "../shared/definition.ts";
@@ -94,6 +97,7 @@ const IssueDetail = Schema.Struct({
 type IssueDetail = typeof IssueDetail.Type;
 const Created = Schema.Struct({ number: Schema.Int });
 const PAGE_LIMIT = 5;
+const LABELS_CACHE_TTL = Duration.minutes(5);
 
 const issueUrl = (host: string, scope: string, number: number | string) =>
   `https://${host}/@${scope}/issues/${number}`;
@@ -230,6 +234,33 @@ export const make = Effect.gen(function* () {
     return yield* read(operation, input, { path }, IssueDetail);
   });
 
+  const readScopeLabels = Effect.fn("TanStackSourceIssueTracker.readScopeLabels")(function* (
+    target: IssueScopeTarget,
+  ): Effect.fn.Return<ReadonlyArray<string>, IssueTrackerError> {
+    const path = yield* base("listIssues", target);
+    const labels = yield* read("listIssues", target, { path: `${path}/labels` }, Json.SourceLabels);
+    return labels.map((label) => label.name);
+  });
+
+  const labelCacheKey = (input: IssueScopeTarget) => JSON.stringify([input.host, input.scope]);
+  const labelReads = yield* Cache.makeWith(
+    (key: string) => {
+      const [host, scope] = JSON.parse(key) as [string, string];
+      return readScopeLabels({ cwd: "", host, scope }).pipe(
+        Effect.tap((names) => Cache.set(cachedScopeLabels, key, names)),
+      );
+    },
+    { capacity: Infinity, timeToLive: () => Duration.zero },
+  );
+  const cachedScopeLabels: Cache.Cache<
+    string,
+    ReadonlyArray<string>,
+    IssueTrackerError
+  > = yield* Cache.makeWith((key: string) => Cache.get(labelReads, key), {
+    capacity: 256,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? LABELS_CACHE_TTL : Duration.zero),
+  });
+
   const tracker: IssueTrackerApi = {
     kind: KIND,
     capabilities: CAPABILITIES,
@@ -242,9 +273,34 @@ export const make = Effect.gen(function* () {
       const path = yield* base("listIssues", input);
       const query = new URLSearchParams();
       if (input.query?.trim()) query.set("query", input.query.trim());
-      // Source narrows by one label; the rest are matched below.
-      const [label, ...moreLabels] = input.labels ?? [];
-      if (label !== undefined) query.set("label", label);
+      // Source narrows by one label; every label is matched case-insensitively below.
+      const labels = input.labels ?? [];
+      const wantedLabels = labels.map((name) => name.toLowerCase());
+      if (labels.length > 0) {
+        const key = labelCacheKey(input);
+        const refresh = input.cursor === undefined && input.refresh === true;
+        const scopeLabels = yield* (
+          refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
+        ).pipe(Effect.orElseSucceed(() => null));
+        if (scopeLabels === null) {
+          query.set("label", labels[0]!);
+        } else {
+          const byLower = new Map<string, string[]>();
+          for (const name of scopeLabels) {
+            const folded = name.toLowerCase();
+            const existing = byLower.get(folded);
+            if (existing === undefined) byLower.set(folded, [name]);
+            else existing.push(name);
+          }
+          if (wantedLabels.some((name) => !byLower.has(name))) {
+            return { items: [], nextCursor: null };
+          }
+          const narrow = wantedLabels
+            .map((name) => byLower.get(name)!)
+            .find((matches) => matches.length === 1)?.[0];
+          if (narrow !== undefined) query.set("label", narrow);
+        }
+      }
       // An explicit assignee narrows on Source; being assigned too is checked on the rows.
       if (input.assignee !== undefined) query.set("assignee", input.assignee);
       else if (input.involvement === "assigned") query.set("assignee", "@me");
@@ -264,7 +320,9 @@ export const make = Effect.gen(function* () {
         },
         keep: (issue) =>
           (issue.moderation === undefined || issue.moderation === "visible") &&
-          moreLabels.every((name) => issue.labels?.includes(name) === true) &&
+          wantedLabels.every(
+            (name) => issue.labels?.some((carried) => carried.toLowerCase() === name) === true,
+          ) &&
           (input.involvement !== "assigned" ||
             input.assignee === undefined ||
             (issue.assignees ?? []).some(
@@ -414,6 +472,11 @@ export const make = Effect.gen(function* () {
           tracker.getViewer(input).pipe(Effect.orElseSucceed(() => null)),
         ],
         { concurrency: 2 },
+      );
+      yield* Cache.set(
+        cachedScopeLabels,
+        labelCacheKey(input),
+        labels.map((label) => label.name),
       );
       const self = Json.toActor(viewer, input.host);
       return {

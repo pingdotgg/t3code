@@ -396,7 +396,11 @@ describe("GitLabIssueTracker", () => {
     Effect.gen(function* () {
       const paths: string[] = [];
       const api = yield* tracker((args) => {
-        paths.push(args[1]!);
+        const path = args[1]!;
+        paths.push(path);
+        if (path.startsWith("projects/acme%2Fweb/labels?")) {
+          return encode([{ name: "bug" }, { name: "needs triage" }]);
+        }
         return encode([ISSUE]);
       });
       const page = yield* api.listIssues({
@@ -413,7 +417,8 @@ describe("GitLabIssueTracker", () => {
       expect(paths[0]).toBe(
         "projects/acme%2Fweb/issues?state=opened&assignee_username=julius&order_by=updated_at&sort=desc&with_labels_details=true&per_page=1&page=3",
       );
-      // A named assignee takes the one parameter GitLab reads, so "assigned to me" drops rows here.
+      // A named assignee takes the one parameter GitLab reads, so "assigned to me" drops rows here,
+      // and merged candidate spellings resolve to the project's canonical label names.
       const both = yield* api.listIssues({
         cwd: "/w",
         host: "gitlab.com",
@@ -421,15 +426,29 @@ describe("GitLabIssueTracker", () => {
         state: "open",
         involvement: "assigned",
         viewer: "julius",
-        labels: ["bug", "needs triage"],
+        labels: ["Bug", "Needs Triage"],
         assignee: "theo",
         sort: "created",
         limit: 1,
       });
-      expect(paths[1]).toBe(
+      expect(paths.slice(1)).toEqual([
+        "projects/acme%2Fweb/labels?per_page=100&page=1",
         "projects/acme%2Fweb/issues?state=opened&labels=bug%2Cneeds%20triage&assignee_username=theo&order_by=created_at&sort=desc&with_labels_details=true&per_page=1&page=1",
-      );
+      ]);
       expect(both.items).toEqual([]);
+      // A label absent from the full project label list short-circuits without hitting /issues.
+      const missing = yield* api.listIssues({
+        cwd: "/w",
+        host: "gitlab.com",
+        scope: "acme/web",
+        state: "open",
+        involvement: "all",
+        labels: ["Bug", "missing"],
+        sort: "created",
+        limit: 1,
+      });
+      expect(missing).toEqual({ items: [], nextCursor: null });
+      expect(paths).toHaveLength(3);
       expect(page.items[0]?.key).toBe("42");
       // A host that ignores with_labels_details still sends names, which keep their chips.
       expect(page.items[0]?.labels).toEqual([{ name: "bug", color: null }]);

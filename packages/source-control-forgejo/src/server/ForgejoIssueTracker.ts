@@ -4,8 +4,11 @@
  * CLI surfaces on stderr, so a listing's cursor is the next page number. Comments are not paged by
  * the server; their cursor names the oldest comment already shown.
  */
+import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -66,6 +69,12 @@ const CAPABILITIES: IssueCapabilities = {
 const PAGE_SIZE = 50;
 /** How many pages of a listing with no cursor of its own are read before giving up on the rest. */
 const MAX_PAGES = 10;
+const LABELS_CACHE_TTL = Duration.minutes(5);
+
+interface CachedScopeLabels {
+  readonly names: ReadonlyArray<string>;
+  readonly truncated: boolean;
+}
 
 const INVOLVEMENT_PARAM: Record<Exclude<IssueInvolvement, "all">, string> = {
   assigned: "assigned_by",
@@ -376,6 +385,103 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       return [...ids.values()];
     });
 
+    const readScopeLabels = Effect.fn("ForgejoIssueTracker.readScopeLabels")(function* (
+      target: Target,
+      operation: string,
+    ): Effect.fn.Return<CachedScopeLabels, IssueTrackerError> {
+      const repoRows: Array<typeof ForgejoLabel.Type> = [];
+      let repoTruncated = false;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const next = yield* readPage(
+          target,
+          operation,
+          `${repoPath(target.scope)}/labels`,
+          page,
+          ForgejoLabel,
+          { seen: repoRows.length },
+        );
+        repoRows.push(...next.rows);
+        if (next.nextCursor === null) break;
+        if (page === MAX_PAGES) repoTruncated = true;
+      }
+      const orgRows: Array<typeof ForgejoLabel.Type> = [];
+      let orgTruncated = false;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const next = yield* orgLabelsPage(target, operation, page, orgRows.length);
+        orgRows.push(...next.rows);
+        if (next.nextCursor === null) break;
+        if (page === MAX_PAGES) orgTruncated = true;
+      }
+      return {
+        names: dedupeLabels([...repoRows, ...orgRows]).map((label) => label.name),
+        truncated: repoTruncated || orgTruncated,
+      };
+    });
+
+    const labelCacheKey = (target: Target) =>
+      JSON.stringify([target.cwd, target.host, target.scope]);
+    // Shares one in-flight label read per scope; only a success replaces the cached label names.
+    const labelReads = yield* Cache.makeWith(
+      (key: string) => {
+        const [cwd, host, scope] = JSON.parse(key) as [string, string, string];
+        return readScopeLabels({ cwd, host, scope }, "listIssues").pipe(
+          Effect.tap((labels) => Cache.set(cachedScopeLabels, key, labels)),
+        );
+      },
+      { capacity: Infinity, timeToLive: () => Duration.zero },
+    );
+    const cachedScopeLabels: Cache.Cache<string, CachedScopeLabels, IssueTrackerError> =
+      yield* Cache.makeWith((key: string) => Cache.get(labelReads, key), {
+        capacity: 256,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? LABELS_CACHE_TTL : Duration.zero),
+      });
+
+    /**
+     * Forgejo's `labels` query parameter matches names case-sensitively on SQLite/PostgreSQL and
+     * ORs them. Expand each requested label to every case-variant spelling this scope carries.
+     */
+    const resolveFilterLabels = Effect.fn("ForgejoIssueTracker.resolveFilterLabels")(function* (
+      target: Target,
+      labels: ReadonlyArray<string>,
+      refresh: boolean,
+    ): Effect.fn.Return<{
+      readonly queryLabels: ReadonlyArray<string>;
+      readonly impossible: boolean;
+    }> {
+      const key = labelCacheKey(target);
+      const scope = yield* (
+        refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (scope === null) return { queryLabels: labels, impossible: false };
+      const byLower = new Map<string, string[]>();
+      for (const name of scope.names) {
+        const folded = name.toLowerCase();
+        const existing = byLower.get(folded);
+        if (existing === undefined) byLower.set(folded, [name]);
+        else existing.push(name);
+      }
+      const queryLabels: string[] = [];
+      const seen = new Set<string>();
+      for (const label of labels) {
+        const matches = byLower.get(label.toLowerCase());
+        if (matches !== undefined && matches.length > 0) {
+          for (const match of matches) {
+            if (!seen.has(match)) {
+              seen.add(match);
+              queryLabels.push(match);
+            }
+          }
+          continue;
+        }
+        if (!scope.truncated) return { queryLabels: [], impossible: true };
+        if (!seen.has(label)) {
+          seen.add(label);
+          queryLabels.push(label);
+        }
+      }
+      return { queryLabels, impossible: false };
+    });
+
     /** `/comments` takes no page and answers with every comment, oldest first, so pages are cut here. */
     const commentsPage = (
       target: Target,
@@ -511,7 +617,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           sort: input.sort === "created" ? "latest" : "recentupdate",
         });
         const labels = input.labels ?? [];
-        if (labels.length > 0) params.set("labels", labels.join(","));
+        const wantedLabels = labels.map((label) => label.toLowerCase());
+        if (labels.length > 0) {
+          const resolved = yield* resolveFilterLabels(
+            input,
+            labels,
+            input.cursor === undefined && input.refresh === true,
+          );
+          if (resolved.impossible) return { items: [], nextCursor: null };
+          params.set("labels", resolved.queryLabels.join(","));
+        }
         const text = input.query?.trim() ?? "";
         if (text.length > 0) params.set("q", text);
         if (input.involvement !== "all") {
@@ -551,7 +666,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           .filter(
             (issue) =>
               !cursor.emittedKeys.has(issue.key) &&
-              labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
+              wantedLabels.every((label) =>
+                issue.labels.some((carried) => carried.name.toLowerCase() === label),
+              ) &&
               (alsoAssignedTo === null ||
                 issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
           );
@@ -773,6 +890,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           ],
           { concurrency: 2 },
         ).pipe(
+          Effect.tap(([repo, org]) =>
+            repo.nextCursor === null && org.nextCursor === null
+              ? Cache.set(cachedScopeLabels, labelCacheKey(input), {
+                  names: dedupeLabels([...repo.rows, ...org.rows]).map((label) => label.name),
+                  truncated: false,
+                })
+              : Effect.void,
+          ),
           Effect.map(([repo, org, assignees]) => ({
             labels: dedupeLabels([...repo.rows, ...org.rows]).map((label) => ({
               name: label.name,
