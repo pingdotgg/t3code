@@ -23,6 +23,11 @@ export interface ManagedServerProvider {
   readonly getSnapshot: Effect.Effect<ServerProvider>;
   /** True while getSnapshot still returns the placeholder from before the first completed check. */
   readonly isAwaitingFirstCheck?: Effect.Effect<boolean>;
+  /**
+   * When the last finished sign-in through T3 changed the login, for providers whose snapshot can
+   * look the same for another account. Stays undefined until that sign-in ends.
+   */
+  readonly signedInAt?: Effect.Effect<number | undefined>;
   readonly refresh: Effect.Effect<ServerProvider>;
   /** `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads. */
   readonly refreshUsage?: (options?: {

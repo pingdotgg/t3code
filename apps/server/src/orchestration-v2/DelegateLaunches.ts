@@ -310,6 +310,29 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
+// The login may be another account now. Wait briefly if its own usage reading can still come, then
+// resume slowly in case it is out of quota too.
+function dropHoldsBefore(
+  account: Account,
+  { usageLimits }: ServerProvider,
+  signedInAt: number,
+  now: number,
+) {
+  let dropped = false;
+  if (account.quota && account.quota.at <= signedInAt) {
+    if (usageLimits?.windows.length === 0) dropped = delete account.quota;
+    else if (account.quota.at < signedInAt) {
+      const probeUntil = now + OBSERVATION_MS;
+      account.quota = { auth: undefined, at: signedInAt, reset: 0, probeUntil };
+      dropped = true;
+    }
+  }
+  for (const [id, { at }] of account.modelResets) {
+    if (at < signedInAt) dropped = account.modelResets.delete(id);
+  }
+  if (dropped) limit(account, now);
+}
+
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
     model &&
@@ -480,10 +503,15 @@ const make = Effect.gen(function* () {
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
     snapshots: readonly ServerProvider[],
   ) {
-    const sources = new Map<ProviderInstanceId, { key: string; provider: ServerProvider }>();
+    const sources = new Map<
+      ProviderInstanceId,
+      { key: string; provider: ServerProvider; signedInAt: number }
+    >();
     for (const snapshot of snapshots) {
       const { key, provider } = yield* accountKey(snapshot.instanceId, snapshot);
-      sources.set(snapshot.instanceId, { key, provider: provider ?? snapshot });
+      const instance = yield* instances.getInstance(snapshot.instanceId);
+      const signedInAt = (yield* instance?.snapshot.signedInAt ?? Effect.undefined) ?? 0;
+      sources.set(snapshot.instanceId, { key, provider: provider ?? snapshot, signedInAt });
     }
     const latest = new Map<string, UsageReport[]>();
     for (const report of sources.values().flatMap(({ provider }) => usageReports(provider))) {
@@ -617,6 +645,10 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
+          for (const { key, provider, signedInAt } of sources.values()) {
+            const account = accounts.get(key);
+            if (account) dropHoldsBefore(account, provider, signedInAt, now);
+          }
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -826,15 +858,16 @@ const make = Effect.gen(function* () {
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
           const launch = account.launches.get(attemptId);
+          const now = yield* Clock.currentTimeMillis;
           if (
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
+            quotaDeadline(account.quota) > now ||
             modelBlocked(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;
-          const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&
@@ -892,10 +925,14 @@ const make = Effect.gen(function* () {
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
-      const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
+      const known = sources.get(instanceId);
+      // A late refusal of the previous login.
+      if (known && at < known.signedInAt) return yield* signal;
+      const source = known ?? (yield* accountKey(instanceId));
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
+      if (known) dropHoldsBefore(account, known.provider, known.signedInAt, now);
       for (const report of current ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;

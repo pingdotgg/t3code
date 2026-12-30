@@ -107,6 +107,8 @@ export interface AntigravityAuthOptions<
     result: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     runtime: Runtime,
   ) => Effect.Effect<void>;
+  /** Runs after a successful sign-in, once `withProcess` accepts new processes again. */
+  readonly onSignInFinished?: Effect.Effect<void>;
   readonly onSignedOut: Effect.Effect<void>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
   readonly usesBrowser?: boolean;
@@ -287,6 +289,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
               : "Connected to Antigravity."
             : safeAuthFailure(result.cause, usesBrowser),
         });
+        if (Exit.isSuccess(result)) yield* options.onSignInFinished ?? Effect.void;
       }),
     );
 
