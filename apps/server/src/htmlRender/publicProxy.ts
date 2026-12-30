@@ -244,8 +244,9 @@ export const publicProxy = Effect.gen(function* () {
                   client.once("close", () => socket.destroy());
                   relay(track(socket));
                   // After a clean end, let a slow browser read what is still queued.
+                  // Otherwise reset, so a cut response does not look complete.
                   socket.once("close", () =>
-                    socket.readableEnded ? client.resume() : client.destroy(),
+                    socket.readableEnded ? client.resume() : client.resetAndDestroy(),
                   );
                 });
                 connecting.end();

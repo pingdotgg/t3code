@@ -95,7 +95,10 @@ describe("publicProxy", () => {
           socket.write("HTTP/1.1 200 OK\r\n\r\nhello");
           socket.on("data", (bytes) => socket.write(bytes));
           socket.once("close", () => disconnected.resolve());
-        } else if (requests.length === 3) socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+        } else if (requests.length === 3) {
+          socket.write("HTTP/1.1 200 OK\r\n\r\n");
+          socket.once("data", () => (socket as NodeNet.Socket).resetAndDestroy());
+        } else if (requests.length === 4) socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
         else {
           socket.once("close", () => closed.resolve());
           deadline.abort();
@@ -122,6 +125,13 @@ describe("publicProxy", () => {
       expect(tunnel.body).toBe("helloping");
       tunnel.socket.resetAndDestroy();
       yield* Effect.promise(() => disconnected.promise);
+      const broken = yield* connectThrough(port, ipv4Target("192.0.2.3", 80));
+      expect(broken.code).toBe(0);
+      const brokenError = Promise.withResolvers<NodeJS.ErrnoException | undefined>();
+      broken.socket.once("error", brokenError.resolve);
+      broken.socket.once("close", () => brokenError.resolve(undefined));
+      broken.socket.write("x");
+      expect((yield* Effect.promise(() => brokenError.promise))?.code).toBe("ECONNRESET");
       for (const [target, expected] of [
         [ipv4Target("127.0.0.1", 80), 2],
         [ipv6Target("2001:db8::1", 443), 5],
@@ -136,6 +146,7 @@ describe("publicProxy", () => {
       expect(requests).toEqual([
         "192.0.2.1:443",
         "[2001:db8::5]:443",
+        "192.0.2.3:80",
         "[2001:db8:0:0:0:0:0:1]:443",
         "192.0.2.2:80",
       ]);
