@@ -1,4 +1,5 @@
 import {
+  type PullRequestMergeability,
   resolvePullRequestAuthorFilter,
   type PullRequestCapabilities,
   type PullRequestListState,
@@ -6,6 +7,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import {
+  type ProviderChangeRequest,
   PullRequestProviderError,
   tailLogLines,
   type ProviderChangeRequestDetail,
@@ -332,16 +334,14 @@ export const make = Effect.gen(function* () {
     return { checks: Json.toChecks({ runs, jobs, required }), merge };
   });
 
+  const mergeabilityOf = (conflicts: boolean | null): PullRequestMergeability =>
+    conflicts === null ? "unknown" : conflicts ? "conflicting" : "mergeable";
+
   const toSummary = (pull: Json.SourcePullDetail, input: ProviderRepositoryRef) => ({
     ...Json.toChangeRequest(pull, input),
     ...(pull.headSha === null ? {} : { headSha: pull.headSha }),
     mergedAt: pull.mergedAt === null ? null : Json.iso(pull.mergedAt),
-    mergeability:
-      pull.mergeable === true
-        ? ("mergeable" as const)
-        : pull.mergeable === false
-          ? ("conflicting" as const)
-          : ("unknown" as const),
+    mergeability: mergeabilityOf(pull.mergeable === null ? null : !pull.mergeable),
     autoMergeEnabled: pull.autoMerge != null,
     ...(pull.autoMerge?.method === "merge" || pull.autoMerge?.method === "squash"
       ? { autoMergeMethod: pull.autoMerge.method }
@@ -409,15 +409,15 @@ export const make = Effect.gen(function* () {
         if (label?.length === 1) filters.set("label", label[0]!);
         if (input.filters?.draft !== undefined)
           filters.set("draft", input.filters.draft === "only" ? "true" : "false");
-        const limit = Math.max(1, input.limit);
-        const readListing = (cursor: string | undefined) =>
+        const states = listState(input.state);
+        const readRows = (narrowed: URLSearchParams, limit: number, cursor: string | undefined) =>
           Listing.readMerged({
-            states: listState(input.state),
+            states,
             cursor,
             limit,
             maxPages: PAGE_LIMIT,
             readPage: (state, page) => {
-              const query = new URLSearchParams(filters);
+              const query = new URLSearchParams(narrowed);
               query.set("state", state);
               if (page !== null) query.set("cursor", page);
               return read(
@@ -429,21 +429,69 @@ export const make = Effect.gen(function* () {
             },
             keep: (pull) => input.state === "all" || pull.state === input.state,
           });
+        const readListing = (cursor: string | undefined) =>
+          readRows(filters, Math.max(1, input.limit), cursor);
         // Scan ahead so callers usually get a visible row before they need to request another page.
         let listing = yield* readListing(input.cursor?.resumeAfter);
         for (let scans = 1; listing.items.length === 0 && listing.next !== null; scans++) {
           if (scans >= PAGE_LIMIT) break;
           listing = yield* readListing(listing.next);
         }
-        // List rows name no base, which the list shows, so each delivered row is read in full.
-        const details = yield* Effect.forEach(
+        let complete = listing.items.filter(
+          (pull) =>
+            pull.base !== undefined &&
+            pull.headSha !== undefined &&
+            pull.buckets?.conflicts !== undefined,
+        );
+        // Rows do not say whose review was requested, so one narrowed listing finds the viewer's.
+        const findRequests = input.involvement === "all" && input.brief !== true;
+        // So few rows cost no more to read one by one.
+        if (findRequests && complete.length <= states.length) complete = [];
+        const requests =
+          findRequests && complete.length > 0
+            ? yield* readRows(
+                new URLSearchParams([...filters, ["reviewRequested", "@me"]]),
+                Number.POSITIVE_INFINITY,
+                undefined,
+              ).pipe(
+                Effect.catchIf(
+                  (error) => error.reason !== "unauthenticated" && error.reason !== "rate-limited",
+                  (error) =>
+                    Effect.logWarning("TanStack Source review requests could not be read", {
+                      repository: input.repository,
+                      reason: error.reason,
+                    }).pipe(Effect.as({ items: [], next: null })),
+                ),
+              )
+            : { items: input.involvement === "reviewing" ? complete : [], next: null };
+        const requested = new Set(requests.items.map((pull) => pull.number));
+        const oldest = requests.items.at(-1);
+        const shownAsRows = new Set(
+          complete.filter(
+            (pull) =>
+              requests.next === null ||
+              requested.has(pull.number) ||
+              (oldest !== undefined && pull.createdAt > oldest.createdAt),
+          ),
+        );
+        const items = yield* Effect.forEach(
           listing.items,
-          (pull) => readPull("listChangeRequests", { ...input, number: pull.number }),
+          (pull): Effect.Effect<ProviderChangeRequest, PullRequestProviderError> =>
+            shownAsRows.has(pull)
+              ? Effect.succeed({
+                  ...Json.toChangeRequest(pull, input),
+                  ...(pull.headSha ? { headSha: pull.headSha } : {}),
+                  mergeability: mergeabilityOf(pull.buckets?.conflicts ?? null),
+                  reviewRequestLogins: requested.has(pull.number) ? [input.viewer] : [],
+                })
+              : readPull("listChangeRequests", { ...input, number: pull.number }).pipe(
+                  Effect.map((detail) => toSummary(detail, input)),
+                ),
           { concurrency: 8 },
         );
         return {
           ...(listing.next === null ? {} : { resumeAfter: listing.next }),
-          items: details.map((pull) => toSummary(pull, input)),
+          items,
           truncated: listing.next !== null,
           continues: listing.next !== null,
         };
