@@ -1254,9 +1254,13 @@ const make = Effect.gen(function* () {
   const refusals = new Map<string, number>();
   /**
    * Sends each result the copy left behind still owes to the thread that continues it. Fails while
-   * one is left open. One that can never get there is disposed, which leaves a notice on this copy.
+   * one is left open. One that can never get there, or any with `giveUp`, is disposed, which
+   * leaves a notice on this copy.
    */
-  const sendOpenResults = Effect.fn("ThreadHandoff.sendOpenResults")(function* (id: ThreadId) {
+  const sendOpenResults = Effect.fn("ThreadHandoff.sendOpenResults")(function* (
+    id: ThreadId,
+    giveUp = false,
+  ) {
     const thread = yield* threads.getThreadShell(id);
     const handoff = thread?.handoff;
     // A policy that turns links off lasts until a restart.
@@ -1283,6 +1287,7 @@ const make = Effect.gen(function* () {
         });
       });
       if (!isOwed(task)) return yield* close("acknowledge");
+      if (giveUp) return yield* close("dispose");
       const scope = { ...scopeFor(thread), requestNamespace: `handoff-result:${key}` };
       const sent = yield* Effect.suspend(() =>
         forwarding.call(scope, ThreadSendTool, handoff.environmentId, {
@@ -1315,8 +1320,11 @@ const make = Effect.gen(function* () {
     sendOpenResults(threadId).pipe(
       sendSlots.withPermits(1),
       Effect.tapError((cause) => Effect.logWarning("A result waits to follow its thread", cause)),
-      // About a week. What is still open then is asked again when the server starts.
+      // About a week.
       Effect.retry({ schedule: resendBackoff, times: 2_000 }),
+      Effect.catch(() => sendOpenResults(threadId, true)),
+      // A task that runs again, or a failed read or write here, starts over.
+      Effect.retry({ schedule: resendBackoff, times: 10 }),
       FiberMap.run(sending, threadId),
       Effect.asVoid,
     );
