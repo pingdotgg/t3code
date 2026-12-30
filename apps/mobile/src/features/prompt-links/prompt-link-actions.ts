@@ -25,17 +25,21 @@ function replaceDraftWithPrompt(draftKey: string, text: string): void {
 export async function applyLinkedPromptToThreadDraft(
   draftKey: string,
   prompt: LinkedPrompt,
+  signal?: AbortSignal,
 ): Promise<void> {
   const m = await getMessages();
+  if (signal?.aborted) return;
   try {
     await waitForComposerDraftsLoaded();
   } catch {
+    if (signal?.aborted) return;
     Dialog.alert(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
     return;
   }
+  if (signal?.aborted) return;
   const notice = promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }, m);
   const draft = getComposerDraftSnapshot(draftKey);
   const action = linkedThreadDraftAction(draft.text, prompt.text, draft.attachments.length > 0);
@@ -49,6 +53,7 @@ export async function applyLinkedPromptToThreadDraft(
     {
       text: m(msg({ context: "verb, replaces the draft" })`Replace`),
       onPress: () => {
+        if (signal?.aborted) return;
         // A voice note belongs to the replaced draft; dictation still goes into the new text.
         const { session } = appAtomRegistry.get(voiceInputAtom);
         if (session.getSnapshot().rawAudio) session.cancel(draftKey);

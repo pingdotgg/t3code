@@ -390,3 +390,33 @@ it("returns the picked model with the edit's text when the run starts", () => {
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
 });
+
+it("keeps the drafts file intact until a failed read can be retried", async () => {
+  await flushComposerDrafts();
+  vi.resetModules();
+  const read = vi
+    .fn(async () => '{"version":1,"drafts":{"env:keep":{"text":"Saved"}}}')
+    .mockRejectedValueOnce(new Error("File locked"))
+    .mockResolvedValueOnce("invalid JSON");
+  const write = vi.fn(async (_name: string, _text: string) => {});
+  vi.doMock("../platform/native.ts", () => ({
+    t3Platform: () => ({ readDocumentFile: read, writeDocumentFile: write }),
+  }));
+  try {
+    const drafts = await import("./composerDrafts.ts");
+    await expect(drafts.waitForComposerDraftsLoaded()).rejects.toThrow();
+    expect(appAtomRegistry.get(drafts.composerDraftsReadyAtom)).toBe(true);
+    drafts.setComposerDraftText("env:new", "Typed offline");
+    await drafts.flushComposerDrafts();
+    expect(write).not.toHaveBeenCalled();
+
+    drafts.setComposerDraftText("env:new", "Edited offline");
+    await drafts.flushComposerDrafts();
+    expect(JSON.parse(write.mock.lastCall![1]).drafts).toMatchObject({
+      "env:keep": { text: "Saved" },
+      "env:new": { text: "Edited offline" },
+    });
+  } finally {
+    vi.doUnmock("../platform/native.ts");
+  }
+});

@@ -140,11 +140,12 @@ function mergeNewChatPicks(
   };
 }
 
-function load() {
+/** Links and writes require a successful read. A failed attempt can be retried. */
+export function waitForComposerDraftsLoaded(): Promise<void> {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
+      if (document?._tag === "None") throw new Error("Invalid composer drafts file");
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
@@ -182,6 +183,13 @@ function load() {
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+    })
+    .catch((error) => {
+      loading = undefined;
+      // Keep the composer usable in memory. Links and saves must retry the read first.
+      const current = appAtomRegistry.get(state);
+      if (!current.ready) appAtomRegistry.set(state, { ...current, ready: true });
+      throw error;
     });
   return loading;
 }
@@ -189,7 +197,7 @@ function load() {
 function save() {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
-    .then(load)
+    .then(waitForComposerDraftsLoaded)
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
@@ -253,8 +261,8 @@ export function flushComposerDrafts(): Promise<void> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
   const current = appAtomRegistry.get(state);
+  if (!current.ready) void prepareComposerDrafts();
   appAtomRegistry.set(state, {
     ...current,
     drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_DRAFT) },
@@ -266,14 +274,17 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
-export function waitForComposerDraftsLoaded(): Promise<void> {
-  return load();
+/** Background callers can keep editing in memory when storage is unavailable. */
+export function prepareComposerDrafts(): Promise<boolean> {
+  return waitForComposerDraftsLoaded().then(
+    () => true,
+    () => false,
+  );
 }
 
-/** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
+/** Whether the composer can take its initial text, including after a failed read. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  if (!appAtomRegistry.get(state).ready) void prepareComposerDrafts();
   return useAtomValue(state, (value) => value.ready);
 }
 
@@ -353,7 +364,7 @@ export function moveComposerDraft(from: string, to: string): void {
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
+  await waitForComposerDraftsLoaded();
   for (const message of unsentMessages) {
     if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
   }

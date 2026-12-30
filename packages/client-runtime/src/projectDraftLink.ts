@@ -110,8 +110,8 @@ function draftProjectAtom(
       return "unavailable";
     if (phase !== "connected") return "pending";
     const shell = get(sources.environmentShell.stateValueAtom(environmentId));
-    if (Option.isSome(shell.error)) return "unavailable";
-    if (shell.status !== "live" || Option.isNone(shell.snapshot)) return "pending";
+    if (Option.isSome(shell.error) || shell.status !== "live" || Option.isNone(shell.snapshot))
+      return "pending";
     const project = shell.snapshot.value.projects.find((candidate) => candidate.id === projectId);
     if (!project || project.archivedAt != null) return "unavailable";
     const session = get(sources.environmentSession.sessionStateValueAtom(environmentId));

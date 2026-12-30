@@ -61,6 +61,7 @@ import {
 } from "./prompt-link-model.ts";
 
 type LinkedDraftRequest = {
+  readonly signal: AbortSignal;
   readonly prompt: LinkedPrompt | null;
   readonly provider: string | null;
   readonly model: string | null;
@@ -91,10 +92,13 @@ const shellsSettledAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:prompt-link-shells-settled"));
 
+let resolving: AbortController | undefined;
 let pendingLink: string | null = null;
 let stopWaitingForShells: (() => void) | null = null;
 
 function dropPendingLink(): void {
+  resolving?.abort();
+  resolving = undefined;
   pendingLink = null;
   stopWaitingForShells?.();
   stopWaitingForShells = null;
@@ -135,7 +139,8 @@ export function resolvePendingNewTaskPromptLink(nav: NewTaskPromptLinkNavigation
   if (step.pending === null) dropPendingLink();
   else pendingLink = step.pending;
   if (step.resolve !== null) {
-    resolveLink(step.resolve, nav);
+    resolving = new AbortController();
+    void resolveLink(step.resolve, nav, resolving.signal);
   } else if (step.pending !== null) {
     stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
       if (settled) resolvePendingNewTaskPromptLink(nav);
@@ -169,7 +174,7 @@ function writeDraft(
 function openExistingThread(
   nav: NewTaskPromptLinkNavigation,
   thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId },
-  prompt: LinkedDraftRequest["prompt"],
+  { prompt, signal }: LinkedDraftRequest,
 ) {
   nav.openThread(thread.environmentId, thread.id);
   if (prompt) {
@@ -177,6 +182,7 @@ function openExistingThread(
       { environmentId: thread.environmentId, threadId: thread.id },
       prompt,
       promptLinkNotice({ hiddenCharacters: prompt.hiddenCharacters }),
+      signal,
     );
   }
 }
@@ -221,12 +227,14 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   try {
     await waitForComposerDraftsLoaded();
   } catch {
+    if (request.signal.aborted) return;
     alert(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
     return;
   }
+  if (request.signal.aborted) return;
   let pullRequestUnavailable: number | null = null;
   let draft = appAtomRegistry.get(newChatDraftAtom);
   if (request.pullRequest) {
@@ -245,6 +253,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
         },
       }),
     );
+    if (request.signal.aborted) return;
     if (detail._tag === "Success") {
       draft = beginNewChatFromPullRequest({
         environmentId: project.environmentId,
@@ -306,6 +315,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     { environmentId, input: {} },
     { reportFailure: false },
   );
+  if (request.signal.aborted) return;
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -357,7 +367,11 @@ function cloneRepository(
   );
 }
 
-function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
+async function resolveLink(
+  linkSearch: string,
+  nav: NewTaskPromptLinkNavigation,
+  signal: AbortSignal,
+) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
   if (!parsed.ok) {
@@ -365,15 +379,16 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
     return;
   }
   const link = parsed.value;
+  const { prompt } = link;
   const request: LinkedDraftRequest =
     link.kind === "new"
-      ? { prompt: link.prompt, provider: link.provider, model: link.model, pullRequest: null }
-      : { prompt: link.prompt, provider: null, model: null, pullRequest: link.pullRequest };
+      ? { signal, prompt, provider: link.provider, model: link.model, pullRequest: null }
+      : { signal, prompt, provider: null, model: null, pullRequest: link.pullRequest };
 
   if (link.kind === "pull-request") {
     const thread = findPromptLinkPullRequestThread(threads, link.pullRequest);
     if (thread) {
-      openExistingThread(nav, thread, link.prompt);
+      openExistingThread(nav, thread, request);
       return;
     }
   }
@@ -399,11 +414,10 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
-    void (async () => {
-      const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
-      if (thread) openExistingThread(nav, thread, request.prompt);
-      else await openProjectDraft(project, request);
-    })();
+    const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
+    if (signal.aborted) return;
+    if (thread) openExistingThread(nav, thread, request);
+    else await openProjectDraft(project, request);
     return;
   }
 
@@ -419,6 +433,7 @@ function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
     "",
     buttons,
   ).then((index) => {
+    if (signal.aborted) return;
     if (request.prompt) {
       if (index === 1) void openScratchDraft(request);
       else if (index === 2) cloneRepository(nav, repository, request);

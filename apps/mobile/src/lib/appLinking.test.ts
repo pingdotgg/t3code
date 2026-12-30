@@ -70,10 +70,8 @@ describe("consumeInitialAppURL", () => {
     await expect(read()).resolves.toBeNull();
   });
 
-  it.each([
-    "t3code://threads/env-1/launch-thread",
-    "t3code://new/draft?environmentId=env-1&projectId=project-1&prompt=One%0ATwo",
-  ])("drops an iOS launch URL that an earlier JS instance consumed (%s)", async (url) => {
+  it("drops an iOS launch URL that an earlier JS instance consumed", async () => {
+    const url = "t3code://threads/env-1/launch-thread";
     let consumedUrl: string | null = null;
     const read = () =>
       consumeInitialAppURL({

@@ -70,6 +70,7 @@ const NEW_TASK_ROUTE = "NewTaskProject";
 const NEW_TASK_ROUTES = [NEW_TASK_ROUTE];
 
 type LinkedDraftRequest = {
+  readonly signal: AbortSignal;
   readonly prompt: LinkedPrompt | null;
   readonly provider: string | null;
   readonly model: string | null;
@@ -92,6 +93,7 @@ const shellsSettledAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("mobile:prompt-link-shells-settled"));
 
+let resolving: AbortController | undefined;
 let pendingLink: string | null = null;
 let stopWaitingForShells: (() => void) | null = null;
 let projectLink: { search: string; routeKey?: string; cancel?: () => void } | null = null;
@@ -172,8 +174,10 @@ export function resolvePendingNewTaskPromptLink(state: NavigationState | undefin
   });
   if (step.pending === null) dropPendingLink();
   else pendingLink = step.pending;
-  if (step.resolve !== null) void resolveLink(step.resolve);
-  else if (step.pending !== null) {
+  if (step.resolve !== null) {
+    resolving = new AbortController();
+    void resolveLink(step.resolve, resolving.signal);
+  } else if (step.pending !== null) {
     stopWaitingForShells ??= appAtomRegistry.subscribe(shellsSettledAtom, (settled) => {
       if (settled) resolvePendingNewTaskPromptLink(rootNavigationRef.getRootState());
     });
@@ -181,6 +185,8 @@ export function resolvePendingNewTaskPromptLink(state: NavigationState | undefin
 }
 
 function dropPendingLink(): void {
+  resolving?.abort();
+  resolving = undefined;
   projectLink?.cancel?.();
   projectLink = null;
   pendingLink = null;
@@ -224,7 +230,7 @@ function writeDraft(
 
 function openThread(
   thread: { readonly environmentId: EnvironmentId; readonly id: ThreadId },
-  prompt: LinkedDraftRequest["prompt"],
+  { prompt, signal }: LinkedDraftRequest,
 ) {
   dispatchFromNewTask(
     StackActions.replace("Thread", {
@@ -233,7 +239,11 @@ function openThread(
     }),
   );
   if (prompt) {
-    void applyLinkedPromptToThreadDraft(scopedThreadKey(thread.environmentId, thread.id), prompt);
+    void applyLinkedPromptToThreadDraft(
+      scopedThreadKey(thread.environmentId, thread.id),
+      prompt,
+      signal,
+    );
   }
 }
 
@@ -278,49 +288,52 @@ async function findServerPullRequestThread(
 
 async function openProjectDraft(project: EnvironmentProject, request: LinkedDraftRequest) {
   const m = await getMessages();
+  if (request.signal.aborted) return;
   try {
     await waitForComposerDraftsLoaded();
   } catch {
+    if (request.signal.aborted) return;
     Dialog.alert(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
     return;
   }
+  if (request.signal.aborted) return;
+  const detail = request.pullRequest
+    ? await runQuery(
+        composerPullRequests.detail({
+          environmentId: project.environmentId,
+          input: {
+            projectId: project.id,
+            // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
+            // other hosts name theirs; Azure needs it to match a repository by its full path.
+            ...(request.pullRequest.repository.host === "github.com"
+              ? {}
+              : { host: request.pullRequest.repository.host }),
+            repository: request.pullRequest.repository.path,
+            number: request.pullRequest.number,
+          },
+        }),
+      )
+    : null;
+  if (request.signal.aborted) return;
   const draftKey = createNewTaskDraft({
     environmentId: project.environmentId,
     projectId: project.id,
   });
-  let pullRequestUnavailable: number | null = null;
-  if (request.pullRequest) {
-    const detail = await runQuery(
-      composerPullRequests.detail({
-        environmentId: project.environmentId,
-        input: {
-          projectId: project.id,
-          // A GitHub link can match a checkout of its git.cafe mirror, on another host, so only
-          // other hosts name theirs; Azure needs it to match a repository by its full path.
-          ...(request.pullRequest.repository.host === "github.com"
-            ? {}
-            : { host: request.pullRequest.repository.host }),
-          repository: request.pullRequest.repository.path,
-          number: request.pullRequest.number,
-        },
-      }),
-    );
-    if (detail._tag === "Success") {
-      updateComposerDraftSettings(draftKey, {
-        workspaceSelection: {
-          mode: "worktree",
-          branch: detail.value.headBranch,
-          worktreePath: null,
-          startFromOrigin: false,
-          pullRequestReference: detail.value.url,
-        },
-      });
-    } else {
-      pullRequestUnavailable = request.pullRequest.number;
-    }
+  const pullRequestUnavailable =
+    detail?._tag === "Failure" ? (request.pullRequest?.number ?? null) : null;
+  if (detail?._tag === "Success") {
+    updateComposerDraftSettings(draftKey, {
+      workspaceSelection: {
+        mode: "worktree",
+        branch: detail.value.headBranch,
+        worktreePath: null,
+        startFromOrigin: false,
+        pullRequestReference: detail.value.url,
+      },
+    });
   }
   const modelUnavailable = writeDraft(draftKey, project.environmentId, request);
   dispatchFromNewTask(
@@ -350,6 +363,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 
 async function openScratchDraft(request: LinkedDraftRequest) {
   const m = await getMessages();
+  if (request.signal.aborted) return;
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
@@ -377,6 +391,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     { environmentId, input: {} },
     { reportFailure: false },
   );
+  if (request.signal.aborted) return;
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -393,6 +408,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
 }
 
 function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest, m: M) {
+  if (request.signal.aborted) return;
   // The clone screen lets the user pick another environment before cloning.
   const environmentId =
     appAtomRegistry.get(environmentProjects.projectsAtom)[0]?.environmentId ??
@@ -434,12 +450,9 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
   );
 }
 
-async function resolveLink(linkSearch: string) {
+async function resolveLink(linkSearch: string, signal: AbortSignal) {
   const m = await getMessages();
-  if (
-    pendingLink !== null ||
-    !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused
-  )
+  if (signal.aborted || !findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE)?.focused)
     return;
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
@@ -448,15 +461,16 @@ async function resolveLink(linkSearch: string) {
     return;
   }
   const link = parsed.value;
+  const { prompt } = link;
   const request: LinkedDraftRequest =
     link.kind === "new"
-      ? { prompt: link.prompt, provider: link.provider, model: link.model, pullRequest: null }
-      : { prompt: link.prompt, provider: null, model: null, pullRequest: link.pullRequest };
+      ? { signal, prompt, provider: link.provider, model: link.model, pullRequest: null }
+      : { signal, prompt, provider: null, model: null, pullRequest: link.pullRequest };
 
   if (link.kind === "pull-request") {
     const thread = findPromptLinkPullRequestThread(threads, link.pullRequest);
     if (thread) {
-      openThread(thread, link.prompt);
+      openThread(thread, request);
       return;
     }
   }
@@ -482,11 +496,10 @@ async function resolveLink(linkSearch: string) {
   const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
-    void (async () => {
-      const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
-      if (thread) openThread(thread, request.prompt);
-      else await openProjectDraft(project, request);
-    })();
+    const thread = pullRequest && (await findServerPullRequestThread(projects, pullRequest));
+    if (signal.aborted) return;
+    if (thread) openThread(thread, request);
+    else await openProjectDraft(project, request);
     return;
   }
   Dialog.alert(

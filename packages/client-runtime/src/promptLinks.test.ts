@@ -14,7 +14,11 @@ import {
   PrimaryConnectionTarget,
   type SupervisorConnectionState,
 } from "./connection/model.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./state/environmentShells.ts";
+import {
+  EMPTY_SHELL_STATE,
+  ShellSyncError,
+  type EnvironmentShellState,
+} from "./state/environmentShells.ts";
 import { v2Project, v2ShellSnapshot } from "./state/orchestrationV2TestFixtures.ts";
 import { openProjectDraftLink, parseProjectDraftLink } from "./projectDraftLink.ts";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -373,7 +377,11 @@ describe("targeted draft links", () => {
           connection,
           AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connecting" }),
         );
-        registry.set(shell, { ...live, status: "cached" });
+        registry.set(shell, {
+          ...live,
+          status: "cached",
+          error: Option.some(new ShellSyncError({ cause: new Error("Stream disconnected") })),
+        });
       }
       fixture.start();
       if (launch === "cold") {

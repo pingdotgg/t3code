@@ -70,7 +70,7 @@ import {
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
-  waitForComposerDraftsLoaded,
+  prepareComposerDrafts,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -415,7 +415,7 @@ const unsentDraftKeysAtom = Atom.make((get) => {
 
 /** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
-  void waitForComposerDraftsLoaded();
+  void prepareComposerDrafts();
   void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,

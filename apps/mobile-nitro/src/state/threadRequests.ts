@@ -25,7 +25,7 @@ import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy
 import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
-import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
+import { readComposerDraft, prepareComposerDrafts } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
@@ -52,7 +52,7 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
   if (unsentAnswers.length > 0) {
-    void waitForComposerDraftsLoaded().then(() => {
+    void prepareComposerDrafts().then(() => {
       const text = readComposerDraft(`${environmentId}:${threadId}`).text;
       queueComposerDraft(
         { environmentId, threadId },
@@ -106,7 +106,7 @@ export function selectUserInputOption(
   });
   // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
   if (displaced) {
-    void waitForComposerDraftsLoaded().then(() => {
+    void prepareComposerDrafts().then(() => {
       const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
       queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
     });
