@@ -94,7 +94,7 @@ export class AgentDeviceCloseError extends Schema.TaggedError<AgentDeviceCloseEr
     session: Schema.String,
     reason: Schema.Literals(["refused", "timeout"]),
     diagnostics: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
-    cause: Schema.optional(Schema.Defect()),
+    cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
@@ -128,6 +128,7 @@ export const releaseAgentDeviceSession =
               session,
               reason: "refused",
               diagnostics: boundDiagnostics(body.error.message),
+              cause: body.error,
             })
           : Effect.void,
       ),
