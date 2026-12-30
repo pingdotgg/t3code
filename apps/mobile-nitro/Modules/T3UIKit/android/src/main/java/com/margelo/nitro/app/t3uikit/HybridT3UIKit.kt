@@ -860,7 +860,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   private fun wireSecretPromptInputs(
     inputs: List<EditText>,
-    allFilled: () -> Boolean,
+    canSubmit: () -> Boolean,
+    firstMissingInput: () -> EditText?,
     onTextChanged: () -> Unit,
     onConfirm: () -> Unit,
   ) {
@@ -874,7 +875,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     inputs.forEachIndexed { index, input ->
       input.addTextChangedListener(watcher)
       input.setOnEditorActionListener { _, actionId, event ->
-        val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER
+        val isEnter =
+          event?.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (
           actionId != EditorInfo.IME_ACTION_NEXT &&
           actionId != EditorInfo.IME_ACTION_DONE &&
@@ -882,15 +885,17 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         ) {
           return@setOnEditorActionListener false
         }
-        if (event != null && event.action != KeyEvent.ACTION_DOWN) {
+        // Consume Enter DOWN without moving focus so TextView delivers the matching UP to this
+        // same view instead of advancing focus a second time on the newly focused field.
+        if (event != null && (event.action != KeyEvent.ACTION_UP || event.isCanceled)) {
           return@setOnEditorActionListener true
         }
         if (index < inputs.lastIndex) {
           inputs[index + 1].requestFocus()
-        } else if (allFilled()) {
+        } else if (canSubmit()) {
           onConfirm()
         } else {
-          inputs.firstOrNull { it.text.isNullOrBlank() }?.requestFocus()
+          firstMissingInput()?.requestFocus()
         }
         true
       }
@@ -914,8 +919,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           }
           var resolved = false
           val (scroll, inputs) = buildSecretPromptContent(activity, fields)
-          fun allFilled(): Boolean =
-            inputs.isNotEmpty() && inputs.all { !it.text.isNullOrBlank() }
+          fun canSubmit(): Boolean {
+            var hasValue = false
+            for (index in fields.indices) {
+              val filled = !inputs[index].text.isNullOrBlank()
+              if (filled) {
+                hasValue = true
+              } else if (fields[index].optional != true) {
+                return false
+              }
+            }
+            return hasValue
+          }
+          fun firstMissingInput(): EditText? =
+            fields.indices.firstOrNull { index ->
+              fields[index].optional != true && inputs[index].text.isNullOrBlank()
+            }?.let { inputs[it] }
+              ?: inputs.firstOrNull { it.text.isNullOrBlank() }
           fun clearInputs() {
             for (input in inputs) input.text?.clear()
           }
@@ -944,7 +964,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           val positiveButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
           val negativeButton = dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
           fun confirmAndDismiss() {
-            if (resolved || !allFilled()) return
+            if (resolved || !canSubmit()) return
             resolved = true
             val values = inputs.map { it.text?.toString() ?: "" }.toTypedArray()
             // Emptied before the dialog closes so autofill never offers to save typed secrets.
@@ -971,11 +991,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           )
           wireSecretPromptInputs(
             inputs = inputs,
-            allFilled = ::allFilled,
-            onTextChanged = { if (!resolved) positiveButton?.isEnabled = allFilled() },
+            canSubmit = ::canSubmit,
+            firstMissingInput = ::firstMissingInput,
+            onTextChanged = { if (!resolved) positiveButton?.isEnabled = canSubmit() },
             onConfirm = ::confirmAndDismiss,
           )
-          positiveButton?.isEnabled = allFilled()
+          positiveButton?.isEnabled = canSubmit()
           inputs.firstOrNull()?.requestFocus()
           cont.invokeOnCancellation {
             mainHandler.post {

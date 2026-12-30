@@ -350,10 +350,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         }
         confirm.isEnabled = false
         let validate = UIAction { [weak alert, weak confirm] _ in
-          confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            } ?? false
+          let textFields = alert?.textFields ?? []
+          guard textFields.count == fields.count else {
+            confirm?.isEnabled = false
+            return
+          }
+          var hasValue = false
+          for (field, textField) in zip(fields, textFields) {
+            let filled =
+              !(textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if filled {
+              hasValue = true
+            } else if field.optional != true {
+              confirm?.isEnabled = false
+              return
+            }
+          }
+          confirm?.isEnabled = hasValue
         }
         for field in fields {
           alert.addTextField { textField in
