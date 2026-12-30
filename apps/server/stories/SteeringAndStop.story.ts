@@ -550,6 +550,18 @@ describe("Spec: Steering & Completion Races", () => {
         }),
         Story.succeed(Provider.respondToRuntimeRequest),
 
+        Story.emit(Provider.approvalRequest(t1, { id: "req-redirect" })),
+        Story.when(
+          Thread.respond(t1, "req-redirect", { decision: "decline", messageFollows: true }),
+        ),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: RuntimeRequestId.make("req-redirect"),
+          decision: "decline",
+          messageFollows: true,
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+
         // A pending live request expires when its session stream ends; responding afterwards is rejected.
         Story.emit(Provider.approvalRequest(t1, { id: "req-expired", supportsFeedback: true })),
         Story.emit(Provider.streamEnded(t1)),

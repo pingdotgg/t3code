@@ -68,10 +68,10 @@ describe("declining approvals before sending", () => {
       id === requestId ? firstResponse : AsyncResult.success(undefined),
     );
     const submission = declinePendingApprovals([approval, second], respond);
-    expect(respond.mock.calls).toEqual([[requestId, "decline"]]);
+    expect(respond.mock.calls).toEqual([[requestId, "decline", undefined, true]]);
     resolve(AsyncResult.success(undefined));
     await expect(submission).resolves.toBe(true);
-    expect(respond).toHaveBeenNthCalledWith(2, second.requestId, "decline");
+    expect(respond).toHaveBeenNthCalledWith(2, second.requestId, "decline", undefined, true);
   });
 
   it("blocks submission when a decline fails", async () => {

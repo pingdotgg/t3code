@@ -770,6 +770,8 @@ export interface ProviderAdapterRuntimeRequestResponseInput {
   readonly requestId: RuntimeRequestId;
   readonly decision?: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** The user's own message comes next, so a decline must not send the agent on with the old task. */
+  readonly messageFollows?: boolean;
   readonly answers?: ProviderUserInputAnswers;
 }
 

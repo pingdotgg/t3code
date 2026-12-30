@@ -4181,6 +4181,8 @@ export const OrchestrationV2Command = Schema.Union([
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
+    /** The user declined to redirect the agent; their message comes as its own command. */
+    messageFollows: Schema.optional(Schema.Boolean),
     answers: Schema.optional(ProviderUserInputAnswers),
     /** Applies only when a message-mode answer starts a turn on an idle thread. */
     modelSelection: Schema.optional(ModelSelection),

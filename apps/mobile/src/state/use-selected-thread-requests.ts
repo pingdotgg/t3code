@@ -378,6 +378,7 @@ export function useSelectedThreadRequests() {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
     feedback?: string,
+    messageFollows?: boolean,
   ) => {
     if (
       !selectedThreadShell ||
@@ -400,6 +401,7 @@ export function useSelectedThreadRequests() {
         requestId,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(messageFollows === undefined ? {} : { messageFollows }),
       },
     });
     setRespondingApprovalId((current) => (current === requestId ? null : current));

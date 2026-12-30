@@ -108,6 +108,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
     feedback: Schema.optional(Schema.String),
+    messageFollows: Schema.optional(Schema.Boolean),
     answers: Schema.optional(ProviderUserInputAnswers),
   }),
   Schema.Struct({

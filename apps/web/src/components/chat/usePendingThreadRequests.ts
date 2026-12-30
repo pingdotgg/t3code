@@ -371,6 +371,7 @@ export function usePendingThreadRequests(input: {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
     feedback?: string,
+    messageFollows?: boolean,
   ) => {
     if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
@@ -390,6 +391,7 @@ export function usePendingThreadRequests(input: {
         requestId,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(messageFollows === undefined ? {} : { messageFollows }),
       },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

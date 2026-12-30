@@ -31,6 +31,7 @@ export type ApprovalResponder = (
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
   feedback?: string,
+  messageFollows?: boolean,
 ) => Promise<AtomCommandResult<unknown, unknown> | undefined>;
 
 /** Feedback belongs to the displayed request, which may be a native child's tool call. */
@@ -52,7 +53,8 @@ export async function declinePendingApprovals(
   for (const approval of approvals) {
     // A request the provider can no longer answer has nothing to decline.
     if (approval.responseCapability !== "live") continue;
-    if ((await respond(approval.requestId, "decline"))?._tag !== "Success") return false;
+    const result = await respond(approval.requestId, "decline", undefined, true);
+    if (result?._tag !== "Success") return false;
   }
   return true;
 }

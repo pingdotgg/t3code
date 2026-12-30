@@ -8,6 +8,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
+  type ApprovalResponder,
   displacedCustomAnswer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -141,6 +142,7 @@ export function respondToApproval(
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
   feedback?: string,
+  messageFollows?: boolean,
 ) {
   const approval = appAtomRegistry
     .get(environmentThreadDetails.pendingRequestsAtom(ref))
@@ -154,6 +156,7 @@ export function respondToApproval(
         requestId,
         decision,
         ...(feedback === undefined ? {} : { feedback }),
+        ...(messageFollows === undefined ? {} : { messageFollows }),
       },
     }),
   );
@@ -169,11 +172,7 @@ export async function declineForSend(
   approvals: ReadonlyArray<ThreadPendingApproval>,
   text: string,
 ): Promise<"responded" | boolean> {
-  const respond = (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-    feedback?: string,
-  ) => respondToApproval(ref, requestId, decision, feedback);
+  const respond: ApprovalResponder = (...answer) => respondToApproval(ref, ...answer);
   const first = approvals[0];
   if (first?.supportsFeedback) {
     return (await sendApprovalFeedback(first, text, respond)) ? "responded" : false;
