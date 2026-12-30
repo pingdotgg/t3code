@@ -1435,7 +1435,7 @@ describe("AntigravityAdapter declined approvals", () => {
   it.effect("carries on with the turn after the user declines one action", () =>
     Effect.gen(function* () {
       const { agy, turn, request } = yield* openDeclined();
-      yield* turn.respond({ requestId: request.id, decision: "decline" });
+      yield* turn.respond({ requestId: request.id, decision: "decline", continueTurn: true });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.deepEqual(
         agy.harness
@@ -1446,10 +1446,10 @@ describe("AntigravityAdapter declined approvals", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("sends only the user's message after a decline that redirects the agent", () =>
+  it.effect("sends only the user's message after a decline that may be a redirect", () =>
     Effect.gen(function* () {
       const { agy, turn, prompts, request } = yield* openDeclined();
-      yield* turn.respond({ requestId: request.id, decision: "decline", messageFollows: true });
+      yield* turn.respond({ requestId: request.id, decision: "decline" });
       // The message is still on its way when agy ends the declined prompt.
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       yield* agy.thread.turn("Stop here, do not inspect the file.");

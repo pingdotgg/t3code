@@ -569,9 +569,9 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.feedback === undefined
                   ? {}
                   : { feedback: effect.request.feedback }),
-                ...(effect.request.messageFollows === undefined
+                ...(effect.request.continueTurn === undefined
                   ? {}
-                  : { messageFollows: effect.request.messageFollows }),
+                  : { continueTurn: effect.request.continueTurn }),
                 ...(effect.request.answers === undefined
                   ? {}
                   : { answers: effect.request.answers }),

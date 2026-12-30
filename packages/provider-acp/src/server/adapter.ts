@@ -2187,7 +2187,7 @@ interface ActiveAcpTurn {
   openingInstructions: AcpDeliveredInstructions | undefined;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
-  /** `resumeAfterDecline` text the turn still owes the agent; `null` once the user cancelled or redirected. */
+  /** `resumeAfterDecline` text the turn still owes the agent; `null` once a cancel or a possible redirect ends it. */
   declineResume: string | null | undefined;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
@@ -14535,8 +14535,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                   }
                   const turn = yield* Ref.get(activeTurn);
-                  // The agent can end its prompt before the user's message gets here.
-                  if (requestInput.messageFollows === true && turn !== null)
+                  // The agent can end its prompt before a message that redirects it gets here.
+                  if (
+                    pending.type === "approval" &&
+                    requestInput.decision === "decline" &&
+                    requestInput.continueTurn !== true &&
+                    turn !== null
+                  )
                     turn.declineResume = null;
                   const settled =
                     pending.type === "user_input"

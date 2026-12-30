@@ -53,7 +53,7 @@ export interface RuntimeRequestServiceV2Shape {
     readonly requestId: RuntimeRequestId;
     readonly decision?: ProviderApprovalDecision;
     readonly feedback?: string;
-    readonly messageFollows?: boolean;
+    readonly continueTurn?: boolean;
     readonly answers?: ProviderUserInputAnswers;
   }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
 }
@@ -118,7 +118,7 @@ export const layer: Layer.Layer<
             requestId: input.requestId,
             ...(input.decision === undefined ? {} : { decision: input.decision }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-            ...(input.messageFollows === undefined ? {} : { messageFollows: input.messageFollows }),
+            ...(input.continueTurn === undefined ? {} : { continueTurn: input.continueTurn }),
             ...(input.answers === undefined ? {} : { answers: input.answers }),
           });
         },

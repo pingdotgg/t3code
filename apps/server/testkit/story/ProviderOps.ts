@@ -84,7 +84,7 @@ export interface RespondToRuntimeRequestCallView extends CallViewBase {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision | undefined;
   readonly feedback: string | undefined;
-  readonly messageFollows: boolean | undefined;
+  readonly continueTurn: boolean | undefined;
   readonly answers: ProviderUserInputAnswers | undefined;
 }
 

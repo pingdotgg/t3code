@@ -10,6 +10,7 @@ import {
   ProviderSessionId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -70,6 +71,7 @@ import {
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
+  respondToThreadApproval,
   resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
@@ -192,6 +194,27 @@ describe("V2 environment commands", () => {
       expect(commands).toEqual([
         { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
         { type: "queue.resume", commandId: "resume-queue", threadId },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("lets the turn continue after a Deny, but not when a message replaces the task", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const input = {
+        threadId: ThreadId.make("thread-1"),
+        requestId: RuntimeRequestId.make("request-1"),
+        decision: "decline" as const,
+      };
+      for (const answer of [input, { ...input, messageFollows: true }]) {
+        yield* respondToThreadApproval(answer).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+      }
+      expect(commands).toEqual([
+        expect.objectContaining({ decision: "decline", continueTurn: true }),
+        expect.not.objectContaining({ continueTurn: expect.anything() }),
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );

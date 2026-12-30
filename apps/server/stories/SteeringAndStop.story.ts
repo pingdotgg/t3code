@@ -550,15 +550,13 @@ describe("Spec: Steering & Completion Races", () => {
         }),
         Story.succeed(Provider.respondToRuntimeRequest),
 
-        Story.emit(Provider.approvalRequest(t1, { id: "req-redirect" })),
-        Story.when(
-          Thread.respond(t1, "req-redirect", { decision: "decline", messageFollows: true }),
-        ),
+        Story.emit(Provider.approvalRequest(t1, { id: "req-deny" })),
+        Story.when(Thread.respond(t1, "req-deny", { decision: "decline", continueTurn: true })),
         Story.call(Provider.respondToRuntimeRequest, {
           threadId: t1,
-          requestId: RuntimeRequestId.make("req-redirect"),
+          requestId: RuntimeRequestId.make("req-deny"),
           decision: "decline",
-          messageFollows: true,
+          continueTurn: true,
         }),
         Story.succeed(Provider.respondToRuntimeRequest),
 

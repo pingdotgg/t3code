@@ -327,7 +327,7 @@ export const make = (input: {
               requestId: response.requestId,
               decision: response.decision,
               feedback: response.feedback,
-              messageFollows: response.messageFollows,
+              continueTurn: response.continueTurn,
               answers: response.answers,
             })
             .pipe(Effect.asVoid),

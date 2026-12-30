@@ -259,6 +259,7 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** The decline makes way for the user's message, sent next as its own command. */
   readonly messageFollows?: boolean;
 }
 
@@ -1194,7 +1195,9 @@ export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToT
       requestId: input.requestId,
       decision: input.decision,
       ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-      ...(input.messageFollows === undefined ? {} : { messageFollows: input.messageFollows }),
+      ...(input.decision === "decline" && input.messageFollows !== true
+        ? { continueTurn: true }
+        : {}),
     });
   },
 );
