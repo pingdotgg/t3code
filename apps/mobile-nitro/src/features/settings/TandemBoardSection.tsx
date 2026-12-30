@@ -13,14 +13,19 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
 import { msg } from "gt-i18n";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { tandemBoard } from "../../state/tandemTasks.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ActionRow, Note } from "./controls.tsx";
+
+/** In line with the title of an ActionRow, past its icon. */
+const UNDER_TITLE = { paddingLeft: 54, paddingRight: 18, paddingBottom: 12, gap: 2 };
 
 /** What one Mac's live session is working on, kept current while the page is open. */
 export function TandemBoardSection(props: {
@@ -29,6 +34,7 @@ export function TandemBoardSection(props: {
 }) {
   const { environmentId } = props;
   const m = useMessages();
+  const theme = useTheme();
   const canWrite = useAtomValue(tandemBoard.pop.permissionAtom(environmentId));
   const result = useAtomValue(tandemBoard.board({ environmentId, input: {} }));
   const board = AsyncResult.getOrElse(result, () => null);
@@ -98,13 +104,17 @@ export function TandemBoardSection(props: {
           ...(approval === null
             ? []
             : [
-                <Note key={`approval:${bubble.id}`}>
-                  {[
-                    m(tandemApprovalTitle(approval)),
-                    approval.what,
-                    m(msg("Say yes to Tandem to go ahead")),
-                  ].join("\n")}
-                </Note>,
+                <View key={`approval:${bubble.id}`} layout={UNDER_TITLE}>
+                  <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
+                    {m(tandemApprovalTitle(approval))}
+                  </Text>
+                  <Text fontSize={15} color={theme.foreground} numberOfLines={0}>
+                    {approval.what}
+                  </Text>
+                  <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                    {m(msg("Say yes to Tandem to go ahead"))}
+                  </Text>
+                </View>,
               ]),
         ];
       })}
