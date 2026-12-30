@@ -70,7 +70,7 @@ describe("TandemTranscript", () => {
     current = say(current, "schick es noch mal", 500, { id: "u2", final: true }).transcript;
     const ground = (quote: string | undefined, after: number, within = 8, lostAt?: number) =>
       groundOf(current, quote, within, after, [], 600, lostAt);
-    const again = { words: 8, said: 300, at: 500, by: ["u2", "schick es noch mal"] };
+    const again = { from: 4, words: 8, said: 300, at: 500, by: ["u2", "schick es noch mal"] };
     expect(ground("Schick es noch mal.", 200)).toEqual(again);
     expect(ground("Schick es noch mal.", 400)).toBeUndefined();
     expect(ground("send it to Sam", 200)).toBeUndefined();

@@ -301,6 +301,32 @@ export const usesOf = (
       : steps.flatMap((one) => (sameEnd(one, step) ? [{ at, by: one.by }] : [])),
   );
 
+/** The user said no to a step, whatever they had said about it until then. */
+export interface No {
+  readonly bubbleId: string;
+  readonly at: number;
+  readonly step: Step;
+  /** The Hub asked in a refused call's words, which don't name whom it was for. */
+  readonly toAnyone: boolean;
+}
+
+/** The questions among these, now that the user said no to them. */
+export const noTo = (records: Records, bubbleId: string, at: number): ReadonlyArray<No> =>
+  records.filter(isAsked).map(({ approval, tried }) => ({
+    bubbleId,
+    at,
+    step: stepOf(approval),
+    toAnyone: tried !== undefined,
+  }));
+
+/** Every no to this step, which uses up the words from before it as doing the step does. */
+export const noesTo = (noes: ReadonlyArray<No>, bubbleId: string, step: Step): ReadonlyArray<Use> =>
+  noes.filter(
+    (no) =>
+      sameEnd(no.step, step) ||
+      (no.toAnyone && no.bubbleId === bubbleId && no.step.action === step.action),
+  );
+
 /** Words from before this are used up. Uses known to rest on other words than `by` don't matter. */
 export const spentAt = (uses: ReadonlyArray<Use>, by?: By) =>
   uses.reduce(

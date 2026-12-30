@@ -76,8 +76,9 @@ export interface MadeDecision {
   readonly id: string;
   /** How many words it had read. */
   readonly words: number;
-  /** For the fallback, which is asked again once they settle: where those that could change began. */
+  /** Where the words that could still change began, as it is asked again once they settle. */
   readonly rereads?: number | undefined;
+  readonly byCall: boolean;
   readonly rewritten: boolean;
   /** It decided on all of them, where the fallback leaves the call's to the call. */
   readonly onAll: boolean;

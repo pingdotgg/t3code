@@ -268,7 +268,7 @@ describe("applyDecision", () => {
     expect(TandemBoard.mayDo(merged, "b3", "send")).toBe("approved");
     expect(TandemBoard.mayDo(merged, "b3", "delete")).toBe("refused");
     expect(merged.board.bubbles[0]?.approval).toMatchObject({ bubbleId: "b3", what: "Late" });
-    const refused = TandemBoard.declined(merged, merged.board.bubbles[0]?.approval?.id ?? "");
+    const refused = TandemBoard.declined(merged, merged.board.bubbles[0]?.approval?.id ?? "", 0);
     expect(refused.board.bubbles[0]?.approval).toMatchObject({ what: "The report" });
     const popped = TandemBoard.applyDecision(
       merged,

@@ -250,6 +250,10 @@ export const wantsApproval = (
 ) =>
   `${id} (${goal}) wants to ${call.action === "change-access" ? "change access" : call.action} with ${call.tool} and has no approval: ${JSON.stringify(call.input)?.slice(0, 1500)}`;
 
+/** For the call, once a sentence has ended that it approved a step from with only a part of it. */
+export const sentenceEnded = (id: string, sentence: string) =>
+  `${id}: the sentence that asked for its step has ended, and the approval came before all of it was settled. The whole sentence: ${JSON.stringify(sentence)}. Judge the step again by all of it.`;
+
 /** Their words from before, such as "go to sleep", are still in what the next decision reads. */
 export const CALLED_BACK =
   "The person just turned listening on to talk to Tandem. Anything they said before about sleeping or not listening is over.";

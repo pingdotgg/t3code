@@ -323,6 +323,11 @@ before the handler):
   everything said until that step. Words that answered one of two questions don't answer the other in
   a later decision, so after "send both" the second may wait on with its card, unless one decision
   approves both. The question is never dropped, and no list of words decides it, so it works in any language.
+- **A no to a step uses up what was said about it before,** as doing the step does, so a later decision
+  on those words neither takes the step nor asks again. A no on the card counts from the click. When
+  a decision only drops the bubble, everything before the utterance it was dropped in is used up. A
+  question in a refused call's words names nobody, so a no to it counts for every step of that kind
+  in its bubble. Asked for in new words, the step is approved as usual.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
@@ -370,7 +375,9 @@ before the handler):
   its step already waited for an answer: a "yes" is sometimes called one. A waiting step of the same
   kind in that bubble is enough, as one decision can replace the step and approve it. A yes that was
   used approves no second step either way, whatever either is called and also when the second is new:
-  the same quote is the same yes, while "text Kim the notes" after a "yes" is a request of its own.
+  a quote with any of the same words is the same yes, so "yes please" is no new one after "yes", while
+  "text Kim the notes" said after it is a request of its own. A request that is quoted along with the
+  used yes becomes a question.
   A typed yes is finished
   already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
@@ -378,8 +385,9 @@ before the handler):
   one brings its own step, so nobody was asked about it, and nothing shows while it waits. It counts
   as the sentence ends if the model gave it with all of that read; words that aren't worth an answer,
   such as "um", don't matter. A quote that stops before words that could still change was given
-  without those, so it waits for the answer that reads them settled. On the call, which may give no
-  other answer, it becomes a question. If the user went on, as in "text Sam that I'm late, but check
+  without those, so it waits for the answer that reads them settled. The call may see nothing
+  new in the end of a sentence, so it gets a report with the whole of it. If it answers nothing, the
+  fallback decides, as for any report it has to decide on, and the step is a question until then. If the user went on, as in "text Sam that I'm late, but check
   with me
   first", the answer that read the rest has to give it again, or it becomes a question. So does one
   that a later answer only asks about. While a next sentence is being said it also waits for the model
