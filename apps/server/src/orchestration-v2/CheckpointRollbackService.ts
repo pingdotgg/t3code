@@ -125,7 +125,8 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly interrupted?: boolean | undefined;
     readonly setProgress?: (progress: RewindProgress) => Effect.Effect<void, EffectOutboxError>;
     readonly requestedAt?: DateTime.Utc;
-  }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
+    /** A message says why the rewind ended unfinished; the caller records that failure. */
+  }) => Effect.Effect<string | void, CheckpointRollbackExecutionError>;
 }
 
 export class CheckpointRollbackServiceV2 extends Context.Service<
@@ -254,6 +255,7 @@ export const layer: Layer.Layer<
           });
         }
         if (events.length > 0) yield* eventSink.write({ events });
+        return message;
       },
     );
 
@@ -874,7 +876,10 @@ export const layer: Layer.Layer<
       execute: Effect.fnUntraced(
         function* (input) {
           if (input.interrupted === true) {
-            return yield* threadCommands.withLock(input.threadId, reportInterrupted(input));
+            // The restart paused the queue for the user to resume, so the rewind's holds stay.
+            return yield* threadCommands
+              .withLock(input.threadId, reportInterrupted(input))
+              .pipe(Effect.asVoid);
           }
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
@@ -884,7 +889,7 @@ export const layer: Layer.Layer<
           // Shared-workspace restores are rejected and conversation-only rewinds
           // touch no files; reserving for them would stall turn starts on the
           // slow provider rollback for nothing.
-          yield* input.restoreFiles === false
+          return yield* input.restoreFiles === false
             ? rollback
             : withCheckpointRestoreReservation(fileSystem, path, worktreePath, rollback);
         },
