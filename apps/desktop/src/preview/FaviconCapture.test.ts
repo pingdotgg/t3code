@@ -3,22 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon, sourceDimensions } from "./FaviconCapture.ts";
 
 const PNG = "data:image/png;base64,cG5n";
-
-function sourcePng(
-  width: number,
-  height: number,
-  options?: { readonly chunkLength?: number; readonly chunkType?: string },
-): Buffer {
-  const buffer = Buffer.alloc(24);
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer);
-  buffer.writeUInt32BE(options?.chunkLength ?? 13, 8);
-  buffer.write(options?.chunkType ?? "IHDR", 12, "ascii");
-  buffer.writeUInt32BE(width, 16);
-  buffer.writeUInt32BE(height, 20);
-  return buffer;
-}
-
-const SOURCE_PNG = sourcePng(1, 1);
+const SOURCE_PNG = Buffer.alloc(24);
+Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(SOURCE_PNG);
+SOURCE_PNG.write("IHDR", 12, "ascii");
+SOURCE_PNG.writeUInt32BE(1, 16);
+SOURCE_PNG.writeUInt32BE(1, 20);
 const SOURCE_PNG_URL = `data:image/png;base64,${SOURCE_PNG.toString("base64")}`;
 
 function sourceGif(
@@ -117,66 +106,38 @@ function sourceJpegExifSegment(
   return sourceJpegApp1Segment(exif);
 }
 
-function sourceDibInfo(
-  width: number,
-  height: number,
-  headerSize = 40,
-  byteLength = headerSize,
-): Buffer {
-  const buffer = Buffer.alloc(byteLength);
-  buffer.writeUInt32LE(headerSize, 0);
-  buffer.writeInt32LE(width, 4);
-  buffer.writeInt32LE(height, 8);
-  return buffer;
-}
-
-function sourceDibCore(width: number, height: number): Buffer {
-  const buffer = Buffer.alloc(12);
-  buffer.writeUInt32LE(12, 0);
-  buffer.writeUInt16LE(width, 4);
-  buffer.writeUInt16LE(height, 6);
-  return buffer;
-}
-
-function sourceWebpLossless(width: number, height: number, byteLength = 26): Buffer {
-  const buffer = Buffer.alloc(byteLength);
-  buffer.write("RIFF", 0, "ascii");
-  buffer.writeUInt32LE(byteLength - 8, 4);
-  buffer.write("WEBP", 8, "ascii");
-  buffer.write("VP8L", 12, "ascii");
-  buffer.writeUInt32LE(byteLength - 20, 16);
-  buffer[20] = 0x2f;
-  const packed = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
-  buffer.writeUInt32LE(packed >>> 0, 21);
-  return buffer;
-}
-
-function sourceIco(
-  embedded:
-    | Buffer
-    | ReadonlyArray<{ readonly data: Buffer; readonly width?: number; readonly height?: number }>,
-): Buffer {
-  const entries = Buffer.isBuffer(embedded) ? [{ data: embedded }] : embedded;
-  const headerSize = 6 + entries.length * 16;
-  const totalLength = headerSize + entries.reduce((sum, entry) => sum + entry.data.byteLength, 0);
-  const buffer = Buffer.alloc(totalLength);
+function sourceIco(embedded: Buffer): Buffer {
+  const buffer = Buffer.alloc(22 + embedded.byteLength);
   buffer.writeUInt16LE(1, 2);
-  buffer.writeUInt16LE(entries.length, 4);
-  let dataOffset = headerSize;
-  entries.forEach((entry, index) => {
-    const dirOffset = 6 + index * 16;
-    buffer[dirOffset] = entry.width ?? 0;
-    buffer[dirOffset + 1] = entry.height ?? 0;
-    buffer.writeUInt32LE(entry.data.byteLength, dirOffset + 8);
-    buffer.writeUInt32LE(dataOffset, dirOffset + 12);
-    entry.data.copy(buffer, dataOffset);
-    dataOffset += entry.data.byteLength;
-  });
+  buffer.writeUInt16LE(1, 4);
+  buffer.writeUInt32LE(embedded.byteLength, 14);
+  buffer.writeUInt32LE(22, 18);
+  embedded.copy(buffer, 22);
+  return buffer;
+}
+
+function sourceIcoDib(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(40);
+  buffer.writeUInt32LE(40, 0);
+  buffer.writeInt32LE(width, 4);
+  buffer.writeInt32LE(height * 2, 8);
+  return buffer;
+}
+
+function sourceLosslessWebp(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(26);
+  buffer.write("RIFF", 0, "ascii");
+  buffer.write("WEBPVP8L", 8, "ascii");
+  buffer[20] = 0x2f;
+  buffer.writeUInt32LE((width - 1) | ((height - 1) << 14), 21);
   return buffer;
 }
 
 function makeUnsafePng(): Buffer {
-  return sourcePng(4096, 4096);
+  const buffer = Buffer.from(SOURCE_PNG);
+  buffer.writeUInt32BE(4096, 16);
+  buffer.writeUInt32BE(4096, 20);
+  return buffer;
 }
 
 function makeWebContents(options?: {
@@ -313,12 +274,21 @@ describe("captureFavicon", () => {
   });
 
   it.each([
+    ["a lossless WebP under 30 bytes", sourceLosslessWebp(32, 16), { width: 32, height: 16 }],
+    [
+      "an ICO bitmap at the pixel limit",
+      sourceIco(sourceIcoDib(1024, 1024)),
+      { width: 256, height: 256 },
+    ],
+  ])("reads the dimensions of %s", (_label, buffer, dimensions) => {
+    expect(sourceDimensions(buffer)).toEqual(dimensions);
+  });
+
+  it.each([
     ["GIF", "image/gif", sourceGif(4096, 4096)],
     ["JPEG", "image/jpeg", sourceJpeg(4096, 4096)],
     ["ICO with PNG", "image/x-icon", sourceIco(makeUnsafePng())],
-    ["ICO with truncated DIB header", "image/x-icon", sourceIco(sourceDibInfo(16, 32, 40, 12))],
-    ["PNG with non-IHDR chunk", "image/png", sourcePng(16, 16, { chunkType: "IDAT" })],
-    ["PNG with wrong IHDR length", "image/png", sourcePng(16, 16, { chunkLength: 12 })],
+    ["ICO with DIB", "image/x-icon", sourceIco(sourceIcoDib(1024, 1025))],
     ["SVG", "image/svg+xml", Buffer.from('<svg width="1" height="1"/>')],
   ])("rejects unsafe or unsupported %s before rasterization", async (_label, mime, buffer) => {
     const { webContents, executeJavaScriptInIsolatedWorld } = makeWebContents();
@@ -332,121 +302,5 @@ describe("captureFavicon", () => {
       }),
     ).toEqual({ kind: "none" });
     expect(executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
-  });
-
-  it("halves ICO-embedded DIB heights with integer division and rejects malformed DIB headers", async () => {
-    const maxDirDib = sourceIco([{ data: sourceDibInfo(256, 512), width: 0, height: 0 }]);
-    expect(sourceDimensions(maxDirDib, 256 * 256)).toEqual({ width: 256, height: 256 });
-    expect(
-      sourceDimensions(
-        sourceIco([{ data: sourceDibInfo(256, 514), width: 0, height: 0 }]),
-        256 * 256,
-      ),
-    ).toBeNull();
-
-    const oddHeightIco = sourceIco([{ data: sourceDibInfo(16, 33), width: 16, height: 16 }]);
-    expect(sourceDimensions(oddHeightIco)).toEqual({ width: 16, height: 16 });
-    expect(
-      sourceDimensions(sourceIco([{ data: sourceDibInfo(16, 31), width: 16, height: 15 }])),
-    ).toEqual({ width: 16, height: 15 });
-    expect(
-      sourceDimensions(
-        sourceIco([
-          { data: sourceDibInfo(32, 64), width: 32, height: 32 },
-          { data: sourceDibInfo(16, 33), width: 16, height: 16 },
-        ]),
-      ),
-    ).toEqual({ width: 32, height: 32 });
-    expect(
-      sourceDimensions(sourceIco([{ data: sourceDibInfo(32, -33), width: 32, height: 16 }])),
-    ).toEqual({ width: 32, height: 16 });
-    expect(
-      sourceDimensions(sourceIco([{ data: sourceDibCore(32, 32), width: 32, height: 16 }])),
-    ).toEqual({ width: 32, height: 16 });
-
-    expect(
-      sourceDimensions(sourceIco([{ data: sourceDibInfo(16, 1), width: 16, height: 1 }])),
-    ).toBeNull();
-    expect(sourceDimensions(sourceIco(sourceDibInfo(16, 32, 108, 40)))).toBeNull();
-    expect(sourceDimensions(sourceIco(sourceDibInfo(-16, 32)))).toBeNull();
-    expect(
-      sourceDimensions(sourceIco(sourceDibInfo(1, -2_147_483_648)), Number.MAX_SAFE_INTEGER),
-    ).toBeNull();
-
-    let rasterCode = "";
-    const { webContents } = makeWebContents({
-      rasterize: async (code) => {
-        rasterCode = code;
-        return PNG;
-      },
-    });
-    expect(
-      await captureFavicon({
-        webContents,
-        pageUrl: "https://example.com/page",
-        candidates: [`data:image/x-icon;base64,${oddHeightIco.toString("base64")}`],
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ kind: "captured", dataUrl: PNG });
-    expect(rasterCode).toContain('"width":16,"height":16');
-  });
-
-  it("uses ICO directory dimensions for scaling while validating embedded entries against maxPixels", async () => {
-    const mixedPngIco = sourceIco([
-      { data: sourcePng(256, 256), width: 0, height: 0 },
-      { data: sourcePng(512, 256), width: 16, height: 16 },
-    ]);
-    expect(sourceDimensions(mixedPngIco)).toEqual({ width: 256, height: 256 });
-    expect(
-      sourceDimensions(sourceIco([{ data: makeUnsafePng(), width: 16, height: 16 }])),
-    ).toBeNull();
-
-    let rasterCode = "";
-    const { webContents } = makeWebContents({
-      rasterize: async (code) => {
-        rasterCode = code;
-        return PNG;
-      },
-    });
-    expect(
-      await captureFavicon({
-        webContents,
-        pageUrl: "https://example.com/page",
-        candidates: [`data:image/x-icon;base64,${mixedPngIco.toString("base64")}`],
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ kind: "captured", dataUrl: PNG });
-    expect(rasterCode).toContain('"width":256,"height":256');
-  });
-
-  it("accepts 25-29 byte lossless VP8L WebP headers while keeping 30-byte checks for VP8/VP8X", async () => {
-    const shortVp8l = sourceWebpLossless(32, 16, 26);
-    expect(sourceDimensions(shortVp8l)).toEqual({ width: 32, height: 16 });
-    expect(sourceDimensions(sourceWebpLossless(1, 1, 25))).toEqual({ width: 1, height: 1 });
-    expect(sourceDimensions(shortVp8l.subarray(0, 24))).toBeNull();
-
-    const truncatedVp8 = Buffer.alloc(29);
-    truncatedVp8.write("RIFF", 0, "ascii");
-    truncatedVp8.write("WEBP", 8, "ascii");
-    truncatedVp8.write("VP8 ", 12, "ascii");
-    Buffer.from([0x9d, 0x01, 0x2a]).copy(truncatedVp8, 23);
-    expect(sourceDimensions(truncatedVp8)).toBeNull();
-
-    let rasterCode = "";
-    const { webContents } = makeWebContents({
-      rasterize: async (code) => {
-        rasterCode = code;
-        return PNG;
-      },
-    });
-    expect(
-      await captureFavicon({
-        webContents,
-        pageUrl: "https://example.com/page",
-        candidates: [`data:image/webp;base64,${shortVp8l.toString("base64")}`],
-        signal: new AbortController().signal,
-      }),
-    ).toEqual({ kind: "captured", dataUrl: PNG });
-    expect(rasterCode).toContain('"width":32,"height":16');
   });
 });

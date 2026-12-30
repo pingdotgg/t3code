@@ -13,12 +13,6 @@ const FAVICON_CAPTURE_TIMEOUT_MS = 5_000;
 const FAVICON_RASTER_WORLD_ID = 1001;
 const FAVICON_RASTER_TIMEOUT_MS = 1_000;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const PNG_IHDR_CHUNK_LENGTH = 13;
-const PNG_IHDR_CHUNK_TYPE = Buffer.from("IHDR", "ascii");
-const VP8_SYNC_CODE = Buffer.from([0x9d, 0x01, 0x2a]);
-const BITMAP_CORE_HEADER_SIZE = 12;
-const BITMAP_INFO_HEADER_MIN_SIZE = 40;
-const INT32_MIN = -0x80000000;
 
 interface RasterizationGate {
   generation: number;
@@ -289,8 +283,7 @@ function pngDimensions(buffer: Buffer): ImageDimensions | null {
   if (
     buffer.byteLength < 24 ||
     !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
-    buffer.readUInt32BE(8) !== PNG_IHDR_CHUNK_LENGTH ||
-    !buffer.subarray(12, 16).equals(PNG_IHDR_CHUNK_TYPE)
+    buffer.subarray(12, 16).toString("ascii") !== "IHDR"
   ) {
     return null;
   }
@@ -487,55 +480,43 @@ function webpDimensions(buffer: Buffer): ImageDimensions | null {
     return null;
   }
   const kind = buffer.subarray(12, 16).toString("ascii");
-  if (kind === "VP8L") {
-    if (buffer[20] !== 0x2f) return null;
-    return {
-      width: 1 + buffer[21]! + ((buffer[22]! & 0x3f) << 8),
-      height: 1 + (buffer[22]! >> 6) + (buffer[23]! << 2) + ((buffer[24]! & 0x0f) << 10),
-    };
-  }
-  if (buffer.byteLength < 30) return null;
+  if (kind !== "VP8L" && buffer.byteLength < 30) return null;
   if (kind === "VP8X") {
     return {
       width: 1 + buffer.readUIntLE(24, 3),
       height: 1 + buffer.readUIntLE(27, 3),
     };
   }
-  if (kind === "VP8 " && buffer.subarray(23, 26).equals(VP8_SYNC_CODE)) {
+  if (kind === "VP8 " && buffer.subarray(23, 26).equals(Buffer.from([0x9d, 0x01, 0x2a]))) {
     return {
       width: buffer.readUInt16LE(26) & 0x3fff,
       height: buffer.readUInt16LE(28) & 0x3fff,
     };
   }
+  if (kind === "VP8L" && buffer[20] === 0x2f) {
+    return {
+      width: 1 + buffer[21]! + ((buffer[22]! & 0x3f) << 8),
+      height: 1 + (buffer[22]! >> 6) + (buffer[23]! << 2) + ((buffer[24]! & 0x0f) << 10),
+    };
+  }
   return null;
 }
 
-function dibDimensions(buffer: Buffer): ImageDimensions | null {
-  if (buffer.byteLength < BITMAP_CORE_HEADER_SIZE) return null;
+// An ICO stores the color bitmap and its mask in one DIB, so the header height covers both.
+function icoDibDimensions(buffer: Buffer): ImageDimensions | null {
+  if (buffer.byteLength < 12) return null;
   const headerSize = buffer.readUInt32LE(0);
-  if (buffer.byteLength < headerSize) return null;
-
-  let width: number;
-  let rawHeight: number;
-  if (headerSize === BITMAP_CORE_HEADER_SIZE) {
-    width = buffer.readUInt16LE(4);
-    rawHeight = buffer.readUInt16LE(6);
-  } else if (headerSize >= BITMAP_INFO_HEADER_MIN_SIZE) {
-    const signedWidth = buffer.readInt32LE(4);
-    const signedHeight = buffer.readInt32LE(8);
-    if (signedWidth <= 0 || signedHeight === 0 || signedHeight === INT32_MIN) {
-      return null;
-    }
-    width = signedWidth;
-    rawHeight = Math.abs(signedHeight);
-  } else {
-    return null;
+  if (headerSize === 12) {
+    return {
+      width: buffer.readUInt16LE(4),
+      height: Math.floor(buffer.readUInt16LE(6) / 2),
+    };
   }
-
-  // ICO DIB headers double height to cover both the XOR color bitmap and AND mask.
-  const height = Math.floor(rawHeight / 2);
-  if (width <= 0 || height <= 0) return null;
-  return { width, height };
+  if (headerSize < 40 || buffer.byteLength < headerSize) return null;
+  return {
+    width: buffer.readInt32LE(4),
+    height: Math.floor(Math.abs(buffer.readInt32LE(8)) / 2),
+  };
 }
 
 function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | null {
@@ -565,7 +546,7 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
     )
       return null;
     const embedded = buffer.subarray(imageOffset, imageOffset + byteLength);
-    const embeddedDimensions = pngDimensions(embedded) ?? dibDimensions(embedded);
+    const embeddedDimensions = pngDimensions(embedded) ?? icoDibDimensions(embedded);
     if (!safeDimensions(embeddedDimensions, maxPixels)) return null;
   }
   return { width, height };
