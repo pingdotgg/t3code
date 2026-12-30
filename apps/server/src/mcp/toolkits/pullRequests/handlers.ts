@@ -624,10 +624,10 @@ const make = Effect.gen(function* () {
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
       .pipe(
-        Effect.map((result) =>
+        Effect.map(({ actOnPassingChecks, ...result }) =>
           result.state !== undefined
             ? { ...result, next: alreadyEndedWatchNext(result.state) }
-            : result.checksState === "passing"
+            : actOnPassingChecks
               ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
               : result.snoozedUntil !== undefined
                 ? { ...result, next: snoozedUnwatchNext(result.snoozedUntil) }

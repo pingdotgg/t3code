@@ -253,6 +253,9 @@ export function evaluatePullRequestWatch(
   const headSha = detail.headSha ?? watch.headSha;
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
+  // A merge watch holds the thread even after CI finishes. Its first result may be the
+  // only chance to resume the agent, even if CI finished before registration read the rollup.
+  const reportBaseline = watch.until === "merged" || watch.checksPending === true;
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
@@ -282,9 +285,7 @@ export function evaluatePullRequestWatch(
     checksPending =
       checks.some((check) => check.status === "pending") ||
       (checksBaseline && unread && watch.checksPending === true);
-    // The baseline hides failures from before the watch, but CI running at the start can fail
-    // before the first read.
-    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    toldFailed = newlyFailed.length > 0 && (!checksBaseline || reportBaseline);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
@@ -374,7 +375,7 @@ export function evaluatePullRequestWatch(
       // pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
       const news = checksBaseline
-        ? watch.checksPending === true && (required.length === 0 || settled)
+        ? reportBaseline && (required.length === 0 || settled)
         : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });

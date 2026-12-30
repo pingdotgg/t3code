@@ -127,6 +127,8 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly headSha?: string;
+  readonly passingChecks?: readonly string[];
   readonly snoozedUntil?: string;
 }
 
@@ -171,29 +173,56 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
       ),
   });
 
+  const summary = (number: number, repository: string) => ({
+    number,
+    title: "Pull request",
+    url: `https://github.com/${repository}/pull/${number}`,
+    state: options.readState ?? "open",
+    isDraft: false,
+    headBranch: "feature",
+    ...(options.headSha && { headSha: options.headSha }),
+    baseBranch: "main",
+    author: { login: "julius", name: null, avatarUrl: null },
+    createdAt: "2026-08-19T00:00:00.000Z",
+    updatedAt: "2026-08-20T00:00:00.000Z",
+    labels: [],
+    ...(options.readChecksState === undefined ? {} : { checksState: options.readChecksState }),
+  });
   const prHarness = yield* makePullRequestServiceHarness({
     projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
+        getChangeRequest: ({ number, repository }) =>
+          Effect.succeed({
+            ...summary(number, repository),
+            body: "",
+            mergeability: "mergeable",
+            additions: 1,
+            deletions: 0,
+            changedFiles: 1,
+            mergedAt: null,
+            closedAt: null,
+            reviewers: [],
+            reviewRequestLogins: [],
+            checks: (options.passingChecks ?? []).map((name) => ({
+              name,
+              status: "success" as const,
+              url: null,
+              description: null,
+            })),
+            mergeCapabilities: { merge: true, squash: true, rebase: true },
+            viewerPermissions: {
+              actions: [],
+              comment: false,
+              resolve: false,
+              verdicts: [],
+              requestReviewers: false,
+            },
+          }),
         getChangeRequestSummary: ({ number, repository }) =>
           options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
-            : Effect.succeed({
-                number,
-                title: "Pull request",
-                url: `https://github.com/${repository}/pull/${number}`,
-                state: options.readState ?? "open",
-                isDraft: false,
-                headBranch: "feature",
-                baseBranch: "main",
-                author: { login: "julius", name: null, avatarUrl: null },
-                createdAt: "2026-08-19T00:00:00.000Z",
-                updatedAt: "2026-08-20T00:00:00.000Z",
-                labels: [],
-                ...(options.readChecksState === undefined
-                  ? {}
-                  : { checksState: options.readChecksState }),
-              }),
+            : Effect.succeed(summary(number, repository)),
       }),
     ],
   });
@@ -209,8 +238,8 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   return {
     commands,
     getThread: () => engine.getThreadShell(THREAD_ID),
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (watching: boolean, target: PullRequestTarget, until?: "merged") =>
+      service.setWatching({ threadId: THREAD_ID, target, watching, until }),
   };
 });
 
@@ -262,16 +291,66 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
-  it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({ readChecksState: "passing" });
-        const result = yield* harness.setWatching(true, {
-          url: "https://github.com/t3tools/t3code/pull/9",
-        });
-        expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
-      }),
-    ),
+  it.effect(
+    "on first registration only a checks-only watch needs immediate action for a pass",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({ readChecksState: "passing" });
+          const result = yield* harness.setWatching(true, {
+            url: "https://github.com/t3tools/t3code/pull/9",
+          });
+          expect(result).toMatchObject({
+            wasWatching: false,
+            checksState: "passing",
+            actOnPassingChecks: true,
+          });
+          const merge = yield* harness.setWatching(true, { number: 10 }, "merged");
+          expect(merge.checksState).toBe("passing");
+          expect(merge.actOnPassingChecks).toBeUndefined();
+        }),
+      ),
+  );
+
+  it.effect(
+    "acts immediately only when a restarted merge watch has already recorded the pass",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const watch = {
+            startedAt: "2026-08-20T00:00:00.000Z",
+            headSha: "abc1234",
+            failedChecks: [],
+            passed: true,
+            passedChecks: ["lint"],
+            remarksThrough: "2026-08-20T00:00:00.000Z",
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+          };
+          const target = { number: 9 };
+          for (const [headSha, passingChecks, actNow] of [
+            ["abc1234", ["lint"], true],
+            ["def5678", ["lint"], false],
+            ["abc1234", ["lint", "test"], false],
+          ] as const) {
+            const harness = yield* makeHarness({
+              thread: makeThread([makeLink(9, { watch })]),
+              readChecksState: "passing",
+              headSha,
+              passingChecks,
+            });
+            yield* harness.setWatching(false, target);
+            const restarted = yield* harness.setWatching(true, target, "merged");
+            expect(restarted).toMatchObject({
+              wasWatching: false,
+              watching: true,
+              checksState: "passing",
+            });
+            expect(restarted.actOnPassingChecks === true).toBe(actNow);
+          }
+        }),
+      ),
   );
 
   it.effect("watches and unwatches a PR named by number alone in the project's repository", () =>

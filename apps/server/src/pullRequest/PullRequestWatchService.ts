@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { evaluatePullRequestWatch } from "../orchestration-v2/pullRequestWatch.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   namesPullRequest,
@@ -73,8 +74,10 @@ export class PullRequestWatchService extends Context.Service<
         readonly wasWatching: boolean;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
-        /** CI as the start read saw it. Checks that already passed never wake the watch. */
+        /** CI as the start read saw it. A merge watch also reports the first settled result. */
         readonly checksState?: PullRequestChecksState;
+        /** The pass is already accounted for, so the caller should act without waiting. */
+        readonly actOnPassingChecks?: true;
         /** Set when a stop leaves the thread snoozed, so it does not return to the inbox yet. */
         readonly snoozedUntil?: string;
       },
@@ -184,18 +187,17 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+    let actOnPassingChecks = false;
     if (watching && !wasWatching) {
+      const reference = {
+        projectId: thread.projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+        allowStale: false,
+      };
       const read = yield* pullRequests
-        .summary(
-          {
-            projectId: thread.projectId,
-            host: target.host,
-            repository: target.repository,
-            number: target.number,
-            allowStale: false,
-          },
-          { recoverTransientFailure: false, bypassCache: true },
-        )
+        .summary(reference, { recoverTransientFailure: false, bypassCache: true })
         .pipe(
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
@@ -206,6 +208,33 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      if (read?.checksState === "passing") {
+        const previous = before?.endedWatch;
+        if (!previous || previous.awaitingBaseline !== undefined) {
+          actOnPassingChecks = input.until !== "merged";
+        } else if (
+          (previous.passed || previous.passedChecks.length > 0) &&
+          (read.headSha === undefined ||
+            previous.headSha === null ||
+            read.headSha === previous.headSha)
+        ) {
+          // The summary cannot tell a repeated pass from a new check on the same head.
+          // Preview the reactor's decision without consuming the result or sending a wake.
+          yield* pullRequests.invalidate({ reference });
+          const detail = yield* pullRequests
+            .detail(reference)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (detail === undefined) {
+            // A transient failure leaves only the summary and the last watch's outstanding work.
+            actOnPassingChecks = !previous.owedChecks?.length;
+          } else {
+            if (detail.state !== "open") return alreadyEnded(detail.state);
+            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            const { changes, next } = evaluatePullRequestWatch(previous, detail, null, now);
+            actOnPassingChecks = next.passed && !next.checksPending && changes.length === 0;
+          }
+        }
+      }
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
@@ -275,6 +304,8 @@ const make = Effect.gen(function* () {
       watching: watchedLink(after)?.watch !== undefined,
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
+      ...(checksStateAtStart === "passing" &&
+        actOnPassingChecks && { actOnPassingChecks: true as const }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),
     };
   }, Effect.scoped);
