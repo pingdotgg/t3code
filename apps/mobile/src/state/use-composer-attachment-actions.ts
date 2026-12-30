@@ -183,7 +183,8 @@ export function useComposerAttachmentActions(props: {
     const failureTitle = fileUris.length
       ? m(msg("Could not attach file"))
       : m(msg("Could not paste images"));
-    const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxFileBytes =
+      capabilities?.fileAttachments === undefined ? undefined : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     return withDraftOperation(key, async (operation) => {
       const { signal } = operation;
       operation.startAttachmentImport();
@@ -194,14 +195,15 @@ export function useComposerAttachmentActions(props: {
         });
         const files = await convertPastedFilesToAttachments({
           uris: fileUris,
-          maxBytes: maxFileBytes === undefined ? undefined : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+          maxBytes: maxFileBytes,
         });
         const attachments = [...images.attachments, ...files.attachments];
         const problems = [images.error, files.error].filter((problem) => problem !== null);
         const appended = await append(key, operation, attachments, insertion);
         report(failureTitle, problems.join("\n\n"), appended);
         if (signal.aborted) return false;
-        if (problems.length > 0 || appended.problems.length > 0) return false;
+        if (problems.length > 0) return false;
+        if (appended.problems.length > 0) return false;
         if (appended.rejected > 0) return false;
         return attachments.length > 0;
       } catch (error) {
@@ -286,7 +288,8 @@ export function useComposerAttachmentActions(props: {
         if (appended.rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report(m(msg("Could not attach pasted text")), null, appended);
         if (signal.aborted) return false;
-        return appended.rejected === 0 && appended.problems.length === 0;
+        if (appended.problems.length > 0) return false;
+        return appended.rejected === 0;
       } catch (error) {
         Dialog.alert(
           m(msg("Could not attach pasted text")),
