@@ -795,6 +795,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly attempt: OrchestrationV2RunAttempt;
   readonly attemptId: RunAttemptId;
+  readonly startedSignIn?: DelegateLaunches.StartedSignIn | undefined;
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
@@ -2313,6 +2314,11 @@ export const layer: Layer.Layer<
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+                  // A session that tracks its own login knows it better than the start did.
+                  startedSignIn:
+                    input.session.isUsageLoginCurrent === undefined
+                      ? input.startedSignIn
+                      : undefined,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
                     input.run.modelSelection.model,

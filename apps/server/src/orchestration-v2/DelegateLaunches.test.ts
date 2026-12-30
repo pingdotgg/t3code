@@ -40,6 +40,7 @@ const observe = Effect.fnUntraced(function* (
   options: {
     readonly retryDelayMs?: number;
     readonly modelResetAt?: string;
+    readonly startedSignIn?: DelegateLaunches.StartedSignIn;
   } = {},
 ) {
   const launches = yield* DelegateLaunches.DelegateLaunches;
@@ -65,6 +66,7 @@ const observe = Effect.fnUntraced(function* (
     },
     {
       timedRetries: new Map(),
+      startedSignIn: options.startedSignIn,
       model: "opus",
       ...(options.modelResetAt === undefined
         ? {}
@@ -407,4 +409,32 @@ describe("DelegateLaunches", () => {
         });
     }).pipe(Effect.scoped, Effect.provide(layerSignIn(() => auth)));
   });
+
+  it.effect.each([
+    { now: "unchanged", next: { email: "a@example.com" }, blocked: true },
+    { now: "only described less fully", next: { email: undefined }, blocked: true },
+    { now: "another account", next: { email: "b@example.com" }, blocked: false },
+    { now: "an API key", next: { type: "apiKey", email: undefined }, blocked: false },
+  ] as const)(
+    "a limit from a start whose sign-in is now $now blocks the next launch: $blocked",
+    ({ next, blocked }) => {
+      let auth: ServerProvider["auth"] = {
+        status: "authenticated",
+        type: "max",
+        email: "a@example.com",
+      };
+      return Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const startedSignIn = yield* launches.signIn(instanceId, "opus");
+        const { email, ...rest } = { ...auth, ...next };
+        auth = email === undefined ? rest : { ...rest, email };
+        yield* observe(
+          { class: "usage_limit", code: null, resetAt: at(3_600_000) },
+          { startedSignIn },
+        );
+        const result = yield* Effect.exit(launches.reserve(launch("after")));
+        assert.equal(Exit.isFailure(result), blocked);
+      }).pipe(Effect.scoped, Effect.provide(layerSignIn(() => auth)));
+    },
+  );
 });

@@ -196,6 +196,12 @@ interface Start {
   opensAt?: number | undefined;
 }
 
+/** The sign-in a provider was started with, to compare with the current one if it fails later. */
+export interface StartedSignIn {
+  readonly binding: string | undefined;
+  readonly auth: ServerProvider["auth"] | undefined;
+}
+
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly candidateUntil?: number;
@@ -386,6 +392,11 @@ export class DelegateLaunches extends Context.Service<
       Scope.Scope
     >;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
+    /** Read just before a provider opens. `observe` drops its limits once another account signs in. */
+    readonly signIn: (
+      instanceId: ProviderInstanceId,
+      model?: string,
+    ) => Effect.Effect<StartedSignIn>;
     readonly observe: (
       instanceId: ProviderInstanceId,
       item: LimitSignal,
@@ -394,6 +405,8 @@ export class DelegateLaunches extends Context.Service<
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
           | undefined;
+        /** What the failed work started with, for a session that cannot tell whose limit it met. */
+        readonly startedSignIn?: StartedSignIn | undefined;
         readonly model?: string;
         readonly rateLimited?: boolean;
         readonly modelCooldown?:
@@ -474,6 +487,11 @@ const make = Effect.gen(function* () {
     }
     knownAccounts.set(instance, key);
     return { key, provider };
+  });
+  const bindingOf = Effect.fnUntraced(function* (id: ProviderInstanceId) {
+    const instance = yield* instances.getInstance(id);
+    const binding = instance?.auth?.credentialBinding;
+    return binding && `${binding.owner}\0${binding.key}`;
   });
   const accountFor = (key: string) => {
     const existing = accounts.get(key);
@@ -856,6 +874,19 @@ const make = Effect.gen(function* () {
         return;
       }
     }),
+    signIn: Effect.fn("DelegateLaunches.signIn")(function* (instanceId, model) {
+      const cached =
+        providers && (yield* providers.getProviders).find((p) => p.instanceId === instanceId);
+      const binding = yield* bindingOf(instanceId);
+      const { key, provider } = yield* accountKey(instanceId, cached);
+      const account = accounts.get(launchKey(key, model));
+      if (account && provider) updateLogin(account, provider);
+      // A failed probe names nobody, so fall back to the last listing that did.
+      const auth =
+        account?.login?.auth ??
+        (provider?.auth.status === "authenticated" ? provider.auth : cached?.auth);
+      return { binding, auth };
+    }),
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
@@ -885,6 +916,14 @@ const make = Effect.gen(function* () {
       for (const report of current ?? (source.provider ? [source.provider] : []))
         updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
+      // Work that began before another account signed in met its own account's limit, not this one's.
+      const started = context?.startedSignIn;
+      if (
+        started &&
+        (started.binding !== (yield* bindingOf(instanceId)) ||
+          (started.auth && auth && loginChanged(started.auth, auth)))
+      )
+        return;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);
       if (sessionCurrent === false) return;

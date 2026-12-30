@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import {
   ClaudeBackgroundWorkBlocksQueryReplacementError,
@@ -1065,6 +1069,115 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
         }),
         ...wake(1),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect.each([
+    { met: "starting", signIn: "is unchanged", refused: true },
+    { met: "starting", signIn: "is now another account", refused: false },
+    { met: "running", signIn: "is unchanged", refused: true },
+    { met: "running", signIn: "is now another account", refused: false },
+  ] as const)(
+    "a limit met while $met, reported once the sign-in $signIn, stops the next agent: $refused",
+    ({ met, refused }) => {
+      const parent = Thread.ref("late-limit-parent");
+      const child = Thread.ref("late-limit-child");
+      const next = Thread.ref("late-limit-next");
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      let auth: ServerProvider["auth"] = {
+        status: "authenticated",
+        type: "max",
+        email: "a@example.com",
+      };
+      let checks = 0;
+      const instance = {
+        instanceId,
+        driverKind: driver,
+        auth: { credentialBinding: { owner: "provider", key: "cli" } },
+        snapshot: {
+          getSnapshot: Effect.sync(() => ({
+            instanceId,
+            driver,
+            auth,
+            checkedAt: DateTime.formatIso(DateTime.makeUnsafe(++checks)),
+          })),
+        },
+      } as unknown as ProviderInstance;
+      const lateLimitStory = Story.make({
+        name: "delegated-late-limit",
+        providers: { claudeAgent: { driver: "claudeAgent", scriptEnsureThread: true } },
+        providerInstances: {
+          getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+        },
+      });
+      const opens = (thread: typeof child, prompt: string | RegExp) => [
+        Story.call(Provider.ensureThread, { threadId: thread }),
+        Story.succeed(Provider.ensureThread),
+        Story.turnStarts(thread, prompt),
+      ];
+      const switchSignIn = Story.projection(child, ({ runs }) => {
+        assert.equal(runs[0]?.status, met);
+        if (!refused) auth = { ...auth, email: "b@example.com" };
+      });
+      return lateLimitStory(
+        Story.when(Thread.create(parent), Thread.send(parent, "Delegate two jobs")),
+        ...opens(parent, "Delegate two jobs"),
+        Story.when(Thread.delegate(parent, "First", { as: child, completionWake: "always" })),
+        ...(met === "starting"
+          ? [
+              Story.call(Provider.ensureThread, { threadId: child }),
+              switchSignIn,
+              Story.fail(
+                Provider.ensureThread,
+                Provider.ensureThreadError(
+                  new ClaudeCodeLaunchQuotaError({
+                    resetAt: "2099-01-01T00:00:00.000Z",
+                    cause: "quota",
+                  }),
+                ),
+              ),
+            ]
+          : [
+              ...opens(child, /First/),
+              switchSignIn,
+              Story.emit(
+                Provider.turnFailed(child, {
+                  message: "Usage limit reached",
+                  class: "usage_limit",
+                  code: "usage_limit",
+                  resetInMs: 60 * 60_000,
+                }),
+              ),
+            ]),
+        // The task that met the limit keeps its own result, whoever is signed in now.
+        Story.projection(child, ({ runs, turnItems }) => {
+          assert.equal(runs[0]?.status, "failed");
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.class, "usage_limit");
+          assert.isString(error?.failure.resetAt);
+        }),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.delegate(parent, "Second", { as: next, completionWake: "always" })),
+        ...(refused
+          ? [
+              Story.projection(next, ({ turnItems }) => {
+                const error = turnItems.findLast((item) => item.type === "error");
+                assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
+              }),
+              Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+              Story.succeed(Provider.steerTurn),
+            ]
+          : [
+              ...opens(next, /Second/),
+              Story.runs(next, ["running"]),
+              Story.emit(Provider.turnCompleted(next)),
+              Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+              Story.succeed(Provider.steerTurn),
+            ]),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },

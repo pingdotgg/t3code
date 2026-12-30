@@ -1495,6 +1495,7 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
+      let startedSignIn: DelegateLaunches.StartedSignIn | undefined;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1522,7 +1523,7 @@ export const layer: Layer.Layer<
                 status: "failed",
                 failure,
               },
-              { timedRetries: new Map(), model: run.modelSelection.model },
+              { timedRetries: new Map(), model: run.modelSelection.model, startedSignIn },
             );
           }
           yield* writeBeforeStart({
@@ -1964,6 +1965,7 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      startedSignIn = yield* launches.signIn(run.providerInstanceId, run.modelSelection.model);
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -4237,6 +4239,7 @@ export const layer: Layer.Layer<
         appThread: projection.thread,
         providerSessionId,
         session: deliverySession,
+        startedSignIn,
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,
