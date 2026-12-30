@@ -631,7 +631,12 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
 
         expect(yield* checkpointStore.resolveCleanHead(tmp)).toBe(head);
         const checkpointRef = CheckpointRef.make("refs/t3/test/clean/head");
-        yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef, head, seenAt: 1 });
+        yield* checkpointStore.captureHeadCheckpoint({
+          cwd: tmp,
+          checkpointRef,
+          head,
+          seenAt: 1_000,
+        });
         expect(yield* git(tmp, ["ls-tree", "-r", checkpointRef])).toBe(
           yield* git(tmp, ["ls-tree", "-r", "HEAD"]),
         );

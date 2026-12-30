@@ -600,7 +600,7 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
-        /** Epoch seconds. */
+        /** Epoch milliseconds. */
         readonly seenAt: number;
       }
     >();
@@ -608,7 +608,7 @@ export const layer: Layer.Layer<
       scopeId: CheckpointScopeId,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
     ) {
-      const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+      const seenAt = yield* Clock.currentTimeMillis;
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
