@@ -4,7 +4,7 @@ import { expect, it } from "vite-plus/test";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { SidebarProvider, SidebarTrigger, useSidebar } from "./sidebar";
+import { SidebarContent, SidebarProvider, SidebarTrigger, useSidebar } from "./sidebar";
 
 function SidebarLayoutProbe() {
   return <p>{useSidebar().isMobile ? "Narrow layout" : "Wide layout"}</p>;
@@ -58,4 +58,24 @@ it("does not reopen the narrow sidebar after the window was widened", async () =
   await page.viewport(504, 892);
   await expect.element(screen.getByText("Narrow layout")).toBeVisible();
   await expect.element(trigger).toHaveAttribute("aria-pressed", "false");
+});
+
+it("offers a scrollbar when the list is taller than the sidebar", async () => {
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex h-80 w-64 flex-col">
+        <SidebarContent>
+          <div className="h-[2000px] shrink-0">Threads</div>
+        </SidebarContent>
+      </div>
+    </SidebarProvider>,
+    { router: false /* no routes involved */ },
+  );
+  await expect.element(screen.getByText("Threads")).toBeVisible();
+  await expect
+    .poll(() =>
+      document.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="vertical"]'),
+    )
+    .not.toBeNull();
 });
