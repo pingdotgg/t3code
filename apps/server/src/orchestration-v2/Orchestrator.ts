@@ -10353,9 +10353,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     // A child's result that started a limited parent now would fail on the limit and replace
-    // the resume armed for it. It waits in the queue, which drains after the resumed run. A
-    // subagent's own server-armed resume can be skipped once its parent is settled, so that
-    // thread takes the result at once.
+    // the resume armed for it. It waits in the queue, which drains after the resumed run. The
+    // server skips a resume it armed for a subagent below a settled thread, so that subagent
+    // takes the result at once.
     const { limitRecovery } = projection.thread;
     const resumingRun =
       command.delegatedCompletion !== undefined &&
@@ -10367,7 +10367,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.thread.settledOverride !== "settled" &&
       !(
         limitRecovery.automatic === true &&
-        projection.thread.lineage.relationshipToParent === "subagent"
+        projection.thread.lineage.relationshipToParent === "subagent" &&
+        (yield* projectionStore
+          .hasAbandonedAncestor(command.threadId)
+          .pipe(mapDispatchError(command)))
       )
         ? latestRun
         : undefined;

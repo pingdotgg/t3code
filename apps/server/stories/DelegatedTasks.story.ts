@@ -920,6 +920,39 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each(["open", "settled"] as const)(
+    "a limited subagent the setting will resume, below an %s thread, holds its child's result",
+    (top) => {
+      const outer = Thread.ref("limited-middle-outer");
+      const middle = Thread.ref("limited-middle");
+      const child = Thread.ref("limited-middle-child");
+      return noContinueStory(
+        Story.runningTurn(outer, "Delegate the middle"),
+        Story.when(Thread.delegate(outer, "Middle job", { as: middle, completionWake: "always" })),
+        Story.turnStarts(middle),
+        Story.emit(Provider.turnCompleted(outer)),
+        Story.when(Thread.delegate(middle, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(middle, usageLimit)),
+        recover(middle, true),
+        Story.projection(middle, ({ thread }) => assert.isTrue(thread.limitRecovery?.automatic)),
+        ...(top === "settled"
+          ? [
+              Story.when(Thread.settle(outer)),
+              Story.call(Provider.unloadThread, { threadId: outer }),
+              Story.succeed(Provider.unloadThread),
+            ]
+          : []),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        // The server skips the resume below a settled thread, so the result is taken at once.
+        ...(top === "settled"
+          ? [Story.turnStarts(middle, /CHILD_DONE/)]
+          : [Story.runs(middle, ["failed", "queued"])]),
+      );
+    },
+  );
+
   it.effect.each(["left alone", "settled"] as const)(
     "a child's result starts a limited parent that has no resume armed and is %s",
     (state) => {

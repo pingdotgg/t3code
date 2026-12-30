@@ -2308,7 +2308,7 @@ export const layer: Layer.Layer<
                     : undefined;
                 const modelCooldown =
                   hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
-                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
+                    ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt, hub: true }
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
@@ -2589,7 +2589,11 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* launches.finish(input.attempt.id, event.status === "completed", {
+              instanceId: input.run.providerInstanceId,
+              model: input.run.modelSelection.model,
+              startedAt: input.attempt.startedAt,
+            });
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),

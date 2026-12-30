@@ -5,8 +5,10 @@ import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -92,6 +94,7 @@ export type ClaudeDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
   | SecureRandom.SecureRandom
+  | Digest.Digest
   | FileSystem.FileSystem
   | HttpClient.HttpClient
   | ProviderLatestVersions.ProviderLatestVersions
@@ -158,6 +161,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
+    const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    // A token in the instance's environment is its own account, whatever login the home holds.
+    const tokenLimitKey = oauthToken
+      ? `token:${yield* (yield* Digest.Digest)
+          .digest(Digest.sha256, new TextEncoder().encode(oauthToken))
+          .pipe(Effect.map(Hex.encode), Effect.orDie)}`
+      : undefined;
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
@@ -540,7 +550,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         continuationKey: continuationGroupKey,
       },
       // macOS keys logins by the literal config directory, even across symlinks.
-      ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
+      ...(tokenLimitKey
+        ? { usageLimitKey: tokenLimitKey }
+        : (yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
       displayName,
       accentColor,
       enabled,

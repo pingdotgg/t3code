@@ -456,8 +456,17 @@ export class UsageLimitResetFallback extends Context.Reference<{
     endpoint: string,
     model: string | null,
   ) => Effect.Effect<string | null>;
+  /** The same answer from the last poll, without asking the hub. Undefined: no hub at the endpoint. */
+  readonly polledResetAt: (
+    driver: ProviderDriverKind,
+    endpoint: string,
+    model: string | null,
+  ) => Effect.Effect<string | null | undefined>;
 }>("t3/usage/UsageLimitResetFallback", {
-  defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
+  defaultValue: () => ({
+    resetAt: () => Effect.succeed(null),
+    polledResetAt: () => Effect.undefined,
+  }),
 }) {}
 
 export const layerResetFallback = Layer.effect(
@@ -480,6 +489,20 @@ export const layerResetFallback = Layer.effect(
           DateTime.toEpochMillis(yield* DateTime.now),
         );
       }),
+      polledResetAt: Effect.fn("UsageLimitResetFallback.polledResetAt")(
+        function* (driver, endpoint, model) {
+          const atEndpoint = (yield* sources.current).filter(
+            (source) => source.origin === endpoint,
+          );
+          if (atEndpoint.length === 0) return undefined;
+          return hubPoolResetAt(
+            atEndpoint,
+            driver,
+            model,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          );
+        },
+      ),
     };
   }),
 );

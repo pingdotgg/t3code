@@ -9893,6 +9893,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isFalse(yield* dueNow);
       yield* settleParent(false);
       assert.isTrue(yield* dueNow);
+      // An open subagent between them does not hide the settled thread above it.
+      const forkThreadId = yield* addRolledBackRecoveryCandidate("top-limit-shell");
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent',
+          '$.lineage.parentThreadId', ${forkThreadId})
+        WHERE thread_id = ${otherThreadId}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
+        WHERE thread_id = ${forkThreadId}`;
+      assert.isFalse(yield* dueNow);
+      assert.isTrue(yield* store.hasAbandonedAncestor(threadId));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.settledOverride', NULL)
+        WHERE thread_id = ${forkThreadId}`;
+      assert.isTrue(yield* dueNow);
+      assert.isFalse(yield* store.hasAbandonedAncestor(threadId));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', NULL,
+          '$.lineage.parentThreadId', NULL)
+        WHERE thread_id = ${otherThreadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', NULL,
           '$.lineage.parentThreadId', NULL, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))

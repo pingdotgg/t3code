@@ -275,6 +275,65 @@ it.effect.each([
     ),
 );
 
+it.effect(
+  "[#59725] a gateway's refusal of one model leaves its other models, and a later turn frees it",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("codex");
+      const slot = { capacity: 1, release: Effect.void };
+      const starts = (id: string, model: string) =>
+        launches.acquire(instance, threadId, RunAttemptId.make(id), slot, model).pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.tap(() => launches.finish(RunAttemptId.make(id), true)),
+          Effect.exit,
+          Effect.forkScoped,
+        );
+      const before = yield* DateTime.now;
+      yield* TestClock.adjust(1);
+      const updatedAt = yield* DateTime.now;
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("limit"),
+          providerThreadId,
+          startedAt: updatedAt,
+          status: "failed",
+          updatedAt,
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: null,
+            resetAt: DateTime.formatIso(DateTime.add(updatedAt, { hours: 1 })),
+          },
+        },
+        { timedRetries: new Map(), model: "model-a" },
+      );
+      const other = yield* starts("other", "model-b");
+      const refused = yield* starts("refused", "model-a");
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(other)));
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(refused)));
+      // A turn sent before the refusal says nothing about the route now.
+      const foreground = RunAttemptId.make("foreground");
+      const turn = { instanceId: instance, model: "model-a" };
+      yield* launches.finish(foreground, true, { ...turn, startedAt: before });
+      const stillRefused = yield* starts("still-refused", "model-a");
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(stillRefused)));
+      yield* launches.finish(foreground, true, { ...turn, startedAt: yield* DateTime.now });
+      const freed = yield* starts("freed", "model-a");
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(freed)));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

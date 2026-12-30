@@ -1114,6 +1114,10 @@ export interface ProjectionStoreV2Shape {
     readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
+  /** Whether a subagent thread sits below a settled, archived or deleted thread. */
+  readonly hasAbandonedAncestor: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, ProjectionStoreSetupError>;
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
@@ -7696,6 +7700,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    // Whether a thread `t` is a subagent below a settled, archived or deleted thread, however
+    // many open subagents sit between them. Lineage is a tree; the depth bound guards bad data.
+    const abandonedAncestorOfT = sql`EXISTS (
+      WITH RECURSIVE ancestor(thread_id, depth) AS (
+        SELECT json_extract(t.payload_json, '$.lineage.parentThreadId'), 1
+        WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        UNION ALL
+        SELECT json_extract(via.payload_json, '$.lineage.parentThreadId'), ancestor.depth + 1
+        FROM ancestor
+        INNER JOIN orchestration_v2_projection_threads via ON via.thread_id = ancestor.thread_id
+        WHERE json_extract(via.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          AND ancestor.depth < 32
+      )
+      SELECT 1 FROM ancestor
+      INNER JOIN orchestration_v2_projection_threads parent ON parent.thread_id = ancestor.thread_id
+      WHERE json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+        OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+        OR parent.deleted_at IS NOT NULL
+    )`;
+
+    const hasAbandonedAncestor = Effect.fn("ProjectionStore.hasAbandonedAncestor")(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{ readonly abandoned: number }>`
+          SELECT ${abandonedAncestorOfT} AS abandoned
+          FROM orchestration_v2_projection_threads t WHERE t.thread_id = ${threadId}`;
+        return rows[0]?.abandoned === 1;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7833,16 +7867,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND json_extract(t.payload_json, '$.limitRecovery.automatic') IS NOT 1
               )
-              OR NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_threads parent
-                WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                  AND (
-                    json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                    OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                    OR parent.deleted_at IS NOT NULL
-                  )
-              )
+              OR NOT ${abandonedAncestorOfT}
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
@@ -15612,6 +15637,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      hasAbandonedAncestor: readOnReader(hasAbandonedAncestor),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,

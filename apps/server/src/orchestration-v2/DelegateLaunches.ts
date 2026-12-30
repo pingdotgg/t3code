@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
@@ -173,6 +174,10 @@ interface QuotaHold {
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
+  /** A gateway refused this model with no usage windows to say whose limit it was. */
+  readonly route?: ProviderInstanceId;
+  /** The reset came from this hub's pool, which can refill without a provider snapshot. */
+  readonly hub?: { readonly driver: ProviderInstance["driverKind"]; readonly endpoint: string };
 }
 
 function quotaDeadline(hold: QuotaHold | undefined) {
@@ -334,7 +339,8 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
-function modelReset({ modelResets }: Account, model: string | undefined) {
+/** The latest reset among the holds on `model`, stopping at the first one past `longAfter`. */
+function modelReset({ modelResets }: Account, model: string | undefined, longAfter = Infinity) {
   let reset = 0;
   if (!model) return reset;
   for (const [id, hold] of modelResets) {
@@ -343,8 +349,10 @@ function modelReset({ modelResets }: Account, model: string | undefined) {
       id === model ||
       (typeof window === "object" &&
         (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
-    )
+    ) {
       reset = Math.max(reset, hold.reset);
+      if (reset > longAfter) break;
+    }
   }
   return reset;
 }
@@ -407,11 +415,21 @@ export class DelegateLaunches extends Context.Service<
               resetAt: string | null;
               windowId?: string | undefined;
               accountResetAt?: string | null | undefined;
+              hub?: boolean | undefined;
             }
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      /** The turn that ended, delegated or not: its success shows a gateway route serves again. */
+      turn?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly startedAt: DateTime.Utc | null;
+      },
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -420,6 +438,7 @@ const make = Effect.gen(function* () {
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  const hubResets = yield* UsageLimitResetFallback;
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
@@ -696,18 +715,37 @@ const make = Effect.gen(function* () {
     }
     for (const [key, account] of accounts) {
       const { launches, pending } = account;
-      for (const [model, { reset }] of account.modelResets) {
-        if (reset > now) deadline = Math.min(deadline, reset);
-        else {
+      const longAfter = now + MAX_QUOTA_WAIT_MS;
+      let longHold = (account.quota?.reset ?? 0) > longAfter;
+      for (const [model, hold] of account.modelResets) {
+        let { reset } = hold;
+        // A hub refill changes no provider snapshot. Once a start waits on the hold, read the
+        // hub's last poll for the route.
+        if (reset > now && hold.hub && pending.size && typeof hold.model === "string") {
+          const polled = yield* hubResets.polledResetAt(
+            hold.hub.driver,
+            hold.hub.endpoint,
+            hold.model,
+          );
+          if (polled !== undefined) {
+            reset = polled === null ? 0 : Date.parse(polled);
+            if (reset > now && reset !== hold.reset)
+              account.modelResets.set(model, { ...hold, reset });
+          }
+        }
+        if (reset > now) {
+          deadline = Math.min(deadline, reset);
+          longHold ||= reset > longAfter;
+        } else {
           account.modelResets.delete(model);
           limit(account, now);
         }
       }
       const quotaReset = account.quota?.reset ?? 0;
-      if (pending.size && (quotaReset > now || account.modelResets.size)) {
+      if (longHold) {
         for (const job of pending) {
-          const reset = Math.max(quotaReset, modelReset(account, job.model));
-          if (reset - now <= MAX_QUOTA_WAIT_MS) continue;
+          const reset = Math.max(quotaReset, modelReset(account, job.model, longAfter));
+          if (reset <= longAfter) continue;
           pending.delete(job);
           yield* Deferred.succeed(job.ready, reset);
         }
@@ -783,7 +821,8 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const blocked: [ProviderInstanceId, string | null][] = [];
       // A start facing a longer wait must be claimed, so that it is refused and reported.
-      const parks = (until: number) => until > now && until - now <= MAX_QUOTA_WAIT_MS;
+      const longAfter = now + MAX_QUOTA_WAIT_MS;
+      const parks = (until: number) => until > now && until <= longAfter;
       for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
         const { key } = yield* accountKey(instanceId);
         const account = accounts.get(key);
@@ -798,7 +837,10 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && parks(Math.max(quotaDeadline(pool.quota), modelReset(pool, model))))
+            if (
+              pool &&
+              parks(Math.max(quotaDeadline(pool.quota), modelReset(pool, model, longAfter)))
+            )
               blocked.push([instanceId, model]);
           }
       }
@@ -924,7 +966,8 @@ const make = Effect.gen(function* () {
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
       const restoring = "resetAt" in item;
-      const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
+      const instance =
+        restoring || modelCooldown?.hub ? yield* instances.getInstance(instanceId) : undefined;
       // Claude can report a known account limit alongside an undated model limit.
       if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
       const checkQuota =
@@ -956,6 +999,28 @@ const make = Effect.gen(function* () {
         limit(account, now, until);
         return yield* signal;
       }
+      // A gateway pools upstream accounts and models. Without usage windows, a refusal with a
+      // reset says only that this model's route is spent, so the instance's other models go on.
+      const routeModel = context?.model;
+      if (
+        !restoring &&
+        !modelCooldown &&
+        routeModel &&
+        reset > now &&
+        source.key.startsWith("instance:\0") &&
+        !current?.some((report) => report.usageLimits?.windows.length)
+      ) {
+        if (reset > (account.modelResets.get(routeModel)?.reset ?? 0))
+          account.modelResets.set(routeModel, {
+            model: routeModel,
+            reset,
+            at,
+            auth,
+            route: instanceId,
+          });
+        limit(account, now, until);
+        return yield* signal;
+      }
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -972,7 +1037,15 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            reset: end,
+            at,
+            auth,
+            ...(modelCooldown.hub &&
+              instance &&
+              auth?.endpoint && { hub: { driver: instance.driverKind, endpoint: auth.endpoint } }),
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
@@ -995,7 +1068,17 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, turn) {
+      if (succeeded && turn?.startedAt) {
+        const startedAt = DateTime.toEpochMillis(turn.startedAt);
+        for (const account of accounts.values()) {
+          const hold = account.modelResets.get(turn.model);
+          // Only a turn sent after the refusal shows the route serves again.
+          if (hold?.route !== turn.instanceId || hold.at >= startedAt) continue;
+          account.modelResets.delete(turn.model);
+          yield* signal;
+        }
+      }
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
