@@ -177,17 +177,17 @@ export class GnomeCaptureSetup {
           message:
             "Install the bundled extension to capture the active window without a picker. No download or administrator password is needed.",
         };
-      if (installed && (!info.state || (info.version && installed.version > info.version.value)))
-        return {
-          status: "restart-required",
-          message:
-            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting T3 Code alone is not enough.",
-        };
       if ((installed?.version ?? info.version?.value ?? 0) < bundled.version)
         return {
           status: "update-required",
           message:
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
+        };
+      if (installed && (!info.state || (info.version && installed.version > info.version.value)))
+        return {
+          status: "restart-required",
+          message:
+            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting T3 Code alone is not enough.",
         };
       if (!properties.UserExtensionsEnabled.value)
         return {
