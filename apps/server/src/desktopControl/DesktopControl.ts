@@ -453,17 +453,20 @@ export type TaskPingEvent =
       readonly status: "completed" | "failed" | "interrupted" | "cancelled";
     }
   | { readonly kind: "request"; readonly threadId: ThreadId; readonly requestId: string }
-  | {
-      readonly kind: "pr";
-      readonly threadId: ThreadId;
-      readonly url: string;
-      readonly state: PullRequestState;
-      readonly checks: PullRequestChecksState | null;
-      readonly updatedAt: string | null;
-    };
+  | PullRequestSighting;
+
+/** A pull request as a thread's link last saw it. */
+export interface PullRequestSighting {
+  readonly kind: "pr";
+  readonly threadId: ThreadId;
+  readonly url: string;
+  readonly state: PullRequestState;
+  readonly checks: PullRequestChecksState | null;
+  readonly updatedAt: string | null;
+}
 
 const prPings = (threadId: ThreadId, links: ReadonlyArray<ThreadPullRequestLink>) =>
-  links.flatMap((link): ReadonlyArray<TaskPingEvent> =>
+  links.flatMap((link): ReadonlyArray<PullRequestSighting> =>
     link.snapshot === null || link.source === "stack-dismissed"
       ? []
       : [
@@ -477,6 +480,9 @@ const prPings = (threadId: ThreadId, links: ReadonlyArray<ThreadPullRequestLink>
           },
         ],
   );
+
+const pullRequestStatus = ({ state, checks }: PullRequestSighting) =>
+  `${state}:${checks ?? "none"}`;
 
 const pingsOf = (event: OrchestrationV2DomainEvent): ReadonlyArray<TaskPingEvent> => {
   switch (event.type) {
@@ -545,6 +551,10 @@ export class Turns extends Context.Service<
     readonly ping: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     /** Finished runs, pending requests and pull request changes, on every thread. */
     readonly pings: Stream.Stream<TaskPingEvent>;
+    /** The pull requests these threads link now, as last synced. */
+    readonly linkedPullRequests: (
+      threadIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<PullRequestSighting>>;
     /** Every change of every run's status. */
     readonly runs: Stream.Stream<{
       readonly threadId: ThreadId;
@@ -901,6 +911,15 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       Stream.flatMap((event) => Stream.fromIterable(pingsOf(event))),
       Stream.catchCause(() => Stream.empty),
     ),
+    linkedPullRequests: Effect.fn("Turns.linkedPullRequests")(function* (threadIds) {
+      if (threadIds.length === 0) return [];
+      const snapshot = yield* threads
+        .getShellSnapshot({ threadIds: threadIds.map((id) => ThreadId.make(id)) })
+        .pipe(Effect.orElseSucceed(() => null));
+      return (snapshot?.threads ?? []).flatMap((shell) =>
+        prPings(shell.id, shell.pullRequests ?? []),
+      );
+    }),
   });
 });
 
@@ -1461,12 +1480,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       key = `request:${event.requestId}`;
       what = `thread ${event.threadId} is waiting for an answer or approval`;
     } else {
-      const now = `${event.state}:${event.checks ?? "none"}`;
+      const now = pullRequestStatus(event);
       const before = (yield* Ref.get(pullRequests)).get(event.url);
       yield* Ref.update(pullRequests, (all) => bounded(all, event.url, now));
       // A first sighting is news only if the pull request already needs attention.
       if (before === now) return;
-      if (before === undefined && event.state === "open" && event.checks !== "failing") return;
+      if (before === undefined && (event.state !== "open" || event.checks !== "failing")) return;
       key = `pr:${event.url}:${now}:${event.updatedAt ?? ""}`;
       what = `pull request ${event.url} is ${event.state}${
         event.checks === null ? "" : `, checks ${event.checks}`
@@ -1485,7 +1504,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       `[Tandem task ping] ${what}. Tasks: ${fresh.join(", ")}. Check it, update the task with tandem_update_task, and tell me briefly.`,
     );
   });
-  yield* turns.pings.pipe(Stream.runForEach(onPing), Effect.forkScoped);
+  // One metadata event repeats every pull request its thread has, so what they were before a restart
+  // is read first; otherwise each of them looks new.
+  yield* ledger.list({ limit: 50 }).pipe(
+    Effect.flatMap(({ tasks }) =>
+      turns.linkedPullRequests([...new Set(tasks.flatMap((task) => task.threadIds))]),
+    ),
+    Effect.flatMap((links) =>
+      Ref.update(pullRequests, (all) =>
+        links.reduce((seen, link) => bounded(seen, link.url, pullRequestStatus(link)), all),
+      ),
+    ),
+    // The ledger is off, so nothing pings until it is turned on.
+    Effect.ignore,
+    Effect.andThen(turns.pings.pipe(Stream.runForEach(onPing))),
+    Effect.forkScoped,
+  );
 
   const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
     input: TandemShowInput,

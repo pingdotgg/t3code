@@ -71,6 +71,8 @@ const setup = (options: {
   readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   readonly ledger?: boolean;
   readonly pings?: Queue.Queue<DesktopControl.TaskPingEvent>;
+  /** Pull requests already linked to threads when desktop control starts. */
+  readonly linked?: ReadonlyArray<DesktopControl.PullRequestSighting>;
   /** Hears the name of each status, reader, ping and interrupt call. */
   readonly calls?: Queue.Queue<string>;
   /** What the click finder answers, in turn; unset means none is set up. */
@@ -261,6 +263,7 @@ const setup = (options: {
     ping: (threadId, text) =>
       Effect.sync(() => void pinged.push({ threadId, text })).pipe(Effect.andThen(call("ping"))),
     pings: options.pings === undefined ? Stream.never : Stream.fromQueue(options.pings),
+    linkedPullRequests: () => Effect.succeed(options.linked ?? []),
     send: (threadId, text, revises, utterance) =>
       Effect.gen(function* () {
         sentTo.push({
@@ -1921,6 +1924,57 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           "[Tandem task ping] thread thread-worker failed",
           "[Tandem task ping] thread thread-worker is waiting for an answer or approval",
           "[Tandem task ping] thread thread-worker is waiting for an answer or approval",
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("pings for a pull request that changes, not for one that merged long ago", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const pings = yield* Queue.unbounded<DesktopControl.TaskPingEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      const worker = ThreadId.make("thread-worker");
+      const pr = (
+        number: number,
+        state: "open" | "merged",
+        checks: "passing" | "failing" | null = null,
+      ): DesktopControl.PullRequestSighting => ({
+        kind: "pr",
+        threadId: worker,
+        url: `https://github.com/acme/app/pull/${number}`,
+        state,
+        checks,
+        updatedAt: "2026-12-29T10:00:00.000Z",
+      });
+      const { pinged, layer } = setup({
+        prompts,
+        pings,
+        calls,
+        ledger: true,
+        linked: [pr(1, "merged"), pr(2, "open", "failing"), pr(3, "open", "passing")],
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+        yield* ledger.add({ title: "Ship it", threadIds: [worker] });
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Watch that thread" });
+        yield* called(calls, "status");
+        yield* Queue.offerAll(pings, [
+          // After a restart, one metadata event repeats every pull request the thread has.
+          pr(1, "merged"),
+          pr(2, "open", "failing"),
+          pr(3, "open", "passing"),
+          // Linked only now, and already merged.
+          pr(4, "merged"),
+          pr(3, "merged"),
+          pr(5, "open", "failing"),
+        ]);
+        yield* called(calls, "ping");
+        yield* called(calls, "ping");
+        expect(pinged.map((ping) => ping.text.split(". Tasks:")[0])).toEqual([
+          "[Tandem task ping] pull request https://github.com/acme/app/pull/3 is merged",
+          "[Tandem task ping] pull request https://github.com/acme/app/pull/5 is open, checks failing",
         ]);
       }).pipe(Effect.provide(layer));
     }),
