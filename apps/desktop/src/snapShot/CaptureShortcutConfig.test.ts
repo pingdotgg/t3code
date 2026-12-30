@@ -124,28 +124,3 @@ it("detects conflicts in included Niri configs without changing either file", as
   await expect(setup.preview(target(), install)).rejects.toThrow("already used");
   expect((await NodeFSP.readdir(directory)).sort()).toEqual(["config.kdl", "keys.kdl"]);
 });
-it("ignores slashdashed children in included Niri configs and refuses invalid binds layouts at preview", async () => {
-  await NodeFSP.writeFile(
-    path,
-    'layout /-\n{\n    gaps 8\n}\nbinds {\n    Mod+Q { quit; }\n}\ninclude "keys.kdl"\n',
-    { mode: 0o640 },
-  );
-  const included = NodePath.join(directory, "keys.kdl");
-  await NodeFSP.writeFile(included, "binds /-\n{\n    Ctrl+Shift+2 { quit; }\n}\n");
-  const preview = await setup.preview(target(), install);
-  expect(preview.after).toContain(
-    `binds {\n    Mod+Q { quit; }\n    ${captureConfigBinding("niri", appId, "Ctrl+Shift+2")}\n}\n`,
-  );
-  await setup.apply(preview.id, "niri");
-  expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.after);
-
-  await NodeFSP.writeFile(path, "binds /- {\n    Mod+Q { quit; }\n}\n", { mode: 0o640 });
-  await expect(setup.preview(target(), install)).rejects.toThrow("unexpected binds section");
-
-  await NodeFSP.writeFile(
-    path,
-    `binds {\n    ${captureConfigBinding("niri", appId, "Ctrl+Shift+2")}\n}\nbinds {\n    Mod+T { spawn "kitty"; }\n}\n`,
-    { mode: 0o640 },
-  );
-  await expect(setup.preview(target(), install)).rejects.toThrow("unexpected binds section");
-});

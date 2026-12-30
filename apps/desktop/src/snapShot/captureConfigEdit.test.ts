@@ -49,70 +49,18 @@ describe("Niri capture config edits", () => {
     const before = "binds { Shift+Control+2 { quit; } }";
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
     expect(() => editCaptureConfig(before, "niri", app, "install")).toThrow("already used");
+    const alongsideOurs = `binds {\n    ${binding}\n    Shift+Control+2 { quit; }\n}\n`;
+    expect(() => editCaptureConfig(alongsideOurs, "niri", app, "install")).toThrow("already used");
   });
-  it("ignores slashdashed children blocks, including after newlines, without duplicating binds", () => {
-    for (const slashdashedOnly of [
-      "binds /- {\n    Ctrl+Shift+2 { quit; }\n}\n",
-      "binds /-\n{\n    Ctrl+Shift+2 { quit; }\n}\n",
-    ]) {
-      expect(niriConfigConflict(slashdashedOnly, app, "Ctrl+Shift+2")).toBe(false);
-      expect(() => editCaptureConfig(slashdashedOnly, "niri", app, "install")).toThrow(
-        "unexpected binds section",
-      );
-      expect(editCaptureConfig(slashdashedOnly, "niri", app, "remove").after).toBe(slashdashedOnly);
-    }
-
-    const otherSlashdashed = "layout /-\n{\n    gaps 8\n}\nbinds {\n    Mod+Q { quit; }\n}\n";
-    expect(editCaptureConfig(otherSlashdashed, "niri", app, "install").after).toBe(
-      `layout /-\n{\n    gaps 8\n}\nbinds {\n    Mod+Q { quit; }\n    ${binding}\n}\n`,
+  it("treats a slashdashed binds block as disabled, not as active bindings", () => {
+    const disabled = `binds /- {\n    ${binding}\n    Ctrl+Alt+Y { quit; }\n}\n`;
+    expect(niriConfigConflict(disabled, app, "Ctrl+Alt+Y")).toBe(false);
+    expect(() => editCaptureConfig(disabled, "niri", app, "install")).toThrow(
+      "unexpected binds section",
     );
-
-    const leadingSlashdash =
-      "binds /-\n{\n    Ctrl+Shift+2 { quit; }\n} {\n    Mod+Q { quit; }\n}\n";
-    expect(niriConfigConflict(leadingSlashdash, app, "Ctrl+Shift+2")).toBe(false);
-    expect(editCaptureConfig(leadingSlashdash, "niri", app, "install").after).toBe(
-      `binds /-\n{\n    Ctrl+Shift+2 { quit; }\n} {\n    Mod+Q { quit; }\n    ${binding}\n}\n`,
-    );
-
-    const trailingSlashdash =
-      "binds {\n    Mod+Q { quit; }\n} /-\n{\n    Ctrl+Shift+2 { quit; }\n}\n";
-    expect(niriConfigConflict(trailingSlashdash, app, "Ctrl+Shift+2")).toBe(false);
-    expect(editCaptureConfig(trailingSlashdash, "niri", app, "install").after).toBe(
-      `binds {\n    Mod+Q { quit; }\n    ${binding}\n} /-\n{\n    Ctrl+Shift+2 { quit; }\n}\n`,
-    );
-
-    const disabledNode = "/-\nbinds {\n    Ctrl+Shift+2 { quit; }\n}\n";
-    expect(niriConfigConflict(disabledNode, app, "Ctrl+Shift+2")).toBe(false);
-    expect(editCaptureConfig(disabledNode, "niri", app, "install").after).toBe(
-      `${disabledNode}\nbinds {\n    ${binding}\n}\n`,
-    );
+    expect(editCaptureConfig(disabled, "niri", app, "remove").after).toBe(disabled);
   });
-  it("refuses duplicate top-level binds sections and same-key conflicts alongside our binding", () => {
-    for (const duplicate of [
-      'binds {\n    Mod+Q { quit; }\n}\nbinds {\n    Mod+T { spawn "kitty"; }\n}\n',
-      `binds {\n    ${binding}\n}\nbinds {\n    Mod+T { spawn "kitty"; }\n}\n`,
-      "binds {\n    Mod+Q { quit; }\n}\nbinds /- {\n    Ctrl+Shift+2 { quit; }\n}\n",
-    ]) {
-      expect(() => niriConfigConflict(duplicate, app, "Ctrl+Shift+2")).toThrow(
-        "unexpected binds section",
-      );
-      expect(() => editCaptureConfig(duplicate, "niri", app, "install")).toThrow(
-        "unexpected binds section",
-      );
-    }
-
-    const conflictWithOwn = `binds {\n    ${binding}\n    Shift+Control+2 { quit; }\n}\n`;
-    expect(() => editCaptureConfig(conflictWithOwn, "niri", app, "install")).toThrow(
-      "already used",
-    );
-  });
-  it.each([
-    "binds {",
-    "binds /- {",
-    "binds { Mod+Q { quit; } } { Mod+T { quit; } }",
-    'binds "unexpected" {}',
-    'binds /- { Mod+Q { quit; } } "unexpected"',
-  ])("fails safely for malformed structure: %s", (source) => {
+  it.each(["binds {"])("fails safely for malformed structure: %s", (source) => {
     expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
   });
 });

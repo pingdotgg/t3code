@@ -56,10 +56,6 @@ function niriBinds(source: string) {
   return blocks[0];
 }
 
-function hasNiriConflict(nodes: readonly KdlNode[], appId: string, keys: string) {
-  return nodes.some((node) => sameKeys(node.name, keys) && !niriCaptureNode(node, appId));
-}
-
 function niriCaptureNode(node: KdlNode, appId: string) {
   const expected = readKdlNodes(captureConfigBinding("niri", appId, "Ctrl+Shift+2"))[0]!
     .children[0]!;
@@ -149,7 +145,11 @@ export function niriConfigIncludes(source: string) {
 }
 
 export function niriConfigConflict(source: string, appId: string, keys: string) {
-  return hasNiriConflict(niriBinds(source)?.children ?? [], appId, keys);
+  return (
+    niriBinds(source)?.children.some(
+      (node) => sameKeys(node.name, keys) && !niriCaptureNode(node, appId),
+    ) ?? false
+  );
 }
 
 function removeNodes(source: string, ranges: { start: number; end: number; kept?: string }[]) {
@@ -195,9 +195,8 @@ export function editCaptureConfig(
       "This Lua config needs a manual edit. Choose your bindings file or use manual setup in Advanced.",
     );
   const niri = format === "niri";
-  const niriChildren = niri ? (niriBinds(source)?.children ?? []) : [];
   const existing = niri
-    ? niriChildren
+    ? (niriBinds(source)?.children ?? [])
         .filter((node) => niriCaptureNode(node, appId))
         .map((node) => ({ ...node, keys: node.name }))
     : hyprlandBinds(source, format === "hyprland-lua").filter(
@@ -208,19 +207,19 @@ export function editCaptureConfig(
     operation === "install" &&
     existing.length === 1 &&
     sameKeys(existing[0]!.keys, keys) &&
-    !(niri && hasNiriConflict(niriChildren, appId, keys))
+    !(niri && niriConfigConflict(source, appId, keys))
   )
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
   if (operation === "remove") return { after, shortcut: keys };
-  const block = niri ? niriBinds(after) : undefined;
   const conflict = niri
-    ? hasNiriConflict(block?.children ?? [], appId, keys)
+    ? niriConfigConflict(after, appId, keys)
     : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));
   if (conflict) throw new Error(`${keys} is already used in this config. Choose another shortcut.`);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const binding = captureConfigBinding(format, appId, keys);
   if (niri) {
+    const block = niriBinds(after);
     if (block) {
       if (block.close === undefined)
         throw new Error("This Niri config has an unexpected binds section. Check it in Advanced.");

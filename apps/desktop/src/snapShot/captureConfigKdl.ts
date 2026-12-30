@@ -136,21 +136,10 @@ export function readKdlNodes(source: string): KdlNode[] {
   let seenComments = 0;
   const is = (token: Token | undefined, value: string) =>
     token && !token.quoted && token.value === value;
-  const isStop = (token: Token) =>
-    ["{", "}", ";", "\n", "=", "(", ")", "/-"].some((stop) => is(token, stop));
-  const skipNewlines = () => {
-    while (is(tokens[cursor], "\n")) cursor++;
-  };
   const skipValue = () => {
     if (is(tokens[cursor], "(")) while (cursor < tokens.length && !is(tokens[cursor++], ")"));
     const value = tokens[cursor++];
-    if (!value || isStop(value)) throw invalid();
-  };
-  const readChildren = () => {
-    const children = nodes(true);
-    const close = tokens[cursor++];
-    if (!is(close, "}")) throw invalid();
-    return { children, close: close! };
+    if (!value || ["{", "}", ";", "\n", "=", "("].some((stop) => is(value, stop))) throw invalid();
   };
   const nodes = (nested: boolean): KdlNode[] => {
     const result: KdlNode[] = [];
@@ -164,12 +153,9 @@ export function readKdlNodes(source: string): KdlNode[] {
         return result;
       }
       const disabled = is(tokens[cursor], "/-");
-      if (disabled) {
-        cursor++;
-        skipNewlines();
-      }
+      if (disabled) cursor++;
       const name = tokens[cursor++];
-      if (!name || isStop(name)) throw invalid();
+      if (!name || ["{", "}", "=", ";", "\n", "("].includes(name.value)) throw invalid();
       const node: KdlNode = {
         name: name.value,
         header: [name],
@@ -178,7 +164,6 @@ export function readKdlNodes(source: string): KdlNode[] {
         end: name.end,
         close: undefined,
       };
-      let sawChildren = false;
       while (
         cursor < tokens.length &&
         !is(tokens[cursor], "\n") &&
@@ -186,15 +171,7 @@ export function readKdlNodes(source: string): KdlNode[] {
         !is(tokens[cursor], "}")
       ) {
         const token = tokens[cursor++]!;
-        if (is(token, "/-")) {
-          skipNewlines();
-          if (is(tokens[cursor], "{")) {
-            cursor++;
-            node.end = readChildren().close.end;
-            sawChildren = true;
-            continue;
-          }
-          if (sawChildren) throw invalid();
+        if (is(token, "/-") && !is(tokens[cursor], "{")) {
           skipValue();
           if (is(tokens[cursor], "=")) {
             cursor++;
@@ -203,16 +180,21 @@ export function readKdlNodes(source: string): KdlNode[] {
           node.end = tokens[cursor - 1]!.end;
           continue;
         }
-        if (is(token, "{")) {
-          if (node.close !== undefined) throw invalid();
-          const { children, close } = readChildren();
-          node.children = children;
-          node.close = close.start;
-          node.end = close.end;
-          sawChildren = true;
-          continue;
+        const disabledBlock = is(token, "/-");
+        if (disabledBlock) cursor++;
+        if (disabledBlock || is(token, "{")) {
+          const children = nodes(true);
+          const close = tokens[cursor++];
+          if (!is(close, "}")) throw invalid();
+          if (!disabledBlock) {
+            node.children = children;
+            node.close = close!.start;
+          }
+          node.end = close!.end;
+          const next = tokens[cursor];
+          if (next && !["\n", ";", "}"].some((stop) => is(next, stop))) throw invalid();
+          break;
         }
-        if (sawChildren) throw invalid();
         node.header.push(token);
         node.end = token.end;
       }
