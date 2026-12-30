@@ -1,4 +1,7 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
+import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { shouldRenderMarkdownImageAsFileLink } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -18,6 +21,7 @@ export interface MarkdownLinkBase {
   readonly dir: string | undefined;
   readonly homeDirectory?: string | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly theme?: "dark" | "light" | undefined;
 }
 
 /** The file a non-media image links to when ChatMarkdown renders it as a chip or fallback text. */
@@ -25,7 +29,7 @@ export function markdownImageFileLinkMeta(
   node: Element,
   base: MarkdownLinkBase,
 ): MarkdownFileLinkMeta | null {
-  const source = chatMarkdownImageSource(node.properties);
+  const source = chatMarkdownImageSource(node.properties, base.theme);
   if (!source) return null;
   const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
   return shouldRenderMarkdownImageAsFileLink(image, mediaKindFromPath(source.classifiedSrc))
@@ -38,6 +42,7 @@ function fileChipMeta(
   node: Element,
   base: MarkdownLinkBase,
   inLink: boolean,
+  inPre: boolean,
 ): MarkdownFileLinkMeta | null {
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     // ChatMarkdown keeps prose `C:\x` as text on a host that cannot open drive paths.
@@ -45,7 +50,7 @@ function fileChipMeta(
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
-  if (node.tagName === "code" && node.properties.dataInlineCode != null) {
+  if (node.tagName === "code" && !inPre && !inLink && node.properties.dataInlineCode != null) {
     const meta = resolveInlineCodeFileLinkMeta(
       hastPlainTextDeep(node),
       base.cwd,
@@ -70,16 +75,25 @@ export function markdownFileChips(
   base: MarkdownLinkBase,
 ): Map<Element, MarkdownFileLinkMeta> {
   const chips = new Map<Element, MarkdownFileLinkMeta>();
-  const visit = (node: Nodes, inLink: boolean) => {
+  const visit = (node: Nodes, inLink: boolean, inPre: boolean) => {
     if (node.type === "element") {
-      const meta = fileChipMeta(node, base, inLink);
+      const href = node.properties.href ?? node.properties.src;
+      if (typeof href === "string" && parseComposerContextHref(href)) return;
+      if (node.tagName === "a" && typeof href === "string" && parseAssistantCitationHref(href)) {
+        return;
+      }
+      const { className } = node.properties;
+      if (Array.isArray(className) && className.includes("sr-only")) return;
+      if (artifactTemplateFromHastProperties(node.properties)) return;
+      const meta = fileChipMeta(node, base, inLink, inPre);
       if (meta) chips.set(node, meta);
       const childInLink = inLink || node.tagName === "a";
-      for (const child of node.children) visit(child, childInLink);
+      const childInPre = inPre || node.tagName === "pre";
+      for (const child of node.children) visit(child, childInLink, childInPre);
     } else if (node.type === "root") {
-      for (const child of node.children) visit(child, inLink);
+      for (const child of node.children) visit(child, inLink, inPre);
     }
   };
-  visit(tree, false);
+  visit(tree, false, false);
   return chips;
 }

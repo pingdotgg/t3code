@@ -1,4 +1,3 @@
-import { decodeHTMLStrict } from "entities";
 import {
   codexArtifactTemplatePresentationLabel,
   resolveCodexArtifactTemplate,
@@ -7,7 +6,6 @@ import {
   codexFileCitationMarkdown,
   resolveCodexFileCitationLink,
 } from "@t3tools/shared/codexFileCitations";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
 import { codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
 
@@ -60,10 +58,6 @@ function inlineDirectiveMarkdown(directive: CodexDirectiveSource): string | unde
   return undefined;
 }
 
-export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string {
-  return replaceDirectives(markdown, inlineDirectiveMarkdown);
-}
-
 /** What copying a message writes: inline directives as Markdown, a template as its name. */
 export function renderCodexDirectivesForCopy(markdown: string): string {
   return replaceDirectives(markdown, (directive) => {
@@ -73,15 +67,4 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
       ? `${template.displayName} (${codexArtifactTemplatePresentationLabel(template.artifactKind)})`
       : undefined;
   });
-}
-
-/** A link destination as written, with its character references and escapes resolved. */
-export function decodeMarkdownLinkEscapes(href: string): string {
-  const decoded = href.includes("&") ? decodeHTMLStrict(href) : href;
-  return isWindowsAbsolutePath(decoded)
-    ? decoded
-    : href.replace(
-        /\\([!-/:-@[-`{-~])|&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]*);/g,
-        (match, escaped: string | undefined) => escaped ?? decodeHTMLStrict(match),
-      );
 }

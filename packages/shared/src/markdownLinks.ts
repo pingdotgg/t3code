@@ -369,19 +369,6 @@ function trimAscii(value: string): string {
   return value.slice(0, end).replace(/^[ \t\r\n]+/, "");
 }
 
-// An angle destination may start or end in whitespace, which later trimming would drop, so encode it
-// as the renderer does once decoded. Words encodes what `encodeURI` does except `%`; micromark also
-// escapes a `%` that two alphanumerics do not follow.
-export function encodeMarkdownLinkBoundaryWhitespace(url: string, strayPercent: boolean): string {
-  if (!/^[ \t]|[ \t]$/.test(url)) return url;
-  const escaped = strayPercent ? url.replace(/%(?![\dA-Za-z]{2})/g, "%25") : url;
-  const wellFormed = escaped.replace(/\p{Cs}/gu, "\uFFFD");
-  return wellFormed
-    .split("%")
-    .map((part) => encodeURI(part))
-    .join("%");
-}
-
 export function normalizeMarkdownLinkDestination(value: string): string {
   const trimmed = trimAscii(value);
   return trimmed.startsWith("<") && trimmed.endsWith(">") ? trimmed.slice(1, -1) : trimmed;

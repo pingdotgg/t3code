@@ -1934,6 +1934,90 @@ describe("ChatMarkdown inline code paths of another OS", () => {
       ).toEqual(labels),
     );
   });
+
+  it.each([
+    { host: "host-linux", labels: ["app.ts"] },
+    { host: "host-windows", labels: ["app.ts · ci/src", "app.ts · project/src"] },
+  ])("names prose drive path chips on $host: $labels", async ({ host, labels }) => {
+    setup();
+    await using screen = await renderText("See C:\\ci\\src\\app.ts and `src/app.ts`.", {
+      cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
+      environmentId: EnvironmentId.make(host),
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(labels),
+    );
+  });
+});
+
+describe("ChatMarkdown file chip disambiguation", () => {
+  it.each([
+    {
+      name: "bare absolute prose paths",
+      text: "Check /Users/me/repo/web/index.ts and /Users/me/repo/server/index.ts",
+      labels: ["index.ts · repo/web", "index.ts · repo/server"],
+    },
+    {
+      name: "reference-style links",
+      text: "[index.ts][1] and [index.ts][2]\n\n[1]: /repo/web/index.ts\n[2]: /repo/server/index.ts",
+      labels: ["index.ts · repo/web", "index.ts · repo/server"],
+    },
+    {
+      name: "raw HTML code chips",
+      text: "See <code>src/index.ts</code> and <code>lib/index.ts</code>",
+      labels: ["index.ts · project/src", "index.ts · project/lib"],
+    },
+    {
+      name: "raw HTML anchor chips",
+      text: 'See <a href="/repo/web/index.ts">index.ts</a> and <a href="/repo/server/index.ts">index.ts</a>',
+      labels: ["index.ts · repo/web", "index.ts · repo/server"],
+    },
+    {
+      name: "media image beside a same-named file link",
+      text: "![shot](/repo/web/app.png) and [app.png](/repo/server/app.png)",
+      labels: ["app.png"],
+    },
+  ])("disambiguates $name", async ({ text, labels }) => {
+    setup();
+    await using screen = await renderText(text, { cwd: "/tmp/project" });
+    await vi.waitFor(() =>
+      expect(
+        [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+          (chip) => chip.textContent,
+        ),
+      ).toEqual(labels),
+    );
+  });
+
+  it("disambiguates bare prose chips across streamed blocks", async () => {
+    setup();
+    await using screen = await renderText("Check /Users/me/repo/web/index.ts\n\nStill typing", {
+      cwd: "/Users/me/repo",
+      isStreaming: true,
+      streamingId: "stream-bare-chip",
+    });
+    const labels = () =>
+      [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+        (chip) => chip.textContent,
+      );
+    await vi.waitFor(() => expect(labels()).toEqual(["index.ts"]));
+
+    await screen.rerender(
+      <ChatMarkdown
+        cwd="/Users/me/repo"
+        text={"Check /Users/me/repo/web/index.ts\n\nNow see /Users/me/repo/server/index.ts"}
+        isStreaming
+        streamingId="stream-bare-chip"
+      />,
+    );
+    await vi.waitFor(() =>
+      expect(labels()).toEqual(["index.ts · repo/web", "index.ts · repo/server"]),
+    );
+  });
 });
 
 describe("ChatMarkdown copy of file link labels", () => {

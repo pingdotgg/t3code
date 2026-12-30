@@ -5,10 +5,7 @@ import {
   formatProviderSkillDisplayName,
   type InlineSkill,
 } from "./inlineSkills.ts";
-import {
-  hasCodexDirectiveMarker,
-  renderCodexInlineDirectivesAsMarkdown,
-} from "./codexMarkdownDirectives.ts";
+import { hasCodexDirectiveMarker } from "./codexMarkdownDirectives.ts";
 import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import {
   artifactTemplateFromHastProperties,
@@ -18,9 +15,6 @@ import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
 import {
   classifyMarkdownImageSource,
   isMarkdownFileLinkLabel,
-  encodeMarkdownLinkBoundaryWhitespace,
-  extractMarkdownLinkHrefs,
-  extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
   resolveMarkdownFileLink,
   shouldRenderMarkdownImageAsFileLink,
@@ -48,7 +42,6 @@ import {
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
   CHAT_USER_MARKDOWN_REMARK_PLUGINS,
   chatMarkdownImageSource,
-  decodeMarkdownLinkEscapes,
   type ChatMarkdownImageProperties,
 } from "./markdownPipeline.ts";
 
@@ -204,23 +197,76 @@ function markdownThreadFindText(
       : lineBreaks
         ? (assistantBreaksProcessor ??= assistantTextProcessor(true))
         : (assistantProcessor ??= assistantTextProcessor());
-  const tree = renderer.runSync(renderer.parse(markdown), markdown);
-  const resolvedPaths = (hrefs: string[]) =>
-    hrefs.flatMap((href) => {
-      const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
-      return resolved ? [resolved.position.path] : [];
-    });
-  const paths = [
-    ...resolvedPaths(
-      extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
-        (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
-      ),
-    ),
-    // Inline `C:\x` that chat keeps as code is not a chip, so it takes no part in naming.
-    ...resolvedPaths(
-      extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
-    ).filter((path) => windowsDrivePaths !== false || !isWindowsDrivePath(path)),
-  ];
+  const tree = renderer.runSync(renderer.parse(markdown), markdown) as TextTree;
+  const labelText = (node: TextTree): string =>
+    node.value ?? (node.children ?? []).map(labelText).join("");
+  const resolveNodeFileChip = (node: TextTree, inPre: boolean, inAnchor: boolean) => {
+    const href = node.properties?.href ?? node.properties?.src;
+    let candidate: string | null = null;
+    if (node.tagName === "a" && typeof href === "string") {
+      candidate = href;
+    } else if (node.tagName === "img") {
+      const source = chatMarkdownImageSource(node.properties, theme);
+      if (source) {
+        const { authoredSrc, classifiedSrc } = source;
+        if (
+          shouldRenderMarkdownImageAsFileLink(
+            classifyMarkdownImageSource(classifiedSrc, cwd),
+            mediaKindFromPath(classifiedSrc),
+          )
+        ) {
+          candidate = authoredSrc;
+        }
+      }
+    } else if (
+      node.tagName === "code" &&
+      !inPre &&
+      !inAnchor &&
+      (!userMessage || node.properties?.dataInlineCode !== undefined)
+    ) {
+      candidate = inlineCodeFilePathCandidate(labelText(node));
+    }
+    if (!candidate) return null;
+    const resolved = resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory);
+    if (!resolved) return null;
+    // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
+    if (
+      (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
+      windowsDrivePaths === false &&
+      isWindowsDrivePath(resolved.position.path)
+    ) {
+      return null;
+    }
+    return { candidate, resolved };
+  };
+  const paths: string[] = [];
+  const resolvedByNode = new Map<TextTree, NonNullable<ReturnType<typeof resolveNodeFileChip>>>();
+  const collectFileChips = (node: TextTree, inPre = false, inAnchor = false) => {
+    const href = node.properties?.href ?? node.properties?.src;
+    if (userMessage && typeof href === "string" && parseComposerContextHref(href)) return;
+    if (node.tagName === "a" && typeof href === "string" && parseAssistantCitationHref(href)) {
+      return;
+    }
+    const chip = resolveNodeFileChip(node, inPre, inAnchor);
+    if (chip) {
+      resolvedByNode.set(node, chip);
+      // A chip inside a link would nest links, so ChatMarkdown shows alt text and skips naming it.
+      if (!(node.tagName === "img" && inAnchor)) {
+        paths.push(chip.resolved.position.path);
+      }
+      if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), chip.candidate)) {
+        node.children?.forEach((child) => collectFileChips(child, inPre, true));
+      }
+      return;
+    }
+    const { className } = node.properties ?? {};
+    if (Array.isArray(className) && className.includes("sr-only")) return;
+    if (artifactTemplateFromHastProperties(node.properties)) return;
+    const childInPre = inPre || node.tagName === "pre";
+    const childInAnchor = inAnchor || node.tagName === "a";
+    node.children?.forEach((child) => collectFileChips(child, childInPre, childInAnchor));
+  };
+  collectFileChips(tree);
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
   const segments: string[] = [];
   let text = "";
@@ -239,8 +285,6 @@ function markdownThreadFindText(
   };
   const isInline = (n?: TextTree): n is TextTree =>
     Boolean(n && !THREAD_FIND_BLOCK_TAGS.has(n.tagName ?? ""));
-  const labelText = (node: TextTree): string =>
-    node.value ?? (node.children ?? []).map(labelText).join("");
   const visit = (
     node: TextTree,
     inPre = false,
@@ -261,51 +305,17 @@ function markdownThreadFindText(
       text += (citation.comment ?? "").replace(/\r?\n/g, " ");
       return;
     }
-    {
-      let candidate: string | null = null;
-      if (node.tagName === "a" && typeof href === "string") {
-        candidate = href;
-      } else if (node.tagName === "img") {
-        const source = chatMarkdownImageSource(node.properties, theme);
-        if (source) {
-          const { authoredSrc, classifiedSrc } = source;
-          if (
-            shouldRenderMarkdownImageAsFileLink(
-              classifyMarkdownImageSource(classifiedSrc, cwd),
-              mediaKindFromPath(classifiedSrc),
-            )
-          ) {
-            candidate = authoredSrc;
-          }
-        }
-      } else if (
-        node.tagName === "code" &&
-        !inPre &&
-        !inAnchor &&
-        (!userMessage || node.properties?.dataInlineCode !== undefined)
-      ) {
-        candidate = inlineCodeFilePathCandidate(labelText(node));
-      }
-      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
-      // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
-      if (
-        (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
-        windowsDrivePaths === false &&
-        resolved &&
-        isWindowsDrivePath(resolved.position.path)
-      ) {
-        resolved = null;
-      }
-      if (candidate && resolved) {
-        // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
-          node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
-        } else if (node.tagName === "img" && inAnchor) {
-          // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
-          text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
-        } else text += fileLinkLabel(resolved.position, parentSuffixes);
-        return;
-      }
+    const chip = resolvedByNode.get(node);
+    if (chip) {
+      const { candidate, resolved } = chip;
+      // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
+      if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
+        node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
+      } else if (node.tagName === "img" && inAnchor) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
+      } else text += fileLinkLabel(resolved.position, parentSuffixes);
+      return;
     }
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const { className } = node.properties ?? {};

@@ -24,12 +24,12 @@ interface MarkdownRendererOptions {
 // reuses one instead of parsing again. Parsing is most of the cost of rendering markdown.
 // An element and the hast it keeps hold about 20 bytes per source character, so ~10 MB.
 const MAX_CACHED_CHARS = 500_000;
-interface Rendered {
+export interface RenderedMarkdown {
   readonly key: string;
   readonly tree: Root;
   element?: ReactElement;
 }
-const rendered = new Map<string, Rendered>();
+const rendered = new Map<string, RenderedMarkdown>();
 let cachedChars = 0;
 let nextRendererId = 0;
 const addSpeechOffsets = rehypeSpeechOffsets();
@@ -38,7 +38,7 @@ const addSpeechOffsets = rehypeSpeechOffsets();
 const ENTRY_OVERHEAD_CHARS = 200;
 const entrySize = (key: string) => key.length + ENTRY_OVERHEAD_CHARS;
 
-function remember(key: string, entry: Rendered) {
+function remember(key: string, entry: RenderedMarkdown) {
   // One huge message would otherwise evict everything else.
   if (entrySize(key) > MAX_CACHED_CHARS / 4) return;
   rendered.set(key, entry);
@@ -162,10 +162,10 @@ export function createMarkdownRenderer({
   // The last committed streamed parse. Some syntax spans blocks, so a reply that has it is parsed
   // whole on each streamed update; nodes that keep their identity let React skip everything already on screen.
   let last:
-    | { readonly text: string; readonly offset: number; readonly entry: Rendered }
+    | { readonly text: string; readonly offset: number; readonly entry: RenderedMarkdown }
     | undefined;
 
-  const parse = (text: string, offset = 0): Rendered => {
+  const parse = (text: string, offset = 0): RenderedMarkdown => {
     // Read Aloud addresses the entire reply, even when this tree covers just one block.
     const key = keyPrefix + offset + "\u0000" + text;
     const cached = rendered.get(key);
@@ -191,7 +191,7 @@ export function createMarkdownRenderer({
   return {
     /** A cached entry, or a fresh one that `remember` can keep. Cached trees are shared, so callers must not change them. */
     parse,
-    element: (entry: Rendered): ReactElement =>
+    element: (entry: RenderedMarkdown): ReactElement =>
       (entry.element ??= toJsxRuntime(entry.tree, {
         Fragment,
         components,
@@ -201,13 +201,13 @@ export function createMarkdownRenderer({
         passKeys: true,
         passNode: true,
       })),
-    remember(entry: Rendered) {
+    remember(entry: RenderedMarkdown) {
       if (!rendered.has(entry.key)) remember(entry.key, entry);
     },
-    retain(text: string, offset: number, entry: Rendered) {
+    retain(text: string, offset: number, entry: RenderedMarkdown) {
       last = { text, offset, entry };
     },
-    release(entry: Rendered) {
+    release(entry: RenderedMarkdown) {
       if (last?.entry === entry) last = undefined;
     },
   };
