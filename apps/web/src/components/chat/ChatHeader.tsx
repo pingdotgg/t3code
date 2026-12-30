@@ -438,7 +438,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="group/thread-title inline-flex min-w-0 max-w-max flex-[1_1_--spacing(32)] cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
@@ -467,9 +467,9 @@ export const ChatHeader = memo(function ChatHeader({
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
-            <span className="flex shrink-0 max-sm:hidden">
+            <span className="flex min-w-0 shrink-[9999] overflow-clip">
               <SharedTooltipTrigger
-                render={<Badge variant="info" size="sm" />}
+                render={<Badge variant="info" size="sm" className="min-w-0 shrink" />}
                 label={
                   <>
                     <T>
@@ -479,9 +479,11 @@ export const ChatHeader = memo(function ChatHeader({
                   </>
                 }
               >
-                <T>
-                  From <Var>{activeThreadLinkOrigin}</Var>
-                </T>
+                <span className="truncate" dir="auto">
+                  <T>
+                    From <Var>{activeThreadLinkOrigin}</Var>
+                  </T>
+                </span>
               </SharedTooltipTrigger>
             </span>
           ) : null}
