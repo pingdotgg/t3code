@@ -1025,6 +1025,7 @@ function useChatMarkdownState(
     });
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+  const linksOpenInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   // Keyed by the suffixes, not the text or its links, so streamed text keeps the renderer context,
   // and every block reading it, unchanged until a second file with the same name appears.
@@ -1400,6 +1401,7 @@ function useChatMarkdownState(
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
+    linksOpenInApp,
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1647,6 +1649,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openIssueLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
+      linksOpenInApp,
       openExternalLink,
       openExternalLinkInPreview,
       projectId,
@@ -1984,7 +1987,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
             link={link}
             originalUrl={href}
             target={pullRequestPreviewTarget}
-            confirmBeforeOpen={confirmBeforeOpen}
+            // With the switch off no answer opens in the app, and waiting for one gets the tab blocked.
+            confirmBeforeOpen={confirmBeforeOpen && linksOpenInApp}
             startOpen={startDeferredLinkOpen}
             onOpenPullRequest={(targetUrl) =>
               openChangeRequestLink(
