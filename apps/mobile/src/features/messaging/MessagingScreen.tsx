@@ -1,9 +1,18 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Menu } from "../../components/ui/Menu";
+import {
+  pingScope,
+  pingActivity,
+  mobilePingList,
+  type SectionEdit,
+  type PingMenuChoice,
+} from "@t3tools/client-runtime/state/ping-sidebar";
+import { messagingLayout } from "@t3tools/client-runtime/state/team-relay-messaging-prefs";
 import {
   pingInbox,
   pingRecipients,
   type PingRecipient,
   type PingRow,
-  type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { AppBar } from "../../components/ui/AppBar";
 import { usePresenceClock } from "./MessagingConversationHeader";
@@ -11,8 +20,8 @@ import { usePlacesButton } from "../layout/workspace/PlacesButton";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { useState } from "react";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { type ReactElement, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,7 +38,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { openAccount } from "../layout/account-presentation";
-import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore";
+import {
+  flipSavedMessage,
+  useMessagingPrefs,
+  updatePingLayout,
+  flipConversationMute,
+} from "./messagingPrefsStore";
 import {
   chatFailure,
   teamRelayEnvironment,
@@ -37,13 +51,6 @@ import {
   useTruSphereCards,
 } from "./messagingState";
 import { PingAvatar } from "./PingAvatar";
-
-const SECTION_TITLES: Record<MessagingSectionId | "pinned", string | Msg> = {
-  pinned: msg("Pinned"),
-  channels: msg({ context: "Messaging list section" })`Channels`,
-  dms: msg({ context: "Messaging list section, direct messages" })`Direct messages`,
-  confidential: msg({ context: "Messaging list section, end-to-end encrypted DMs" })`Confidential`,
-};
 
 /** The Messaging tab: every channel and DM on this server's relay. */
 export function MessagingScreen() {
@@ -99,8 +106,17 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
   const cards = useTruSphereCards(environmentId, overview.data?.people);
-  const open = (conversationKey: string) =>
-    navigation.navigate("MessagingConversation", { environmentId, conversationKey });
+  const scope = pingScope(environmentId, overview.data?.me ?? "");
+  const activity = useAtomValue(pingActivity(scope));
+  const recent = useSyncExternalStore(activity.subscribe, activity.read);
+  const [filter, setFilter] = useState("all");
+  const [editor, edit] = useState<SectionEdit | null>(null);
+  const open = (conversationKey: string, thread?: string) =>
+    navigation.navigate("MessagingConversation", {
+      environmentId,
+      conversationKey,
+      ...(thread ? { thread } : {}),
+    });
 
   if (overview.data === null) {
     return (
@@ -113,7 +129,38 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     );
   }
   const data = overview.data;
-  const sections = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`, cards);
+  const inbox = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`, cards);
+  const layout = messagingLayout(prefs, scope);
+  const change = (next: typeof layout) => updatePingLayout(scope, next);
+  const {
+    actions,
+    submit,
+    valid,
+    label,
+    confirm,
+    title,
+    links,
+    sections,
+    rowMenu,
+    grouped,
+    filter: current,
+  } = mobilePingList({
+    rows: inbox.flatMap((group) => group.rows),
+    overview: data,
+    layout,
+    filter,
+    query,
+    activity,
+    recent,
+    m,
+    setFilter,
+    change,
+    editor,
+    edit,
+    directory: () => navigation.navigate("NewMessage", { environmentId }),
+    mute: (row) =>
+      flipConversationMute({ key: row.key, kind: row.kind, global: "dms-and-mentions" }),
+  });
   return (
     <>
       <AppBar
@@ -129,131 +176,226 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
         ]}
       />
       <ScreenScrollView
+        key={editor ? "editor" : "list"}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, clearance) + 16 }}
       >
-        {sections.length === 0 && query.trim() ? (
-          <EmptyState
-            variant="plain"
-            title={gt`No conversations found`}
-            detail={gt`Try another name or message.`}
-          />
-        ) : sections.length === 0 ? (
-          <EmptyState
-            variant="plain"
-            title={gt`No conversations yet`}
-            detail={gt`Channels you join and messages people send you show up here.`}
-          />
-        ) : (
-          sections.map((section) => (
-            <View key={section.id} className="pb-2">
-              <Text className="px-5 pb-1 pt-3 text-xs uppercase text-foreground-muted">
-                {m(SECTION_TITLES[section.id])}
-                {section.unread ? " · " + section.unread : ""}
-              </Text>
-              {section.rows.map((row) => (
-                <ConversationRow key={row.key} row={row} onOpen={() => open(row.key)} />
-              ))}
+        {editor ? (
+          <View className="gap-2 px-4 py-3">
+            <Text className="text-sm text-foreground-muted">{label}</Text>
+            {editor.remove ? (
+              <Text>{editor.name}</Text>
+            ) : (
+              <AppTextInput
+                autoFocus
+                maxLength={48}
+                accessibilityLabel={label}
+                value={editor.name}
+                onChangeText={(name) => edit({ ...editor, name })}
+                className={cn(PLAIN_INPUT_CLASS_NAME, "min-h-10")}
+              />
+            )}
+            <View className="flex-row gap-3">
+              <Button label={confirm} disabled={!valid} onPress={submit} />
+              <Button tone="text" label={gt`Cancel`} onPress={() => edit(null)} />
             </View>
-          ))
-        )}
-        {query.trim() || prefs.savedMessages.length === 0 ? null : (
-          <View className="pb-2">
-            <Text className="px-5 pb-1 pt-3 text-xs uppercase text-foreground-muted">
-              {gt({ context: "Messaging list section, messages this person saved" })`Saved`}
-            </Text>
-            {prefs.savedMessages.map((saved) => (
-              <View
-                key={saved.messageId}
-                className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
+          </View>
+        ) : (
+          <>
+            {!query.trim() ? (
+              <Menu
+                actions={actions.map(({ id, title }) => ({ id, title }))}
+                onPressAction={({ nativeEvent }) =>
+                  actions.find((action) => action.id === nativeEvent.event)?.select()
+                }
               >
-                <Pressable
-                  accessibilityRole="button"
-                  className="min-w-0 flex-1 active:opacity-70"
-                  onPress={() => open(saved.conversationKey)}
-                >
-                  <Text className="font-t3-medium text-sm text-foreground">{saved.author}</Text>
-                  <Text numberOfLines={2} className="text-sm text-foreground-muted">
-                    {saved.excerpt || gt`Open the conversation`}
-                  </Text>
+                <Pressable accessibilityRole="button" className="px-5 py-3">
+                  <Text className="font-t3-medium text-base">{title + "  ⌄"}</Text>
                 </Pressable>
-                <Button
-                  label={gt`Remove`}
-                  tone="text"
-                  size="compact"
-                  onPress={() => void flipSavedMessage(saved)}
-                />
+              </Menu>
+            ) : null}
+            {(grouped && !sections.length) || (!grouped && current !== "saved" && !links.length) ? (
+              <EmptyState
+                variant="plain"
+                title={gt`No conversations found`}
+                detail={gt`Try another name or message.`}
+              />
+            ) : null}
+            {sections.map((section) => (
+              <View key={section.id} className="pb-2">
+                <OrganizationMenu options={section.options}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: section.open }}
+                    onPress={section.toggle}
+                    disabled={current !== "all" || !!query.trim()}
+                    className="px-5 py-2"
+                  >
+                    <Text className="font-t3-medium text-sm text-foreground-muted">
+                      {(section.open ? "⌄  " : "›  ") +
+                        section.name +
+                        (section.unread ? " · " + section.unread : "")}
+                    </Text>
+                  </Pressable>
+                </OrganizationMenu>
+                {section.rows.map((row) => (
+                  <ConversationRow
+                    key={row.key}
+                    row={row}
+                    options={rowMenu(row)}
+                    onOpen={() => open(row.key)}
+                  />
+                ))}
               </View>
             ))}
-          </View>
+            {links.map((link) => (
+              <Pressable
+                key={link.sentId ?? link.key + (link.rootId ?? "")}
+                onPress={() => open(link.key, link.rootId)}
+                className="gap-1 px-5 py-3"
+              >
+                <Text className="font-t3-medium text-base">{link.title}</Text>
+                <Text numberOfLines={2} className="text-sm text-foreground-muted">
+                  {link.excerpt}
+                </Text>
+              </Pressable>
+            ))}
+            {current === "saved" && !prefs.savedMessages.length ? (
+              <Text> {m(msg("No saved messages yet."))}</Text>
+            ) : null}
+            {current !== "saved" || prefs.savedMessages.length === 0 ? null : (
+              <View className="pb-2">
+                <Text className="px-5 pb-1 pt-3 text-xs uppercase text-foreground-muted">
+                  {gt({ context: "Messaging list section, messages this person saved" })`Saved`}
+                </Text>
+                {prefs.savedMessages.map((saved) => (
+                  <View
+                    key={saved.messageId}
+                    className="flex-row items-center gap-3 border-b border-border-subtle px-5 py-3"
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      className="min-w-0 flex-1 active:opacity-70"
+                      onPress={() => open(saved.conversationKey)}
+                    >
+                      <Text className="font-t3-medium text-sm text-foreground">{saved.author}</Text>
+                      <Text numberOfLines={2} className="text-sm text-foreground-muted">
+                        {saved.excerpt || gt`Open the conversation`}
+                      </Text>
+                    </Pressable>
+                    <Button
+                      label={gt`Remove`}
+                      tone="text"
+                      size="compact"
+                      onPress={() => void flipSavedMessage(saved)}
+                    />
+                  </View>
+                ))}
+              </View>
+            )}
+          </>
         )}
       </ScreenScrollView>
     </>
   );
 }
 
-function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOpen: () => void }) {
+function OrganizationMenu({
+  options,
+  children,
+}: {
+  readonly options: readonly PingMenuChoice[];
+  readonly children: ReactElement;
+}) {
+  if (!options.length) return children;
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      actions={options.map(({ id, title }) => ({ id, title }))}
+      onPressAction={({ nativeEvent }) =>
+        options.find((option) => option.id === nativeEvent.event)?.select()
+      }
+    >
+      {children}
+    </Menu>
+  );
+}
+
+function ConversationRow({
+  row,
+  options,
+  onOpen,
+}: {
+  readonly row: PingRow;
+  readonly options: readonly PingMenuChoice[];
+  readonly onOpen: () => void;
+}) {
   const gt = useGT();
   return (
-    <Pressable
-      accessibilityRole="button"
-      className={cn(
-        "flex-row items-center gap-3 px-4 active:bg-row-hover",
-        (row.muted || row.archived) && "opacity-60",
-      )}
-      onPress={onOpen}
-    >
-      <PingAvatar avatar={row.avatar} channel={row.section === "channels"} size="list" />
-      <View className="min-w-0 flex-1 flex-row items-center gap-2 border-b border-border-subtle py-3">
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text
-            className={cn(
-              "text-base text-foreground",
-              row.badge ? "font-t3-bold" : "font-t3-medium",
-            )}
-          >
-            {row.title}
-            {row.muted ? " · " + gt`Muted` : ""}
-            {row.joined ? "" : " · " + gt`Not joined`}
-          </Text>
-          {row.preview ? (
+    <OrganizationMenu options={options}>
+      <Pressable
+        accessibilityRole="button"
+        className={cn(
+          "flex-row items-center gap-3 px-4 active:bg-row-hover",
+          (row.muted || row.archived) && "opacity-60",
+        )}
+        onPress={onOpen}
+      >
+        <PingAvatar avatar={row.avatar} channel={row.section === "channels"} size="list" />
+        <View className="min-w-0 flex-1 flex-row items-center gap-2 border-b border-border-subtle py-3">
+          <View className="min-w-0 flex-1 gap-0.5">
             <Text
-              numberOfLines={1}
-              className={cn("text-sm", row.badge ? "text-foreground" : "text-foreground-secondary")}
-            >
-              {row.preview}
-            </Text>
-          ) : null}
-        </View>
-        <View className="items-end gap-1">
-          {row.lastActivityAt > 0 ? (
-            <Text
-              className={cn("text-xs", row.badge ? "text-primary-text" : "text-foreground-muted")}
-            >
-              <RelativeTime timestamp={new Date(row.lastActivityAt * 1000).toISOString()} />
-            </Text>
-          ) : null}
-          {row.badge ? (
-            <View
               className={cn(
-                "min-w-5 items-center rounded-full px-1.5 py-0.5",
-                row.mentionCount ? "bg-danger-foreground" : "bg-primary",
+                "text-base text-foreground",
+                row.badge ? "font-t3-bold" : "font-t3-medium",
               )}
             >
+              {row.title}
+              {row.muted ? " · " + gt`Muted` : ""}
+              {row.joined ? "" : " · " + gt`Not joined`}
+            </Text>
+            {row.preview ? (
               <Text
+                numberOfLines={1}
                 className={cn(
-                  "font-t3-bold text-xs",
-                  row.mentionCount ? "text-danger" : "text-primary-foreground",
+                  "text-sm",
+                  row.badge ? "text-foreground" : "text-foreground-secondary",
                 )}
               >
-                {row.badge}
+                {row.preview}
               </Text>
-            </View>
-          ) : null}
+            ) : null}
+          </View>
+          <View className="items-end gap-1">
+            {row.lastActivityAt > 0 ? (
+              <Text
+                className={cn("text-xs", row.badge ? "text-primary-text" : "text-foreground-muted")}
+              >
+                <RelativeTime timestamp={new Date(row.lastActivityAt * 1000).toISOString()} />
+              </Text>
+            ) : null}
+            {row.badge ? (
+              <View
+                className={cn(
+                  "min-w-5 items-center rounded-full px-1.5 py-0.5",
+                  row.mentionCount ? "bg-danger-foreground" : "bg-primary",
+                )}
+              >
+                <Text
+                  className={cn(
+                    "font-t3-bold text-xs",
+                    row.mentionCount ? "text-danger" : "text-primary-foreground",
+                  )}
+                >
+                  {row.badge}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </View>
-      </View>
-    </Pressable>
+      </Pressable>
+    </OrganizationMenu>
   );
 }
 

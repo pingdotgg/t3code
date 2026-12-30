@@ -331,7 +331,7 @@ export function pingInbox(
             : row.unreadCount
               ? String(row.unreadCount)
               : "",
-          nameMatch: row.title.toLowerCase().includes(needle),
+          nameMatch: matchesPingName(row.title, needle, section.id),
         };
       }),
     )
@@ -705,4 +705,32 @@ export function messagingNotificationPreview(
         ? "audio"
         : "file";
   return { _tag: "attachment", summary };
+}
+
+export function matchesPingName(title: string, query: string, section: MessagingSectionId) {
+  const prefix = section === "channels" ? "#" : "@";
+  return (prefix + title).toLowerCase().includes(query.trim().toLowerCase());
+}
+
+/** The compact sidebar uses alphabetical channels and recent DMs. Never subscribe to history here. */
+export function pingSidebarRows(
+  overview: TeamRelayChatOverview,
+  overrides: Readonly<Record<string, MessagingConversationNotify>>,
+  selected: string | null,
+  pings: Readonly<Record<string, number>> = {},
+) {
+  return messagingSections(overview).flatMap((section) => {
+    const rows = section.rows
+      .filter((row) => (row.archived ? row.key === selected : row.joined))
+      .map((row) => ({
+        ...row,
+        section: section.id,
+        muted: overrides[row.key] === "nothing",
+        unreadCount: row.key === selected ? 0 : row.unreadCount,
+        mentionCount: row.key === selected ? 0 : row.mentionCount,
+        fresh: row.key !== selected && (pings[row.key] ?? 0) > row.lastActivityAt,
+      }));
+    if (section.id === "channels") rows.sort((a, b) => a.title.localeCompare(b.title));
+    return rows;
+  });
 }

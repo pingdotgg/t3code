@@ -1,3 +1,4 @@
+import type { PingDraft } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayAttachment,
@@ -60,12 +61,11 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 const RELAY_COMPOSER_OUTLINE =
   "[--chat-composer-contrast-outline:var(--border)] has-[textarea:focus-visible]:[--chat-composer-contrast-outline:var(--ring)]";
 
-interface RelayDraft {
-  text: string;
-  picked: ReadonlyArray<TeamRelayChatPerson>;
-  attachments: ReadonlyArray<TeamRelayAttachment>;
-}
-export type RelayDrafts = Map<string, RelayDraft>;
+export type RelayDrafts = {
+  get: (key: string) => PingDraft | undefined;
+  set: (key: string, draft: PingDraft) => void;
+  delete: (key: string) => void;
+};
 
 export interface TeamRelayComposerSubmit {
   readonly content: string;
@@ -138,14 +138,14 @@ export function TeamRelayComposer({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { act, failure, setFailure, busy: uploading } = useTeamRelayChatAction(environmentId);
-  const [current, setCurrent] = useState<RelayDraft>(
+  const [current, setCurrent] = useState<PingDraft>(
     () => (draftKey && drafts.get(draftKey)) || { text: initialDraft, picked: [], attachments: [] },
   );
   const { text: draft, picked, attachments } = current;
   const [caret, setCaret] = useState(draft.length);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [active, setActive] = useState(0);
-  const changeDraft = (patch: Partial<RelayDraft>) => {
+  const changeDraft = (patch: Partial<PingDraft>) => {
     const next = { ...(draftKey ? (drafts.get(draftKey) ?? current) : current), ...patch };
     setCurrent(next);
     if (!draftKey) return;

@@ -888,10 +888,14 @@ function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
+function SidebarMenu({
+  compact = false,
+  className,
+  ...props
+}: React.ComponentProps<"ul"> & { compact?: boolean }) {
   return (
     <ul
-      className={cn("flex w-full min-w-0 flex-col gap-1", className)}
+      className={cn("flex w-full min-w-0 flex-col", compact ? "gap-0" : "gap-1", className)}
       data-sidebar="menu"
       data-slot="sidebar-menu"
       {...props}
@@ -921,6 +925,10 @@ const sidebarMenuButtonVariants = cva(
       size: {
         default:
           "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm",
+        shortcut:
+          "h-7 rounded-md px-[var(--sidebar-row-content-inset)] py-1 text-sm pointer-coarse:h-10",
+        conversation:
+          "h-7 rounded-md ps-6 pe-2 py-1 text-sm pointer-coarse:h-10 pointer-coarse:pe-8 group-hover/menu-item:pe-8 group-focus-within/menu-item:pe-8",
         icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
         lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",
         sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",

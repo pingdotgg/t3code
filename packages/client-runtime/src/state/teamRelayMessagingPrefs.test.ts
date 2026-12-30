@@ -1,7 +1,15 @@
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createMessagingPrefsStore } from "./teamRelayMessagingPrefs.ts";
+import {
+  EMPTY_LAYOUT,
+  groupPingRows,
+  moveConversation,
+  removeSection,
+  saveSection,
+  toggleSection,
+} from "./pingSidebar.ts";
+import { createMessagingPrefsStore, messagingLayout } from "./teamRelayMessagingPrefs.ts";
 
 const REFERENCE = {
   messageId: "e".repeat(64),
@@ -43,6 +51,39 @@ const REMINDER = {
 };
 
 describe("createMessagingPrefsStore", () => {
+  it("restores personal sections without losing unread or selected rows on collapse", async () => {
+    const phone = makePhone({ notificationsAllowed: true });
+    const store = phone.open();
+    const starred = moveConversation(EMPTY_LAYOUT, "g:eng", "pinned");
+    const design = saveSection(starred, "work", "🎨 Design", "g:eng");
+    const grouped = moveConversation(
+      moveConversation(design, "g:studio", "work"),
+      "g:read",
+      "work",
+    );
+    store.setLayout("workplace", toggleSection(grouped, "work"));
+    const restored = phone.open().read();
+    expect(messagingLayout(restored, "elsewhere")).toEqual(EMPTY_LAYOUT);
+    const layout = messagingLayout(restored, "workplace");
+    const rows = ["g:eng", "g:studio", "g:read"].map((key) => ({
+      section: "channels" as const,
+      key,
+      muted: false,
+      unreadCount: key === "g:eng" ? 1 : 0,
+      mentionCount: 0,
+    }));
+    const collapsed = groupPingRows(rows, layout, { searching: false, selected: "g:studio" });
+    expect(collapsed).toMatchObject([
+      { name: "🎨 Design", open: false, unread: 1, rows: rows.slice(0, 2) },
+    ]);
+    expect(groupPingRows(rows, layout, { searching: true })).toMatchObject([{ open: true, rows }]);
+    expect(groupPingRows(rows, removeSection(layout, "work"), { searching: false })).toMatchObject([
+      { id: "channels", rows },
+    ]);
+    await store.clear();
+    expect(messagingLayout(phone.open().read(), "workplace")).toEqual(EMPTY_LAYOUT);
+  });
+
   it("leaves nothing for the next person who signs in on this phone", async () => {
     const phone = makePhone({ notificationsAllowed: true });
     const store = phone.open();

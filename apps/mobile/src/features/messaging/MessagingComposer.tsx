@@ -34,6 +34,8 @@ import { MessagingFormatBar } from "./MessagingFormatBar";
 
 export function MessagingComposer(props: {
   readonly overview: TeamRelayChatOverview;
+  readonly draft: string;
+  readonly onDraft: (text: string) => void;
   readonly confidential: boolean;
   readonly inThread: boolean;
   readonly directMessage: boolean;
@@ -57,8 +59,12 @@ export function MessagingComposer(props: {
   }) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const initialDraft = props.editing?.content ?? "";
-  const [draft, setDraft] = useState(initialDraft);
+  const initialDraft = props.editing?.content ?? props.draft;
+  const [draft, changeDraft] = useState(initialDraft);
+  const setDraft = (text: string) => {
+    changeDraft(text);
+    if (!props.editing) props.onDraft(text);
+  };
   const selection = useRef<TextSelection>({
     start: initialDraft.length,
     end: initialDraft.length,

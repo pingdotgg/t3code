@@ -1,21 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pingScope, pingActivity, groupPingRows } from "@t3tools/client-runtime/state/ping-sidebar";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+import { pingSidebarRows } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   teamRelayConversationKey,
   type TeamRelayChatOverview,
   type TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
-import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CompassIcon, MessagesSquareIcon, SquarePenIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { resolveShortcutCommand } from "~/keybindings";
-import { isCommandPaletteOpen } from "~/commandPaletteBus";
-import { useEnvironmentQuery } from "~/state/query";
-import { primaryServerKeybindingsAtom } from "~/state/server";
-import { teamRelayEnvironment } from "~/state/teamRelay";
 import { isRelayAdminRole } from "../comms/comms.logic";
 import { SharedThreadView } from "../sharedThread/SharedThreadView";
 import { WorkspacePaneContext } from "../split/splitViewContext";
@@ -35,17 +32,23 @@ import {
   TeamRelayCreateChannelDialog,
   TeamRelayNewDmDialog,
 } from "./TeamRelayChannelDialogs";
-import type { RelayDrafts } from "./TeamRelayComposer";
 import { TeamRelayConversationPane, type TeamRelayJump } from "./TeamRelayConversationPane";
 import { TeamRelaySearchDialog } from "./TeamRelaySearchDialog";
-import { parseConversationKey } from "./teamRelayChat.logic";
-import { useAtomCommand } from "~/state/use-atom-command";
 import {
   openMessagingDialog,
   useMessagingDialog,
   useMessagingDialogInitialQuery,
   type MessagingDialog,
 } from "./messagingDialog";
+import { parseConversationKey } from "./teamRelayChat.logic";
+import { usePingLayout } from "./usePingSidebar";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { useClientSettings } from "~/hooks/useSettings";
+import { resolveShortcutCommand } from "~/keybindings";
+import { useEnvironmentQuery } from "~/state/query";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 const MESSAGING_COMMANDS = new Set([
   "chat.find",
@@ -72,7 +75,11 @@ export function TeamRelayChat({
   const messages = useMessages();
   const navigate = useNavigate();
   const pane = useContext(WorkspacePaneContext);
-  const search = useSearch({ strict: false }) as { readonly c?: string; readonly m?: string };
+  const search = useSearch({ strict: false }) as {
+    readonly c?: string;
+    readonly m?: string;
+    readonly thread?: boolean;
+  };
   const activeConversationKey =
     conversationKeyOverride !== undefined ? conversationKeyOverride : search.c;
   const conversation = parseConversationKey(activeConversationKey);
@@ -90,7 +97,10 @@ export function TeamRelayChat({
   const initialSearchQuery = useMessagingDialogInitialQuery();
   const setDialog = openMessagingDialog;
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const [drafts] = useState<RelayDrafts>(() => new Map());
+  const scope = pingScope(environmentId, overview.data?.me ?? "");
+  const { drafts } = useAtomValue(pingActivity(scope));
+  const [layout] = usePingLayout(scope);
+  const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
   const [jump, setJump] = useState<(TeamRelayJump & { conversationKey: string }) | null>(null);
   const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -136,20 +146,20 @@ export function TeamRelayChat({
         key: Date.now(),
         conversationKey: teamRelayConversationKey(target),
         messageId,
+        thread: search.thread === true,
         page: result._tag === "Success" ? (result.value.around ?? null) : null,
       });
     });
     return () => controller.abort();
-  }, [search.c, search.m]);
+  }, [search.c, search.m, search.thread]);
   const switchConversation = useEffectEvent((step: number) => {
     const data = overview.data;
     if (!data || dialog) return;
-    const choices: TeamRelayConversation[] = [["public", "private"], ["dm"]].flatMap((kinds) =>
-      data.channels
-        .filter((channel) => channel.member && !channel.archived && kinds.includes(channel.kind))
-        .map((channel) => ({ _tag: "group" as const, groupId: channel.groupId })),
-    );
-    for (const { peer } of data.confidentialPeers) choices.push({ _tag: "confidential", peer });
+    const choices = groupPingRows(
+      pingSidebarRows(data, overrides, activeConversationKey ?? null),
+      layout,
+      { searching: true },
+    ).flatMap((section) => section.rows.map((row) => row.conversation));
     const current = choices.findIndex(
       (choice) => teamRelayConversationKey(choice) === activeConversationKey,
     );
