@@ -67,6 +67,50 @@ export function textDirectionIsolate(text: string): string {
   return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
 }
 
+// Bidi keeps `10:30`, `1,234.56` and `30/12/2026` together, but after right-to-left letters it
+// reorders the parts of a number around spaces, hyphens and a leading sign.
+const GAP = /[ \u00a0\u202f\u2010\u2011-]/.source;
+const SEVEN_DIGITS = `(?=(?:(?:${GAP}|[()]){0,3}\\d){7})`;
+const PHONE_GROUPS = `(?:${GAP}?\\(\\d{1,4}\\)${GAP}?\\d{1,12}|${GAP}\\d{1,12}){1,6}`;
+// `كوفيد-19` holds a hyphen, not a sign.
+const NOT_JOINED = /(?<![\p{L}\p{M}\p{N}_)\]/+\u2212-])/u.source;
+const NUMBER_START = /(?<!\p{N}[-.,:]?|[/\\_])/u.source;
+const NUMBER_END = `(?![-/.,:_]?(?!${RTL_LETTER.source})[\\p{L}\\p{N}])`;
+const REORDERED_NUMBER = [
+  // +966 50 123 4567, +1 (555) 123-4567
+  `${NOT_JOINED}\\+${SEVEN_DIGITS}\\d{1,4}${PHONE_GROUPS}`,
+  // -1, +2.5
+  `${NOT_JOINED}[+\\u2212-]\\d+(?:[.,]\\d+)*`,
+  // 2026-12-30T10:30:00Z
+  `${NUMBER_START}\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,9})?)?(?:Z|[+-]\\d{2}:?\\d{2})?`,
+  // 2026-12-30, 966-50-123-4567. Two groups are left alone: `10-20` may be a range.
+  `${NUMBER_START}${SEVEN_DIGITS}\\d{1,12}(?:[\\u2010\\u2011-]\\d{1,12}){2,7}`,
+  // 050 123 4567. Without the leading zero, spaced groups may be separate numbers.
+  `${NUMBER_START}${SEVEN_DIGITS}0\\d{1,4}(?:${GAP}\\d{2,8}){1,5}`,
+  // (555) 123-4567
+  `${NUMBER_START}\\(\\d{2,4}\\) ?\\d{3,4}${GAP}\\d{4}`,
+].join("|");
+const NUMBER_OR_LETTERS = new RegExp(
+  `(?<number>(?:${REORDERED_NUMBER})${NUMBER_END})|(?<rtl>${RTL_LETTER.source}+)|\\p{L}+`,
+  "gu",
+);
+
+/**
+ * The phone numbers, signed numbers and dashed dates in `text` that need a left-to-right isolate
+ * to read as typed. `afterRtl` is whether the letters before `text` are right-to-left, or its
+ * paragraph is when there are none; the result says the same for the text that follows. A number
+ * after left-to-right letters already reads as typed, and an isolate would move it away from them.
+ */
+export function reorderedNumbers(text: string, afterRtl: boolean) {
+  const numbers: Array<{ readonly start: number; readonly end: number }> = [];
+  if (!afterRtl && !RTL_LETTER.test(text)) return { numbers, afterRtl };
+  for (const match of text.matchAll(NUMBER_OR_LETTERS)) {
+    if (match.groups?.number === undefined) afterRtl = match.groups?.rtl !== undefined;
+    else if (afterRtl) numbers.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return { numbers, afterRtl };
+}
+
 export const DIRECTION_MARK = { ltr: "\u200e", rtl: "\u200f" } as const;
 
 /**

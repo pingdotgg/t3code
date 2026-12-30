@@ -14,10 +14,11 @@ import {
   joinLinksJson,
   type MarkdownImage,
   markdownLinksJson,
+  citationWithoutNumberIsolates,
   markdownCitationRange,
+  markdownForForge,
   markdownParts,
   markdownPartsWithTemplates,
-  markdownWithoutFileLinks,
   markdownWithWholeMath,
   preparedMarkdown,
 } from "./markdownDocument.ts";
@@ -92,7 +93,7 @@ function preparedForRenderer(
     Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
   const preparedText =
     variant === "forge"
-      ? markdownWithoutFileLinks(text, Platform.OS === "ios")
+      ? markdownForForge(text, Platform.OS === "ios")
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
   return {
     preparedText,
@@ -331,9 +332,14 @@ const MarkdownText = memo(function MarkdownText(props: {
               start,
               end,
             );
-            citationGroup.cite?.(range.text, range.start, range.end);
+            const cited = citationWithoutNumberIsolates(range.text, range.start, range.end);
+            citationGroup.cite?.(cited.text, cited.start, cited.end);
           }
-        : onCite;
+        : onCite &&
+          ((text: string, start: number, end: number) => {
+            const cited = citationWithoutNumberIsolates(text, start, end);
+            onCite(cited.text, cited.start, cited.end);
+          });
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);

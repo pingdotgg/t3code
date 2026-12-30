@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   androidMathJson,
+  citationWithoutNumberIsolates,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownAppLink,
@@ -29,6 +30,15 @@ it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
+
+it("isolates numbers in Arabic prose, and cites them without the isolates", () => {
+  const prepared = preparedMarkdown("الرقم +966 50 123 4567 هنا\n\nرقم $x -1$ و -2", true);
+  expect(prepared).toBe("الرقم \u2066+966 50 123 4567\u2069 هنا\n\nرقم $x -1$ و \u2066-2\u2069");
+  const start = prepared.indexOf("هنا");
+  const cited = citationWithoutNumberIsolates(prepared, start, start + 3);
+  expect(cited.text.slice(cited.start, cited.end)).toBe("هنا");
+  expect(cited.text).not.toMatch(/[\u2066\u2069]/);
 });
 
 it("splits a reply around a saved template, keeping its links, images and quotes", () => {

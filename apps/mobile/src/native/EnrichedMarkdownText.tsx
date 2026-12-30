@@ -26,6 +26,7 @@ import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
+import { withoutNumberIsolates } from "@t3tools/shared/markdownNumberIsolates";
 import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
@@ -473,7 +474,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                         {
                           text: gt({ context: "verb, quote selected text" })`Cite`,
                           icon: "quote.bubble",
-                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                          onPress: ({ text }: { text: string }) =>
+                            props.onCiteText?.(withoutNumberIsolates(text)),
                         },
                       ]
                     : []),

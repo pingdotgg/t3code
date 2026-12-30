@@ -19,6 +19,7 @@ import {
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { numberIsolates } from "@t3tools/shared/markdownNumberIsolates";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -890,10 +891,9 @@ function firstLeafOffset(node: MarkdownNode): number | undefined {
 }
 
 /**
- * The native renderer gives each paragraph the direction of its first letter, so an Arabic
- * line that opens with an English name renders left to right. Like the web's
- * `rehypeTextDirection`, each top-level block follows the majority of its words, and a
- * paragraph whose first letter disagrees gets a direction mark that the renderer reads first.
+ * Like web's `rehypeTextDirection`. The native renderer gives a paragraph the direction of its
+ * first letter, so one whose first letter disagrees with most of its block's words gets a mark
+ * that is read first, and isolates keep numbers in order.
  */
 export function markdownWithTextDirection(markdown: string, math = false): string {
   // The parser decodes numeric character references, which can spell right-to-left letters.
@@ -903,10 +903,12 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
   ) {
     return markdown;
   }
+  const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
+    const blockEdits: MarkdownEdit[] = [];
     const direction =
       textDirection(proseText(block, true)) ?? textDirection(proseText(block, false));
     if (!direction) continue;
@@ -915,13 +917,16 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
         const offset = firstLeafOffset(node);
         const first = renderedText(node).match(/\p{L}/u)?.[0];
         if (offset !== undefined && first && textDirection(first) !== direction) {
-          edits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
+          blockEdits.push({ start: offset, end: offset, content: DIRECTION_MARK[direction] });
         }
         return;
       }
       if ("children" in node) node.children.forEach(mark);
     };
     mark(block);
+    // The sort is stable, so a mark stays ahead of an isolate at the same place.
+    blockEdits.push(...numberIsolates(block, source));
+    edits.push(...blockEdits.sort((a, b) => a.start - b.start));
   }
   return applyMarkdownEdits(markdown, edits);
 }

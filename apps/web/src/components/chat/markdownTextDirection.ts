@@ -1,4 +1,4 @@
-import { LETTER, RTL_LETTER, textDirection } from "~/textDirection";
+import { LETTER, reorderedNumbers, RTL_LETTER, textDirection } from "~/textDirection";
 
 type HastNode = {
   type?: string;
@@ -46,25 +46,56 @@ function proseText(node: HastNode, skipMath: boolean): string {
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
-function isolateInlineCode(node: HastNode): void {
-  if (node.tagName === "pre") return;
+/** Isolates inline code and the numbers bidi would reorder. Returns `reorderedNumbers`' `afterRtl`. */
+function isolateLeftToRight(node: HastNode, rtlBlock: boolean, afterRtl: boolean): boolean {
+  if (node.tagName === "pre") return rtlBlock;
   if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
-    return;
+    return afterRtl;
   }
-  node.children?.forEach(isolateInlineCode);
+  if (!node.children || node.properties?.dataMarkdownMath !== undefined) return afterRtl;
+  const isBlock = node.tagName !== undefined && BLOCK_TAGS.has(node.tagName);
+  let after = isBlock ? rtlBlock : afterRtl;
+  node.children = node.children.flatMap((child) => {
+    if (child.type !== "text") {
+      after = isolateLeftToRight(child, rtlBlock, after);
+      return child;
+    }
+    const value = child.value ?? "";
+    const found = reorderedNumbers(value, after);
+    after = found.afterRtl;
+    if (found.numbers.length === 0) return child;
+    const parts: HastNode[] = [];
+    let cursor = 0;
+    for (const { start, end } of found.numbers) {
+      if (start > cursor) parts.push({ type: "text", value: value.slice(cursor, start) });
+      const number = { type: "text", value: value.slice(start, end) };
+      parts.push({
+        type: "element",
+        tagName: "span",
+        properties: { dir: "ltr" },
+        children: [number],
+      });
+      cursor = end;
+    }
+    if (cursor < value.length) parts.push({ type: "text", value: value.slice(cursor) });
+    return parts;
+  });
+  return isBlock ? rtlBlock : after;
 }
 
 /**
- * Gives each top-level block the direction of its own words, so an Arabic or
- * Hebrew reply reads right to left beside English ones. Lines inside a list or
- * quote follow it, keeping markers and rules on one side. Inline code and math
- * stay out of the count and isolated left to right, so their punctuation stays put.
+ * Each top-level block takes the direction of its own words, and lines inside a list or quote
+ * follow it, keeping markers and rules on one side. Inline code, math and the numbers bidi would
+ * reorder are isolated left to right.
  */
 export function rehypeTextDirection() {
   return (tree: HastNode) => {
     blockTextDirections(tree);
-    isolateInlineCode(tree);
+    for (const block of tree.children ?? []) {
+      const rtl = String(block.properties?.dir).toLowerCase() === "rtl";
+      isolateLeftToRight(block, rtl, rtl);
+    }
   };
 }
 

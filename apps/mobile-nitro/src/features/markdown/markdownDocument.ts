@@ -21,6 +21,10 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
+import {
+  markdownWithNumberIsolates,
+  withoutNumberIsolates,
+} from "@t3tools/shared/markdownNumberIsolates";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
@@ -386,6 +390,12 @@ export function markdownCitationRange(
     text += block;
   }
   return { text, start: offset + start, end: offset + end };
+}
+
+/** A cited range of rendered text as the message has it, without the isolates added to draw it. */
+export function citationWithoutNumberIsolates(text: string, start: number, end: number) {
+  const shownLength = (to: number) => withoutNumberIsolates(text.slice(0, to)).length;
+  return { text: withoutNumberIsolates(text), start: shownLength(start), end: shownLength(end) };
 }
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
@@ -1195,7 +1205,14 @@ const HTML_IMAGE = /<img\b/i;
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
-export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
+const withNumberIsolates = cached(markdownWithNumberIsolates);
+
+/** A forge description or comment, whose links the forge decides. */
+export function markdownForForge(text: string, nativeAutolinks: boolean) {
+  return withNumberIsolates(markdownWithoutFileLinks(text, nativeAutolinks));
+}
+
+function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(text);
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
@@ -1207,7 +1224,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       nativeAutolinks ? wrapNativeAutolinks(block) : block,
       fileLink,
     );
-    return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
+    return {
+      markdown: markdownWithNumberIsolates(markdownWithProseFileLinks(markdown, windowsDrivePaths)),
+      closed,
+    };
   };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
@@ -1233,12 +1253,14 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithProseFileLinks(
-        markdownWithMultilineFileLinks(
-          markdownWithoutFileLinks(text, nativeAutolinks),
+      return markdownWithNumberIsolates(
+        markdownWithProseFileLinks(
+          markdownWithMultilineFileLinks(
+            markdownWithoutFileLinks(text, nativeAutolinks),
+            windowsDrivePaths,
+          ),
           windowsDrivePaths,
         ),
-        windowsDrivePaths,
       );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;

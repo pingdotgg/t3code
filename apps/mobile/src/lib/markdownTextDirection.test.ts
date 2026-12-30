@@ -28,6 +28,17 @@ describe("markdownWithTextDirection", () => {
     );
   });
 
+  it("isolates numbers in prose, but not in code, math, URLs or reference labels", () => {
+    const markdown =
+      "Plantur رقم \\-1 و [+966 50 123 4567](tel:+966501234567) `-1` $-1$ https://موقع.com/2026-12-30 [رقم -1]\n\n[رقم -1]: https://a.co";
+    expect(markdownWithTextDirection(markdown, true)).toBe(
+      RLM +
+        markdown
+          .replace("\\-1", "\u2066\\-1\u2069")
+          .replace("[+966 50 123 4567]", "[\u2066+966 50 123 4567\u2069]"),
+    );
+  });
+
   it("keeps inline math out of the count only when math renders", () => {
     const list = "- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$";
     expect(markdownWithTextDirection("المتغيرات $a$، $b$، $c$", true)).toBe(

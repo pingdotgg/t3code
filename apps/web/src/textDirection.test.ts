@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   markdownFieldsDirection,
   markdownProseDirection,
+  reorderedNumbers,
   textDirection,
   withTextDirectionMark,
 } from "./textDirection";
@@ -36,6 +37,22 @@ describe("textDirection", () => {
     ],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
+  });
+});
+
+describe("reorderedNumbers", () => {
+  it.each([
+    [
+      "phone numbers",
+      "اتصل +1 (555) 123-4567 أو 050 123 4567",
+      ["+1 (555) 123-4567", "050 123 4567"],
+    ],
+    ["a timestamp", "في 2026-12-30T10:30:00Z", ["2026-12-30T10:30:00Z"]],
+    ["no range, list of numbers or hyphenated name", "من 10-20 ثم 100 200 300 كوفيد-19", []],
+    ["nothing after a Latin word, which already reads as typed", "إصدار GPT 2026-12-30", []],
+  ])("finds %s", (_, text, found) => {
+    const { numbers } = reorderedNumbers(text, true);
+    expect(numbers.map(({ start, end }) => text.slice(start, end))).toEqual(found);
   });
 });
 
