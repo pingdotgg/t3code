@@ -577,6 +577,13 @@ export type SetAsideAnswer = typeof SetAsideAnswer.Type;
  * Where saved keys' references go: `at` in `prompt`, while the draft still reads `prompt`; else
  * at its end.
  */
+/** A question's answer that started a side chat with `/side`, cleared once the chat starts. */
+export const SideChatAnswer = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  text: Schema.String,
+});
+
 export const KeysInsertAt = Schema.Struct({ prompt: Schema.String, at: Schema.Number });
 export type KeysInsertAt = typeof KeysInsertAt.Type;
 
@@ -1368,8 +1375,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.Array(UploadedAttachment),
     previews: Schema.Record(Schema.String, Schema.String),
+    /** A side chat started from a question's answer, which stays where it is. */
+    answer: Schema.optional(SideChatAnswer),
   },
-  SucceededStartSideChat: { threadId: ThreadId },
+  SucceededStartSideChat: { threadId: ThreadId, answer: Schema.optional(SideChatAnswer) },
   /**
    * apps/web's useSideChat: a side chat message sent before may have landed, so it was not sent
    * again. The draft comes back, and `warning` asks whether to forget that attempt.
@@ -1380,6 +1389,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.Array(UploadedAttachment),
     previews: Schema.Record(Schema.String, Schema.String),
+    answer: Schema.optional(SideChatAnswer),
   },
   /** A send that waited on uploads failed; its draft takes it back from `HeldSendFailures`. */
   ReceivedHeldSendFailures: {},

@@ -1469,3 +1469,36 @@ it.effect("a file link in an open question opens in the file dialog, as a chat l
     yield* play.expect(HtmlLocator.role("button", { name: "Open in panel" })).toExist();
   }).pipe(Effect.provide(appAskingWithLink)),
 );
+
+it.effect(
+  "`/side` typed as a question's answer starts a side chat and clears the answer, as apps/web [#67996]",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        pendingQuestion: answerQuestion,
+      });
+      yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      const fork = server.commands.log.find((command) => command.type === "thread.fork");
+      assert.isDefined(fork);
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "StartedSideChat"),
+        [
+          ComposerEvents.StartedSideChat({
+            threadId: fork?.type === "thread.fork" ? fork.targetThreadId : ThreadId.make(""),
+          }),
+        ],
+      );
+      assert.lengthOf(answeredQuestions(play), 0);
+      assert.deepStrictEqual(
+        server.commands.messages().map((message) => message.text),
+        ["what is this"],
+      );
+      // The question still waits, with an empty answer; the thread's draft was never touched.
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
+      assert.strictEqual(yield* editorValue, "");
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(Effect.provide(playComposer())),
+);

@@ -373,6 +373,7 @@ import {
   ComposerEvents,
   ComposerMessage,
   ComposerModel,
+  SideChatAnswer,
   type ComposerData,
   type ComposerPanel,
   type ComposerView,
@@ -1345,6 +1346,8 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
     previews: Schema.optional(DraftPreviews),
     /** The UI's language, for the side chat's title seed. */
     locale: Schema.optional(Schema.String),
+    /** The question's answer the `/side` was typed in, which the thread's draft never held. */
+    answer: Schema.optional(SideChatAnswer),
   },
   success: ComposerMessage,
 }) {
@@ -1352,12 +1355,13 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       // The side chat takes this composer's permission mode, and its message this model.
-      return ({ input, runtimeMode, previews, locale }) => {
+      return ({ input, runtimeMode, previews, locale, answer }) => {
         const m = messagesFor(locale);
         const draft = {
           text: `/side ${input.text}`.trim(),
           attachments: [...input.attachments],
           previews: previews ?? {},
+          ...(answer === undefined ? {} : { answer }),
         };
         const started: Effect.Effect<ComposerApi.SideChatStart, ComposerApi.ComposerError> =
           input.text.length > 0 || input.attachments.length > 0
@@ -1378,7 +1382,10 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
           Effect.match({
             onSuccess: (start) =>
               start._tag === "Started"
-                ? ComposerMessage.SucceededStartSideChat({ threadId: start.threadId })
+                ? ComposerMessage.SucceededStartSideChat({
+                    threadId: start.threadId,
+                    ...(answer === undefined ? {} : { answer }),
+                  })
                 : ComposerMessage.UnconfirmedSideChat({
                     attempt: start.attempt,
                     warning: [m(SIDE_CHAT_UNCONFIRMED), m(FORGET_SIDE_CHAT_WARNING), start.detail]
@@ -7755,6 +7762,62 @@ const blockedSideChat = ($: ComposerStep) =>
     ? $.props.sideChatDisabledReason
     : null;
 
+/**
+ * apps/web: `/side` typed as a question's answer starts a side chat instead of answering. Where
+ * side chats are unavailable the text stays a literal answer.
+ */
+const sideChatFromAnswer = ($: ComposerStep, question: QuestionProgress, m: Messages) => {
+  const threadId = $.props.threadId;
+  if (
+    threadId === undefined ||
+    !canSendDirectly($.props) ||
+    $.props.sideChatDisabledReason !== undefined ||
+    !answerTyping(question, $.props)
+  ) {
+    return null;
+  }
+  const text = question.customAnswer;
+  const side = parseSideChatCommand(text.trim());
+  if (side === null) return null;
+  if ($.props.isSending) return $.send(Toast.Owner, stillSending(m));
+  // The answer's files and the draft's context would go to the question, not the side chat.
+  if (
+    requestAttachments($.model, question).length > 0 ||
+    $.model.replyTo !== null ||
+    draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments).length > 0
+  ) {
+    return $.send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-side-chat",
+        variant: "warning",
+        title: m(msg("Side chat not started")),
+        description: m(msg("Remove the attachments and context, then send it again.")),
+      }),
+    );
+  }
+  const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
+  return $.run(
+    StartSideChat.make({
+      input: {
+        threadId,
+        text: side.prompt,
+        provider: $.props.provider,
+        model: $.props.model,
+        modelOptions: [...explicitSelections(catalogModel, optionsFor($.model, $.props))],
+        attachments: [],
+        dispatchMode: "auto",
+        freshContext: false,
+        threadMentions: [],
+        compactFirst: false,
+      },
+      runtimeMode: effectiveRuntimeMode($.model, $.props),
+      locale: $.reads.i18n.locale,
+      answer: { requestId: question.pending.requestId, questionId: question.question.id, text },
+    }),
+  );
+};
+
 type SendVariant = "background" | "newThread" | "next" | undefined;
 
 /** The composer's thread as a toast scope (`scopedThreadKey`); null on a new-thread draft. */
@@ -8262,7 +8325,7 @@ const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: 
   if ($.model.skillTextRead !== null) return skillTextPendingNotice($);
   if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
   const question = openQuestion($.model, $.props);
-  if (question !== null) return advanceQuestion($, question);
+  if (question !== null) return sideChatFromAnswer($, question, m) ?? advanceQuestion($, question);
   // apps/web: with nothing to send, Enter (and the button) resume a thread that can go on.
   if (
     $.props.canResume === true &&
@@ -11474,7 +11537,10 @@ export const ComposerNoDeps = ComposerDef.make({
       return key === null ? step : step.run(SaveRuntimeModePick.make({ key, runtimeMode }));
     },
     // apps/web's restoreComposerDraft: the failed message comes back after anything typed since.
-    FailedSend: restoreFailedSend,
+    FailedSend: ($, failure) =>
+      failure.answer === undefined
+        ? restoreFailedSend($, failure)
+        : $.evolve({ uploadError: failure.message }),
     ReceivedHeldSendFailures: ($) => takeBackHeldSends($, $.reads.heldFailures),
     RestoredHeldUploads: ($, { files }) => {
       if (files.length === 0) return $.model;
@@ -11493,12 +11559,25 @@ export const ComposerNoDeps = ComposerDef.make({
         ...uploads,
       );
     },
-    SucceededStartSideChat: ($, { threadId }) =>
-      $.emit(ComposerEvents.StartedSideChat({ threadId })),
-    UnconfirmedSideChat: ($, { attempt, warning, ...draft }) =>
-      restoreFailedSend($, { message: "", ...draft })
-        .evolve({ uploadError: null })
-        .run(AskForgetSideChatAttempt.make({ attempt, warning, locale: $.reads.i18n.locale })),
+    SucceededStartSideChat: ($, { threadId, answer }) => {
+      const started = ComposerEvents.StartedSideChat({ threadId });
+      // apps/web clears the answer that started it, unless it changed meanwhile.
+      const question = answer === undefined ? null : openQuestion($.model, $.props);
+      return question === null ||
+        question.pending.requestId !== answer?.requestId ||
+        question.question.id !== answer.questionId ||
+        question.customAnswer !== answer.text
+        ? $.emit(started)
+        : withdrawRestoredAnswer($, question, "", 0).emit(started);
+    },
+    UnconfirmedSideChat: ($, { attempt, warning, answer, ...draft }) => {
+      const ask = AskForgetSideChatAttempt.make({ attempt, warning, locale: $.reads.i18n.locale });
+      return answer === undefined
+        ? restoreFailedSend($, { message: "", ...draft })
+            .evolve({ uploadError: null })
+            .run(ask)
+        : $.run(ask);
+    },
     CancelledFreshSession: ($) =>
       $.evolve({ freshSession: false }).emit(ComposerEvents.ChangedFreshSession({ armed: false })),
     ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
