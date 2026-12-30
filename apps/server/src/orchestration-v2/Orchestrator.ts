@@ -3242,9 +3242,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
   /**
-   * Only the newest completed run is checked, so every run that can end with nothing to show (a
-   * scheduled run or an idle compaction) notes the last result as it starts. Behind an active run
-   * the queued start notes it instead, once that run has ended.
+   * Only the newest completed or failed run is checked, so every run that can end with nothing to
+   * show (a scheduled run or an idle compaction) notes the last result as it starts. Behind an
+   * active run the queued start notes it instead, once that run has ended.
    */
   const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
     {
@@ -3254,7 +3254,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
     message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
   ) {
-    const previous = runs.findLast((run) => run.status === "completed");
+    const previous = runs.findLast((run) => run.status === "completed" || run.status === "failed");
     if (
       (message.scheduledTaskId === undefined && message.idleCompaction === undefined) ||
       previous === undefined ||
