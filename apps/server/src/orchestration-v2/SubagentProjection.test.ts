@@ -443,13 +443,21 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   assert.equal(result.messageId, report.message.id);
   assert.equal(result.turnItemId, report.turnItem.id);
   const steer = message("steer", "Did the tests pass?", 4, "user").turnItem;
-  const first = message("decision", "不批准", 2);
-  const decision = first.turnItem;
-  const update = message("update", "Let me check the tests.", 3);
+  if (steer.type !== "user_message") assert.fail("Expected a user steer");
   const followup = message("followup", "TESTS_PASSED", 5);
-  if (steer.type !== "user_message" || decision.type !== "assistant_message")
-    assert.fail("Expected a user steer and an assistant reply");
-  for (const reply of [decision, { ...decision, phase: "final_answer" as const }]) {
+  const longReport = "Review findings.".repeat(2_048);
+  for (const [text, phase, note, keepBoth = false] of [
+    ["不批准", undefined, "Let me check the tests."],
+    ["不批准", "final_answer", "正在运行测试。"],
+    ["不批准", undefined, "正在运行测试。", true],
+    [longReport, undefined, "Running tests."],
+    [longReport, "final_answer", "正在运行测试。"],
+  ] as const) {
+    const first = message("decision", text, 2);
+    const update = message("update", note, 3);
+    const decision = first.turnItem;
+    if (decision.type !== "assistant_message") assert.fail("Expected an assistant reply");
+    const reply = phase ? { ...decision, phase } : decision;
     const steered = subagentResultForRun(
       {
         ...projection,
@@ -458,11 +466,12 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
       },
       run,
     );
-    assert.equal(steered.text, "不批准\n\nTESTS_PASSED");
+    // A page showing only the update and follow-up must not acknowledge the report.
     assert.deepEqual(
       steered.earlierReplies.map((item) => item.id),
-      [reply.id],
+      keepBoth ? [reply.id, update.turnItem.id] : [reply.id],
     );
+    assert.equal(steered.text, [text, ...(keepBoth ? [note] : []), "TESTS_PASSED"].join("\n\n"));
   }
 
   const reported = { runAttemptId: run.activeAttemptId, ordinal: 1, model: "gpt-5.4-mini" };

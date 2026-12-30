@@ -26,7 +26,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isShortInterimNarration } from "@t3tools/shared/turnFoldReplies";
+import { isShortInterimNarration, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -377,24 +377,32 @@ function resultOfRun(
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const turnItem = items.findLast((item) => item.type === "assistant_message") ?? null;
-  // Only a delivered steer separates answers. A short decision without phase metadata
-  // still belongs in the report even if the timeline would fold it away.
+  // A brief unlabelled update must not replace a report. If all we have are
+  // short replies, their length alone cannot distinguish a decision from an update.
   const earlierReplies: AssistantItem[] = [];
+  const briefReplies: AssistantItem[] = [];
   let answer: AssistantItem | undefined;
   for (const item of items) {
     if (item === turnItem) break;
     if (item.type === "user_message") {
-      if (answer) earlierReplies.push(answer);
+      if (answer) {
+        earlierReplies.push(answer);
+      } else {
+        for (const reply of briefReplies) earlierReplies.push(reply);
+      }
       answer = undefined;
+      briefReplies.length = 0;
     } else if (
       item.type === "assistant_message" &&
       item.status === "completed" &&
       !item.streaming &&
-      item.delivery !== "async" &&
-      (item.phase === "final_answer" ||
-        (item.phase === undefined && !isShortInterimNarration(item.text.trim())))
+      item.delivery !== "async"
     ) {
-      answer = item;
+      if (item.phase === "final_answer") answer = item;
+      else if (item.phase === undefined && answer?.phase !== "final_answer") {
+        if (isSubstantiveReply(item)) answer = item;
+        else if (!answer && !isShortInterimNarration(item.text.trim())) briefReplies.push(item);
+      }
     }
   }
   const messages = projection.messages.filter(
