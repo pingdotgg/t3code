@@ -518,6 +518,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     | Omit<ComponentProps<"img">, "src" | "alt" | "className" | "style">
     | undefined;
   readonly originalUrl?: string | undefined;
+  readonly insideLink?: boolean | undefined;
   readonly framed?: boolean | undefined;
   readonly fallbackSrc?: string | undefined;
   readonly workspaceRoot?: string | undefined;
@@ -618,6 +619,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       imageProps={props.imageProps}
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
+      insideLink={props.insideLink}
       onImageExpand={props.onImageExpand}
     />
   );

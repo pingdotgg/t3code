@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -342,6 +343,7 @@ function VideoFile(
 ) {
   const theme = useTheme();
   const m = useMessages();
+  const originalUrl = mediaWebUrl(props.originalUrl);
   const insets = useSafeArea("left", "right");
   const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
@@ -409,12 +411,12 @@ function VideoFile(
                   setAttempt((value) => value + 1);
                 }}
               />
-              {props.originalUrl === undefined ? null : (
+              {originalUrl === undefined ? null : (
                 <Button
                   label={m(msg("Open original"))}
                   tone="secondary"
                   compact
-                  onPress={() => openUrl(props.originalUrl!)}
+                  onPress={() => openUrl(originalUrl)}
                 />
               )}
             </View>
@@ -486,11 +488,11 @@ function VideoFile(
               setAttempt((value) => value + 1);
             }}
           />
-          {props.originalUrl === undefined ? null : (
+          {originalUrl === undefined ? null : (
             <Button
               label={m(msg("Open original"))}
               tone="secondary"
-              onPress={() => openUrl(props.originalUrl!)}
+              onPress={() => openUrl(originalUrl)}
             />
           )}
         </View>

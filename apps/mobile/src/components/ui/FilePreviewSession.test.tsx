@@ -276,6 +276,24 @@ it.each([true, false])(
   },
 );
 
+it("keeps a gallery open when the image link it opened from serves a page", async () => {
+  const selected = {
+    kind: "image",
+    uri: "https://github.com/o/r/blob/main/shot.png",
+    webLink: true,
+  } as const;
+  harness.servesWebPage.mockResolvedValue(true);
+  harness.openExternalUrl.mockReset().mockResolvedValue(true);
+  await using preview = await openGallery(
+    selected,
+    [selected, { kind: "image", uri: "https://example.com/other.png" }],
+    false,
+  );
+
+  expect(harness.openExternalUrl).not.toHaveBeenCalled();
+  expect(preview.onRequestClose).not.toHaveBeenCalled();
+});
+
 it("loads a workspace PDF when retried after reconnecting through a new address", async () => {
   const unavailableUrl = "https://previous.test/manual.pdf";
   const currentUrl = "https://reconnected.test/manual.pdf";

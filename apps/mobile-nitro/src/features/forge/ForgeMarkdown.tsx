@@ -8,6 +8,7 @@ import {
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import {
+  mediaWebUrl,
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
@@ -19,6 +20,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -32,6 +34,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -148,6 +151,21 @@ function ForgeInlineImage(props: {
   const maxWidth = Math.max(160, useTimelineEmbedWidth() - 16);
   const media = useForgeMediaUrl(props.url, props.location);
   const size = displaySize(maxWidth, media.dimensions);
+  const originalUrl = mediaWebUrl(props.url);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const { uri } = media;
+  useEffect(() => {
+    if (uri === null) return;
+    let live = true;
+    imageLoaderFor(uri)
+      .loadImage()
+      .catch(() => {
+        if (live) setFailedUri(uri);
+      });
+    return () => {
+      live = false;
+    };
+  }, [uri]);
 
   const open = () => {
     if (props.location !== null && props.galleryIndex !== undefined) {
@@ -178,15 +196,23 @@ function ForgeInlineImage(props: {
     openUrl(props.url);
   };
 
-  if (media.unavailable) {
+  if (media.unavailable || (uri !== null && failedUri === uri)) {
     return (
       <View
-        layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
+        layout={{ ...size, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 }}
         style={{ background: theme.subtle, cornerRadius: 10 }}
       >
         <Text fontSize={12} color={theme.muted} textAlign="center">
           {m(msg("Image unavailable"))}
         </Text>
+        {originalUrl === undefined ? null : (
+          <Button
+            label={m(msg("Open original"))}
+            tone="secondary"
+            compact
+            onPress={() => openUrl(originalUrl)}
+          />
+        )}
       </View>
     );
   }

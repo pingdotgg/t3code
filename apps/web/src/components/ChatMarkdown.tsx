@@ -2196,6 +2196,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           imageProps={imageProps}
           srcFragment={markdownImageSourceFragment(classifiedSrc)}
           originalUrl={resolveProtocolRelativeMediaUrl(directUri)}
+          insideLink={insideLink}
           framed={false}
           fallbackSrc={hostMediaUrl}
           onImageExpand={imageExpand}

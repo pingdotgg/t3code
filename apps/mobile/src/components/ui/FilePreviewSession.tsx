@@ -178,11 +178,14 @@ function ResolvedFilePreview(
   }, [items, selectedIndex]);
   const { source, onRequestClose } = props;
   const webImageUri =
-    source.kind === "image" && source.webLink && "uri" in source ? source.uri : null;
+    source.kind === "image" && source.webLink && "uri" in source && items.length === 1
+      ? source.uri
+      : null;
   const onWebPage = useEffectEvent(async (uri: string) => {
     if (await tryOpenExternalUrl(uri, "markdown-link")) onRequestClose();
   });
-  // Alongside the viewer, so a real image opens without waiting for the answer.
+  // Alongside the viewer, so a real image opens without waiting for the answer. Only for a lone
+  // image: in a gallery the user may have swiped to another one by then.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server what an image link serves and aborts the request when the viewer closes
   useEffect(() => {
     if (webImageUri === null) return;

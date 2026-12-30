@@ -11,6 +11,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
@@ -1260,7 +1261,7 @@ function ImageUnavailableBox(props: {
   const theme = useTheme();
   const m = useMessages();
   const size = displaySize(props.width, undefined);
-  const { originalUrl } = props;
+  const originalUrl = mediaWebUrl(props.originalUrl);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <View
@@ -1272,7 +1273,7 @@ function ImageUnavailableBox(props: {
             ? m(msg`Image unavailable. ${{ detail: props.detail }}`)
             : m(msg("Image unavailable"))}
         </Text>
-        {originalUrl === undefined || !WEB_URL.test(originalUrl) ? null : (
+        {originalUrl === undefined ? null : (
           <Button
             label={m(msg("Open original"))}
             tone="secondary"

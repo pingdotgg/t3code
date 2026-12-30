@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   fetch: vi.fn<() => Promise<Response>>(),
   imageCachePath: vi.fn<() => Promise<string | null>>(),
+  cachedImage: vi.fn<(uri: string) => string>(),
   uuid: vi.fn(),
 }));
 
@@ -55,12 +56,17 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    open() {
+      const bytes = Uint8Array.from(mocks.cachedImage(this.uri), (char) => char.charCodeAt(0));
+      return { readBytes: async () => bytes, close: () => {} };
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
   }
 
-  return { Directory, File, Paths: { cache: "file:///cache" } };
+  return { Directory, File, FileMode: { ReadOnly: "r" }, Paths: { cache: "file:///cache" } };
 });
 
 vi.mock("expo-image", () => ({ Image: { getCachePathAsync: mocks.imageCachePath } }));
@@ -189,10 +195,20 @@ it.each([
   ["a host that refuses the app", "Forbidden", "text/plain", 403, null, true],
   ["an image", "\u0089PNG", "image/png", 200, null, false],
   ["an image labelled as a page", "\u0089PNG", "text/html", 200, null, false],
-  ["a cached image whose signed URL expired", "<Error/>", "application/xml", 403, "/a.png", false],
+  ["a cached image whose signed URL expired", "<Error/>", "text/plain", 403, "\u0089PNG", false],
+  [
+    "a cached image that now needs a login",
+    "<!DOCTYPE html>",
+    "text/html",
+    200,
+    "\u0089PNG",
+    false,
+  ],
+  ["a page the viewer cached", "<!DOCTYPE html>", "text/html", 200, "\n<!doctype html>", true],
 ])("tells a web page from the image its link names: %s", async (...args) => {
-  const [, body, type, status, cachePath, page] = args;
-  mocks.imageCachePath.mockResolvedValue(cachePath);
+  const [, body, type, status, cached, page] = args;
+  mocks.imageCachePath.mockResolvedValue(cached === null ? null : "/cache/a.png");
+  mocks.cachedImage.mockReturnValue(cached ?? "");
   mocks.fetch.mockResolvedValue(
     new Response(
       Uint8Array.from(body, (char) => char.charCodeAt(0)),

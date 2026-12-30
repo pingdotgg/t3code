@@ -225,15 +225,33 @@ const responseMimeType = (response: { readonly headers: Headers }) =>
 const startsLikeMarkup = (bytes: Uint8Array) =>
   /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
 
+/** An image the message already shows. Android also caches a page it could not decode as one. */
+async function isImageCached(uri: string): Promise<boolean> {
+  const [{ Image }, { File, FileMode }] = await Promise.all([
+    import("expo-image"),
+    import("expo-file-system"),
+  ]);
+  const path = await Image.getCachePathAsync(uri);
+  if (path === null) return false;
+  const handle = new File(path.startsWith("file:") ? path : `file://${path}`).open(
+    FileMode.ReadOnly,
+  );
+  try {
+    const start = String.fromCharCode(...(await handle.readBytes(1024)));
+    return !/^(?:\u00ef\u00bb\u00bf)?\s*<(?:!doctype\s+html|html)\b/i.test(start);
+  } finally {
+    handle.close();
+  }
+}
+
 /** Whether a web link named like an image serves a page, or an error that a browser may get past. */
 export async function servesWebPage(uri: string, signal: AbortSignal): Promise<boolean> {
   const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
   if (!response.ok) {
     await response.body?.cancel();
-    // An image the message already shows keeps opening after its signed URL expires.
-    const { Image } = await import("expo-image");
-    return (await Image.getCachePathAsync(uri)) === null;
+    // A cached image keeps opening after its signed URL expires.
+    return !(await isImageCached(uri));
   }
   if (!isWebPageType(responseMimeType(response))) {
     await response.body?.cancel();
@@ -242,7 +260,7 @@ export async function servesWebPage(uri: string, signal: AbortSignal): Promise<b
   const reader = response.body?.getReader();
   const start = await reader?.read();
   await reader?.cancel();
-  return startsLikeMarkup(start?.value ?? new Uint8Array());
+  return startsLikeMarkup(start?.value ?? new Uint8Array()) && !(await isImageCached(uri));
 }
 
 /** Saves the file a web link names, unless the server answers with an error or a web page. */

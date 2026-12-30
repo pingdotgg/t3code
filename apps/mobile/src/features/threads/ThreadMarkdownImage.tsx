@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -164,7 +165,7 @@ export function ThreadMarkdownImageView(props: {
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
   const originalUrl = failed
-    ? (props.originalUrl ?? mediaOriginalUrl(props.actionsSource))
+    ? (mediaWebUrl(props.originalUrl) ?? mediaOriginalUrl(props.actionsSource))
     : undefined;
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";

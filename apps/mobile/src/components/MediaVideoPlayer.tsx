@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import { mediaWebUrl } from "@t3tools/client-runtime/pull-request-references";
 import { useEvent } from "expo";
 import { type VideoPlayer, useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
@@ -352,6 +353,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
+  const originalUrl = mediaWebUrl(props.originalUrl) ?? mediaOriginalUrl(props.actionsSource);
+  const openOriginal = props.unavailable ? originalUrl : undefined;
   const lone = props.loneMaxWidth !== undefined;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(() => {
     const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey) : null;
@@ -406,7 +409,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           playerRef={props.playerRef ?? mediaActions.setVideoPlayer}
           uri={props.uri ?? playbackUri}
           resolvePlaybackUri={props.resolvePlaybackUri}
-          originalUrl={props.originalUrl ?? mediaOriginalUrl(props.actionsSource)}
+          originalUrl={originalUrl}
           playRequested={!props.expanded || props.autoPlay === true}
           paused={(props.paused ?? false) || mediaActions.sharing}
           visible={props.visible ?? true}
@@ -415,19 +418,24 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       ) : (
         <MediaActionsMenu media={mediaActions} inModal={props.expanded} style={{ flex: 1 }}>
           <Pressable
-            accessibilityRole="button"
+            accessibilityRole={openOriginal ? "link" : "button"}
             accessibilityLabel={
               props.unavailable
-                ? `${props.name}. ${unavailableText}`
+                ? [`${props.name}. ${unavailableText}`, openOriginal && gt`Open original`]
+                    .filter(Boolean)
+                    .join(". ")
                 : gt`Play ${{ name: props.name }}`
             }
             accessibilityHint={
               mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
-            accessibilityState={{ disabled: props.uri === null || props.unavailable === true }}
+            accessibilityState={{
+              disabled: !openOriginal && (props.uri === null || props.unavailable === true),
+            }}
             // Stays pressable so the long-press menu still opens on a failed or unsigned tile.
             onPress={() => {
-              if (props.uri !== null && !props.unavailable) {
+              if (openOriginal) void tryOpenWebLink(openOriginal, "markdown-link");
+              else if (props.uri !== null && !props.unavailable) {
                 props.onPlaybackStart?.();
                 setPlaybackUri(props.uri);
               }
@@ -444,7 +452,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               </View>
             ) : null}
             {props.unavailable ? (
-              <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
+              <>
+                <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
+                {openOriginal ? (
+                  <AppText className="mt-3 text-center text-sm text-white">
+                    {gt`Open original`}
+                  </AppText>
+                ) : null}
+              </>
             ) : props.uri === null ? (
               <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
             ) : (
