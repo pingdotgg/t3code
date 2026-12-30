@@ -16,7 +16,6 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { InlineLinks } from "./CoreSettingsUi.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
@@ -34,14 +33,6 @@ import {
 import { TriangleAlert, X } from "lucide";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
-
-function SectionLink(h: CoreFormH, section: string, label: string) {
-  return h.button
-    .attr("type", "button")
-    .class("cursor-pointer underline underline-offset-2 [font:inherit]")
-    .on("click", CoreFormMessage.PressedOpenSection({ section }))
-    .children(label);
-}
 
 type BooleanServerKey =
   | "threadGroupsEnabled"
@@ -119,11 +110,7 @@ function LabsSettingsContent(
           title: settingTitle("thread-groups", m),
           badge: layers("threadGroupsEnabled"),
           disabled: unavailable,
-          description: m(
-            msg(
-              "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-            ),
-          ),
+          description: m(msg("Group related threads together in the sidebar.")),
           control: ServerSwitch(
             h,
             server,
@@ -135,11 +122,7 @@ function LabsSettingsContent(
         Settings.Row(h, {
           id: "broadcast-mode",
           title: settingTitle("broadcast-mode", m),
-          description: m(
-            msg(
-              "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
-            ),
-          ),
+          description: m(msg("Mask emails, IP addresses, and API keys on screen.")),
           control: Switch(h, {
             checked: client.broadcastMode,
             label: settingTitle("broadcast-mode", m),
@@ -150,7 +133,9 @@ function LabsSettingsContent(
           ? Settings.Row(h, {
               id: "thread-popout-windows",
               title: settingTitle("thread-popout-windows", m),
-              description: m(msg("Right-click a thread to open it in its own window.")),
+              description: m(
+                msg("Open any thread in its own window from the header or right-click menu."),
+              ),
               control: Switch(h, {
                 checked: client.threadPopoutWindowsEnabled,
                 label: m(msg("Thread pop-out windows")),
@@ -166,9 +151,7 @@ function LabsSettingsContent(
               id: "guest-links",
               title: settingTitle("guest-links", m),
               description: m(
-                msg(
-                  "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
-                ),
+                msg("Let guests watch and suggest messages. Sign in to T3 Connect to enable."),
               ),
               control: Button(h, {
                 size: "sm",
@@ -181,12 +164,7 @@ function LabsSettingsContent(
               title: settingTitle("guest-links", m),
               badge: layers("guestSharingEnabled"),
               disabled: unavailable,
-              description: InlineLinks(
-                m,
-                (slot) =>
-                  msg`Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in ${{ access: slot.access }}. Turning it off stops every guest link.`,
-                { access: SectionLink(h, "access", m(msg("Sharing & access"))) },
-              ),
+              description: m(msg("Let guests watch and suggest messages.")),
               control: ServerSwitch(
                 h,
                 server,
@@ -201,9 +179,7 @@ function LabsSettingsContent(
           badge: layers("workflowsEnabled"),
           disabled: unavailable,
           description: m(
-            msg(
-              "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
-            ),
+            msg("Run workflows from this server's workflows folder via the command palette."),
           ),
           control: ServerSwitch(
             h,
@@ -232,11 +208,7 @@ function LabsSettingsContent(
               id: "delete-old-tool-calls",
               title: settingTitle("delete-old-tool-calls", m),
               badge: layers("deleteOldToolCalls"),
-              description: m(
-                msg(
-                  "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
-                ),
-              ),
+              description: m(msg("Permanently delete outdated tool calls from old threads.")),
               control: ServerSwitch(
                 h,
                 server,
@@ -276,11 +248,7 @@ function HiddenSettingsSection(
       Settings.Row(h, {
         id: "fold-background-updates",
         title: settingTitle("fold-background-updates", m),
-        description: m(
-          msg(
-            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
-          ),
-        ),
+        description: m(msg("Collapse short subagent and PR updates once a newer reply arrives.")),
         control: Switch(h, {
           checked: client.foldBackgroundUpdates,
           label: m(msg("Fold background updates")),

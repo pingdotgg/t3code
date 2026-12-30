@@ -818,7 +818,7 @@ export const WorktreesSettings = Html.component({
                       badge: layers("fastWorktreeCheckout"),
                       description: m(
                         msg(
-                          "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
+                          "Speed up new worktrees by caching on macOS or preparing them while you type.",
                         ),
                       ),
                       control: Switch(h, {
