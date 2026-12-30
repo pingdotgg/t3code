@@ -41,9 +41,9 @@ model.
   as it does without headers. Only the socket with the ticket holds back, until the one with headers
   has failed or is slow. Do not start the ticket path later than that: by then the address may be
   another machine's, and its time limits no longer match. The socket with
-  headers carries the long-lived token to a new connection, so it is only used where that connection
-  leads to the machine that was checked: over TLS or to an IP address, and not after a network
-  change. Code that must know before a socket opens (a route check, the updater) asks for a ticket
+  headers carries the long-lived token to a new connection, so it is cancelled when the device leaves
+  the network it checked the address on. A client whose sockets cannot be cancelled while they
+  connect must not send headers. Code that must know before a socket opens (a route check, the updater) asks for a ticket
   only. A successful handshake grants no extra
   authority: every RPC declares and checks its required scope in
   [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).

@@ -4,7 +4,6 @@ import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t3tools/con
 import { type ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
-import { isIpAddressHost, isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
@@ -887,16 +886,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const dpopSocketHeaders =
     options.directWebSocketHeaders === true || options.directWebSocketHeaders === "dpop";
 
-  // Without TLS, a name can lead to another machine on the next connection, and Android cannot
-  // cancel a socket that still looks for one.
-  const leadsToOneMachine = ({ protocol, hostname }: URL) =>
-    protocol === "wss:" || isIpAddressHost(hostname) || isLocalLoopbackHost(hostname);
-
   // The token may only leave while the check of its address is fresh. A ticket request leaves at
   // once, so a socket with headers does too, or not at all: while the device id for its URL still
   // loads from storage, the connect goes on as without headers.
   const dpopHeaderSocket = Effect.fnUntraced(function* (wsBaseUrl: string, accessToken: string) {
-    if (!dpopSocketHeaders || !leadsToOneMachine(new URL(wsBaseUrl))) return Option.none();
+    if (!dpopSocketHeaders) return Option.none();
     const building = yield* directWebSocketUrl({
       wsBaseUrl,
       clientMetadata: presentation.metadata,

@@ -37,6 +37,7 @@ import {
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+import * as Connectivity from "./connectivity.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -380,18 +381,26 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const connectivity = yield* Connectivity.Connectivity;
   const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
 
   // One subscription for as long as the driver lives: a new one first has to learn which network
   // the device is on, and misses a change until then.
   let networkChange = yield* Deferred.make<void>();
+  const leaveNetwork = () => {
+    const changed = networkChange;
+    networkChange = Deferred.makeUnsafe();
+    return Deferred.succeed(changed, undefined);
+  };
   yield* wakeups.pipe(
     Stream.filter((wakeup) => wakeup === "network-changed"),
-    Stream.runForEach(() => {
-      const changed = networkChange;
-      networkChange = Deferred.makeUnsafe();
-      return Deferred.succeed(changed, undefined);
-    }),
+    Stream.runForEach(leaveNetwork),
+    Effect.forkScoped,
+  );
+  // Some connects go on while the device is offline, and it can come back on another network.
+  yield* connectivity.changes.pipe(
+    Stream.filter((status) => status === "offline"),
+    Stream.runForEach(leaveNetwork),
     Effect.forkScoped,
   );
 
@@ -456,8 +465,7 @@ export const make = Effect.gen(function* () {
     );
 
   // Addresses where a DPoP upgrade with headers did not connect, such as behind a proxy that drops
-  // them. Later connects use a ticket, so one that is never answered, which Android cannot cancel,
-  // is not sent again and again. The reason can pass, so each address expires.
+  // them. Later connects use a ticket at once. The reason can pass, so each address expires.
   const ticketAddresses = new Map<string, bigint>();
   const needsTicket = Effect.fnUntraced(function* (address: string) {
     const since = ticketAddresses.get(address);
@@ -650,7 +658,9 @@ export const make = Effect.gen(function* () {
           "withHeaders" in socket &&
           address !== null &&
           !(yield* needsTicket(address)) &&
-          !Deferred.isDoneUnsafe(network)
+          !Deferred.isDoneUnsafe(network) &&
+          // There the socket with the ticket does not wait, so this one would be wasted.
+          appState?.current() !== "background"
             ? yield* openWithHeadersOrTicket(
                 reportProgress,
                 address,
