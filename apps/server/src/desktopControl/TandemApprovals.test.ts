@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -18,6 +18,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 
 const THREAD = ThreadId.make("thread:bubble");
@@ -107,6 +108,14 @@ const CallsToolkit = Toolkit.make(
     failureMode: "return",
   }),
 );
+const FILES = { enabled: true, transport: { type: "stdio" as const, command: "files" } };
+const PROJECT = ProjectId.make("has-own");
+const REMEMBERED = {
+  projectId: PROJECT,
+  instanceId: ProviderInstanceId.make("codex"),
+  server: "t3-code" as const,
+  tool: "t3_messaging_send",
+};
 const here = () => Effect.succeed({ in: "here" });
 
 it.effect("checks a send to a linked machine, and only the settings that change access", () =>
@@ -129,20 +138,70 @@ it.effect("checks a send to a linked machine, and only the settings that change 
         );
       const send = { message: "Fix it" };
       const settings = (patch: Record<string, unknown>) => refuses("t3_settings_update", { patch });
-      const server1 = { files: { transport: { type: "stdio", command: "files" } } };
+      const server1 = { files: FILES };
       assert.isTrue(yield* refuses("t3_thread_send", { ...send, environmentId: box }));
       // Here, the service knows the target and checks for itself.
       assert.isFalse(yield* refuses("t3_thread_send", send));
       assert.isFalse(
         yield* refuses("t3_thread_send", { ...send, environmentId: caller.environmentId }),
       );
-      assert.isTrue(yield* settings({ mcpServers: server1 }));
-      assert.isTrue(yield* settings({ projectSettingsOverrides: { p: { mcpServers: server1 } } }));
-      assert.isTrue(yield* settings({ tandemLiveSession: false }));
-      assert.isTrue(yield* settings({ enableDesktopControl: false }));
-      assert.isFalse(yield* settings({ tandemAnswerOnScreen: true }));
-      assert.isFalse(
-        yield* settings({ projectSettingsOverrides: { p: { responseStreamingMode: "off" } } }),
+      const inProject = (project: string, entry: unknown) => ({
+        projectSettingsOverrides: { [project]: entry },
+      });
+      const checkedIn = (patches: Record<string, Record<string, unknown>>) =>
+        Effect.map(
+          Effect.filter(Object.entries(patches), ([, patch]) => settings(patch)),
+          (refused) => refused.map(([name]) => name),
+        );
+      const headers = [
+        {
+          name: "Authorization",
+          value: { secretRef: "r1" },
+          sensitive: true,
+          valueRedacted: false,
+        },
+      ];
+      const changing = {
+        "adds a server": { mcpServers: server1 },
+        "adds one with a secret from the user's card": {
+          mcpServers: { web: { transport: { type: "http", url: "https://mcp.example", headers } } },
+        },
+        "adds one whose address is secret": {
+          mcpServers: { web: { transport: { type: "http", url: { secretRef: "r1" } } } },
+        },
+        "adds one to a project": inProject("p", { mcpServers: server1 }),
+        "sets a project's": { setProjectMcpServer: { projectId: "p", name: "web", server: FILES } },
+        "removes a project's": { removeProjectMcpServer: { projectId: "has-own", name: "files" } },
+        "removes a project's settings": inProject("has-own", null),
+        "empties a project's settings": inProject("has-own", {}),
+        "replaces them without its servers": inProject("has-own", {
+          responseStreamingMode: "paragraph",
+        }),
+        "turns an agent's own server on": { setAgentMcpServerOff: { name: "slack", off: false } },
+        "turns all of those on": { disabledAgentMcpServers: [] },
+        "forgets a remembered approval": { revokeCodexMcpToolApprovals: [REMEMBERED] },
+        "ends the live session": { tandemLiveSession: false },
+        "ends desktop control": { enableDesktopControl: false },
+      };
+      assert.deepStrictEqual(yield* checkedIn(changing), Object.keys(changing));
+      assert.deepStrictEqual(
+        yield* checkedIn({
+          "another setting": { tandemAnswerOnScreen: true },
+          "another setting of a project": inProject("p", { responseStreamingMode: "paragraph" }),
+          "a project without settings": inProject("p", null),
+          "a project's servers as they are": inProject("has-own", {
+            mcpServers: { files: FILES },
+            responseStreamingMode: "paragraph",
+          }),
+          "what is on already": { tandemLiveSession: true, enableDesktopControl: true },
+          "what is off already": { setAgentMcpServerOff: { name: "slack", off: true } },
+          "when a server starts": { setMcpServerEager: { name: "files", eager: true } },
+          // The settings tool leaves this one out.
+          "remembers an approval": {
+            rememberCodexMcpToolApproval: { ...REMEMBERED, tool: "t3_project_delete" },
+          },
+        }),
+        [],
       );
     }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
@@ -157,15 +216,21 @@ it.effect("checks a send to a linked machine, and only the settings that change 
         ).pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(
+            ServerSettings.layerTest({
+              enableDesktopControl: true,
+              tandemLiveSession: true,
+              disabledAgentMcpServers: ["slack"],
+              codexMcpToolApprovals: [REMEMBERED],
+              projectSettingsOverrides: { [PROJECT]: { mcpServers: { files: FILES } } },
+            }),
+          ),
         ),
       ),
     );
     assert.deepStrictEqual(yield* Ref.get(checked), [
       "t3_thread_send: send",
-      "t3_settings_update: change-access",
-      "t3_settings_update: change-access",
-      "t3_settings_update: change-access",
-      "t3_settings_update: change-access",
+      ...Array.from({ length: 14 }, () => "t3_settings_update: change-access"),
     ]);
   }).pipe(Effect.provide(TandemApprovals.layer)),
 );

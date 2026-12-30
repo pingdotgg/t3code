@@ -5,12 +5,19 @@
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TandemIrreversibleAction } from "@t3tools/contracts/tandemSession";
+import { ClientServerSettingsPatch, type ServerSettings } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as NodeUtil from "node:util";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+
+/** It changes access only with some patches, so its check reads the settings. */
+export const SETTINGS_UPDATE = "t3_settings_update";
 
 /** The Hub's tools that send, delete or change access. */
 const IRREVERSIBLE_TOOLS: Readonly<Record<string, TandemIrreversibleAction>> = {
@@ -34,22 +41,41 @@ const IRREVERSIBLE_TOOLS: Readonly<Record<string, TandemIrreversibleAction>> = {
   t3_mcp_server_update: "change-access",
 };
 
-/** Settings for the servers agents can call, and the two that switch these checks off. */
-const ACCESS_SETTINGS = [
-  "mcpServers",
-  "setProjectMcpServer",
-  "removeProjectMcpServer",
-  "enableDesktopControl",
-  "tandemLiveSession",
-];
 const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
-const changesAccess = (patch: unknown) => {
-  if (!isRecord(patch)) return false;
-  if (ACCESS_SETTINGS.some((key) => Object.hasOwn(patch, key))) return true;
-  const projects = patch["projectSettingsOverrides"];
-  return (
-    isRecord(projects) &&
-    Object.values(projects).some((one) => isRecord(one) && Object.hasOwn(one, "mcpServers"))
+const decodePatch = Schema.decodeUnknownOption(ClientServerSettingsPatch);
+
+/** A secret from the user's card is filled in when the patch is saved, so any text will do here. */
+const withoutSecretRefs = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(withoutSecretRefs)
+    : !isRecord(value)
+      ? value
+      : Object.hasOwn(value, "secretRef")
+        ? "secret"
+        : Object.fromEntries(
+            Object.entries(value).map(([key, one]) => [key, withoutSecretRefs(one)]),
+          );
+
+/** Which servers agents can call and what they may do there, and the two that switch these checks off. */
+const accessIn = (settings: ServerSettings) => ({
+  servers: settings.mcpServers,
+  projects: Object.entries(settings.projectSettingsOverrides).flatMap(([id, { mcpServers }]) =>
+    Object.keys(mcpServers ?? {}).length === 0 ? [] : [[id, mcpServers]],
+  ),
+  off: settings.disabledAgentMcpServers,
+  remembered: settings.codexMcpToolApprovals,
+  checks: [settings.enableDesktopControl, settings.tandemLiveSession],
+});
+
+const changesAccess = (patch: unknown, current: ServerSettings | undefined) => {
+  if (current === undefined) return true;
+  const filled = withoutSecretRefs(patch);
+  const decoded = Option.getOrUndefined(decodePatch(filled));
+  // The settings tool refuses a patch it can't read, unless only the real secret makes it readable.
+  if (decoded === undefined) return !NodeUtil.isDeepStrictEqual(filled, patch);
+  return !NodeUtil.isDeepStrictEqual(
+    accessIn(current),
+    accessIn(applyServerSettingsPatch(current, decoded)),
   );
 };
 
@@ -58,11 +84,13 @@ export const irreversibleAction = (
   tool: string,
   input: unknown,
   elsewhere: boolean,
+  /** What the server's settings are now, where they can be read. */
+  settings: ServerSettings | undefined,
 ): TandemIrreversibleAction | undefined => {
   if (Object.hasOwn(IRREVERSIBLE_TOOLS, tool)) return IRREVERSIBLE_TOOLS[tool];
   // Here, sendToThread checks for itself, as only it knows whether the target is another thread.
   if (tool === "t3_thread_send") return elsewhere ? "send" : undefined;
-  if (tool === "t3_settings_update" && isRecord(input) && changesAccess(input["patch"])) {
+  if (tool === SETTINGS_UPDATE && isRecord(input) && changesAccess(input["patch"], settings)) {
     return "change-access";
   }
   return undefined;

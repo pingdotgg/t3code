@@ -1855,6 +1855,13 @@ const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(functio
   const found = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
   if (Option.isNone(found)) return yield* registration;
   const approvals = found.value;
+  const currentSettings = Option.match(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    {
+      onNone: () => Effect.undefined,
+      onSome: ({ getSettings }) => Effect.orElseSucceed(getSettings, () => undefined),
+    },
+  );
   const askingServer = McpServer.McpServer.of({
     ...server,
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
@@ -1869,6 +1876,7 @@ const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(functio
             payload,
             scope !== undefined &&
               PeerForwarding.remoteTarget(scope, payload?.environmentId) !== undefined,
+            tool === TandemApprovals.SETTINGS_UPDATE ? yield* currentSettings : undefined,
           );
           if (scope?.thread !== undefined && action !== undefined) {
             const refused = TandemApprovals.refusal(
