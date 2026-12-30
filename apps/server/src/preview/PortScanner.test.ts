@@ -1245,10 +1245,10 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       ...processOutput(""),
       code: ChildProcessSpawner.ExitCode(failedExit),
     });
-    let reuseOnSecondRead = false;
+    let onSecondRead = () => {};
     const readPorts = <A>(output: A, failed: A) => {
       portReads += 1;
-      if (reuseOnSecondRead && portReads === 2) reused = true;
+      if (portReads === 2) onSecondRead();
       return Effect.as(Effect.yieldNow, fails("listeners") ? failed : output);
     };
     // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
@@ -1449,7 +1449,13 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       // Threads that start together share scans begun after they asked. Thread A's server exits
       // after the first scan, so that scan cannot answer the threads that asked while it ran.
       const together = Effect.fnUntraced(function* (failed: ReadonlyArray<number>) {
-        [reused, reuseOnSecondRead, portReads, failedReads] = [false, true, 0, failed];
+        [reused, portReads, failedReads] = [false, 0, failed];
+        // Callers told "no server" stop their agent, often while the next scan runs.
+        const stopAgent = scanner.trackAgent();
+        onSecondRead = () => {
+          reused = true;
+          stopAgent();
+        };
         return yield* Effect.forEach(
           [threadA, threadB, threadA, threadB, threadA, threadB],
           (threadId) => scanner.hasAgentServerForThreads(new Set([threadId])),

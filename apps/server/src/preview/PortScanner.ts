@@ -1014,6 +1014,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       Effect.map((listeners) => {
         if (listeners !== null) return listeners;
         requestedAgentScan += 1;
+        failedProbes += 1;
         return new Map<number, AgentListener | null>();
       }),
     );
@@ -1533,8 +1534,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           )
         : (yield* scanUnixListeners(resolveOwners)).owners;
     const scan = { answers, owners, listeners: yield* Ref.get(agentThreadsRef) };
-    // A failed owner read asks for another scan.
-    if (failedProbes === failedBefore && requestedAgentScan === request) lastOwnerScan = scan;
+    if (failedProbes === failedBefore) lastOwnerScan = scan;
     return { ...scan, shared: false };
   }).pipe(
     Effect.ensuring(
