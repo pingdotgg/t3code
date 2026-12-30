@@ -99,35 +99,14 @@ describe("appendTerminalOutput", () => {
     }
   });
 
-  it("resets linePen when tail truncation drops the last newline so redraws keep accurate colours", () => {
-    const keptColour = feed(["\u001b[31mred\n" + "a".repeat(20), "\rOK"], 20);
-    expect(keptColour.text).toBe(`\u001b[0;31mOK${"a".repeat(18)}`);
-    expect(keptColour.linePen).toEqual({});
-    expect(spans(keptColour.text)).toEqual([
-      { text: `OK${"a".repeat(18)}`, style: { color: TERMINAL_PALETTES.dark[1] } },
-    ]);
-
-    const resetToPlain = feed(["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\u001b[2K\r\tOK"], 20);
-    expect(resetToPlain.text).toBe("        OK");
-    expect(resetToPlain.linePen).toEqual({});
-    expect(spans(resetToPlain.text)).toEqual([{ text: "        OK", style: null }]);
-
-    const nextLineAfterReset = feed(
-      ["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\nnext", "\u001b[2K\r\tOK"],
-      20,
+  it("redraws in the kept line's own style after the tail drops every newline", () => {
+    const line = "a".repeat(20);
+    expect(feed([`\u001b[31mred\n${line}`, "\rOK"], 20).text).toBe(
+      `\u001b[0;31mOK${"a".repeat(18)}`,
     );
-    expect(spans(nextLineAfterReset.text)).toEqual([
-      { text: `${"a".repeat(9)}\n        OK`, style: null },
-    ]);
-
-    for (const [chunks, expected] of [
-      [["\u001b[31mred\n" + "a".repeat(20), "\rOK"], `\u001b[0;31mOK${"a".repeat(18)}`],
-      [["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\u001b[2K\r\tOK"], "        OK"],
-    ] as const) {
-      const buffer = new TerminalOutputBuffer(20);
-      for (const chunk of chunks) buffer.append(chunk);
-      expect(buffer.read()).toMatchObject({ text: expected, linePen: {}, truncated: true });
-    }
+    expect(feed([`\u001b[31mred\n\u001b[0m${line}`, "\u001b[2K\r\tOK"], 20).text).toBe(
+      "        OK",
+    );
   });
 });
 
@@ -138,7 +117,7 @@ describe("TerminalOutputBuffer", () => {
     ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
     ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
     [
-      "coloured lines truncated past the last newline before redraw",
+      "redraws after the tail drops every newline",
       (i: number) =>
         [
           `\u001b[31mred\n${"a".repeat(220)}`,

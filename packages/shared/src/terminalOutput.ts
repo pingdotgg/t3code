@@ -219,8 +219,8 @@ export function appendTerminalOutput(
   return {
     text: oversized ? copyTail(text) : text,
     pending: oversized ? copyTail(folded.pending) : folded.pending,
-    // Truncating past the last newline puts the restored style at index 0 of the open line.
-    linePen: text.includes("\n") ? folded.linePen : {},
+    // Truncating past the last newline leaves the open line starting with its own restored style.
+    linePen: truncated && !text.includes("\n") ? {} : folded.linePen,
     truncated: state.truncated || truncated,
   };
 }
