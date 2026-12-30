@@ -485,6 +485,51 @@ describe("RunExecutionService provider event routing", () => {
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
 
+    // A carried-over child whose first update in the resumed run is already terminal
+    // must still be adopted so its runless child-root completion node is not dropped.
+    const carried = ThreadId.make("thread:handoff:carried");
+    const [carriedAccepted, afterCarried] = route(
+      subagentUpdated({
+        ...subagent({
+          threadId: root,
+          runId: nextRun,
+          childThreadId: carried,
+          providerThreadId: providerThreadOf(carried),
+        }),
+        status: "completed",
+      }),
+      resuming,
+      resumingState,
+    );
+    assert.isTrue(carriedAccepted);
+    assert.isTrue(
+      accepts(
+        {
+          type: "node.updated",
+          driver,
+          node: {
+            id: NodeId.make(`node:${carried}:child-root`),
+            threadId: carried,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: NodeId.make(`node:${carried}:child-root`),
+            kind: "root_turn",
+            status: "completed",
+            countsForRun: true,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: at,
+            completedAt: at,
+          },
+        },
+        resuming,
+        afterCarried,
+      ),
+    );
+
     // The pump sees the whole burst before the run processes the handoff.
     const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
     const descendant = ThreadId.make("thread:handoff:descendant");

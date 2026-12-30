@@ -2343,6 +2343,7 @@ function acpCompletedTurnShouldTerminalizeTool(
 
 interface ActiveAcpSubagent {
   task: OrchestrationV2Subagent;
+  sourceToolCall?: AcpToolCallState;
   readonly rootSessionId: string;
   readonly childThreadId: ThreadId;
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -7050,6 +7051,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             acpSubagentStatusBlocksTurnSettlement(subagent.task.status),
           );
 
+        const findSubagentByToolCall = (
+          context: ActiveAcpTurn,
+          toolCallId: string,
+        ): ActiveAcpSubagent | undefined => {
+          const direct =
+            context.subagents.get(toolCallId) ?? context.subagentsBySessionId.get(toolCallId);
+          if (direct?.sourceToolCall?.toolCallId === toolCallId) return direct;
+          for (const subagent of context.subagents.values()) {
+            if (subagent.sourceToolCall?.toolCallId === toolCallId) return subagent;
+          }
+          return undefined;
+        };
+
         const emitTool = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           incoming: AcpToolCallState,
@@ -7057,7 +7071,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rawPayload?: unknown,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
-          const next = mergeToolCallState(previous, incoming);
+          const carriedSubagent =
+            previous === undefined
+              ? findSubagentByToolCall(context, incoming.toolCallId)
+              : undefined;
+          const next = mergeToolCallState(previous ?? carriedSubagent?.sourceToolCall, incoming);
           const merged =
             context.liveCommandRows.get(incoming.toolCallId) === "streaming"
               ? boundStreamedOutput(next, MAX_AGENT_TERMINAL_OUTPUT_CHARS)
@@ -7112,9 +7130,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (followsAgentWorkState) yield* syncNativeChildren(context);
             if (subagentUpdate.suppressNormalTool !== false) {
+              const projected =
+                context.subagents.get(subagentUpdate.nativeTaskId) ??
+                (subagentUpdate.childSessionId !== null
+                  ? context.subagentsBySessionId.get(subagentUpdate.childSessionId)
+                  : undefined);
+              if (projected !== undefined) projected.sourceToolCall = toolCall;
               yield* rearmDeferredFinalize(context);
               return;
             }
+          } else if (findSubagentByToolCall(context, toolCall.toolCallId) !== undefined) {
+            yield* rearmDeferredFinalize(context);
+            return;
           }
           if (
             stoppedStatus === undefined &&
