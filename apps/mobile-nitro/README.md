@@ -7,7 +7,8 @@ with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile chan
 `src/cloud` are Nitro-specific.
 
 Layout follows `apps/mobile`, and the colors come from its generated theme. `t3nitro://` links
-(`t3nitro-dev://` for Debug) open the RN app's paths that have a screen here. App preferences (theme,
+(`t3nitro-dev://` for Debug) open the RN app's paths that have a screen here; `t3 pair` prints its pairing link in that scheme too, since
+`t3code://` stays with the RN app. App preferences (theme,
 follow-up, project grouping) live in `preferences.json` in the cache directory, since the RN app keeps
 them outside client-runtime too.
 

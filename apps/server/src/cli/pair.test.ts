@@ -401,6 +401,10 @@ describe("t3 pair", () => {
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);
         assert.include(output, `App link: ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
+        assert.include(
+          output,
+          `Nitro app link: t3nitro://pair?pairingUrl=${encodeURIComponent(`${origin}/pair#token=${token}`)}`,
+        );
 
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),

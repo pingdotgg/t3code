@@ -193,6 +193,13 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
 export const buildPairingAppLink = (pairingUrl: string): string =>
   `t3code://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
 
+/**
+ * The same link for the Nitro mobile app. It has its own scheme, because iOS cannot share one
+ * between two installed apps and `t3code://` belongs to the React Native app.
+ */
+export const buildNitroPairingAppLink = (pairingUrl: string): string =>
+  `t3nitro://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
+
 /** Reads the pairing URL from a `t3code://pair` link on any app channel scheme. */
 export const readPairingAppLink = (value: string): string | null => {
   const url = parseUrl(value);
