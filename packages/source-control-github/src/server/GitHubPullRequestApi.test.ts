@@ -86,6 +86,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
       viewerPermission: "WRITE",
       defaultBranchRef: null as Readonly<Record<string, unknown>> | null,
       pullRequest: {
+        id: "PR_7",
         number: 7,
         title: "Pull request 7",
         url: "https://github.com/acme/web/pull/7",
@@ -3172,6 +3173,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_7", body: "Looks good." }]);
       expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("Looks good.");
+
+      route(...detailRoutes(coreResponse({ id: "PR_70" })));
+      yield* cli.getPullRequestDetail({ ...pullRequestInput, number: 70 });
+      yield* cli.commentOnPullRequest({ ...pullRequestInput, number: 70, body: "Again." });
+      expect(variablesOf("addComment(")[1]).toEqual({ subjectId: "PR_70", body: "Again." });
     }),
   );
 
@@ -3540,6 +3546,48 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("looks up whose remark it is unless GitHub listed it here for this account", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const target = { ...pullRequestInput, repository: "acme/remarks" };
+      const onOther = subjectScope("IC_on8", "PR_8").data;
+      const scope = { data: { ...onOther, repository: { pullRequest: { id: "PR_7" } } } };
+      const none = { nodes: [], pageInfo: lastPage };
+      const empty = { reviews: none, reviewThreads: none, reviewDismissals: none };
+      const read = (number: number) => {
+        const nodes = [
+          { ...threadComments([`IC_on${number}`], null).nodes[0], isMinimized: false },
+        ];
+        const pullRequest = { ...empty, comments: { nodes, pageInfo: lastPage } };
+        const page = { data: { repository: { pullRequest } } };
+        route(["PullRequestConversation", page], [SUBJECT_SCOPE_QUERY, scope]);
+        return cli.getPullRequestConversation({ ...target, number });
+      };
+      const react = (subjectId: string) =>
+        cli.setReaction({ ...target, subjectId, content: "heart", reacted: true });
+      const refusal = (id: string) => Effect.map(Effect.flip(react(id)), (error) => error._tag);
+      yield* read(8);
+      yield* read(7);
+
+      yield* react("IC_on7");
+      expect(variablesOf(SUBJECT_SCOPE_QUERY)).toEqual([]);
+      expect(yield* refusal("IC_on8")).toBe("GitHubSubjectScopeError");
+
+      for (const source of ["gh", "app"] as const) {
+        const token = Redacted.make(source);
+        mockedCredential.mockReturnValue(Effect.succeed({ token, fingerprint: source, source }));
+        if (source === "app") yield* read(7);
+        expect(yield* refusal("IC_on7")).toBe("GitHubSubjectScopeError");
+      }
+
+      mockedCredential.mockReset().mockImplementation(defaultCredential);
+      const errors = [{ type: "NOT_FOUND", path: ["addReaction"], message: "Gone" }];
+      route(["AddReaction", { data: { addReaction: null }, errors }], [SUBJECT_SCOPE_QUERY, scope]);
+      expect(yield* refusal("IC_on7")).toBe("GitHubApiNotFoundError");
+      expect(yield* refusal("IC_on7")).toBe("GitHubSubjectScopeError");
     }),
   );
 
