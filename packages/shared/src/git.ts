@@ -188,8 +188,8 @@ const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
 // Git decodes %2F before opening an ssh:// or git:// path. SCP-style paths keep it literal.
 export function decodeGitRemotePathSeparators(remote: string): string {
-  const prefix = /^(?:ssh|git):\/\/[^/]+\//i.exec(remote)?.[0];
-  return prefix ? prefix + remote.slice(prefix.length).replace(/%2f/gi, "/") : remote;
+  const prefix = /^(?:ssh|git):\/\/[^/]+/i.exec(remote)?.[0];
+  return prefix ? prefix + remote.slice(prefix.length).replace(/(?:%2f|\/)+/gi, "/") : remote;
 }
 
 function normalizeRemoteForParsing(value: string): string {
