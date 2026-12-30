@@ -1,8 +1,4 @@
-import {
-  type AndroidWebViewLoadWatchdog,
-  createAndroidWebViewLoadWatchdog,
-  refreshAssetUrlWithTimeout,
-} from "@t3tools/client-runtime/file-preview";
+import { refreshAssetUrlWithTimeout } from "@t3tools/client-runtime/file-preview";
 import {
   HTML_RENDER_CITE_HEIGHT,
   htmlRenderCitation,
@@ -24,8 +20,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
+import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
@@ -39,7 +34,7 @@ import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
-import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { type PostToPage, useAndroidWebViewLoadWatchdog, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
@@ -112,34 +107,22 @@ function HtmlRenderFrame(props: {
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
-  const [committed, setCommitted] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const crashes = useRef(0);
   const erroredGeneration = useRef(-1);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const reportLoadError = () => {
     if (erroredGeneration.current === generation) return;
     erroredGeneration.current = generation;
-    loadWatchdog.current?.stop();
     props.onLoadError?.();
   };
-  const onLoadTimeout = useEffectEvent(() => reportLoadError());
-  const loadKey = loaded || committed ? null : `${props.uri}:${generation}`;
-  useEffect(() => {
-    const watchdog = createAndroidWebViewLoadWatchdog(
-      Platform.OS,
-      loadKey === null ? null : props.uri,
-      onLoadTimeout,
-    );
-    loadWatchdog.current = watchdog;
-    return () => {
-      watchdog?.stop();
-      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
-    };
-  }, [loadKey, props.uri]);
+  const loadWatchdog = useAndroidWebViewLoadWatchdog(
+    props.uri,
+    loaded ? null : generation,
+    reportLoadError,
+  );
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;
@@ -153,7 +136,6 @@ function HtmlRenderFrame(props: {
     }
     setSelected("");
     shownTheme.current = null;
-    setCommitted(false);
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
@@ -188,12 +170,13 @@ function HtmlRenderFrame(props: {
           };
         }}
         onLoadCommit={(url) => {
-          if (erroredGeneration.current === generation) return;
-          if (loadWatchdog.current?.noteCommit(url)) setCommitted(true);
+          if (erroredGeneration.current !== generation && loadWatchdog.current?.noteCommit(url)) {
+            setLoaded(true);
+          }
         }}
         onLoadProgress={(progress) => {
-          if (erroredGeneration.current === generation) return;
-          loadWatchdog.current?.noteProgress(progress);
+          if (erroredGeneration.current !== generation)
+            loadWatchdog.current?.noteProgress(progress);
         }}
         onLoadEnd={() => {
           if (erroredGeneration.current === generation) return;
@@ -253,7 +236,7 @@ function HtmlRenderFrame(props: {
           </Text>
         </Pressable>
       ) : null}
-      {loaded || committed ? null : (
+      {loaded ? null : (
         <View
           layout={{
             position: "absolute",
@@ -301,20 +284,14 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
       if (refreshController.current !== controller || controller.signal.aborted) return;
       refreshController.current = null;
       setRefreshing(false);
-      if (next === null) {
-        setFailed(true);
-        return;
-      }
+      if (next === null) return setFailed(true);
       setUri(next);
       setAttempt((value) => value + 1);
     });
   };
   const handleLoadError = () => {
     if (refreshController.current !== null) return;
-    if (retried.current) {
-      setFailed(true);
-      return;
-    }
+    if (retried.current) return setFailed(true);
     retried.current = true;
     startRefresh();
   };
@@ -334,8 +311,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     /** Loads a page again that failed or has not finished. */
     handleNewSession: () => {
       if (!pageFailed && !refreshing && (uri === null || loaded.current)) return;
-      retried.current = false;
-      startRefresh();
+      reload();
     },
     reload,
   };

@@ -1,5 +1,10 @@
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+} from "@t3tools/client-runtime/file-preview";
 import { WebView as NativeWebView, type WebViewSource } from "app-t3uikit";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 interface NativeProps extends SharedViewProps {
@@ -134,4 +139,30 @@ export function WebView(props: WebViewProps) {
       ref={attach}
     />
   );
+}
+
+/** Bounds a silent Android WebView load until the document commits or makes progress. */
+export function useAndroidWebViewLoadWatchdog(
+  url: string | null,
+  key: string | number | null,
+  onTimeout: () => void,
+) {
+  const watchdogRef = useRef<AndroidWebViewLoadWatchdog | null>(null);
+  const handleTimeout = useEffectEvent(() => {
+    watchdogRef.current = null;
+    onTimeout();
+  });
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      key === null ? null : url,
+      handleTimeout,
+    );
+    watchdogRef.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (watchdogRef.current === watchdog) watchdogRef.current = null;
+    };
+  }, [key, url]);
+  return watchdogRef;
 }

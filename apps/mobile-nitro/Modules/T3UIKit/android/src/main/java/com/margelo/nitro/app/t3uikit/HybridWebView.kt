@@ -90,10 +90,10 @@ private constructor(
 
   private fun normalizeUrl(url: String): String = url.substringBefore('#').trimEnd('/')
 
-  private fun isFailedUrl(url: String?): Boolean {
+  private fun isErrorPage(url: String?): Boolean {
+    if (url?.startsWith("chrome-error://") == true) return true
     val failed = failedUrl ?: return false
-    if (failed.isEmpty() || url.isNullOrEmpty()) return true
-    return normalizeUrl(url) == failed
+    return failed.isEmpty() || url.isNullOrEmpty() || normalizeUrl(url) == failed
   }
 
   override fun postToPage(json: String) {
@@ -160,16 +160,8 @@ private constructor(
     }
     webView.webViewClient = object : WebViewClient() {
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-        // Chromium invokes onReceivedHttpError before onPageStarted for main-frame HTTP errors;
-        // keep failedUrl intact until a different navigation starts.
-        if (
-          url != null &&
-          url != "about:blank" &&
-          !url.startsWith("chrome-error://") &&
-          !isFailedUrl(url)
-        ) {
-          failedUrl = null
-        }
+        // Keep failedUrl across Chromium's post-error onPageStarted for the same URL.
+        if (url != null && url != "about:blank" && !isErrorPage(url)) failedUrl = null
       }
 
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -187,21 +179,17 @@ private constructor(
           }
           return true
         }
-        if (request.isForMainFrame) {
-          failedUrl = null
-        }
+        if (request.isForMainFrame) failedUrl = null
         return false
       }
 
       override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-        // Posted at navigation commit, unlike onPageCommitVisible which waits on render-blocking
-        // subresources.
-        if (isFailedUrl(url) || url?.startsWith("chrome-error://") == true) return
+        if (isErrorPage(url)) return
         onLoadCommitListener?.callAndForget(url ?: "")
       }
 
       override fun onPageFinished(view: WebView, url: String?) {
-        if (isFailedUrl(url) || url?.startsWith("chrome-error://") == true) return
+        if (isErrorPage(url)) return
         if (injectedScript.isNotEmpty()) {
           view.evaluateJavascript(injectedScript, null)
         }

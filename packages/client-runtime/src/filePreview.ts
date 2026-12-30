@@ -66,21 +66,15 @@ export const ANDROID_WEBVIEW_LOAD_TIMEOUT_MS = 15_000;
 export const ASSET_URL_REFRESH_TIMEOUT_MS = 10_000;
 
 export interface AndroidWebViewLoadWatchdog {
-  /** Re-arms the silence limit when load progress advances before commit. */
   readonly noteProgress: (progress: number) => void;
-  /** Disarms the silence limit once the main document commits; returns true when it matched. */
   readonly noteCommit: (url?: string) => boolean;
-  /** Cancels any pending timeout. */
   readonly stop: () => void;
 }
 
-const normalizeDocumentUrl = (url: string) => (url.split("#", 1)[0] ?? "").replace(/\/+$/, "");
+export const normalizeDocumentUrl = (url: string) =>
+  (url.split("#", 1)[0] ?? "").replace(/\/+$/, "");
 
-/**
- * Bounds an Android WebView load that goes silent before the main document commits.
- * Advancing progress before commit re-arms the silence deadline; committing the document disarms
- * it so stalled remote subresources never tear down a delivered page.
- */
+/** Bounds a silent Android WebView load until progress advances or the main document commits. */
 export function createAndroidWebViewLoadWatchdog(
   os: string,
   documentUrl: string | null,
@@ -92,28 +86,21 @@ export function createAndroidWebViewLoadWatchdog(
   let stopped = false;
   let lastProgress = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-
   const stop = () => {
     stopped = true;
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
+    clearTimeout(timer);
+    timer = undefined;
   };
-
   const arm = () => {
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
     // oxlint-disable-next-line effecttsgo/global-timers -- Mobile WebView effects call this outside an Effect runtime.
     timer = setTimeout(() => {
-      timer = undefined;
       if (stopped) return;
-      stopped = true;
+      stop();
       onTimeout();
     }, timeoutMs);
   };
-
   arm();
-
   return {
     noteProgress: (progress) => {
       if (stopped || !Number.isFinite(progress) || progress <= lastProgress) return;
@@ -121,8 +108,7 @@ export function createAndroidWebViewLoadWatchdog(
       arm();
     },
     noteCommit: (url) => {
-      if (stopped) return false;
-      if (url !== undefined && normalizeDocumentUrl(url) !== expectedUrl) return false;
+      if (stopped || (url !== undefined && normalizeDocumentUrl(url) !== expectedUrl)) return false;
       stop();
       return true;
     },
@@ -130,39 +116,27 @@ export function createAndroidWebViewLoadWatchdog(
   };
 }
 
-/**
- * Runs a URL re-mint with a deadline and optional abort signal, resolving null if it fails,
- * times out, or is aborted so a silent host RPC cannot leave a retry spinning forever.
- */
+/** Runs an asset URL refresh with a deadline and optional abort signal, resolving null on failure. */
 export function refreshAssetUrlWithTimeout(
   refresh: (signal: AbortSignal) => Promise<string | null>,
-  options: {
-    readonly signal?: AbortSignal;
-    readonly timeoutMs?: number;
-  } = {},
+  options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
 ): Promise<string | null> {
   const { signal, timeoutMs = ASSET_URL_REFRESH_TIMEOUT_MS } = options;
   if (signal?.aborted) return Promise.resolve(null);
   const controller = new AbortController();
   return new Promise<string | null>((resolve) => {
-    let settled = false;
     const finish = (value: string | null) => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", abort);
       resolve(value);
     };
-    const onAbort = () => {
+    const abort = () => {
       controller.abort();
       finish(null);
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
     // oxlint-disable-next-line effecttsgo/global-timers -- Mobile WebView retries call this outside an Effect runtime.
-    const timer = setTimeout(() => {
-      controller.abort();
-      finish(null);
-    }, timeoutMs);
+    const timer = setTimeout(abort, timeoutMs);
     void refresh(controller.signal).then(
       (url) => finish(controller.signal.aborted ? null : url),
       () => finish(null),

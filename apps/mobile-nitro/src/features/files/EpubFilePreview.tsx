@@ -1,11 +1,6 @@
-import {
-  type AndroidWebViewLoadWatchdog,
-  createAndroidWebViewLoadWatchdog,
-} from "@t3tools/client-runtime/file-preview";
 import { epubPreviewUrl } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
+import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -13,7 +8,7 @@ import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { WebView } from "../../ui/WebView.tsx";
+import { useAndroidWebViewLoadWatchdog, WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's EpubFilePreview: renders the server's EPUB reader page inside WebView. */
@@ -36,30 +31,19 @@ function EpubPage(props: {
   const [attempt, setAttempt] = useState(0);
   const failed = attempt > 1;
   const failedAttempt = useRef(-1);
-  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const [loading, setLoading] = useState(true);
   const readerUrl = props.url ? epubPreviewUrl(props.url, props.name) : null;
   const handleLoadError = () => {
     if (failedAttempt.current === attempt) return;
     failedAttempt.current = attempt;
-    loadWatchdog.current?.stop();
     setLoading(true);
     setAttempt((value) => value + 1);
   };
-  const onLoadTimeout = useEffectEvent(handleLoadError);
-  const loadKey = loading && !failed && readerUrl !== null ? `${readerUrl}:${attempt}` : null;
-  useEffect(() => {
-    const watchdog = createAndroidWebViewLoadWatchdog(
-      Platform.OS,
-      loadKey === null ? null : readerUrl,
-      onLoadTimeout,
-    );
-    loadWatchdog.current = watchdog;
-    return () => {
-      watchdog?.stop();
-      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
-    };
-  }, [loadKey, readerUrl]);
+  const loadWatchdog = useAndroidWebViewLoadWatchdog(
+    readerUrl,
+    loading && !failed ? attempt : null,
+    handleLoadError,
+  );
 
   if (props.url === null) {
     return (
@@ -102,12 +86,12 @@ function EpubPage(props: {
           }
         }}
         onLoadCommit={(commitUrl) => {
-          if (failedAttempt.current === attempt) return;
-          if (loadWatchdog.current?.noteCommit(commitUrl)) setLoading(false);
+          if (failedAttempt.current !== attempt && loadWatchdog.current?.noteCommit(commitUrl)) {
+            setLoading(false);
+          }
         }}
         onLoadProgress={(progress) => {
-          if (failedAttempt.current === attempt) return;
-          loadWatchdog.current?.noteProgress(progress);
+          if (failedAttempt.current !== attempt) loadWatchdog.current?.noteProgress(progress);
         }}
         onLoadEnd={() => {
           if (failedAttempt.current === attempt) return;

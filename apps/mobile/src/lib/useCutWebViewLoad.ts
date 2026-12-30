@@ -1,6 +1,12 @@
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+} from "@t3tools/client-runtime/file-preview";
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import type { WebViewProgressEvent } from "react-native-webview/lib/WebViewTypes";
+
+import { useStableCallback } from "./useStableCallback";
 
 /**
  * Calls `onCut` when a page's download is cut after the page began to show, which
@@ -33,6 +39,51 @@ export function useCutWebViewLoad(onCut: (url: string) => void) {
       if (timer.current === undefined) return;
       stop();
       finished.current = true;
+    },
+  };
+}
+
+/** Bounds a silent Android WebView load until the document commits or makes progress. */
+export function useAndroidWebViewLoadWatchdog(
+  url: string | null,
+  key: string | number | null,
+  onTimeout: () => void,
+) {
+  const ref = useRef<AndroidWebViewLoadWatchdog | null>(null);
+  const handleTimeout = useStableCallback(() => {
+    ref.current = null;
+    onTimeout();
+  });
+  const stop = () => {
+    ref.current?.stop();
+    ref.current = null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
+  useEffect(() => {
+    ref.current = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      key === null ? null : url,
+      handleTimeout,
+    );
+    return () => {
+      ref.current?.stop();
+      ref.current = null;
+    };
+  }, [key, url, handleTimeout]);
+  return {
+    arm: (nextUrl: string | null) => {
+      stop();
+      const next = createAndroidWebViewLoadWatchdog(Platform.OS, nextUrl, handleTimeout);
+      ref.current = next;
+      return next;
+    },
+    stop,
+    isArmed: () => ref.current !== null,
+    noteProgress: (progress: number) => ref.current?.noteProgress(progress),
+    noteCommit: (commitUrl?: string) => {
+      if (!ref.current?.noteCommit(commitUrl)) return false;
+      ref.current = null;
+      return true;
     },
   };
 }
