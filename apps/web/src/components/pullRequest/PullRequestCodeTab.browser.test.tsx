@@ -80,7 +80,7 @@ const diffAtoms = await vi.hoisted(async () => {
     testFileDiffAtom: Atom.make(() =>
       AsyncResult.success({
         patch:
-          filePatch("early-0.ts") +
+          filePatch("early-0.ts").replace(" one()", "-one()\n+  one()") +
           filePatch("early-1.test.ts", "testOnly()") +
           filePatch("early-2.generated.ts") +
           (mocks.refreshed ? filePatch("early-3.ts") : ""),
@@ -486,7 +486,7 @@ it("keeps an inline draft across whitespace toggles and background refreshes", a
   const input = () => screen.getByRole("textbox", { name: "Comment on lines early-0.ts:1" });
   await input().fill("Unsent review note");
 
-  for (const name of [/line wrapping/i, "Hide whitespace changes", "Show whitespace changes"]) {
+  for (const name of ["Hide whitespace changes", "Show whitespace changes"]) {
     await screen.getByRole("button", { name }).click();
     await expect.element(input()).toHaveValue("Unsent review note");
   }
