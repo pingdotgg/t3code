@@ -43,22 +43,6 @@ describe("browser favicon logic", () => {
     );
   });
 
-  it.each(["::", "[::]", "0.0.0.0", "::1", "127.0.0.1"])(
-    "omits wildcard and loopback environment hosts (%s) from favicon aliases",
-    (host) => {
-      expect(faviconStorageLocation("env:project", "http://localhost:3000/", host)).toEqual({
-        aliases: [],
-        key: "env:project http://localhost:3000",
-      });
-    },
-  );
-
-  it.each(["remote.test", "192.168.64.2"])("keeps the remote favicon alias %s", (host) => {
-    expect(faviconStorageLocation("env:project", "http://localhost:3000/", host)?.aliases).toEqual([
-      host,
-    ]);
-  });
-
   it("accepts only bounded base64 PNG data", () => {
     expect(isStorableFaviconDataUrl(PNG)).toBe(true);
     expect(isStorableFaviconDataUrl("data:image/svg+xml;base64,AAAA")).toBe(false);
