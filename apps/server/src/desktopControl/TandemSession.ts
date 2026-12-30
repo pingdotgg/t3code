@@ -139,6 +139,8 @@ export const make = Effect.gen(function* () {
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
   /** The newest words no decision has read, for the last resort. */
   const unread = yield* Ref.make<Words | undefined>(undefined);
+  /** Words whose answer could not be read. An approval still waits for a decision on them. */
+  const missed = yield* Ref.make<Words | undefined>(undefined);
   const typed = yield* Ref.make(false);
   const told = yield* Ref.make(TandemRelevance.NOTHING_TOLD);
   /** When the utterance being said began. */
@@ -395,6 +397,10 @@ export const make = Effect.gen(function* () {
     if (from !== null) yield* edit((now) => TandemBoardLogic.rewritten(now, from));
   });
 
+  const newer = Effect.gen(function* () {
+    return (yield* Ref.get(unread)) ?? (yield* Ref.get(undecided)) ?? (yield* Ref.get(missed));
+  });
+
   /** Under the lock: approvals that waited for their words count now, or go if those changed. */
   const settleHeld = Effect.gen(function* () {
     yield* dropRewritten;
@@ -402,7 +408,7 @@ export const make = Effect.gen(function* () {
     if (!TandemBoardLogic.hasHeld(now)) return;
     const { settled } = TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt);
     const read = (yield* Ref.get(decisions)).findLast((one) => one.onAll && !one.rewritten);
-    const more = (yield* Ref.get(unread)) ?? (yield* Ref.get(undecided));
+    const more = yield* newer;
     const applied = TandemBoardLogic.settle(now, {
       settled,
       readTo: more === undefined ? undefined : (read?.words ?? 0),
@@ -439,8 +445,10 @@ export const make = Effect.gen(function* () {
     if (from === undefined) {
       if (basis !== undefined && basis.heard.rev >= (yield* Ref.get(worth)).rev) {
         yield* Ref.set(unread, undefined);
+        yield* Ref.set(missed, undefined);
       }
     } else if (byCall !== undefined) {
+      yield* Ref.set(missed, undefined);
       yield* Ref.update(undecided, (waiting) =>
         waiting !== undefined && read.heard.rev >= waiting.rev ? undefined : waiting,
       );
@@ -461,7 +469,7 @@ export const make = Effect.gen(function* () {
       }
     }
     // An instruction rests on all that was read, and on what was said since, as it may go on.
-    const more = (yield* Ref.get(unread)) ?? (yield* Ref.get(undecided));
+    const more = yield* newer;
     const settled =
       read.words <= read.heard.settled &&
       (more === undefined ||
@@ -661,20 +669,9 @@ export const make = Effect.gen(function* () {
       const callId = yield* call.live;
       if (callId === undefined) return;
       const { listening } = (yield* SubscriptionRef.get(state)).board;
-      // What it reads before its own first word is what the session had heard.
       yield* Ref.update(callWords, (all) => [
         ...all,
-        {
-          callId,
-          rev: 0,
-          audioMs: 0,
-          endedAt: heard.audioMs,
-          heard,
-          words: TandemTranscript.wordCount(words),
-          typed: false,
-          changedFrom: null,
-          slept: listening === "sleeping",
-        },
+        TandemReading.heardBefore(callId, heard, words, listening === "sleeping"),
       ]);
       return yield* edit((now) => TandemBoardLogic.withPath(now, call.path));
     }
@@ -711,7 +708,7 @@ export const make = Effect.gen(function* () {
       const last = (yield* Ref.get(asked))?.heard;
       if (last === undefined || last.rev < (yield* Ref.get(worth)).rev) return;
       // Nobody is deciding on these words now, so a call may, which is told them as it joins.
-      yield* Ref.set(unread, undefined);
+      yield* Ref.set(missed, yield* Ref.getAndSet(unread, undefined));
       yield* call.settled;
       return;
     }
@@ -930,6 +927,7 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(calledOff, true);
       yield* Ref.set(undecided, undefined);
       yield* Ref.set(unread, undefined);
+      yield* Ref.set(missed, undefined);
       yield* Ref.set(worth, { id: "", rev: 0 });
       yield* Ref.set(handed, []);
       yield* Ref.set(stopped, {

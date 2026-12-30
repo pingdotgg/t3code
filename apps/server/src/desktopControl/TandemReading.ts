@@ -5,6 +5,7 @@
 import type { TandemHeard, TandemIrreversibleAction } from "@t3tools/contracts/tandemSession";
 
 import type { Answer } from "./TandemDecisionSource.ts";
+import { type Transcript, wordCount } from "./TandemTranscript.ts";
 
 /** What a decision rests on, in the session's own count of words. */
 export interface Basis {
@@ -52,6 +53,24 @@ export interface Handed {
   readonly asks: boolean;
   readonly refused?: TandemIrreversibleAction | undefined;
 }
+
+/** What a call reads before its own first word: all that the session had heard. */
+export const heardBefore = (
+  callId: string,
+  heard: TandemHeard,
+  words: Transcript,
+  slept: boolean,
+): CallWords => ({
+  callId,
+  rev: 0,
+  audioMs: 0,
+  endedAt: heard.audioMs,
+  heard,
+  words: wordCount(words),
+  typed: false,
+  changedFrom: null,
+  slept,
+});
 
 export const leastOf = (a: number | null, b: number) => (a === null ? b : Math.min(a, b));
 export const reached = (words: number, from: number | null) => from !== null && from < words;

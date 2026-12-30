@@ -876,6 +876,26 @@ it.effect("a yes the call never settled is asked again when the microphone was c
   }).pipe(Effect.scoped),
 );
 
+it.effect("an answer nobody can read approves nothing that the user went on about", () =>
+  Effect.gen(function* () {
+    const { session, drops, fallback, fallbackSays, step, told } = yield* texting;
+    yield* drops;
+    const say = (text: string, final = false) =>
+      session.hear({ id: "u2", text, final, typed: false });
+    yield* say("send it to Sam");
+    yield* fallback({ actions: clearly() });
+    yield* say("send it to Sam when you can");
+    yield* Queue.offer(fallbackSays, { kind: "undecided" });
+    assert.deepStrictEqual(yield* told, []);
+    yield* say("send it to Sam when you can", true);
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    // The next answer has read it all.
+    yield* fallback({ actions: [] });
+    assert.deepStrictEqual(yield* told, [GIVEN]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("what the fallback approved is not approved again by the call that takes over", () =>
   Effect.gen(function* () {
     const { session, joins, decides, drops, fallback, launched, step, told } = yield* texting;
