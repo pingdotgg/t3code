@@ -94,7 +94,7 @@ We wanted something performant, remote-ready, and truly open. If we ever go the 
 - [Connect outside agents over MCP](./docs/user/outside-agents.md)
 - [FAQ](./docs/user/faq.md)
 
-[All docs](./docs/README.md) has the full list.
+[All user guides](./docs/user/README.md#documentation-index) · [Contributor docs](./docs/README.md#working-on-t3-code)
 
 ## Contributing
 
