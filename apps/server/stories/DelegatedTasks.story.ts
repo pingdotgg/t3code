@@ -1446,4 +1446,39 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
     );
   });
+
+  it.effect.each(["before", "after"] as const)(
+    "wakes the parent once when a wait task upgrades after the child finishes %s the parent",
+    (order) => {
+      const parent = Thread.ref(`late-upgrade-${order}-parent`);
+      const child = Thread.ref(`late-upgrade-${order}-child`);
+      const childFinishes = [
+        Story.emit(Provider.assistantMessage(child, "WAIT_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+      ];
+      return noContinueStory(
+        Story.runningTurn(parent, "wait on a child"),
+        Story.when(
+          Thread.delegate(parent, "check status", { as: child, completionWake: "settled_only" }),
+        ),
+        Story.turnStarts(child, /check status/),
+        ...(order === "before" ? childFinishes : []),
+        Story.emit(Provider.turnCompleted(parent)),
+        ...(order === "after" ? childFinishes : []),
+        ...(order === "before"
+          ? [Story.when(Thread.setDelegatedWakePolicy(parent, child, "always"))]
+          : []),
+        Story.turnStarts(parent, /WAIT_RESULT/),
+        ...(order === "after"
+          ? [Story.when(Thread.setDelegatedWakePolicy(parent, child, "always"))]
+          : []),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionWake, "always");
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
 });

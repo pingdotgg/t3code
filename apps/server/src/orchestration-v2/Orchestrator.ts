@@ -13703,17 +13703,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completionWake: command.completionWake,
       updatedAt: now,
     };
+    // Finalization skips delivery only while settled_only sees a live parent run, leaving completionDelivery unset.
     const planRecords =
-      command.completionWake === "always" && isTerminalDelegatedTaskStatus(task.status)
+      command.completionWake === "always" &&
+      isTerminalDelegatedTaskStatus(task.status) &&
+      task.completionDelivery === undefined
         ? yield* readDelegatedCompletionPlanRecords(parentThreadId, task).pipe(
             Effect.mapError(
               (cause) => new OrchestratorProjectionError({ threadId: parentThreadId, cause }),
             ),
           )
         : undefined;
-    // Finalization already offered for ended parent runs; another offer would duplicate the wake.
     const completionPlan =
-      planRecords?.parentRun !== undefined && hasLiveRun({ runs: [planRecords.parentRun] })
+      planRecords?.parentRun !== undefined && planRecords.parentRun.status !== "rolled_back"
         ? yield* planDelegatedCompletionDelivery({
             parentProjection: planRecords,
             parentRun: planRecords.parentRun,
