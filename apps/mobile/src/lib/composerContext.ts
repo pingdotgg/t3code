@@ -1,6 +1,7 @@
 import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
+  isModelMentionConfirmed,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -147,7 +148,7 @@ export function composerSkillLabels(
 }
 
 /**
- * Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip on the way to
+ * Like `$skill`, a typed reference waits for whitespace or closing emphasis so `gpt-6` cannot chip on the way to
  * `gpt-6.1`. A chip already shown stays one when backspace removes the space after it.
  */
 export function collectComposerModelTokens(
@@ -158,7 +159,7 @@ export function collectComposerModelTokens(
   return collectComposerModelMentions(text).filter(
     (mention) =>
       knownModels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (isModelMentionConfirmed(text, mention) ||
         preserveTrailingFrom.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),

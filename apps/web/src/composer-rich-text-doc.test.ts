@@ -609,7 +609,8 @@ describe("model mention chips", () => {
     ["Ask model:codex/gpt-6.1 now", [chip]],
     // Still being typed: `gpt-6` must not chip on the way to `gpt-6.1`.
     ["Ask model:codex/gpt-6.1", []],
-  ])("chips only a known reference followed by whitespace: %s", (value, expected) => {
+    ["**Ask model:codex/gpt-6.1**", [chip]],
+  ])("chips only a known, finished reference: %s", (value, expected) => {
     const doc = ProseMirrorNode.fromJSON(
       schema,
       buildDocJson(value, skillLabelFor, { isKnownModel: isCodexModel }),

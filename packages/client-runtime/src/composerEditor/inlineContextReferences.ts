@@ -17,6 +17,7 @@ import {
 import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
+  isModelMentionConfirmed,
 } from "../composerModelMentions.ts";
 import {
   flanksPunctuation,
@@ -163,8 +164,9 @@ function closesStyledSpan(prompt: string, at: number): boolean {
 }
 
 const endsTextChip = (text: string, at: number) =>
-  [...collectComposerInlineTokens(text), ...collectComposerModelMentions(text)].some(
-    ({ end }) => end === at,
+  collectComposerInlineTokens(text).some(({ end }) => end === at) ||
+  collectComposerModelMentions(text).some(
+    (mention) => mention.end === at && isModelMentionConfirmed(text, mention),
   );
 
 /** `inserted`, for replacing `range` of `prompt`, with a space after it unless that breaks a styled span. */

@@ -122,6 +122,14 @@ export function collectComposerModelMentions(
 }
 
 /**
+ * Whether whitespace or closing emphasis follows a mention, so the composer may draw its chip.
+ * Until then `gpt-6` may be on the way to `gpt-6.1`.
+ */
+export function isModelMentionConfirmed(text: string, mention: { readonly end: number }): boolean {
+  return /^(?:\s|\*|~~)/.test(text.slice(mention.end, mention.end + 2));
+}
+
+/**
  * The slugs a mention may name, longest first: as written, then without each closing curly quote
  * or `’s` that ends it. Only a catalog can tell `team’s` the model from the possessive of `team`.
  */
