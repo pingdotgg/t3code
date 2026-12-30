@@ -159,8 +159,35 @@ describe("modelMentionLinkPattern", () => {
     ["model:codex/team’-v2 answer", undefined],
     ["model:codex/team”和", undefined],
     ["“model:codex/team-v2”", undefined],
+    ["(model:codex/team)和", "model:codex/team"],
+    ["(model:codex/team.)和", "model:codex/team"],
+    ["(model:codex/team)[1]", "model:codex/team"],
+    ["(model:codex/team)(fast)", "model:codex/team"],
+    ["[model:codex/team](https://example.com)", "model:codex/team"],
+    ["[model:codex/team.]和", "model:codex/team"],
+    ["(\u200Emodel:codex/team)和", "model:codex/team"],
+    ["[\u200Emodel:codex/team]和", "model:codex/team"],
+    ["model:codex/team)和", undefined],
+    ["model:codex/team]和", undefined],
+    ["(model:codex/team]和", undefined],
+    ["[model:codex/team)和", undefined],
+    ["(model:codex/team-v2)和", undefined],
+    ["[model:codex/team-v2]和", undefined],
   ])("links the known model in %s", (text, expected) => {
     expect(link(text, ["model:codex/team"])).toBe(expected);
+  });
+
+  it("links adjacent bracketed mentions and mentions whose slug holds the other bracket type", () => {
+    const pattern = new RegExp(
+      modelMentionLinkPattern(["model:codex/team", "model:codex/GPT-6.1-Sol[1m]"]),
+      "gu",
+    );
+    expect(
+      [..."(model:codex/team)和(model:codex/team)".matchAll(pattern)].map((m) => m[0]),
+    ).toEqual(["model:codex/team", "model:codex/team"]);
+    expect([..."(model:codex/GPT-6.1-Sol[1m])和".matchAll(pattern)].map((m) => m[0])).toEqual([
+      "model:codex/GPT-6.1-Sol[1m]",
+    ]);
   });
 
   it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
