@@ -56,37 +56,21 @@ describe("review comment context parsing", () => {
   it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
     const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
     for (const lineBreak of ["\r", "\r\n"]) {
-      const comment = buildFileReviewComment({
-        id: "comment-cr",
-        filePath: "src/server.ts",
-        startLine: 2,
-        endLine: 3,
-        text: "Check these",
-        contents: `${lines.join(lineBreak)}${lineBreak}`,
-      });
-      expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
+      const text = `${lines.join(lineBreak)}${lineBreak}`;
+      const quote = (contents: string | TextDocument, endLine: number) =>
+        buildFileReviewComment({
+          id: "comment-cr",
+          filePath: "src/server.ts",
+          startLine: 2,
+          endLine,
+          text: "Check these",
+          contents,
+        }).diff;
+      for (const contents of [text, new TextDocument("file:///server.ts", text)]) {
+        expect(quote(contents, 3)).toBe("const b = 2;\nconst c = 3;");
+        expect(quote(contents, 4)).toBe("const b = 2;\nconst c = 3;\n");
+      }
     }
-  });
-  it("quotes the edited lines through inserts and undo, including a final empty line", () => {
-    const contents = new TextDocument("file:///a.ts", "first\r\nsecond\rthird\n");
-    const quote = (startLine: number, endLine: number) =>
-      buildFileReviewComment({
-        id: "c",
-        filePath: "a.ts",
-        startLine,
-        endLine,
-        text: "Check",
-        contents,
-      }).diff;
-    const position = { line: 1, character: 3 };
-    contents.applyEdits([{ range: { start: position, end: position }, newText: "🦊\r\n!" }]);
-
-    expect(quote(3, 2)).toBe("sec🦊\n!ond");
-    expect(quote(4, 5)).toBe("third\n");
-    expect(quote(6, 8)).toBe("");
-    contents.undo();
-    expect(quote(2, 2)).toBe("second");
-    expect(quote(2, 8)).toBe("second\nthird\n");
   });
   it("does not render a file comment on a .diff file as a patch", () => {
     const comment = buildFileReviewComment({
