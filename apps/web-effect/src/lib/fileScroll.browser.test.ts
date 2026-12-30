@@ -48,16 +48,28 @@ const Host = Html.component({
 
 const poll = <A>(read: () => A) => expectElement.poll(read, { timeout: 20_000 });
 const scroller = () => document.querySelector<HTMLElement>("[data-scroller]");
-/** The line at the top of the view. */
-const topLine = () => {
+/** The line at the top of the view, and how far the view is past its top. */
+const reading = () => {
   const list = scroller();
   const rows = list
     ?.querySelector("diffs-container")
     ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] [data-line]");
   const viewportTop = list?.getBoundingClientRect().top ?? 0;
   const row = [...(rows ?? [])].find((row) => row.getBoundingClientRect().bottom > viewportTop);
-  return row === undefined ? null : Number(row.dataset["line"]);
+  return row === undefined
+    ? null
+    : { line: Number(row.dataset["line"]), offset: viewportTop - row.getBoundingClientRect().top };
 };
+const topLine = () => reading()?.line ?? null;
+/**
+ * The view is at `read` again. Not its scroll offset: rows the first view measured as it was
+ * scrolled are estimated anew, so the same line can be a few pixels further down the file.
+ */
+const backAt = (read: ReturnType<typeof reading>) =>
+  poll(() => {
+    const now = reading();
+    return now !== null && now.line === read?.line && Math.abs(now.offset - read.offset) < 1;
+  }).toBe(true);
 
 const shown = (props: typeof Host.props.Type) =>
   Effect.acquireRelease(
@@ -81,12 +93,15 @@ const readTo = (top: number) =>
 it.live("a file shown again goes back to where it was read, as apps/web", () =>
   Effect.gen(function* () {
     const props = { positionKey: "env:thread:/repo:plain.ts", revealLine: 0 };
-    yield* Effect.scoped(Effect.andThen(shown(props), readTo(4000)));
+    const read = yield* Effect.scoped(
+      Effect.andThen(Effect.andThen(shown(props), readTo(4000)), Effect.sync(reading)),
+    );
     expect(scroller()).toBeNull();
+    expect(read?.line).toBeGreaterThan(150);
     yield* Effect.scoped(
       Effect.andThen(
         shown(props),
-        Effect.promise(() => poll(() => scroller()?.scrollTop).toBe(4000)),
+        Effect.promise(() => backAt(read)),
       ),
     );
   }),
@@ -95,19 +110,22 @@ it.live("a file shown again goes back to where it was read, as apps/web", () =>
 it.live("a file opened from a line link comes back where it was read, as apps/web (#65716)", () =>
   Effect.gen(function* () {
     const props = { positionKey: "env:thread:/repo:linked.ts", revealLine: 200 };
-    yield* Effect.scoped(
+    const read = yield* Effect.scoped(
       Effect.gen(function* () {
         yield* shown(props);
         yield* Effect.promise(() => poll(() => scroller()?.scrollTop ?? 0).toBeGreaterThan(1000));
         // A wheel event is how the user takes the scroll position over from the reveal.
         scroller()!.dispatchEvent(new WheelEvent("wheel"));
         yield* readTo(6000);
+        return reading();
       }),
     );
+    // Not the revealed line, which sits in the middle of the view.
+    expect(read?.line).toBeGreaterThan(250);
     yield* Effect.scoped(
       Effect.andThen(
         shown(props),
-        Effect.promise(() => poll(() => scroller()?.scrollTop).toBe(6000)),
+        Effect.promise(() => backAt(read)),
       ),
     );
   }),
