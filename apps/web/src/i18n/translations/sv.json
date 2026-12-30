@@ -12482,6 +12482,7 @@
   "850ba6fd38377f70": "Kunde inte sluta dela",
   "5dd2d5fdf0a8b7c2": ["Logga in för att använda den på ", ["environment"], "."],
   "d22ff87215e7cd15": "Lös alla diskussioner innan du mergar",
+  "4a8274e505652da2": "Godkännande krävs innan du mergar",
   "d9923c1b9b9b32f5": "Flytta",
   "75b83f2e72610e07": ["Senast kända värdversion ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "one": ["Försökte ändra ", ["count"], " fil"], "other": ["Försökte ändra ", ["count"], " filer"] }]],

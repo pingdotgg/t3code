@@ -12990,6 +12990,7 @@
   "850ba6fd38377f70": "Freigabe konnte nicht beendet werden",
   "5dd2d5fdf0a8b7c2": ["Melde dich an, um es auf ", ["environment"], " zu nutzen."],
   "d22ff87215e7cd15": "Löse alle Diskussionen vor dem Mergen",
+  "4a8274e505652da2": "Vor dem Mergen ist eine Genehmigung erforderlich",
   "d9923c1b9b9b32f5": "Verschieben",
   "75b83f2e72610e07": ["Zuletzt bekannte Host-Version ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "one": ["Versucht, ", ["count"], " Datei zu ändern"], "other": ["Versucht, ", ["count"], " Dateien zu ändern"] }]],

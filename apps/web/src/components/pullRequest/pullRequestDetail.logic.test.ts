@@ -122,6 +122,8 @@ describe("pull request primary control", () => {
     isDraft: false,
     mergeability: "mergeable" as const,
     checksState: "passing" as const,
+    approvalBlocksMerge: undefined,
+    checks: [],
     autoMergeEnabled: false,
     hasMergeMethod: true,
     canMerge: true,
@@ -137,6 +139,30 @@ describe("pull request primary control", () => {
     expect(resolvePullRequestPrimaryControl({ ...open, checksState: "failing" })).toBe(
       "enable-auto-merge",
     );
+  });
+
+  // The host refuses a merge that still needs approval, however green the checks are.
+  it("moves a passing merge request that still needs approval to auto-merge", () => {
+    const checks = [{ name: "Pipeline", status: "success" as const, description: null, url: null }];
+    // With no pipeline there is nothing for auto-merge to wait on.
+    expect(
+      resolvePullRequestPrimaryControl({ ...open, approvalBlocksMerge: true, checksState: null }),
+    ).toBe("merge");
+    // A fresher list read can know of the pipeline before the detail does.
+    expect(
+      resolvePullRequestPrimaryControl({
+        ...open,
+        approvalBlocksMerge: true,
+        checksState: "pending",
+      }),
+    ).toBe("enable-auto-merge");
+    for (const checksState of ["passing", null] as const) {
+      const unapproved = { ...open, approvalBlocksMerge: true, checks, checksState };
+      expect(resolvePullRequestPrimaryControl(unapproved)).toBe("enable-auto-merge");
+      expect(resolvePullRequestPrimaryControl({ ...unapproved, canEnableAutoMerge: false })).toBe(
+        "merge",
+      );
+    }
   });
 });
 

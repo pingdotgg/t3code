@@ -8068,6 +8068,7 @@
   "06d824749013e56a": "Neuer Thread in Gruppe",
   "3054a3b9fe618eeb": ["In Gruppe ", ["name"]],
   "99944d312e54b4b7": "Löse alle Diskussionen vor dem Mergen.",
+  "c748437803e28806": "Vor dem Mergen ist eine Genehmigung erforderlich.",
   "75b83f2e72610e07": ["Zuletzt bekannte Host-Version ", ["version"]],
   "65b8ffd0eb87c542": "Eines pro Zeile, der Reihe nach. Jedes wird genau so übergeben, wie es dasteht, also ohne Anführungszeichen eingeben.",
   "da82f21d1959a5dc": "Benutzerdefiniertes Modell hinzufügen",

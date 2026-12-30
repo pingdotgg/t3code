@@ -1,4 +1,8 @@
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestAction,
+  PullRequestChecksState,
+  PullRequestDetail,
+} from "@t3tools/contracts/pullRequest";
 
 export type PullRequestActionSubject = Pick<
   PullRequestDetail,
@@ -7,6 +11,7 @@ export type PullRequestActionSubject = Pick<
   | "mergeability"
   | "autoMergeEnabled"
   | "unresolvedThreadsBlockMerge"
+  | "approvalBlocksMerge"
   | "workflowApprovalsRequired"
   | "baseComparison"
 > & {
@@ -20,6 +25,17 @@ export type PullRequestActionSubject = Pick<
   >;
   readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
 };
+
+/** Whether a merge now would be early or refused, so arming auto-merge leads over it. */
+export function pullRequestPrefersAutoMerge(
+  pr: Pick<PullRequestDetail, "approvalBlocksMerge" | "checks">,
+  checksState: PullRequestChecksState | null,
+): boolean {
+  if (checksState !== null && checksState !== "passing") return true;
+  // With no pipeline there is nothing to arm: glab would merge at once and be refused.
+  // `checksState` can report one before the detail's `checks` does.
+  return pr.approvalBlocksMerge === true && (checksState !== null || pr.checks.length > 0);
+}
 
 export function allowedPullRequestMergeMethods(pr: {
   readonly capabilities: Pick<PullRequestDetail["capabilities"], "mergeMethods">;

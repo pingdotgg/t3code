@@ -12208,6 +12208,7 @@
   "850ba6fd38377f70": "Could not stop sharing",
   "5dd2d5fdf0a8b7c2": ["Sign in to use it on ", ["environment"], "."],
   "d22ff87215e7cd15": "Resolve all threads before merging",
+  "4a8274e505652da2": "Approval is required before merging",
   "d9923c1b9b9b32f5": "Move",
   "75b83f2e72610e07": ["Last known host version ", ["version"]],
   "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tried to change ", ["count"], " file"], "other": ["Tried to change ", ["count"], " files"] }]],

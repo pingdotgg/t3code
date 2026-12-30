@@ -7928,6 +7928,7 @@
   "06d824749013e56a": "Nouveau fil dans le groupe",
   "3054a3b9fe618eeb": ["Dans le groupe ", ["name"]],
   "99944d312e54b4b7": "Résolvez toutes les discussions avant de fusionner.",
+  "c748437803e28806": "Une approbation est requise avant de fusionner.",
   "75b83f2e72610e07": ["Dernière version connue de l’hôte : ", ["version"]],
   "65b8ffd0eb87c542": "Un par ligne, dans l’ordre. Chacun est transmis exactement tel quel, donc sans guillemets.",
   "da82f21d1959a5dc": "Ajouter un modèle personnalisé",

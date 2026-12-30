@@ -7908,6 +7908,7 @@
   "06d824749013e56a": "Nuevo hilo en el grupo",
   "3054a3b9fe618eeb": ["En el grupo ", ["name"]],
   "99944d312e54b4b7": "Resuelve todas las conversaciones antes de fusionar.",
+  "c748437803e28806": "Se requiere aprobación antes de fusionar.",
   "75b83f2e72610e07": ["Última versión conocida del host: ", ["version"]],
   "65b8ffd0eb87c542": "Uno por fila, en orden. Cada uno se pasa tal como está escrito, así que no pongas comillas.",
   "da82f21d1959a5dc": "Añadir modelo personalizado",

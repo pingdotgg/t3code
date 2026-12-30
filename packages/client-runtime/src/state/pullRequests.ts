@@ -1839,6 +1839,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           detail: "This pull request cannot be merged.",
         });
       }
+      // List rows cannot see an approval block, so this read is where their quick Merge stops.
+      if (detail.approvalBlocksMerge) {
+        return yield* new PullRequestOperationError({
+          operation: "runAction",
+          detail: "Approval is required before merging.",
+        });
+      }
       if (detail.capabilities.stackActions) {
         const stack = yield* routedRequest(WS_METHODS.pullRequestsStack, reference);
         if (stack !== null) {

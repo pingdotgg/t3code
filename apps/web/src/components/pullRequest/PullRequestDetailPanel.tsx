@@ -185,6 +185,7 @@ import {
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+  pullRequestPrefersAutoMerge,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
@@ -1663,6 +1664,8 @@ export function PullRequestDetailPanel({
         isDraft: detail.isDraft,
         mergeability: detail.mergeability,
         checksState,
+        approvalBlocksMerge: detail.approvalBlocksMerge,
+        checks: detail.checks,
         autoMergeEnabled: detail.autoMergeEnabled,
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
@@ -1683,6 +1686,7 @@ export function PullRequestDetailPanel({
     canMergeSinglePullRequest &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     !detail?.unresolvedThreadsBlockMerge &&
+    !detail?.approvalBlocksMerge &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
   const statePresentation = detail
@@ -1865,7 +1869,7 @@ export function PullRequestDetailPanel({
                   canMerge={!queue && supportsStackActions && can("merge")}
                   canRebase={supportsStackActions && detail.viewerPermissions.stackRebase === true}
                   canAutoMerge={!queue && stackAutoMerge && can("enable-auto-merge")}
-                  preferAutoMerge={checksState !== null && checksState !== "passing"}
+                  preferAutoMerge={pullRequestPrefersAutoMerge(detail, checksState)}
                   autoMergeArmed={!queue && stackAutoMerge && autoMergeArmed}
                   canCancelAutoMerge={stackAutoMerge && can("disable-auto-merge")}
                   onActed={() => {
@@ -1897,9 +1901,13 @@ export function PullRequestDetailPanel({
               <PullRequestPrimaryAction
                 mergeBlockedReason={
                   mergeBlockedReason ??
-                  (primaryAction === "merge" && detail.unresolvedThreadsBlockMerge
-                    ? gt`Resolve all threads before merging`
-                    : null)
+                  (primaryAction !== "merge"
+                    ? null
+                    : detail.unresolvedThreadsBlockMerge
+                      ? gt`Resolve all threads before merging`
+                      : detail.approvalBlocksMerge
+                        ? gt`Approval is required before merging`
+                        : null)
                 }
                 pullRequestKey={pullRequestKey}
                 primaryAction={primaryAction}

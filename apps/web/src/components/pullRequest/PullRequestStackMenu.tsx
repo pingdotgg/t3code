@@ -67,7 +67,7 @@ export function PullRequestStackMenu({
   canRebase: boolean;
   /** The host can arm auto-merge for this layer and the open layers below it. */
   canAutoMerge: boolean;
-  /** Checks are still running, so arming auto-merge leads over merging now. */
+  /** Checks or approval are outstanding, so arming auto-merge leads over merging now. */
   preferAutoMerge: boolean;
   /** This layer carries a stack auto-merge request, which covers the layers below it. */
   autoMergeArmed: boolean;

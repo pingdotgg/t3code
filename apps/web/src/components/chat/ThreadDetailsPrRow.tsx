@@ -200,9 +200,13 @@ export function ThreadDetailsPrRow({
       ? pendingAction
       : resolveThreadPanelPullRequestAction(detail);
   const mergeBlockedReason =
-    rowAction === "merge" && detail?.unresolvedThreadsBlockMerge
-      ? gt`Resolve all threads before merging`
-      : null;
+    rowAction !== "merge"
+      ? null
+      : detail?.unresolvedThreadsBlockMerge
+        ? gt`Resolve all threads before merging`
+        : detail?.approvalBlocksMerge
+          ? gt`Approval is required before merging`
+          : null;
   if (
     confirmation &&
     (confirmation.key !== actionKey || rowAction !== "merge" || mergeBlockedReason !== null)
