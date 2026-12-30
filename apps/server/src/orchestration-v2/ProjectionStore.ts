@@ -839,6 +839,8 @@ export interface ShellSnapshotOptions {
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
    */
   readonly familyOf?: ThreadId;
+  /** Reads `familyOf` in several statements, so a large family stops soon after its caller. */
+  readonly familyInBatches?: boolean;
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
@@ -847,7 +849,7 @@ export interface ShellSnapshotOptions {
 /** Families up to this size are always answered whole. */
 const WHOLE_FAMILY_LIMIT = 200;
 const NEWEST_FAMILY_LIMIT = 100;
-const FAMILY_BATCH_SIZE = 500;
+const FAMILY_BATCH_SIZE = 2_000;
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
@@ -1076,8 +1078,8 @@ export interface ProjectionStoreV2Shape {
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
   /**
-   * The thread, its newest active subagents and the subagents above them, for a family large
-   * enough to show in parts. Null when the family is small enough to read whole.
+   * The thread, its newest active subagents and every thread that links them to the root, for a
+   * family large enough to show in parts. Null when the family is small enough to read whole.
    */
   readonly listNewestThreadFamily: (
     threadId: ThreadId,
@@ -14593,9 +14595,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE ${inFamilyOf(familyOf)}
         ORDER BY t.rowid
       `;
-      if (members.length <= FAMILY_BATCH_SIZE) {
-        return yield* selectShellThreadRows(undefined, options);
-      }
       const batches = yield* Effect.forEach(
         Arr.chunksOf(
           members.map((member) => member.row_id),
@@ -14631,17 +14630,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       // The active shell index covers the lineage; the root index would seek every payload for it.
       const rows = yield* sql<{
         readonly thread_id: string;
-        readonly subagent_parent_id: string | null;
+        readonly parent_id: string | null;
+        readonly relationship: string | null;
       }>`
         SELECT t.thread_id,
-          CASE WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-            THEN ${indexedField("$.lineage.parentThreadId")} END AS subagent_parent_id
+          ${indexedField("$.lineage.parentThreadId")} AS parent_id,
+          ${indexedField("$.lineage.relationshipToParent")} AS relationship
         FROM orchestration_v2_projection_threads t
           INDEXED BY orchestration_v2_projection_threads_active_shell_idx
         WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND ${inFamilyOf(threadId)}
         ORDER BY t.updated_at DESC, t.thread_id DESC
       `;
-      const parentIds = new Map(rows.map((row) => [row.thread_id, row.subagent_parent_id]));
+      const members = new Map(rows.map((row) => [row.thread_id, row]));
       const newest = new Set<string>([threadId]);
       const seen = new Set<string>();
       for (const row of rows) {
@@ -14651,9 +14651,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         while (id !== null && !newest.has(id) && !seen.has(id)) {
           seen.add(id);
           chain.push(id);
-          id = parentIds.get(id) ?? null;
+          const member = members.get(id);
+          id = member?.relationship === "subagent" ? member.parent_id : null;
         }
         if (id !== null && newest.has(id)) for (const member of chain) newest.add(member);
+      }
+      // Clients that hide tags hide a child whose parent they do not hold.
+      let ancestor = members.get(threadId)?.parent_id ?? null;
+      while (ancestor !== null && !newest.has(ancestor)) {
+        newest.add(ancestor);
+        ancestor = members.get(ancestor)?.parent_id ?? null;
       }
       return Array.from(newest, (id) => ThreadId.make(id));
     }, Effect.mapError(shellSnapshotReadError));
@@ -14665,9 +14672,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
       const targetThreadRows = (
-        options?.familyOf === undefined
-          ? yield* selectShellThreadRows(undefined, options)
-          : yield* selectShellFamilyRows(options.familyOf, options)
+        options?.familyOf !== undefined && options.familyInBatches === true
+          ? yield* selectShellFamilyRows(options.familyOf, options)
+          : yield* selectShellThreadRows(undefined, options)
       ).filter(
         (row) =>
           worktreePath === undefined ||

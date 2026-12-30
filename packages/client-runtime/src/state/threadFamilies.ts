@@ -99,6 +99,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     execute: Effect.fn("ThreadFamilies.read")(function* (
       input: { readonly threadId: ThreadId; readonly generation: number },
       emit: (family: OrchestrationV2ThreadFamily) => Effect.Effect<void>,
+      previous: Option.Option<OrchestrationV2ThreadFamily>,
     ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -113,6 +114,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
       const payload = { threadId: input.threadId, compactShell: true, compactIds: true };
+      // A read repeated on a new session keeps showing its rows, which can be the whole family.
+      if (Option.isSome(previous)) {
+        return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, payload);
+      }
       const newest = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         ...payload,
         acceptPartial: true,

@@ -3111,7 +3111,12 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             sql,
             readThreads: threadManagement.readShellSnapshot(
               newestIds === null
-                ? { location: "active", familyOf: input.threadId }
+                ? {
+                    location: "active",
+                    familyOf: input.threadId,
+                    // An accepted answer that is whole is a small family, read in one statement.
+                    familyInBatches: input.acceptPartial !== true,
+                  }
                 : { location: "active", threadIds: newestIds },
             ),
             listProjects: Effect.succeed([]),

@@ -4024,7 +4024,7 @@ it.effect("getThreadFamily answers a large family in parts only when the client 
 
     const whole = yield* read(id("root"));
     assert.isUndefined(whole.partial);
-    // More than one batch, in the order one statement returns.
+    // In the order one statement returns.
     assert.deepEqual(whole.ids, ["a-nested", "a-parent", ...names, "root", "z-nested"].map(id));
 
     // The newest subagents, with the parent that links the nested one to the root.
@@ -4032,10 +4032,13 @@ it.effect("getThreadFamily answers a large family in parts only when the client 
     assert.strictEqual(newest.partial, true);
     assert.deepEqual(newest.ids, ["a-parent", ...names.slice(-98), "root", "z-nested"].map(id));
 
-    // Only the asked thread's own subagents take up the first part.
+    // Only the asked thread's own subagents take up the first part, with its path to the root.
     const nested = yield* read(id("a-parent"), true);
     assert.strictEqual(nested.partial, true);
-    assert.deepEqual(nested.ids, ["a-nested", "a-parent", "z-nested"].map(id));
+    assert.deepEqual(nested.ids, ["a-nested", "a-parent", "root", "z-nested"].map(id));
+    const leaf = yield* read(id("a-nested"), true);
+    assert.strictEqual(leaf.partial, true);
+    assert.deepEqual(leaf.ids, ["a-nested", "a-parent", "root"].map(id));
   }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

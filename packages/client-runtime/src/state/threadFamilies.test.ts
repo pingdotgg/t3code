@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  type OrchestrationV2GetThreadFamilyInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
@@ -221,8 +222,11 @@ describe("createThreadFamilyAtoms", () => {
         yield* Queue.unbounded<
           Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>
         >();
+      const requests = yield* Queue.unbounded<OrchestrationV2GetThreadFamilyInput>();
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: () => Effect.flatten(Queue.take(replies)),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (
+          input: OrchestrationV2GetThreadFamilyInput,
+        ) => Queue.offer(requests, input).pipe(Effect.andThen(Effect.flatten(Queue.take(replies)))),
       } as unknown as WsRpcProtocolClient;
       const session = {
         client,
@@ -348,6 +352,16 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
+
+      // A new session resumes the same generation: the whole family stays while it is read again.
+      yield* Queue.takeAll(requests);
+      yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session }));
+      expect((yield* Queue.take(requests)).acceptPartial).toBeUndefined();
+      expect(threadFamilyRead(registry.get(family))).toBe("pending");
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
+      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 8, threads: [child] }));
+      yield* settle;
+      expect(mergedIds()).toEqual(["parent", "idle-child"]);
     }),
   );
 });
