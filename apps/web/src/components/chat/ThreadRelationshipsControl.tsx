@@ -81,6 +81,7 @@ import {
   useEnvironmentConnected,
   useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironmentsWithInstanceBadge,
 } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -569,6 +570,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const ref = scopeThreadRef(props.environmentId, props.threadId);
   const projection = useThreadOutline(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const badgedEnvironments = useEnvironmentsWithInstanceBadge();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
@@ -810,9 +812,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const anyInstanceBadge =
     hasInstanceBadge(providerEntries) ||
     [...remoteByChild.values()].some(({ remoteChild }) =>
-      hasInstanceBadge(
-        deriveProviderInstanceEntries(providersByEnvironment.get(remoteChild.environmentId) ?? []),
-      ),
+      badgedEnvironments.has(remoteChild.environmentId),
     );
   const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
