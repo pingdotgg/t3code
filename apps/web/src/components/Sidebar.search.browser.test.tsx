@@ -38,6 +38,21 @@ const second = threadWithHistory("search-second", 1);
 const manyMatches = Array.from({ length: 60 }, (_, index) =>
   threadWithHistory(`search-many-${index}`, 1),
 );
+const linked: FakeThread = {
+  ...threadWithHistory("linked", 1),
+  pullRequests: [
+    {
+      host: "github.com",
+      repository: "acme/render",
+      number: 4821,
+      url: "https://github.com/acme/render/pull/4821",
+      source: "manual",
+      linkedAt: "2026-03-17T19:12:28.000Z",
+      snapshot: null,
+      stack: null,
+    },
+  ],
+};
 const storageKey = "t3code:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
@@ -74,10 +89,20 @@ async function openSearchApp(
 }
 
 it("keeps the search query and results after opening a result", async () => {
-  const { app, router, search, results } = await openSearchApp();
+  const { app, router, search, results } = await openSearchApp([], undefined, [linked]);
   await using _app = app;
+  // Only the number says why this thread matched, so it is both shown and read out.
+  await userEvent.fill(search, "4821");
+  const numbered = results.getByRole("option", { name: new RegExp(linked.title) });
+  await expect.element(numbered.getByText("#4821")).toBeVisible();
+  await expect.element(numbered).toHaveAccessibleDescription(/4821/);
+
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+  for (const option of results.getByRole("option").elements()) {
+    const describedBy = option.getAttribute("aria-describedby");
+    if (describedBy !== null) expect(document.getElementById(describedBy)).not.toBeNull();
+  }
 
   await results.getByRole("option", { name: new RegExp(first.title) }).click();
   await vi.waitFor(() => {
