@@ -918,6 +918,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #68991
+  it.effect("keeps a row per call when turns and threads repeat a model's call ID", () =>
+    Effect.gen(function* () {
+      const OTHER = "ses_other00000000000000000000";
+      const create = (id: string) => [
+        ...reqData("session.create", "<any>", sessionInfo({ id })),
+        ...instructionsPut(id),
+      ];
+      const run = (sid: string) => [
+        ...promptSeq("<any>", undefined, sid),
+        execStart(sid),
+        ...toolOk("functions.shell:0", "shell", { command: "echo hi" }, [], {}, false, sid),
+        execOk(sid),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...create(SESSION),
+        ...run(SESSION),
+        ...run(SESSION),
+        ...create(OTHER),
+        ...run(OTHER),
+      ]);
+      const ensure = (id: ThreadId) =>
+        harness.ensureThread({
+          threadId: id,
+          title: TITLE,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+      const first = yield* ensure(threadId);
+      yield* first.turn("hi");
+      yield* first.turn("again");
+      const second = yield* ensure(ThreadId.make("thread:opencode2-adapter:other"));
+      yield* second.turn("hi");
+      const calls = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "command_execution" && turnItem.status === "completed"
+            ? [turnItem.id]
+            : [],
+        );
+      assert.lengthOf(calls, 3);
+      assert.lengthOf(new Set(calls), 3);
+    }),
+  );
+
   it.effect("omits unlisted catalog variants and preserves first-line prompt indentation", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';
