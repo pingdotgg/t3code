@@ -85,11 +85,9 @@ const readNode = async (
     (role === "slider" || role === "spinbutton") && raw !== undefined && raw !== ""
       ? Number(raw)
       : NaN;
-  const range = Object.entries({
-    value: number(value),
-    min: number(property("valuemin")),
-    max: number(property("valuemax")),
-  }).filter(([, n]) => Number.isFinite(n));
+  const now = number(value);
+  const min = number(property("valuemin"));
+  const max = number(property("valuemax"));
   const label =
     field && (typeof value === "string" || typeof value === "number") && String(value)
       ? String(value).slice(0, 2048)
@@ -115,7 +113,9 @@ const readNode = async (
     ...(typeof selected === "boolean" ? { selected } : {}),
     ...(property("disabled") === true ? { disabled: true } : {}),
     ...(property("focused") === true ? { focused: true } : {}),
-    ...Object.fromEntries(range),
+    ...(Number.isFinite(now) ? { value: now } : {}),
+    // Chromium reports 0 to 0 for a field without bounds.
+    ...(Number.isFinite(max - min) && max > min ? { min, max } : {}),
     lines: useBox ? [[...box, label.replace(/[\r\n]+/g, " ")]] : lines,
   };
 };
