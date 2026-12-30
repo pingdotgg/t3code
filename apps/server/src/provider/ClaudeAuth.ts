@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { claudeOAuthTokenOverrideMessage } from "./Drivers/ClaudeHome.ts";
+import { readClaudeAuthOverride } from "./Drivers/ClaudeHome.ts";
 
 /**
  * Sign-in runs the unmodified `claude auth login` and only passes the one-time code from claude.ai
@@ -381,12 +381,21 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     authenticate,
     logout,
   });
-  // Reject before the flow stops sessions or mutates the separate login in this folder.
-  const override = claudeOAuthTokenOverrideMessage((name) => options.environment[name]);
-  if (!override) return controller;
+  // Settings can change while the controller lives. Check before the flow stops any sessions.
+  const preflight = (operation: "start" | "logout") =>
+    readClaudeAuthOverride({ homePath: "" }, home, options.environment).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.flatMap((override) =>
+        override ? Effect.fail(failure(operation, override)) : Effect.void,
+      ),
+    );
   return {
     ...controller,
-    start: () => Effect.fail(failure("start", override)),
-    logout: () => Effect.fail(failure("logout", override)),
+    start: (...args) => preflight("start").pipe(Effect.andThen(() => controller.start(...args))),
+    logout: (stopSessions) =>
+      preflight("logout").pipe(Effect.andThen(() => controller.logout(stopSessions))),
   } satisfies ProviderAuthController;
 });

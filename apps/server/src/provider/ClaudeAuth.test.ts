@@ -70,6 +70,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: {
     readonly statusSaysSignedOut?: boolean;
     readonly oauthToken?: string;
+    readonly customHome?: boolean;
     readonly openedUrl?: string;
     readonly skipBrowser?: boolean;
     readonly browserFlags?: string;
@@ -90,7 +91,12 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     instanceId: ProviderInstanceId.make("claudeAgent"),
     credentialKey: `claude:home:${dir}`,
     binaryPath,
-    environment: { PATH: "/usr/bin:/bin", HOME: dir, CLAUDE_CODE_OAUTH_TOKEN: options.oauthToken },
+    environment: {
+      PATH: "/usr/bin:/bin",
+      HOME: dir,
+      CLAUDE_CONFIG_DIR: options.customHome ? dir : undefined,
+      CLAUDE_CODE_OAUTH_TOKEN: options.oauthToken,
+    },
     onChanged: Effect.sync(() => {
       changes++;
     }),
@@ -214,26 +220,47 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live("a token override cannot change the saved login or stop its sessions", () =>
-    Effect.gen(function* () {
-      const oauthToken = "private-token-fixture";
-      const { fs, dir, controller, changes } = yield* makeHarness({ oauthToken });
-      yield* fs.writeFileString(`${dir}/signed-in`, "");
-      let stopped = false;
-      const stopSessions = Effect.sync(() => {
-        stopped = true;
-      });
-      const signIn = yield* Effect.flip(controller.start(owner, stopSessions, "claudeai"));
-      const signOut = yield* Effect.flip(controller.logout(stopSessions));
-      for (const error of [signIn, signOut]) {
-        assert.include(error.detail, "CLAUDE_CODE_OAUTH_TOKEN");
-        assert.notInclude(JSON.stringify(error), oauthToken);
-      }
-      assert.isFalse(stopped);
-      assert.isFalse(yield* fs.exists(`${dir}/method`));
-      assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
-      assert.strictEqual(changes(), 0);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  it.live.each(["environment", "settings"])(
+    "checks the %s token before each sign-in or logout without stopping sessions",
+    (source) =>
+      Effect.gen(function* () {
+        const oauthToken = "private-token-fixture";
+        const { fs, dir, controller, changes } = yield* makeHarness(
+          source === "settings" ? { customHome: true } : { oauthToken },
+        );
+        const configDir = source === "settings" ? dir : `${dir}/.claude`;
+        if (configDir !== dir) yield* fs.makeDirectory(configDir);
+        const settings = `${configDir}/settings.json`;
+        const writeEnv = (env: Record<string, string>) =>
+          fs.writeFileString(settings, JSON.stringify({ env }));
+        if (source === "settings") yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: oauthToken });
+        yield* fs.writeFileString(`${dir}/signed-in`, "");
+        let stopped = false;
+        const stopSessions = Effect.sync(() => {
+          stopped = true;
+        });
+        const signIn = yield* Effect.flip(controller.start(owner, stopSessions, "claudeai"));
+        assert.include(signIn.detail, "CLAUDE_CODE_OAUTH_TOKEN");
+        yield* writeEnv({
+          CLAUDE_CODE_OAUTH_TOKEN: oauthToken,
+          ANTHROPIC_AUTH_TOKEN: "private-bearer",
+        });
+        const signOut = yield* Effect.flip(controller.logout(stopSessions));
+        assert.include(signOut.detail, "ANTHROPIC_AUTH_TOKEN");
+        assert.notInclude(JSON.stringify([signIn, signOut]), "private-");
+        assert.isFalse(stopped);
+        assert.isFalse(yield* fs.exists(`${dir}/method`));
+        assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
+        assert.strictEqual(changes(), 0);
+
+        // Clearing the setting can also mask a token inherited from the process.
+        if (source === "settings") yield* fs.remove(settings);
+        else yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "" });
+        yield* controller.logout(stopSessions);
+        assert.isTrue(stopped);
+        assert.isFalse(yield* fs.exists(`${dir}/signed-in`));
+        assert.strictEqual(changes(), 1);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("logout runs the CLI's own logout", () =>

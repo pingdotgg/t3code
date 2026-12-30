@@ -3961,8 +3961,14 @@ it.layer(
 
     it.effect("reports a logged-out CLI as unauthenticated", () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const homePath = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(
+          (yield* Path.Path).join(homePath, "settings.json"),
+          JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "private-token-fixture" } }),
+        );
         const status = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
+          { ...defaultClaudeSettings, homePath },
           claudeCapabilities({
             tokenSource: "none",
             apiKeySource: "none",
@@ -3972,6 +3978,8 @@ it.layer(
         );
         assert.strictEqual(status.status, "error");
         assert.strictEqual(status.auth.status, "unauthenticated");
+        assert.include(status.message ?? "", "CLAUDE_CODE_OAUTH_TOKEN");
+        assert.notInclude(JSON.stringify(status), "private-token-fixture");
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

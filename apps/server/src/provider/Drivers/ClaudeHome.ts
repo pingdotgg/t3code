@@ -13,7 +13,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import { readClaudeAuthEnv, readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
@@ -209,6 +209,22 @@ export function claudeOAuthTokenOverrideMessage(
   }
   return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Remove it from this provider's environment or Claude Code settings to use a saved login, or replace the token if it expired. If T3 Code inherited it, change it where you start T3 Code and restart.";
 }
+
+export const readClaudeAuthOverride = Effect.fn("readClaudeAuthOverride")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+) {
+  const settings: Readonly<Record<string, unknown>> = yield* readClaudeAuthEnv(
+    config,
+    cwd,
+    environment,
+  );
+  return claudeOAuthTokenOverrideMessage((name) => {
+    const value = settings[name];
+    return typeof value === "string" ? value : environment[name];
+  });
+});
 
 /** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */
 export const claudeSignedOutMessage = (input: {
