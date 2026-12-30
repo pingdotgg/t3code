@@ -268,6 +268,51 @@ describe("TanStackSourceSourceControlProvider private pull requests", () => {
   });
 });
 
+describe("TanStackSourceSourceControlProvider.listChangeRequests", () => {
+  // Source lists only open pull requests when no state is named.
+  it.effect("finds a branch's merged pull request when asked for every state", () => {
+    const merged = { ...PULL, state: "merged", headRepo: "acme/web" };
+    const api = TanStackSourceApi.TanStackSourceApi.of({
+      request: ({ path }) => {
+        if (path === "/repos/acme/web/pulls/42") return Effect.succeed(JSON.stringify(merged));
+        const state = new URL(path, "https://source.tanstack.com").searchParams.get("state");
+        return Effect.succeed(
+          JSON.stringify({
+            items: state === "all" || state === "closed" ? [merged] : [],
+            next: null,
+          }),
+        );
+      },
+      response: () => Effect.die("unexpected response read"),
+    });
+    return Effect.gen(function* () {
+      const provider = yield* TanStackSourceSourceControlProvider.make;
+      const found = yield* provider.listChangeRequests({
+        cwd: "/repo",
+        headSelector: "fix-thing",
+        state: "all",
+      });
+      assert.deepStrictEqual(
+        found.map(({ number, state }) => ({ number, state })),
+        [{ number: 42, state: "merged" }],
+      );
+    }).pipe(
+      Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
+      Effect.provide(
+        Layer.merge(
+          TestSourceControlHost.layer({
+            git: {
+              resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+              readConfigValue: () => Effect.succeed(REMOTE),
+            },
+          }),
+          FileSystem.layerNoop({}),
+        ),
+      ),
+    );
+  });
+});
+
 describe("TanStackSourceSourceControlProvider.makeDiscovery", () => {
   const probe = (environment: NodeJS.ProcessEnv) => {
     const spawned: Array<string> = [];
