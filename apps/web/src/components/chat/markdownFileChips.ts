@@ -24,6 +24,16 @@ export interface MarkdownLinkBase {
   readonly theme?: "dark" | "light" | undefined;
 }
 
+export function markdownLinkBaseKey(base: MarkdownLinkBase): string {
+  return JSON.stringify([
+    base.cwd ?? null,
+    base.dir ?? null,
+    base.homeDirectory ?? null,
+    base.windowsDrivePaths ?? null,
+    base.theme ?? null,
+  ]);
+}
+
 /** The file a non-media image links to when ChatMarkdown renders it as a chip or fallback text. */
 export function markdownImageFileLinkMeta(
   node: Element,

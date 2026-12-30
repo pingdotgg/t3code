@@ -255,7 +255,11 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
-import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
+import {
+  markdownFileChips,
+  markdownLinkBaseKey,
+  type MarkdownLinkBase,
+} from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { markdownUrlTransform } from "./chat/markdownUrlTransform";
 import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
@@ -572,10 +576,6 @@ function getPrefixTextFlags(finishedBlocks: ReadonlyArray<string>): PrefixTextFl
   const flags: PrefixTextFlags = { hasInsight, mayHaveIssueLink };
   prefixTextFlagsByBlocks.set(finishedBlocks, flags);
   return flags;
-}
-
-function markdownLinkBaseKey(base: MarkdownLinkBase): string {
-  return `${base.cwd ?? ""}\u0000${base.dir ?? ""}\u0000${base.homeDirectory ?? ""}\u0000${base.windowsDrivePaths ?? ""}\u0000${base.theme ?? ""}`;
 }
 
 function treeFileChipPaths(
@@ -2608,10 +2608,11 @@ function ChatMarkdown({
   // the whole message, need the whole text.
   const canSplitStreamingBlocks =
     keepBlocks && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange;
+  const mathSearch = searching && mathEnabled && /[$\\]/.test(text);
   const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const markdown = parseOptions(extensions, {
     math: mathEnabled,
-    mathSearch: searching && mathEnabled && /[$\\]/.test(text),
+    mathSearch,
     localFileLinks: !sourceControlContent,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
@@ -2639,6 +2640,33 @@ function ChatMarkdown({
     : finishedBlocks !== null && tailEntry !== null
       ? { finished: finishedBlocks.trees, tail: tailEntry.tree }
       : { finished: EMPTY_TREES, tail: singleEntry!.tree };
+  // Build the non-tree elements before calling useChatMarkdownState so React Compiler keeps the
+  // split, parse, parsedTrees, and element array in one memoized scope.
+  const blockSources = tree
+    ? null
+    : streamingBlocks === null
+      ? [
+          <MarkdownSource
+            key={0}
+            text={text}
+            offset={0}
+            markdown={markdown}
+            entry={singleEntry!}
+            cache={!isStreaming}
+          />,
+        ]
+      : [
+          ...finishedBlocks!.elements,
+          <MarkdownSource
+            key={streamingBlocks.finished.length}
+            text={streamingBlocks.tail}
+            offset={streamingBlocks.finishedLength}
+            markdown={markdown}
+            entry={tailEntry!}
+            // Every block before the last is finished, so its parse can be reused.
+            cache={!isStreaming}
+          />,
+        ];
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
       { text, tree, inline, ...props },
@@ -2656,30 +2684,8 @@ function ChatMarkdown({
         {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
       </ChatMarkdownLinkRevisionContext>
     </ChatMarkdownTextContext>
-  ) : streamingBlocks === null ? (
-    [
-      <MarkdownSource
-        key={0}
-        text={text}
-        offset={0}
-        markdown={markdown}
-        entry={singleEntry!}
-        cache={!props.isStreaming}
-      />,
-    ]
   ) : (
-    [
-      ...finishedBlocks!.elements,
-      <MarkdownSource
-        key={streamingBlocks.finished.length}
-        text={streamingBlocks.tail}
-        offset={streamingBlocks.finishedLength}
-        markdown={markdown}
-        entry={tailEntry!}
-        // Every block before the last is finished, so its parse can be reused.
-        cache={!props.isStreaming}
-      />,
-    ]
+    blockSources
   );
 
   return (

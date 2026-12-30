@@ -10,11 +10,13 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import {
   markdownFileChips,
   markdownImageFileLinkMeta,
+  markdownLinkBaseKey,
   type MarkdownLinkBase,
 } from "~/components/chat/markdownFileChips";
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
+import { useRenderedAppearance } from "~/hooks/useTheme";
 import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markdown-links";
 import { serverEnvironment } from "~/state/server";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
@@ -256,6 +258,7 @@ export function ChunkedMarkdown(props: {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
+  const resolvedTheme = useRenderedAppearance();
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
   const windowsDrivePaths = useAtomValue(
@@ -268,13 +271,9 @@ export function ChunkedMarkdown(props: {
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
     homeDirectory,
     windowsDrivePaths,
+    theme: resolvedTheme,
   };
-  const linkBaseKey = JSON.stringify([
-    linkBase.cwd ?? null,
-    linkBase.dir ?? null,
-    linkBase.homeDirectory ?? null,
-    linkBase.windowsDrivePaths ?? null,
-  ]);
+  const linkBaseKey = markdownLinkBaseKey(linkBase);
   const [findContent, setFindContent] = useState(() => ({ pieces, linkBaseKey }));
   if (findContent.pieces !== pieces || findContent.linkBaseKey !== linkBaseKey) {
     setFindContent({ pieces, linkBaseKey });

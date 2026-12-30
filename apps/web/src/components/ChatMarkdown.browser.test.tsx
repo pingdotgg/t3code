@@ -14,6 +14,7 @@ import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { markdownTree } from "../markdown/wordsHast";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
@@ -2017,6 +2018,91 @@ describe("ChatMarkdown file chip disambiguation", () => {
     await vi.waitFor(() =>
       expect(labels()).toEqual(["index.ts · repo/web", "index.ts · repo/server"]),
     );
+  });
+
+  it("keeps large rendered markdown parsed when find toggles without math markers", async () => {
+    setup();
+    // Larger than markdownRenderer's per-entry cache cap (~125k chars) so an uncached render re-parses.
+    const largeText = `${"Plain sentence without math markers.\n\n".repeat(3500)}End.`;
+    expect(largeText.length).toBeGreaterThan(130_000);
+
+    await using screen = await render(
+      <MarkdownFindContext value={false}>
+        <ChatMarkdown cwd="/tmp/project" text={largeText} />
+      </MarkdownFindContext>,
+    );
+    await vi.waitFor(() => expect(parsedSources.length).toBeGreaterThan(0));
+    parsedSources.length = 0;
+
+    await screen.rerender(
+      <MarkdownFindContext value={true}>
+        <ChatMarkdown cwd="/tmp/project" text={largeText} />
+      </MarkdownFindContext>,
+    );
+    await screen.rerender(
+      <MarkdownFindContext value={false}>
+        <ChatMarkdown cwd="/tmp/project" text={largeText} />
+      </MarkdownFindContext>,
+    );
+    expect(parsedSources).toEqual([]);
+  });
+
+  it("indexes offscreen picture file chips in ChunkedMarkdown find using the active theme", async () => {
+    setup();
+    appearance.value = "dark";
+    const filler = Array.from(
+      { length: 600 },
+      (_, i) => `Section ${i} filler paragraph line.\n\n`,
+    ).join("");
+    const text = `Intro.\n\n${filler}<picture><source media="(prefers-color-scheme: dark)" srcset="/repo/dark/index.ts"><img src="/repo/light/index.ts"></picture> and [index.ts](/repo/server/index.ts)`;
+    const pieces = markdownPieces(text, false);
+    expect(pieces.length).toBeGreaterThan(2);
+
+    await using screen = await render(
+      <div data-preview-panel-mode="inline" className="flex h-[320px] flex-col">
+        <ChunkedMarkdown
+          text={text}
+          pieces={pieces}
+          cwd="/repo"
+          relativePath="notes.md"
+          threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+          workspaceMutationId={null}
+        />
+      </div>,
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-markdown-find-row="0"]')).not.toBeNull(),
+    );
+    // Keep the picture piece offscreen so find indexes it through renderedMarkdownText.
+    expect(
+      screen.container.querySelector(`[data-markdown-find-row="${pieces.length - 1}"]`),
+    ).toBeNull();
+
+    screen.container.querySelector<HTMLElement>("[data-file-content-focus]")!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const find = screen.getByRole("searchbox", { name: "Find in file" });
+    await expect.element(find).toHaveFocus();
+
+    await find.fill("index.ts · repo/light");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("0/0");
+    expect(
+      screen.container.querySelector(`[data-markdown-find-row="${pieces.length - 1}"]`),
+    ).toBeNull();
+
+    // Switching theme must invalidate cached offscreen row text and re-index find to the light chip.
+    await act(async () => {
+      appearance.value = "light";
+      for (const listener of appearance.listeners) listener();
+    });
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+
+    await find.fill("index.ts · repo/dark");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("0/0");
+    await act(async () => {
+      appearance.value = "dark";
+      for (const listener of appearance.listeners) listener();
+    });
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
   });
 });
 
