@@ -202,7 +202,8 @@ function declineUnshownReveals(
     )
       continue;
     const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, session.tabId);
-    withDesktopTab(runtimeTabId, () => bridge.declineReveal(runtimeTabId, request.id));
+    // Async, so a desktop shell older than this frontend rejects instead of throwing here.
+    withDesktopTab(runtimeTabId, async () => bridge.declineReveal(runtimeTabId, request.id));
   }
 }
 
