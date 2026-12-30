@@ -6,7 +6,10 @@ type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
 
 /** A team key already includes its scope, while an issue number needs its repository. */
 export function issueKeyIncludesScope({ scope, displayKey }: IssueKeyFields) {
-  return displayKey.startsWith(`${scope}-`);
+  const normalizedScope = scope.trim().toLowerCase();
+  return (
+    normalizedScope.length > 0 && displayKey.trim().toLowerCase().startsWith(`${normalizedScope}-`)
+  );
 }
 
 export function issueDisplayKey(issue: IssueKeyFields) {
@@ -15,7 +18,8 @@ export function issueDisplayKey(issue: IssueKeyFields) {
 
 /** iOS fits a choice on one line, so the repository shows only when the issues are from several. */
 export function issueChoiceLabels(issues: ReadonlyArray<ThreadIssueLink>) {
-  const sameScope = issues.every((issue) => issue.scope === issues[0]?.scope);
+  const firstScope = issues[0]?.scope.trim().toLowerCase();
+  const sameScope = issues.every((issue) => issue.scope.trim().toLowerCase() === firstScope);
   return issues.map(
     (issue) => `${sameScope ? issue.displayKey : issueDisplayKey(issue)} · ${issue.title}`,
   );
