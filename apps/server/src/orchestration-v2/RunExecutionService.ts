@@ -1,4 +1,5 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -2777,6 +2778,7 @@ export const layer: Layer.Layer<
                           ? rootProviderTurn
                           : null;
                   const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
+                  let interruptUnconfirmed = false;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
                     openRootTurnId !== null
@@ -2797,6 +2799,7 @@ export const layer: Layer.Layer<
                               ).pipe(Effect.as(false)),
                             ),
                             Effect.map((interrupted) => {
+                              interruptUnconfirmed = !interrupted;
                               // Replay even a snapshot that superseded held counters before its
                               // write failed. A failed interrupt must leave a live turn retryable.
                               if (
@@ -2886,11 +2889,24 @@ export const layer: Layer.Layer<
                   const writeFailedRun = Effect.fnUntraced(function* (
                     snapshot: typeof abandonedProviderTurn,
                   ) {
+                    const lostToolCalls = yield* loadLostToolCalls;
                     return yield* writeFinalRunEvents({
                       run: input.run,
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
-                      providerThread,
+                      // Work the provider never confirmed stopping stays listed, so Stop can reach it
+                      // again. Unlike the ended items, the provider's next roster replaces the list.
+                      providerThread:
+                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
+                          ? {
+                              ...providerThread,
+                              pendingBackgroundTasks: derivePendingBackgroundWork({
+                                latestRun: { ...input.run, status: "failed" },
+                                providerThreads: [providerThread],
+                                turnItems: lostToolCalls,
+                              }),
+                            }
+                          : providerThread,
                       attempt: input.attempt,
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
@@ -2904,7 +2920,7 @@ export const layer: Layer.Layer<
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
-                      lostToolCalls: yield* loadLostToolCalls,
+                      lostToolCalls,
                       openStreamedSteps: yield* loadOpenStreamedSteps,
                       completedAt,
                       terminal: settledTerminal,
