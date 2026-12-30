@@ -49,6 +49,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
+import { makeStepRetention } from "./StepRetention.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerTest = Layer.mergeAll(
@@ -1088,6 +1089,56 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
       new Set([...idleShared, sharedWork]),
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s settles a stale provider thread without making it active again",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread(`stale-provider:${trigger}`);
+      const previousId = ProviderThreadId.make(`provider-thread:${trigger}:previous`);
+      const currentId = ProviderThreadId.make(`provider-thread:${trigger}:current`);
+      for (const [id, name, status] of [
+        [previousId, "antigravity", "active"],
+        [currentId, "codex", "idle"],
+      ] as const) {
+        yield* projections.apply({
+          id: EventId.make(`event:${id}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver: ProviderDriverKind.make(name),
+          providerInstanceId: ProviderInstanceId.make(name),
+          occurredAt: now,
+          payload: {
+            id,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            driver: ProviderDriverKind.make(name),
+            providerInstanceId: ProviderInstanceId.make(name),
+            providerSessionId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            pendingBackgroundTasks: [],
+          },
+        });
+      }
+
+      yield* recovery.reconcile(trigger);
+
+      const recovered = yield* projections.getThreadProjection(threadId);
+      assert.equal(recovered.providerThreads.find(({ id }) => id === previousId)?.status, "idle");
+      assert.equal(recovered.thread.activeProviderThreadId, currentId);
+    }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>
@@ -2231,4 +2282,264 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
       `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
   }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect.each([
+  { sentWith: "its continuation" },
+  { sentWith: "its continuation, cut between two steps" },
+  { sentWith: "a message sent after its steps were deleted" },
+])(
+  "a cut continuation's note names the command it was running, not work it stopped: $sentWith",
+  ({ sentWith }) => {
+    const continues = sentWith.startsWith("its continuation");
+    const commandStatus = sentWith.endsWith("between two steps") ? "completed" : "running";
+    const activated = Deferred.makeUnsafe<void>();
+    const prompts: string[] = [];
+    const promptedAdapter = {
+      ...adapter,
+      openSession: (input) =>
+        Effect.map(
+          DateTime.now,
+          (now) =>
+            ({
+              instanceId: providerInstanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId,
+                status: "ready",
+                cwd: "/repo",
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilities,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.never,
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) => Effect.sync(() => void prompts.push(turn.message.text)),
+            }) as Partial<ProviderAdapter.ProviderAdapterSessionRuntime> as ProviderAdapter.ProviderAdapterSessionRuntime,
+        ),
+    } as ProviderAdapter.ProviderAdapter["Service"];
+    const scenario = Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("cut-continuation");
+      yield* startThread(threadId);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const settled = projection.runs[0]!;
+      const attempt = projection.attempts.find((entry) => entry.id === settled.activeAttemptId)!;
+      const rootNode = projection.nodes.find((node) => node.id === settled.rootNodeId)!;
+      const now = yield* DateTime.now;
+      const later = DateTime.add(now, { seconds: 1 });
+      const server = "python3 -m http.server 37731";
+      const continuation: OrchestrationV2Run = {
+        ...settled,
+        id: RunId.make("cut-continuation:run:2"),
+        ordinal: 2,
+        userMessageId: MessageId.make("cut-continuation:message:2"),
+        rootNodeId: NodeId.make("cut-continuation:node:2"),
+        activeAttemptId: RunAttemptId.make("cut-continuation:attempt:2"),
+        restartContinuationOfRunId: settled.id,
+        status: "running",
+        requestedAt: later,
+        startedAt: later,
+        completedAt: null,
+      };
+      const providerSessionId = ProviderSessionId.make("cut-continuation:session");
+      const turn = (run: OrchestrationV2Run, status: "running" | "completed") =>
+        ({
+          id: EventId.make(`${run.id}:turn`),
+          type: "provider-turn.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make(`${run.id}:turn`),
+            providerThreadId: run.providerThreadId!,
+            nodeId: run.rootNodeId!,
+            runAttemptId: run.activeAttemptId,
+            nativeTurnRef: null,
+            ordinal: run.ordinal,
+            status,
+            startedAt: now,
+            completedAt: status === "completed" ? now : null,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const command = (ordinal: number, input: string, status: "running" | "completed") =>
+        ({
+          id: EventId.make(`cut-continuation:command:${ordinal}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: continuation.id,
+          providerInstanceId,
+          occurredAt: later,
+          payload: {
+            id: TurnItemId.make(`cut-continuation:command:${ordinal}`),
+            threadId,
+            runId: continuation.id,
+            nodeId: null,
+            providerThreadId: continuation.providerThreadId,
+            providerTurnId: ProviderTurnId.make(`${continuation.id}:turn`),
+            nativeItemRef: { driver, nativeId: `call-${ordinal}`, strength: "strong" },
+            parentItemId: null,
+            ordinal: 100 + ordinal,
+            type: "command_execution",
+            status,
+            title: null,
+            input,
+            startedAt: later,
+            completedAt: status === "completed" ? later : null,
+            updatedAt: later,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("cut-continuation:session"),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver,
+              providerInstanceId,
+              status: "ready",
+              cwd: "/repo",
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+          {
+            id: EventId.make("cut-continuation:provider-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...projection.providerThreads.find(
+                (thread) => thread.id === settled.providerThreadId,
+              )!,
+              providerSessionId,
+              status: "active",
+              nativeThreadRef: { driver, nativeId: "native", strength: "strong" },
+            },
+          },
+          {
+            id: EventId.make("cut-continuation:settled"),
+            type: "run.updated",
+            threadId,
+            runId: settled.id,
+            occurredAt: now,
+            payload: {
+              ...settled,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              restartCancelledBackgroundWork: [
+                { kind: "shell", label: server, id: "first-server", awaited: true },
+              ],
+            },
+          },
+          turn(settled, "completed"),
+          {
+            id: EventId.make("cut-continuation:run"),
+            type: "run.created",
+            threadId,
+            runId: continuation.id,
+            occurredAt: later,
+            payload: continuation,
+          },
+          {
+            id: EventId.make("cut-continuation:node"),
+            type: "node.updated",
+            threadId,
+            runId: continuation.id,
+            nodeId: continuation.rootNodeId!,
+            occurredAt: later,
+            payload: {
+              ...rootNode,
+              id: continuation.rootNodeId!,
+              runId: continuation.id,
+              rootNodeId: continuation.rootNodeId!,
+              status: "running",
+            },
+          },
+          {
+            id: EventId.make("cut-continuation:attempt"),
+            type: "run-attempt.updated",
+            threadId,
+            runId: continuation.id,
+            occurredAt: later,
+            payload: {
+              ...attempt,
+              id: continuation.activeAttemptId!,
+              runId: continuation.id,
+              rootNodeId: continuation.rootNodeId!,
+              status: "running",
+            },
+          },
+          turn(continuation, "running"),
+          command(1, server, "completed"),
+          command(2, "sleep 900", commandStatus),
+        ],
+      });
+
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+      yield* Deferred.succeed(activated, undefined);
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      let note: string | undefined;
+      if (continues) {
+        yield* worker.runOnce();
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        note = messages.find(
+          (message) => message.id === `message:restart-continuation:${continuation.id}`,
+        )?.text;
+      } else {
+        const steps = makeStepRetention(yield* SqlClient.SqlClient);
+        const deleted = yield* steps.deleteIdleSteps(
+          DateTime.add(later, { days: 31 }),
+          Effect.void,
+        );
+        assert.equal(deleted, 2);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send-later"),
+          threadId,
+          messageId: MessageId.make("later"),
+          text: "What is left?",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.runOnce();
+        note = prompts[0];
+      }
+      assert.isDefined(note);
+      assert.deepEqual(
+        note.split("\n").filter((line) => line.startsWith("- ")),
+        commandStatus === "running" ? ["- shell: sleep 900"] : [],
+      );
+    });
+    return Effect.flatMap(SqlClient.SqlClient, (sql) =>
+      scenario.pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "cut-continuation-note" },
+            ProviderAdapterRegistry.layerFromAdapters([promptedAdapter]),
+            {
+              runEffectWorker: false,
+              continueThreadsAfterServerUpdate: continues,
+              databaseLayer: Layer.succeed(SqlClient.SqlClient, sql),
+            },
+          ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
+        ),
+        Effect.provideService(SqlClient.SqlClient, sql),
+      ),
+    ).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  },
 );
