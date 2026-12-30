@@ -2,13 +2,19 @@ import "~/index.css";
 
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AuthSourceControlWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import {
+  AuthPreviewOperateScope,
+  AuthSourceControlWriteScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -29,6 +35,7 @@ const state = vi.hoisted(() => ({
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
+  openUrlInPreview: vi.fn(async (_input: { url: string }) => AsyncResult.success(undefined)),
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -118,6 +125,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
       )) as never,
     useServerConfigEnvironmentIds: () =>
       new Set(state.configLoaded ? [EnvironmentId.make("environment")] : []),
+    readEnvironmentSupportsServerBrowser: () => true,
   };
 });
 vi.mock(import("~/state/server"), async (importOriginal) => {
@@ -150,8 +158,64 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
     },
-    useEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
-    readEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
+    useEnvironmentScope: (_environmentId, scope) =>
+      scope === AuthSourceControlWriteScope || scope === AuthPreviewOperateScope,
+    readEnvironmentScope: (_environmentId, scope) =>
+      scope === AuthSourceControlWriteScope || scope === AuthPreviewOperateScope,
+  };
+});
+vi.mock(import("~/browser/openFileInPreview"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  openUrlInPreview: ((input: { url: string }) => state.openUrlInPreview(input)) as never,
+}));
+vi.mock(import("~/state/sourceControl"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const discovery = Atom.make(
+    AsyncResult.success({
+      versionControlSystems: [],
+      sourceControlProviders: [
+        {
+          kind: "github" as const,
+          label: "GitHub",
+          status: "available" as const,
+          version: Option.some("2.65.0"),
+          installHint: "Install GitHub CLI",
+          detail: Option.none(),
+          auth: {
+            status: "authenticated" as const,
+            account: Option.some("octocat"),
+            host: Option.some("github.com"),
+            detail: Option.none(),
+          },
+        },
+      ],
+    }),
+  );
+  return {
+    ...actual,
+    sourceControlEnvironment: {
+      ...actual.sourceControlEnvironment,
+      discovery: (() => discovery) as never,
+      publishRepository: {
+        ...actual.sourceControlEnvironment.publishRepository,
+        run: () =>
+          Effect.succeed({
+            status: "pushed" as const,
+            branch: "main",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:octocat/demo.git",
+            repository: {
+              provider: "github" as const,
+              nameWithOwner: "octocat/demo",
+              url: "https://github.com/octocat/demo",
+            },
+          }),
+      } as never,
+      checkAppAccess: {
+        ...actual.sourceControlEnvironment.checkAppAccess,
+        run: () => Effect.succeed({ status: "covered" as const }),
+      } as never,
+    },
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
@@ -217,6 +281,8 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
@@ -241,7 +307,7 @@ function setup(input: {
   issues?: ThreadIssueLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
-  repo?: { currentBranch: string; refs: readonly VcsRef[] };
+  repo?: { currentBranch: string; refs: readonly VcsRef[]; hasPrimaryRemote?: boolean };
   workingTree?: { insertions: number; deletions: number; files?: readonly string[] };
   draftId?: DraftId;
 }) {
@@ -268,7 +334,7 @@ function setup(input: {
     ? Atom.make(
         AsyncResult.success({
           isRepo: true,
-          hasPrimaryRemote: true,
+          hasPrimaryRemote: input.repo.hasPrimaryRemote ?? true,
           isDefaultRef: false,
           refName: input.repo.currentBranch,
           hasWorkingTreeChanges: input.workingTree !== undefined,
@@ -578,4 +644,69 @@ it("gives screen readers the context row's details in its name, on an element wi
   // NVDA browse mode ignores the name of an element without a role.
   await expect.element(row).toHaveAttribute("role");
   await expect.element(row).toHaveAccessibleName(/cached.*output.*compact/i);
+});
+
+it("opens the published repository link in the system browser on modified clicks and middle-click", async () => {
+  const folder = "/work/publish-open-link";
+  const repoUrl = "https://github.com/octocat/demo";
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, browserLinkTarget: "app" });
+  state.openUrlInPreview.mockClear();
+  using openExternal = vi
+    .spyOn(ensureLocalApi().shell, "openExternal")
+    .mockResolvedValue(undefined);
+  using _fixture = setup({
+    workspaceRoot: folder,
+    folder,
+    repo: { currentBranch: "main", refs: [], hasPrimaryRemote: false },
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <GitActionsControl
+          target={{ key: folder, cwd: folder, name: "repo" }}
+          threadRef={threadRef}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await page.getByRole("button", { name: "Git action options" }).click();
+    await page.getByRole("menuitem", { name: "Publish repository...", exact: true }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByLabelText("Repository", { exact: true }).fill("octocat/demo");
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+
+    const openButton = page.getByRole("button", { name: "Open on GitHub", exact: true });
+    await expect.element(openButton).toBeVisible();
+
+    await openButton.click();
+    await vi.waitFor(() => expect(state.openUrlInPreview).toHaveBeenCalledTimes(1));
+    expect(state.openUrlInPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: repoUrl }),
+    );
+    expect(openExternal).not.toHaveBeenCalled();
+
+    for (const modifier of ["ControlOrMeta", "Shift", "Alt"] as const) {
+      openExternal.mockClear();
+      state.openUrlInPreview.mockClear();
+      await openButton.click({ modifiers: [modifier] });
+      await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(repoUrl));
+      expect(state.openUrlInPreview).not.toHaveBeenCalled();
+    }
+
+    openExternal.mockClear();
+    state.openUrlInPreview.mockClear();
+    await openButton.click({ button: "middle" });
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledWith(repoUrl));
+    expect(state.openUrlInPreview).not.toHaveBeenCalled();
+
+    openExternal.mockClear();
+    state.openUrlInPreview.mockClear();
+    const openButtonElement = await openButton.element();
+    openButtonElement.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 2 }));
+    await Promise.resolve();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(state.openUrlInPreview).not.toHaveBeenCalled();
+  } finally {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  }
 });
