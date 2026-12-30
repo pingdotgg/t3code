@@ -148,6 +148,8 @@ const HIT_THREAD_PROBE_LIMIT = 200;
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
 
+const accentedGreekVowels = Map.groupBy("άΆέΈήΉίΊϊΪΐόΌύΎϋΫΰώΏ", foldSearchQuery);
+
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
 function shortTokenSpellings(token: string): ReadonlyArray<string> {
   const chars = Array.from(token);
@@ -159,7 +161,7 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
     }
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     // A plain letter also matches its accented forms, as Turkish "İ" for "i".
-    const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
+    const accented = accentedForms.get(char) ?? accentedGreekVowels.get(plain) ?? [];
     return [char, char.toUpperCase(), plain, plain.toUpperCase(), ...accented];
   };
   const spellings = chars.reduce<ReadonlyArray<string>>(

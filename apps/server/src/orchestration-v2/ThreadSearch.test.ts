@@ -750,6 +750,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             message(drafts, "drafts", "assistant", "saved two drafts and shifts"),
             message(threadId, "camel", "assistant", "Configure enableFTS today"),
             message(threadId, "accented", "user", "Review Résumé indexing"),
+            message(threadId, "greek", "user", "REST ή GraphQL για το API;"),
             thread(addresses, project),
             message(addresses, "addresses", "user", "This addresses Résumé indexing"),
           ],
@@ -765,6 +766,8 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["검색 기능", "がんばって", "部署", "fts", "enable"]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
+        assert.deepEqual(yield* threadIds("REST η"), [threadId]);
+        assert.deepEqual(yield* threadIds("REST ξ"), []);
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
@@ -852,6 +855,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
+        assert.deepEqual(yield* threadIds("REST Η"), [threadId]);
         // lower() folds only ASCII, so a scan still matches other scripts in any case.
         for (const query of ["обновить поиск", "οδυσσεας"]) {
           assert.deepEqual(yield* threadIds(query), [cyrillic], query);
