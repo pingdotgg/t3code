@@ -1,6 +1,8 @@
-import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { isProviderCheckPending } from "./providerInstanceDisplay.ts";
 
 /**
  * An unstarted thread's model is only a seed, such as the Codex default of the thread the server
@@ -20,8 +22,6 @@ export function resolveUnstartedThreadModelSelection(
       ? providers.length > 0
       : !provider.enabled ||
         provider.status === "disabled" ||
-        (!provider.installed &&
-          // A provider's first status, before its check finishes, also reads as not installed.
-          !(provider.status === "warning" && provider.auth.status === "unknown"));
+        (!provider.installed && !isProviderCheckPending(provider));
   return (unusable ? resolveDefault() : null) ?? selection;
 }

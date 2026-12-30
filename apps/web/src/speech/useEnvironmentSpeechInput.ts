@@ -15,20 +15,21 @@ import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-  ProjectId,
-  SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CLOUD_SPEECH_LABELS,
+  type EnvironmentSpeechModel,
+  type EnvironmentSpeechStatus,
+  type SpeechBenchmarkTier,
+} from "@t3tools/contracts/speech";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -104,13 +105,18 @@ type DraftInput = {
 export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
+  readonly attachStoredAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
+    | undefined;
   readonly open: () => void;
 };
 
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -326,6 +332,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       mountedRef.current = false;
       startRequestRef.current += 1;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
   }, [destinationSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
@@ -427,18 +434,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     return {
       ownerKey: owner,
       attachRecording: rawAudio
-        ? async (uri, { signal }) => {
-            const response = await fetch(uri, { signal });
-            const samples = new Float32Array(await response.arrayBuffer());
-            signal.throwIfAborted();
+        ? async (wav, addition) => {
             const current = latestRef.current.input;
-            if (!live() || current.disabled || !current.attachAudio) {
-              throw new VoiceTranscriptionError({
-                code: "unavailable",
-                ...translatableMessage(msg("This draft is no longer available.")),
-              });
+            if (live()) {
+              if (!current.disabled && current.attachAudio)
+                return current.attachAudio(wav, addition);
+            } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
+              return persistent.attachStoredAudio(wav, addition);
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            throw new VoiceTranscriptionError({
+              code: "unavailable",
+              ...translatableMessage(msg("This draft is no longer available.")),
+            });
           }
         : null,
       label: latestRef.current.input.label ?? null,
