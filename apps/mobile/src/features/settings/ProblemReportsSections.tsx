@@ -4,6 +4,7 @@ import {
   problemReportFailureMessage,
   problemReportRowState,
   problemReportSentMessage,
+  takesTandemReports,
 } from "@t3tools/client-runtime/problem-reports";
 import {
   isAtomCommandInterrupted,
@@ -13,6 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   PROBLEM_NOTE_MAX_CHARS,
+  type ProblemReportSubmitInput,
   type ProblemReportSubmitResult,
 } from "@t3tools/contracts/problemReports";
 import { useGT, useMessages } from "gt-react-native";
@@ -110,11 +112,62 @@ function ProblemReportsSection({
   );
 }
 
+/** Reports a problem with the Tandem of one machine, from its Tandem settings. */
+export function TandemReportSection({
+  environment,
+  title,
+}: {
+  readonly environment: SettingsTarget;
+  readonly title: string;
+}) {
+  const m = useMessages();
+  const { environmentId, serverConfig } = environment;
+  const canSubmit = useAtomValue(
+    serverEnvironment.submitProblemReport.permissionAtom(environmentId),
+  );
+  const [reporting, setReporting] = useState(false);
+  const row = problemReportRowState(
+    takesTandemReports(serverConfig),
+    serverConfig.settings.problemReportsEnabled,
+  );
+  if (row === "hidden") return null;
+  return (
+    <View>
+      <SettingsSection
+        separated
+        title={title}
+        footer={m(PROBLEM_REPORT_COPY.tandemReportDescription)}
+      >
+        <ListRow
+          icon="arrow.up.circle"
+          label={m(PROBLEM_REPORT_COPY.tandemReportTitle)}
+          {...(row === "off" ? { description: m(PROBLEM_REPORT_COPY.turnOnHint) } : {})}
+          disabled={row === "off" || !canSubmit}
+          onPress={() => setReporting(true)}
+        />
+      </SettingsSection>
+      {reporting ? (
+        <ReportProblemSheet
+          environmentId={environmentId}
+          area="tandem"
+          onClose={() => setReporting(false)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function ReportProblemSheet(props: {
   readonly environmentId: EnvironmentId;
+  readonly area?: ProblemReportSubmitInput["area"];
   readonly onClose: () => void;
 }) {
   const m = useMessages();
+  const title = m(
+    props.area === "tandem"
+      ? PROBLEM_REPORT_COPY.tandemReportTitle
+      : PROBLEM_REPORT_COPY.reportTitle,
+  );
   const submitReport = useAtomCommand(serverEnvironment.submitProblemReport, {
     reportFailure: false,
   });
@@ -132,7 +185,12 @@ function ReportProblemSheet(props: {
     setProblem(null);
     const result = await submitReport({
       environmentId: props.environmentId,
-      input: { reportId, note, detected: null },
+      input: {
+        reportId,
+        note,
+        detected: null,
+        ...(props.area === undefined ? {} : { area: props.area }),
+      },
     });
     setSending(false);
     if (result._tag === "Success") setSent(result.value);
@@ -143,7 +201,7 @@ function ReportProblemSheet(props: {
 
   return (
     <Sheet
-      title={m(PROBLEM_REPORT_COPY.reportTitle)}
+      title={title}
       dismissDisabled={sending}
       {...(sent === null
         ? {
@@ -160,7 +218,7 @@ function ReportProblemSheet(props: {
         {sent === null ? (
           <ListSection problem={problem ?? undefined}>
             <ListInputRow
-              accessibilityLabel={m(PROBLEM_REPORT_COPY.reportTitle)}
+              accessibilityLabel={title}
               value={note}
               onChangeText={setNote}
               placeholder={m(PROBLEM_REPORT_COPY.notePlaceholder)}

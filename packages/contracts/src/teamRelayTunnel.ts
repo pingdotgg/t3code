@@ -6,6 +6,7 @@ import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const TEAM_RELAY_TUNNEL_HOST_PATH = "/tunnel/host";
 export const TEAM_RELAY_TUNNEL_ENVIRONMENTS_PATH = "/tunnel/environments";
 export const TEAM_RELAY_CONNECT_PATH = "/api/team-relay/connect";
+export const TAILSCALE_AUTH_CONNECT_PATH = "/api/auth/tailscale/connect";
 
 export const TUNNEL_FRAME = {
   open: 1,
@@ -43,6 +44,9 @@ export const TeamRelayTunnelEnvironment = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
   online: Schema.Boolean,
   linkedAt: TrimmedNonEmptyString,
+  /** True when another person's environment was shared with this caller via a group or direct share. */
+  shared: Schema.optionalKey(Schema.Boolean),
+  ownerEmail: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type TeamRelayTunnelEnvironment = typeof TeamRelayTunnelEnvironment.Type;
 
@@ -64,3 +68,17 @@ export const TeamRelayConnectResponse = Schema.Struct({
   expiresAt: TrimmedNonEmptyString,
 });
 export type TeamRelayConnectResponse = typeof TeamRelayConnectResponse.Type;
+
+/** Direct Tailscale Serve identity sign-in on a shared environment (docs/internals/27_shared-factory-server.md). */
+export const TailscaleConnectRequest = Schema.Struct({
+  clientProofKeyThumbprint: TrimmedNonEmptyString,
+});
+export type TailscaleConnectRequest = typeof TailscaleConnectRequest.Type;
+
+export const TailscaleConnectResponse = Schema.Struct({
+  environmentId: EnvironmentId,
+  credential: TrimmedNonEmptyString,
+  expiresAt: TrimmedNonEmptyString,
+  email: TrimmedNonEmptyString,
+});
+export type TailscaleConnectResponse = typeof TailscaleConnectResponse.Type;

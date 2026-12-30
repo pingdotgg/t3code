@@ -6,6 +6,7 @@ import type { TandemHeard, TandemIrreversibleAction } from "@t3tools/contracts/t
 
 import type { HeardByCall } from "./TandemCallSource.ts";
 import type { Answer } from "./TandemDecisionSource.ts";
+import type { Knows } from "./TandemReplies.ts";
 import { type Transcript, wordCount } from "./TandemTranscript.ts";
 
 export interface Words {
@@ -46,6 +47,7 @@ export interface Asked extends Basis {
   readonly about: "all" | "typed" | "news";
   /** The last Stop before it. */
   readonly stoppedAt: number;
+  readonly knows: Knows;
 }
 
 /** Far more than change while the call makes one decision. */

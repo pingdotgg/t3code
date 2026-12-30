@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -28,7 +29,9 @@ import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
+import { TandemTelemetry } from "../telemetry/TandemTelemetry.ts";
 import {
+  encodedBytes,
   LOG_WINDOW_MS,
   LOGS_MAX_BYTES,
   logExcerptText,
@@ -41,6 +44,8 @@ import {
 const INTAKE_PATH = "/api/v1/trucode/problem-reports";
 /** Signed into the request's label header, so TruSphere can tell these calls apart. */
 const LABEL = "problem-reports";
+/** TruSphere files a report that has this log under Tandem. */
+const TANDEM_LOG = "tandem-timeline.ndjson";
 
 const IntakeReply = Schema.Struct({
   success: Schema.Literal(true),
@@ -66,10 +71,15 @@ export class ProblemReportService extends Context.Service<
   }
 >()("t3/problemReports/ProblemReportService") {}
 
-const titleOf = (detected: DetectedProblem | null, note: string): string => {
+const titleOf = (
+  detected: DetectedProblem | null,
+  note: string,
+  area: ProblemReportSubmitInput["area"],
+): string => {
   if (detected === null) {
+    const what = area === "tandem" ? "Tandem problem" : "Problem report";
     const firstLine = note.split("\n", 1)[0]?.trim() ?? "";
-    return firstLine === "" ? "Problem report" : `Problem report: ${firstLine.slice(0, 120)}`;
+    return firstLine === "" ? what : `${what}: ${firstLine.slice(0, 120)}`;
   }
   const crash = detected.crash;
   switch (detected.kind) {
@@ -124,6 +134,8 @@ export const makeWith = (input: {
   readonly now: Effect.Effect<number>;
   /** A log file's recent text; empty when it is missing. */
   readonly readLog: (file: ReportLogFile) => Effect.Effect<string>;
+  /** Tandem's recent events, for a report about Tandem. They hold no words. */
+  readonly tandemTimeline: Effect.Effect<string>;
   readonly facts: ProblemReportFacts;
 }): ProblemReportService["Service"] => {
   const { facts } = input;
@@ -131,8 +143,9 @@ export const makeWith = (input: {
   const collectLogs = Effect.fn("ProblemReportService.collectLogs")(function* (
     from: number,
     to: number,
+    area: ProblemReportSubmitInput["area"],
   ) {
-    const share = Math.floor(LOGS_MAX_BYTES / REPORT_LOG_FILES.length);
+    const share = Math.floor(LOGS_MAX_BYTES / (REPORT_LOG_FILES.length + 1));
     const logs: Array<{ name: string; text: string }> = [];
     for (const file of REPORT_LOG_FILES) {
       const projected = projectLogFile(
@@ -144,6 +157,17 @@ export const makeWith = (input: {
       );
       if (projected.lines.length === 0 && projected.droppedQuick === 0) continue;
       logs.push({ name: file, text: logExcerptText(file, projected) });
+    }
+    if (area === "tandem") {
+      const kept: Array<string> = [];
+      let bytes = 0;
+      for (const line of (yield* input.tandemTimeline).split("\n").toReversed()) {
+        bytes += encodedBytes(line);
+        if (bytes > share) break;
+        kept.unshift(line);
+      }
+      // Sent even when empty: the name is what files the report under Tandem.
+      logs.push({ name: TANDEM_LOG, text: kept.join("\n") });
     }
     return logs;
   });
@@ -167,7 +191,7 @@ export const makeWith = (input: {
       reportId: report.reportId,
       kind,
       signature: problemSignature(kind, crash),
-      title: titleOf(detected, note),
+      title: titleOf(detected, note, report.area),
       occurredAt: DateTime.formatIso(DateTime.makeUnsafe(occurred)),
       app: {
         version: facts.version,
@@ -177,7 +201,7 @@ export const makeWith = (input: {
       os: { platform: facts.platform, release: facts.release, arch: facts.arch },
       crash,
       note: note === "" ? null : note,
-      logs: yield* collectLogs(occurred - LOG_WINDOW_MS, now),
+      logs: yield* collectLogs(occurred - LOG_WINDOW_MS, now, report.area),
     };
     const reply = yield* input.client
       .json({ method: "POST", path: INTAKE_PATH, json: body, label: LABEL }, IntakeReply)
@@ -211,6 +235,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const username = yield* HostProcess.Username;
+  const tandem = yield* Effect.serviceOption(TandemTelemetry);
   // The newest rotated file and the one before it, so the window can span a rotation.
   const readLog = (file: ReportLogFile) =>
     Effect.forEach(
@@ -227,6 +252,10 @@ const make = Effect.gen(function* () {
     ),
     now: Clock.currentTimeMillis,
     readLog,
+    tandemTimeline: Option.match(tandem, {
+      onNone: () => Effect.succeed(""),
+      onSome: (telemetry) => telemetry.timeline,
+    }),
     facts: {
       version: packageJson.version,
       platform: yield* HostProcess.Platform,

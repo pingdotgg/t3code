@@ -75,6 +75,10 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+/** Shared-server visibility: `personal` (owner only), `shared` (all users), or `factory` (workflows). */
+export const ProviderInstanceVisibility = Schema.Literals(["personal", "shared", "factory"]);
+export type ProviderInstanceVisibility = typeof ProviderInstanceVisibility.Type;
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
@@ -83,6 +87,8 @@ export const ProviderInstanceConfig = Schema.Struct({
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
+  ownerSubject: Schema.optionalKey(TrimmedNonEmptyString),
+  visibility: Schema.optionalKey(ProviderInstanceVisibility),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;

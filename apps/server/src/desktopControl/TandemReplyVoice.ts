@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import type * as TandemVoice from "./TandemVoice.ts";
 
 export interface SaidAloud {
@@ -35,6 +36,7 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
   readonly speak: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
 }) {
   const scope = yield* Effect.scope;
+  const recordTandem = yield* TandemTelemetry.recorder;
   const playing = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
 
   const stopPlaying = Ref.getAndSet(playing, undefined).pipe(
@@ -53,10 +55,14 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       return yield* sink.speak(text).pipe(
         Effect.as<SaidAloud>({ spoken: true }),
         Effect.orElseSucceed(() => SILENT),
+        Effect.tap(({ spoken }) =>
+          recordTandem("tandem.reply", { engine: "apple", outcome: spoken ? "spoken" : "failed" }),
+        ),
       );
     }
     const began = yield* Clock.currentTimeMillis;
     const firstSound = yield* Deferred.make<number | undefined>();
+    let failed = false;
     let first = true;
     const fiber = yield* sink.kokoro(text, speaker.voice, speaker.speed).pipe(
       Stream.runForEach((audio) =>
@@ -71,6 +77,7 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
           Effect.tap(() => Effect.sync(() => (first = false))),
         ),
       ),
+      Effect.tapError(() => Effect.sync(() => (failed = true))),
       Effect.tapError((error) =>
         Effect.logWarning("Tandem could not read a reply with Kokoro.", { error: String(error) }),
       ),
@@ -86,6 +93,14 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       voice: speaker.voice,
       firstSoundMs,
     });
+    // A reply cut off before its first sound, by the next one, neither played nor failed.
+    if (failed || firstSoundMs !== undefined) {
+      yield* recordTandem("tandem.reply", {
+        engine: "kokoro",
+        outcome: firstSoundMs === undefined ? "failed" : "spoken",
+        firstSoundMs,
+      });
+    }
     return firstSoundMs === undefined ? SILENT : { spoken: true, firstSoundMs };
   });
 

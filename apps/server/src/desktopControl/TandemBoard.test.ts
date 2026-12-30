@@ -340,7 +340,7 @@ describe("applyDecision", () => {
         unsettled: id === "d2" ? 5 : 7,
       }).state;
     const settled = (state: TandemBoard.SessionState) =>
-      texts(TandemBoard.settle(state, { settled: 7 })).join("\n");
+      texts(TandemBoard.settle(state, { settled: 7, endOf: () => 7 })).join("\n");
 
     expect(
       texts(TandemBoard.applyDecision(running(true), decision("d2", both), context())),
@@ -421,7 +421,11 @@ describe("applyDecision", () => {
     expect(heard.state.board.bubbles[0]?.approval).toBeUndefined();
     expect(TandemBoard.mayDo(heard.state, "b1", "send")).toBe("hearing");
     const settle = (settled: number, state = heard.state) =>
-      TandemBoard.mayDo(TandemBoard.settle(state, { settled }).state, "b1", "send");
+      TandemBoard.mayDo(
+        TandemBoard.settle(state, { settled, endOf: () => settled }).state,
+        "b1",
+        "send",
+      );
     const rewritten = (from: number) => settle(4, TandemBoard.rewritten(heard.state, from));
     expect([settle(3), settle(4), rewritten(3), rewritten(4)]).toEqual([
       "hearing",

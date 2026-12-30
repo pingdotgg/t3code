@@ -97,9 +97,12 @@ class FallbackError extends Schema.TaggedError<FallbackError>()("TandemFallbackE
 export class TandemFallback extends Context.Service<
   TandemFallback,
   {
-    /** Starts deciding on what `situation` reads, until the scope closes. */
+    /**
+     * Starts deciding on what `situation` reads, until the scope closes. It is told whether the
+     * model's chat is a new one, which knows nothing of the last.
+     */
     readonly open: (
-      situation: Effect.Effect<Situation>,
+      situation: (fresh: boolean) => Effect.Effect<Situation>,
       decide: (answer: Answer) => Effect.Effect<void>,
     ) => Effect.Effect<DecisionSource, never, Scope.Scope>;
   }
@@ -124,7 +127,7 @@ export const make = (
 
       /** One question; false when newer words or Stop cut it off. */
       const ask = Effect.fn("TandemFallback.ask")(function* (chat: UnsavedChat, first: boolean) {
-        const now = yield* situation;
+        const now = yield* situation(first);
         yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
         const startedAt = yield* Clock.currentTimeMillis;
         const text = yield* Effect.raceFirst(

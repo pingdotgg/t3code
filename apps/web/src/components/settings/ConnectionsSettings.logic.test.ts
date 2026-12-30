@@ -2,6 +2,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
+  parseRemotePairingFields,
   resolveLocalVersionStatusLabel,
 } from "./ConnectionsSettings.logic";
 
@@ -50,5 +51,43 @@ describe("resolveLocalVersionStatusLabel", () => {
         canRetry: row.availableVersion !== null,
       }),
     ).toBe(row.expected);
+  });
+});
+
+describe("parseRemotePairingFields", () => {
+  it("allows an empty pairing code for https Tailscale Serve hosts", () => {
+    expect(
+      parseRemotePairingFields({
+        host: "https://tf-hub-factory.tail644d52.ts.net",
+        pairingCode: "",
+      }),
+    ).toEqual({
+      host: "https://tf-hub-factory.tail644d52.ts.net",
+      pairingCode: "",
+    });
+    expect(
+      parseRemotePairingFields({
+        host: "tf-hub-factory.tail644d52.ts.net",
+        pairingCode: "   ",
+      }),
+    ).toEqual({
+      host: "tf-hub-factory.tail644d52.ts.net",
+      pairingCode: "",
+    });
+  });
+
+  it("still requires a pairing code for non-Tailscale or plain http hosts", () => {
+    expect(() =>
+      parseRemotePairingFields({
+        host: "https://hub.example.com",
+        pairingCode: "",
+      }),
+    ).toThrow("Enter a pairing code.");
+    expect(() =>
+      parseRemotePairingFields({
+        host: "http://tf-hub-factory.tail644d52.ts.net",
+        pairingCode: "",
+      }),
+    ).toThrow("Enter a pairing code.");
   });
 });

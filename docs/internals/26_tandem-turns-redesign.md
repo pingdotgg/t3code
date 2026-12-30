@@ -17,9 +17,9 @@ Braden's decisions (2026-12-29):
   small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
   the model's memory one by one (incremental prefill with prefix caching), and it decides
   continuously while the user is still speaking: corrections cut in at once and newer words replace
-  older actions. Nothing waits for the user to stop talking. A bubble starts as soon as there is an
-  action and a target. Everyone reaches it through TruSphere
-  over one live connection, as the click finder is reached today.
+  older actions. Nothing waits for the user to stop talking, except a spoken yes. A bubble starts as
+  soon as there is an action and a target. Everyone reaches it through TruSphere over one live
+  connection, as the click finder is reached today.
 - **The fallback.** When the cluster is busy or down, the session asks a warm fast model on the
   user's subscription about once a second while words are changing (and at once on a correction
   word).
@@ -163,7 +163,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | Decided: start as soon as an action and a target are both present, with no wait for the words to settle; update or pop if the words change.                                                                                                                                                                     |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
 | Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
-| Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. No end-of-speech wait.                                                                                                             |
+| Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. Only the yes waits for the end of its sentence.                                                                                    |
 | The tool-layer approval check                            | The same, enforced so a model cannot skip it                         | Irreversible tools run only with an approval on record; a clear instruction counts. Screen clicks cannot be classed exactly (open question 9).                                                                                                                                                                  |
 | When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Never by default, only when needed (decided); with voice off, text and pointing.                                                                                                                                                                                                                                |
 | The control queue                                        | Real: two bubbles fighting over one screen                           | It holds bubbles, never the user. The user's own mouse and keyboard always win at once (as today: moving the mouse hands the cursor back and ends the batch with `stopped: "user-input"`); the queue resumes when the user is idle. Typing in the pill never queues. Work that needs no screen skips the queue. |
@@ -179,18 +179,37 @@ the wrong thing; the target is on a display the user is not looking at.
 
 Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has stopped talking."**
 Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
-steps, not on the fallback. The pause question is closed as not needed, and how often the
-orchestrator decides is a tuning detail for the spike. The one place that still detects the end of
-speech is the last-resort path, today's Tandem thread, which is kept unchanged. The pill leaves that
-path once a signed-in provider offers such a model or the pill is opened again, at the first new
-request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
-the work the thread has. An utterance the thread was given any part of stays the thread's.
+steps, not on the fallback. There is one exception, decided by Braden on 2026-12-30: **a spoken yes
+to a waiting approval counts only once the sentence it is in is finished,** as "Yes honey, dinner at
+six is fine" answers someone else. A clear instruction is its own approval and still starts as the
+user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed,
+and how often the orchestrator decides is a tuning detail for the spike. The only other place that
+detects the end of speech is the last-resort path, today's Tandem thread, which is kept unchanged.
+The pill leaves that path once a signed-in provider offers such a model or the pill is opened again,
+at the first new request that finds the thread with no turn at work and nothing it asks: "yes" and
+"also add" are for the work the thread has. An utterance the thread was given any part of stays the
+thread's.
 
-Neither side knows what the other did, so each move tells it. To the session goes what was last said
-in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
-question asked there is the user's own word for that step. To the thread goes every finished request
-nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
-an utterance whole.
+Neither side knows what the other did, so each move tells it. To the session goes what was said in
+the thread, in order and with its age: a "yes" to a question asked there is the user's own word for
+that step. Nothing in it says which request an answer is for, so the model reads all of them. Only
+Stop ends such a question, never time, so every new chat and call gets the talk again, with what the
+user said since, or it would take an answered question for an open one. To the thread goes every
+finished request nobody decided on, with what bubbles took on from the same words and what the user
+closed or stopped, as the thread gets an utterance whole. Stop closes the thread's own question too:
+the user's next message tells it so, with no turn of its own. A request whose answer nobody could read
+is kept until one can be read or the thread takes it. When it is older than the half minute a model
+hears, both are told its age.
+
+That talk is one log, trimmed only from its oldest end, so an answer never goes before its question.
+A later version of a line keeps its place, or a yes would answer what was asked after it. A line is
+left out of a question only when the question holds those same words and the thread asked nothing
+after them. The helpers don't end an utterance at Stop, and the server doesn't cut one there: drafts
+are shorter than what was heard, and recognition merges and rewrites words, so a cut can lose a
+"don't". Whoever decides gets all of it, with what had been heard as Stop came. The server lets a
+word of it approve a step only when everything heard before Stop still stands in front of it. Words
+said before Stop but first recognized after it, while the user talks on, can't be told apart from
+new ones and count as new.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
@@ -271,7 +290,9 @@ before the handler):
   the decision read is newer than that moment, there is no old yes to mistake for this one, so it
   counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
   question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
-  be of older words that are gone; before either, a first request may be misquoted. What a step
+  be of older words that are gone; before either, a first request may be misquoted. That
+  leniency, and the one for no quote, are the fallback's: from the call only words that are found
+  approve, whatever their case and punctuation. What a step
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
   both sent without a question. A spoken yes answers what was asked for before it, so it uses up
@@ -285,12 +306,19 @@ before the handler):
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
-- **A yes on tentative words waits** until those words settle, and is dropped if they change. An
-  instruction rests on everything the model had read, and while the user goes on it also waits for
-  the model to read on, so it is approved as it ended. When an answer
-  can't be read, an instruction the user had gone on about goes back to being a question at once, and
-  the next question to a model holds those words, however long ago they were said. Then they are
-  over: they hold back nothing that is asked for later.
+- **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty
+  `tail` on the call. No timer of its own. It then counts if the model's last answer read all of the
+  sentence and still gave the approval, so a sentence that ends with words the model has read costs
+  no other question. Until then every answer has to give it again, and one that leaves it out takes
+  it back. The question stays open meanwhile, and is all that is left when the end is never heard,
+  the answer can't be read, or Tandem falls asleep. A typed yes is finished already. "Yes", a pause
+  long enough to end the utterance, and then "honey" are two sentences.
+- **An instruction on tentative words waits** until those settle, and is dropped if they change. It
+  rests on everything the model had read, and while the user goes on it also waits for the model to
+  read on, so it is approved as it ended. When an answer can't be read, an instruction the user had
+  gone on about goes back to being a question at once, and the next question to a model holds those
+  words, however long ago they were said. Then they are over: they hold back nothing that is asked
+  for later.
 - **Stop is one moment, and it counts at once.** It is noted before anything else, and the check on a
   step compares with it, so no approval from before it is valid, whatever the board shows or a
   decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
@@ -302,8 +330,9 @@ before the handler):
   nobody is asked about it until the bubble is back at work. Words said before it are done with on either
   path, also the last ones, which speech recognition brings after it: no model reads them again. The
   call and the fallback's chat still remember them, are told of Stop, and decide themselves what to
-  start, add or steer after it. The call hears of it as a report on a bubble; with none on the board
-  it has no message for that.
+  start, add or steer after it. The call hears of every Stop as `stopped` on a board frame, with the
+  board as Stop left it, and closes every question from before, also one in `recent`. A service that
+  doesn't know the field yet gets a report on a bubble as well.
 - **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
   settled counts then and the rest never does. An instruction the user had gone on about by then
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
@@ -630,6 +659,10 @@ bubble supersedes the older one:
   read as `steer`, and deciding more often gives that misread more chances; evals must cover it at
   the chosen rate (the Decision Engine now makes that call);
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
+- the same words get one `reply`, however often the model is asked about them, unless it has news
+  since. A `reply` the model was still thinking of when a bubble began to speak isn't said: the
+  model hears what the bubble said, and is asked again. The next question holds the last `reply`, so
+  that the model doesn't give it again once the rest of the words come;
 - an approval bubble updates with the words or pops, like any bubble.
 
 **Model (open: which one).** The design does not depend on which model wins. Whatever runs the
@@ -800,7 +833,7 @@ reach them) recorded as thread events:
 - **Pop.** Later words contradict a bubble's goal: it stops at once if it holds the lease
   (out-of-band `cancel`), else its run is interrupted. Without an approval it did only reversible
   things; the screen is left as it is. The thread is archived and the session log gets one line:
-  when, the goal, and why it popped.
+  when, which bubble and thread, and that it popped. Not the goal or the reason.
 - **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it edits
   files outside the scratch project or opens a worktree, starts a long task, links a pull request,
   delegates, or the user asks to reopen it. A note in the scratch project, a temporary file, or the
@@ -830,7 +863,9 @@ A bubble's own subagents carry an ordinary kind and are hidden through their roo
 bubble's subagents reach a connected client on their next update.
 
 **The session log** is a small persisted file next to the ledger (`<stateDir>`), one line per
-bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds no transcript.
+bubble that popped, merged or was promoted: ids, time and which of the three. It holds no
+transcript, and neither the goal nor the reason, as the model writes those and often repeats what the
+user said in them. `threadId` leads to the bubble's thread for the rest.
 
 ### Every thread feature, and the rule for bubbles
 
@@ -1033,7 +1068,8 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **Main path:** a phone-call-style session on our cluster (self-hosted speech-to-text and
   orchestrator with incremental prefill) through TruSphere; fallback asks a warm subscription model
   about once a second while words change; bubbles run on the user's subscription.
-- **Nothing waits for the user to stop talking;** decisions are live, newer words replace older
+- **Nothing waits for the user to stop talking,** except a spoken yes, which counts once its sentence
+  is finished (Braden, 2026-12-30); decisions are live, newer words replace older
   actions; the Decision Engine decides conflicts and the orchestrator acts.
 - **Irreversible steps:** a clear, completed instruction is the approval; an approval bubble,
   answered by voice, only when Tandem is not sure. Approval bubbles follow a moving target, show

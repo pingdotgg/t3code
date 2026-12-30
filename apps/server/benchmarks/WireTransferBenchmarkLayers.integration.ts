@@ -106,6 +106,7 @@ import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDriver
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
 import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
+import * as TandemTelemetry from "../src/telemetry/TandemTelemetry.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
@@ -235,6 +236,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     ServerLifecycleEvents.layer,
+    TandemTelemetry.layerTest([]),
     ThreadViewers.layer,
     CommandOutputHub.layer,
     WorktreeSetupTracker.layer,

@@ -68,7 +68,7 @@ The most common defect here is fixing only the path you tested.
 
 ## Taste
 
-Use the [internal docs index](docs/README.md#internals-in-reading-order) to find constraints relevant to your change. Review enforces the rules. Read only the sections you need before editing. Skip familiar guidance unless the change crosses a trust boundary. Fork-only internals: [Studio](docs/internals/21_studio.md), [OpenUI answers](docs/internals/22_openui.md), [design pattern catalog](docs/internals/23_design-catalog.md), [mobile account & Team Relay tunnel](docs/internals/23_mobile-account.md), [problem reports](docs/internals/25_problem-reports.md) and [Tandem live session](docs/internals/26_tandem-turns-redesign.md).
+Use the [internal docs index](docs/README.md#internals-in-reading-order) to find constraints relevant to your change. Review enforces the rules. Read only the sections you need before editing. Skip familiar guidance unless the change crosses a trust boundary. Fork-only internals: [Studio](docs/internals/21_studio.md), [OpenUI answers](docs/internals/22_openui.md), [design pattern catalog](docs/internals/23_design-catalog.md), [mobile account & Team Relay tunnel](docs/internals/23_mobile-account.md), [problem reports](docs/internals/25_problem-reports.md), [Tandem live session](docs/internals/26_tandem-turns-redesign.md) and [Tandem telemetry](docs/internals/27_tandem-telemetry.md).
 
 - Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb. Prefer inferred types. Avoid `any`.
 - Keep contracts to schemas and small derived helpers. Use `packages/shared` subpath exports for server/client utilities. No barrel exports in `packages/shared`.

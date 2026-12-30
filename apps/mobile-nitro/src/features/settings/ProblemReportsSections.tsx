@@ -2,9 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   PROBLEM_REPORT_COPY,
   problemReportRowState,
+  takesTandemReports,
 } from "@t3tools/client-runtime/problem-reports";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -26,6 +29,39 @@ export function ProblemReportsSections(props: { readonly targets: ReadonlyArray<
       single={props.targets.length === 1}
     />
   ));
+}
+
+/** Reports a problem with the Tandem of one machine, from its Tandem settings. */
+export function TandemReportSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly config: EnvironmentServerConfig;
+}) {
+  const { environmentId, label, config } = props;
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const canSubmit = useAtomValue(
+    serverEnvironment.submitProblemReport.permissionAtom(environmentId),
+  );
+  const row = problemReportRowState(
+    takesTandemReports(config),
+    config.settings.problemReportsEnabled,
+  );
+  if (row === "hidden") return null;
+  return (
+    <GroupedSection
+      title={m(msg`Tandem help on ${{ machine: label }}`)}
+      footer={m(PROBLEM_REPORT_COPY.tandemReportDescription)}
+    >
+      <GroupedRow
+        title={m(PROBLEM_REPORT_COPY.tandemReportTitle)}
+        {...(row === "off" ? { subtitle: m(PROBLEM_REPORT_COPY.turnOnHint) } : {})}
+        chevron
+        disabled={row === "off" || !canSubmit}
+        onPress={() => navigation.push("ReportProblem", { environmentId, area: "tandem" })}
+      />
+    </GroupedSection>
+  );
 }
 
 function ProblemReportsSection(props: {

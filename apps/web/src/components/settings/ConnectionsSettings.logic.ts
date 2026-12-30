@@ -233,7 +233,16 @@ export function parseRemotePairingFields(
   if (!host) {
     throw new Error(resolve(msg("Enter a backend host.")));
   }
-  if (!pairingCode) {
+  const normalizedHost = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(host) ? host : `https://${host}`;
+  const isTailscaleHost = (() => {
+    try {
+      const parsed = new URL(normalizedHost);
+      return parsed.protocol === "https:" && parsed.hostname.toLowerCase().endsWith(".ts.net");
+    } catch {
+      return false;
+    }
+  })();
+  if (!pairingCode && !isTailscaleHost) {
     throw new Error(resolve(msg("Enter a pairing code.")));
   }
   return { host, pairingCode };

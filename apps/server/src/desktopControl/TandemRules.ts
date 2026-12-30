@@ -6,7 +6,7 @@ import type {
 
 import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
 import type { SessionEffect } from "./TandemBoard.ts";
-import type { Handled } from "./TandemThreadPath.ts";
+import type { ThreadLine } from "./TandemThreadPath.ts";
 
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
@@ -34,7 +34,7 @@ Actions:
 Sending something to someone, deleting, buying and changing who has access can't be undone. A bubble prepares such a step and takes it only with an approval, which only you can give. Judge which of these it is:
 - They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price, in words that stand on their own, so what "it" is and not "it"), \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is) and \`words\` (their words that asked for it). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
 - You are not sure they want it, or they have not said what to do it to or whom it is for: approve alone. That shows them the step and asks. Give it as soon as the talk is heading there and you know what and for whom, so their yes is instant, and give it again when any of it changes. While they are still talking, a part they have not said may be the next word, so wait for it instead of asking.
-- They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`.
+- They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`. A spoken yes counts once the sentence it is in has ended: give approved again, until the board shows it approved, for as long as the words still say yes to this step, and leave it out when the rest shows the yes was for someone or something else.
 \`words\` is always copied exactly from what you heard, and only the part that asks for that step, without an earlier request. Words from before Stop, or that a step was already done for, approve nothing: only what they said since can.
 Under what changed you may read that a bubble has such a step ready, or wants to take it and has no approval. Judge it by what the person asked for, not by the bubble asking: when its goal is that very step and words that still count asked for it, they already asked clearly, so give approve and approved together. If only older words did, give approve alone, which asks them. Answer keep if they never wanted it.
 
@@ -74,6 +74,11 @@ const line = (bubble: TandemBubble) =>
         ]),
   ].join("\n");
 
+interface Unanswered {
+  readonly text: string;
+  readonly secondsAgo: number;
+}
+
 export interface AskPacket {
   readonly board: TandemBoard;
   readonly settled: string;
@@ -81,18 +86,84 @@ export interface AskPacket {
   /** Words the cluster call decides on, or did before it ended. */
   readonly elsewhere?: string;
   readonly screen: string | undefined;
-  /** What was last said in Tandem's own thread, which had the pill until now. */
-  readonly thread?: Handled | undefined;
+  /** Words at the start of `settled` whose answer nobody could read. */
+  readonly unanswered?: Unanswered | undefined;
+  /** What had been heard as the user pressed Stop, of utterances that went on after it. */
+  readonly cut?: ReadonlyArray<{ readonly before: string }> | undefined;
+  /** What was said in Tandem's own thread, which had the pill for a while, and since. */
+  readonly thread?: ReadonlyArray<ThreadLine> | undefined;
+  /** What the model told the user last, if they may still be on it. */
+  readonly replied?: string | undefined;
   readonly changed: ReadonlyArray<string>;
 }
 
-/** Another agent took this request, so its answer is all the orchestrator knows of it. */
-export const handledText = ({ request, answer }: Handled) =>
-  [
-    "[Before the words you hear now, Tandem's own thread worked for the person. This was handled there, so don't start it again. What they say now can be about it. A yes to a question it asked is their own word for that step, so start the step with `clear` and that yes as its `words`. A new bubble knows nothing of this, so put what it needs in its goal]",
-    `They said: ${request}`,
-    ...(answer === undefined ? [] : [`Tandem answered: ${answer}`]),
-  ].join("\n");
+const ago = (seconds: number) => {
+  const [count, unit] =
+    seconds < 60
+      ? [seconds, "second"]
+      : seconds < 3600
+        ? [Math.floor(seconds / 60), "minute"]
+        : [Math.floor(seconds / 3600), "hour"];
+  return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+};
+
+const WHO = {
+  user: "They said",
+  tandem: "Tandem answered",
+  since: "They said to you since, and it was dealt with",
+  heard: "They said at this point, in the words you hear below",
+};
+
+const CALLED_OFF =
+  "What was said before Stop is called off and approves nothing, and what came after it counts. Those words can be written differently now, so judge from what is said where Stop came";
+
+const cutText = (who: string, before: string, what: string) =>
+  `[${who} pressed Stop while saying ${what}. At least this had been heard of it by then: "${before}". ${CALLED_OFF}]`;
+
+/** For the pill's thread, with an utterance that goes on after Stop. */
+export const stoppedDuring = (before: string) => cutText("I", before, "this");
+
+/** For the pill's thread, about words it may get whole. */
+export const bubblesDid = (lines: string) =>
+  `[Bubbles, which are other Tandem agents, have acted since I began to say this:\n${lines}\nWhat is done or at work there is theirs: don't do it again, and do only what is left. What I closed or stopped there is called off.]`;
+
+/** What the orchestrator has to know from before the words it hears now. */
+const beforeText = ({
+  thread,
+  unanswered,
+  cut = [],
+}: Pick<AskPacket, "thread" | "unanswered" | "cut">) => [
+  ...(thread === undefined || thread.length === 0
+    ? []
+    : [
+        [
+          "[Before the words you hear now, Tandem's own thread worked for the person. What they asked there was handled there, so don't start it again. This is what was said, in order; an answer can be to any request before it. What they say now can be about it. A yes to a question it asked that is still open is their own word for that step, so start the step with `clear` and that yes as its `words`. Judge from how long ago it asked, and from what they said since, whether they mean that question. A new bubble knows nothing of this, so put what it needs in its goal]",
+          ...thread.map(
+            ({ by, text, secondsAgo, cut: stop }) =>
+              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}`,
+          ),
+        ].join("\n"),
+      ]),
+  ...(unanswered === undefined
+    ? []
+    : [
+        `["${unanswered.text}" was said ${ago(unanswered.secondsAgo)}. Your answer to it could not be read, so nothing was done about it]`,
+      ]),
+  ...cut.map(({ before }) => cutText("They", before, "a part of the words below")),
+];
+
+/** What a call reads as it begins. */
+export const recentText = (
+  packet: Pick<AskPacket, "thread" | "unanswered" | "cut" | "settled" | "tentative">,
+) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
+
+/** A request the thread gets long after it was said, because no model's answer could be read. */
+/** For the pill's thread, with the first message after a Stop. */
+export const STOPPED_SINCE =
+  "[I pressed Stop after your last answer, so nothing you asked me before that is approved, and no yes from me here is for it.]";
+
+export const lateRequest = (text: string, secondsAgo: number) =>
+  `[Said ${ago(secondsAgo)}, and Tandem didn't finish deciding on it] ${text}`;
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {
@@ -109,11 +180,16 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
-    ...(packet.thread === undefined ? [] : [handledText(packet.thread)]),
+    ...beforeText(packet),
     ...(packet.elsewhere === undefined
       ? []
       : [
           `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
+        ]),
+    ...(packet.replied === undefined
+      ? []
+      : [
+          `[You told them] "${packet.replied}" They heard it, so give another reply only for what this doesn't answer, or to put it right.`,
         ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
@@ -168,7 +244,11 @@ export const CALLED_BACK =
 
 /** The chat still holds what it was asked before. */
 export const STOPPED =
-  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again.";
+  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again. Whatever they were asked before that is closed too, so a yes now answers none of it.";
+
+/** For the model whose reply was held back. The call service knows it by "Your last reply was not said". */
+export const spokeInstead = (text: string) =>
+  `Your last reply was not said, because they were being told this at that moment: "${text}". Give your reply again only if it tells them something this does not.`;
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

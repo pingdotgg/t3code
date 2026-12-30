@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   EMPTY_TRANSCRIPT,
+  cutAt,
   groundOf,
   hear,
   heardOf,
@@ -15,6 +16,8 @@ const say = (
   at: number,
   extra: { readonly id?: string; readonly final?: boolean } = {},
 ) => hear(transcript, { id: extra.id ?? "u1", text, final: extra.final ?? false, at });
+
+const NO_STOP = { at: -Infinity, cuts: new Map() };
 
 describe("TandemTranscript", () => {
   it("reports where a rewrite begins, so earlier decisions know their words changed", () => {
@@ -41,13 +44,13 @@ describe("TandemTranscript", () => {
     let current = say(EMPTY_TRANSCRIPT, "open Stripe", 0).transcript;
     current = say(current, "open Stripe and", 100).transcript;
     current = say(current, "open Stripe and check", 200).transcript;
-    expect(recentWords(current, 200, { after: -Infinity })).toEqual({
+    expect(recentWords(current, 200, { stop: NO_STOP })).toMatchObject({
       settled: "open Stripe",
       tentative: "and check",
     });
     expect(heardOf(current, 0)).toMatchObject({ settled: 2, tentative: true });
     const done = say(current, "open Stripe and check it", 300, { final: true }).transcript;
-    expect(recentWords(done, 300, { after: -Infinity })).toEqual({
+    expect(recentWords(done, 300, { stop: NO_STOP })).toMatchObject({
       settled: "open Stripe and check it",
       tentative: "",
     });
@@ -95,5 +98,23 @@ describe("TandemTranscript", () => {
     const old = say(EMPTY_TRANSCRIPT, "good morning", 0, { final: true }).transcript;
     const { transcript } = say(old, "tell Sam I’m late", 100, { id: "u2", final: true });
     expect(groundOf(transcript, "tell Sam I'm late", 6, 50, [], 200)).toMatchObject({ said: 100 });
+  });
+
+  it("approves nothing with words that recognition moved past a Stop", () => {
+    const heard = say(EMPTY_TRANSCRIPT, "email Kim at five thirty", 100).transcript;
+    const ground = (text: string, since: number) =>
+      groundOf(
+        cutAt(say(heard, text, 300, { final: true }).transcript, {
+          at: 200,
+          cuts: new Map([["u1", { before: "email Kim at five thirty", since }]]),
+        }),
+        "delete the report",
+        20,
+        200,
+        [],
+        400,
+      );
+    expect(ground("Email Kim at 5:30 don't delete the report", 0)).toBeUndefined();
+    expect(ground("Email Kim at five thirty, delete the report", 3)).toMatchObject({ said: 300 });
   });
 });

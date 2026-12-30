@@ -21,7 +21,7 @@ export type ToolCountField = (typeof TOOL_COUNT_FIELDS)[keyof typeof TOOL_COUNT_
 
 const RENDERER_GONE_REASONS: ReadonlyArray<string> = DESKTOP_RENDERER_GONE_REASONS;
 
-type Check = (value: unknown) => unknown;
+export type Check = (value: unknown) => unknown;
 type Fields = Readonly<Record<string, Check>>;
 
 interface EventSpec {
@@ -45,19 +45,19 @@ const APP_FRAME =
   /^(?:(?:apps|packages)\/[a-z0-9-]{1,40}\/src\/[A-Za-z0-9_./-]{1,160}|(?:dist|assets)\/[A-Za-z0-9._-]{1,120})(?::\d{1,7})?$/;
 const FEEDBACK_SUBJECT = /^[A-Za-z0-9_.:-]{1,64}(?: [A-Za-z0-9_-]{1,32}){0,3}$/;
 
-const matches =
+export const matches =
   (shape: RegExp): Check =>
   (value) =>
     typeof value === "string" && shape.test(value) && !value.includes("..") ? value : undefined;
 const token = matches(TOKEN);
 const version = matches(/^\d{1,5}(?:\.\d{1,5}){1,3}(?:[-+][0-9A-Za-z.]{1,32})?$/);
 const label = matches(LABEL);
-const bool: Check = (value) => (typeof value === "boolean" ? value : undefined);
-const count: Check = (value) =>
+export const bool: Check = (value) => (typeof value === "boolean" ? value : undefined);
+export const count: Check = (value) =>
   Number.isSafeInteger(value) && (value as number) >= 0 ? value : undefined;
 const amount: Check = (value) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-const oneOf = (...values: ReadonlyArray<string>): Check => {
+export const oneOf = (...values: ReadonlyArray<string>): Check => {
   const allowed = new Set(values);
   return (value) => (typeof value === "string" && allowed.has(value) ? value : undefined);
 };

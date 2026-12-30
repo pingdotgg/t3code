@@ -136,6 +136,8 @@ export interface CallSource extends Pick<DecisionSource, "path" | "stop"> {
   readonly take: (said: HelperCall) => Effect.Effect<void>;
   readonly lines: Stream.Stream<CallLine>;
   readonly tell: (frame: TandemCallClientFrame) => Effect.Effect<void>;
+  /** The board is as Stop left it, which closed every question from before. */
+  readonly tellStopped: Effect.Effect<void>;
   readonly listening: (on: boolean) => Effect.Effect<void>;
   /** The session has this version of the call's words. `worth`: they need a decision. */
   readonly heard: (rev: number, worth: boolean) => Effect.Effect<void>;
@@ -271,16 +273,20 @@ export const make = Effect.gen(function* () {
       });
     }).pipe(telling.withPermits(1));
 
-    const tell = Effect.fnUntraced(function* (frame?: TandemCallClientFrame) {
+    const tell = Effect.fnUntraced(function* (news: TandemCallClientFrame | "stopped" | undefined) {
       const call = yield* Ref.get(current);
       if (call?.board === undefined) return;
       const board = (yield* hooks.board).bubbles.map(callBubble);
       const { changed, removed } = boardChanges(call.board, board);
-      if (changed.length > 0 || removed.length > 0) {
+      if (changed.length > 0 || removed.length > 0 || news === "stopped") {
         yield* change(call.id, (now) => ({ ...now, board }));
-        yield* say({ callId: call.id, frame: { type: "board", changed, removed } });
+        const update = { type: "board" as const, changed, removed };
+        yield* say({
+          callId: call.id,
+          frame: news === "stopped" ? { ...update, stopped: true } : update,
+        });
       }
-      if (frame !== undefined) yield* say({ callId: call.id, frame });
+      if (news !== undefined && news !== "stopped") yield* say({ callId: call.id, frame: news });
     }, telling.withPermits(1));
 
     /** A grant for the account bound now: one asked for as that changed can be for the last. */
@@ -377,7 +383,7 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.forkScoped);
 
     yield* hooks.boards.pipe(
-      Stream.runForEach(() => tell()),
+      Stream.runForEach(() => tell(undefined)),
       Effect.forkScoped,
     );
 
@@ -455,6 +461,7 @@ export const make = Effect.gen(function* () {
       listening: want,
       settled: greet,
       tell,
+      tellStopped: tell("stopped"),
       heard: Effect.fnUntraced(function* (rev, worth) {
         const now = yield* Clock.currentTimeMillis;
         yield* Ref.update(current, (call) =>

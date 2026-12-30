@@ -29,7 +29,7 @@ import { ActionRow, FieldRow, SettingsPage } from "./controls.tsx";
 
 /** apps/mobile's ReportProblemSheet: what the person saw, sent to TruSphere Work. */
 export function ReportProblemScreen() {
-  const { environmentId } = useRoute().params as SettingsRoutes["ReportProblem"];
+  const { environmentId, area } = useRoute().params as SettingsRoutes["ReportProblem"];
   const m = useMessages();
   const navigation = useNavigation();
   // One id for this sheet, so a retry is the same report.
@@ -50,7 +50,10 @@ export function ReportProblemScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.submitProblemReport,
-      { environmentId, input: { reportId, note, detected: null } },
+      {
+        environmentId,
+        input: { reportId, note, detected: null, ...(area === undefined ? {} : { area }) },
+      },
       { reportFailure: false },
     );
     inFlight.current = false;
@@ -65,7 +68,13 @@ export function ReportProblemScreen() {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        title={{ text: m(PROBLEM_REPORT_COPY.reportTitle) }}
+        title={{
+          text: m(
+            area === "tandem"
+              ? PROBLEM_REPORT_COPY.tandemReportTitle
+              : PROBLEM_REPORT_COPY.reportTitle,
+          ),
+        }}
         {...(sent === null
           ? {
               confirm: {
