@@ -80,9 +80,18 @@ class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeE
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
+function parseSvgXml(xml: string): JsxAST | null {
+  try {
+    return parse(xml, inlineStyles);
+  } catch {
+    // css-select rejects some valid CSS (e.g. namespace selectors); render without the stylesheet.
+    return parse(xml);
+  }
+}
+
 function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
   const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
-  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
+  const ast = parseSvgXml(resolveSvgColorScheme(xml, scheme));
   if (!ast) throw new Error("SVG has no root element");
   // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
   if (!ast.props.viewBox) {
@@ -173,7 +182,12 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       {props.tile.content.kind === "svg" ? (
         <SvgAst
           ast={props.tile.content.ast}
-          override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
+          override={{
+            ref: capture,
+            width: TILE_SIZE,
+            height: TILE_SIZE,
+            style: { width: TILE_SIZE, height: TILE_SIZE },
+          }}
         />
       ) : (
         <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
