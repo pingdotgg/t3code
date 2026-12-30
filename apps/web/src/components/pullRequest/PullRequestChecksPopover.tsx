@@ -24,45 +24,12 @@ import { groupPullRequestChecks } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
+  pullRequestChecksState,
   pullRequestCheckStatusLabel,
   pullRequestChecksStatePresentation,
   summarizePullRequestChecks,
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-// Fetch only on open to avoid per-row requests.
-function LazyChecksBody({
-  environmentId,
-  reference,
-  threadRef,
-}: {
-  environmentId: EnvironmentId;
-  reference: PullRequestRef;
-  threadRef: ScopedThreadRef | null;
-}) {
-  const gt = useGT();
-  const detailQuery = useEnvironmentQuery(
-    pullRequestEnvironment.detail({ environmentId, input: reference }),
-    useMessages(),
-  );
-  if (detailQuery.error !== null) {
-    return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
-  }
-  if (detailQuery.data === null) {
-    return (
-      <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
-      </p>
-    );
-  }
-  return (
-    <ChecksBody
-      checks={detailQuery.data.checks}
-      unavailable={detailQuery.data.checksUnavailable}
-      threadRef={threadRef}
-    />
-  );
-}
 
 function ChecksBody({
   checks,
@@ -163,7 +130,7 @@ export function PullRequestChecksPopover({
   checksState,
   checks,
   stale = false,
-  unavailable = false,
+  unavailable: checksUnavailable = false,
   environmentId,
   reference,
   threadRef = null,
@@ -173,7 +140,7 @@ export function PullRequestChecksPopover({
   className,
   render,
 }: {
-  checksState: PullRequestChecksState;
+  checksState: PullRequestChecksState | null;
   checks?: ReadonlyArray<PullRequestCheck>;
   stale?: boolean;
   unavailable?: boolean | undefined;
@@ -190,9 +157,24 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
-  const title = unavailable ? resolve(msg("Unavailable")) : presentation.label;
-  const StatusIcon = unavailable ? CircleDotIcon : presentation.Icon;
+  const [open, setOpen] = useState(false);
+  // Fetch only on open to avoid per-row requests.
+  const detailAtom =
+    open && checks === undefined && environmentId !== undefined && reference !== undefined
+      ? pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } })
+      : null;
+  const detail = useEnvironmentQuery(detailAtom, resolve);
+  const lazyDetail = detailAtom === null ? null : detail.data;
+  const lazyError = detailAtom === null ? null : detail.error;
+  const rows = checks ?? lazyDetail?.checks;
+  const unavailable =
+    checksUnavailable || lazyError !== null || lazyDetail?.checksUnavailable === true;
+  const rollup = lazyDetail === null ? checksState : pullRequestChecksState(lazyDetail.checks);
+  const presentation = rollup === null ? null : pullRequestChecksStatePresentation(rollup, resolve);
+  const title = unavailable
+    ? resolve(msg("Unavailable"))
+    : (presentation?.label ?? gt`No checks reported`);
+  const StatusIcon = unavailable ? CircleDotIcon : (presentation?.Icon ?? CircleDotIcon);
   const summary =
     unavailable || checks === undefined || stale
       ? null
@@ -204,6 +186,7 @@ export function PullRequestChecksPopover({
   return (
     <Popover
       onOpenChange={(open, details) => {
+        setOpen(open);
         if (!open || !details.trigger) return;
         // The initial loading row can fit below the trigger even when the expanded checks cannot.
         const view = details.trigger.ownerDocument.defaultView;
@@ -241,7 +224,7 @@ export function PullRequestChecksPopover({
         onClick={(event) => event.stopPropagation()}
       >
         {variant === "count" &&
-        checksState === "pending" &&
+        rollup === "pending" &&
         !stale &&
         !unavailable &&
         checks !== undefined &&
@@ -252,13 +235,13 @@ export function PullRequestChecksPopover({
             aria-hidden
             className={cn(
               label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
-              !unavailable && presentation.toneClassName,
+              !unavailable && presentation?.toneClassName,
             )}
           />
         )}
         {label !== undefined && variant === "icon" ? (
           <>
-            {label}
+            {unavailable ? <span className="truncate">{title}</span> : label}
             <span className="sr-only">{gt`Checks: ${{ summary: title }}`}</span>
           </>
         ) : null}
@@ -279,16 +262,14 @@ export function PullRequestChecksPopover({
           <p className="text-muted-foreground text-xs">
             <T>Check details are out of date. Refresh the pull request to update them.</T>
           </p>
-        ) : checks !== undefined ? (
-          !unavailable || checks.length > 0 ? (
-            <ChecksBody checks={checks} unavailable={unavailable} threadRef={threadRef} />
+        ) : lazyError !== null ? (
+          <p className="text-muted-foreground text-xs">{lazyError}</p>
+        ) : rows !== undefined ? (
+          !unavailable || rows.length > 0 ? (
+            <ChecksBody checks={rows} unavailable={unavailable} threadRef={threadRef} />
           ) : null
-        ) : environmentId !== undefined && reference !== undefined ? (
-          <LazyChecksBody
-            environmentId={environmentId}
-            reference={reference}
-            threadRef={threadRef}
-          />
+        ) : detail.isPending ? (
+          <p className="text-muted-foreground text-xs">{gt`Loading checks…`}</p>
         ) : null}
       </PopoverPopup>
     </Popover>

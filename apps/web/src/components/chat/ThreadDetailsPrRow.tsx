@@ -205,7 +205,8 @@ export function ThreadDetailsPrRow({
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
+  const checksState =
+    detail === null || detail.checksUnavailable ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
@@ -243,7 +244,7 @@ export function ThreadDetailsPrRow({
   };
 
   const startFixChecks = () => {
-    if (detail === null) return;
+    if (detail === null || detail.checksUnavailable) return;
     handOff(
       "findings",
       buildFixFindingsHandoff({
@@ -587,7 +588,11 @@ export function ThreadDetailsPrRow({
     </SharedTooltipTrigger>
   );
 
-  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const showChecks =
+    detail !== null &&
+    (checksRollup !== null || detail.checksUnavailable === true) &&
+    !conflicting &&
+    !detail.isDraft;
 
   return (
     <>
@@ -598,7 +603,7 @@ export function ThreadDetailsPrRow({
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
             </span>
-            {showChecks && checksRollup !== null ? (
+            {showChecks ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
                 checks={detail.checks}
@@ -607,7 +612,11 @@ export function ThreadDetailsPrRow({
                 render={
                   <ThreadDetailsControl
                     part="checks"
-                    tone={checksRollup === "failing" ? "destructive" : "default"}
+                    tone={
+                      !detail.checksUnavailable && checksRollup === "failing"
+                        ? "destructive"
+                        : "default"
+                    }
                   />
                 }
               />

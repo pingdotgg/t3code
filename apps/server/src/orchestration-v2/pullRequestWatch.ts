@@ -542,7 +542,8 @@ export function evaluatePullRequestWatch(
           awaitingBaseline: "checks" as const,
         }),
       checksAwaitedSince,
-      checksPending,
+      // A rerun clears the answer. An unread reply cannot replace it with a settled one.
+      ...(unread && watch.checksPending === undefined && !checksPending ? {} : { checksPending }),
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },

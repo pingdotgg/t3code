@@ -4097,10 +4097,19 @@ const make = Effect.gen(function* () {
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
       if (detail.value.value.checksUnavailable) return yield* read;
-      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      const {
+        state,
+        checks,
+        headSha,
+        baseBranch,
+        observedAt = askedAt,
+        workflowApprovalsRequired,
+      } = detail.value.value;
       return {
         state,
         checks,
+        ...(headSha === undefined ? {} : { headSha }),
+        baseBranch,
         observedAt,
         [checksAskedAt]: askedAt,
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
@@ -4200,6 +4209,8 @@ const make = Effect.gen(function* () {
               yield* Cache.set(checksCache, key, {
                 state: value.state,
                 checks: value.checks,
+                ...(value.headSha === undefined ? {} : { headSha: value.headSha }),
+                baseBranch: value.baseBranch,
                 observedAt: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
@@ -5068,11 +5079,13 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const readChecks: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks === undefined
+      ? project.api.getChangeRequest(ref)
+      : project.api.getChangeRequestChecks(ref);
+    const { checks } = yield* readChecks.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined

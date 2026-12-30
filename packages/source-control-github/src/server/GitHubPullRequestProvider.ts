@@ -614,9 +614,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+        Effect.map(({ state, checks, headSha, baseBranch, workflowApprovalsRequired }) => ({
           state,
           checks,
+          ...(headSha == null ? {} : { headSha }),
+          ...(baseBranch === undefined ? {} : { baseBranch }),
           ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
         })),
         Effect.mapError(fail("getChangeRequestChecks")),

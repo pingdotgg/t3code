@@ -10,6 +10,15 @@ export function resolvePullRequestDetailChecks(
   checksAreNewer: boolean,
 ): PullRequestDetail | null {
   if (detail === null || checks === null) return detail;
+  // A fallback overview may already describe a different revision than a checks poll.
+  if (
+    detail.checksUnavailable &&
+    (detail.headSha === undefined ||
+      checks.headSha !== detail.headSha ||
+      checks.baseBranch !== detail.baseBranch)
+  ) {
+    return detail;
+  }
   const newer =
     detail.observedAt !== undefined && checks.observedAt !== undefined
       ? checks.observedAt >= detail.observedAt

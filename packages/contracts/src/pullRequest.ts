@@ -768,6 +768,8 @@ export type PullRequestDetail = typeof PullRequestDetail.Type;
 
 export const PullRequestChecks = Schema.Struct({
   observedAt: Schema.optional(Schema.Finite),
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  baseBranch: Schema.optional(GitRefName),
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),

@@ -1639,6 +1639,7 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "state"
   | "headSha"
   | "headBranch"
+  | "baseBranch"
   | "headRepositoryOwner"
   | "isCrossRepository"
   | "checks"
@@ -1658,6 +1659,7 @@ export function toPullRequestChecksRead(
   return {
     state: toState(pr),
     headSha: page.headSha,
+    baseBranch: page.baseBranch,
     ...(page.mergeSha === null ? {} : { checksMergeSha: page.mergeSha }),
     headBranch: pr.headRefName,
     headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),

@@ -74,6 +74,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
     input: ProviderRepositoryRef & { readonly number: number },
     read: Effect.Effect<
       Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
+        baseBranch?: string;
         workflowApprovalsRequired?: number;
         checksMergeSha?: string;
       },
@@ -197,6 +198,8 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           const value = {
             state: fresh.state,
             checks: fresh.checks,
+            ...(fresh.headSha == null ? {} : { headSha: fresh.headSha }),
+            ...(fresh.baseBranch === undefined ? {} : { baseBranch: fresh.baseBranch }),
             ...(fresh.workflowApprovalsRequired === undefined
               ? {}
               : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),
