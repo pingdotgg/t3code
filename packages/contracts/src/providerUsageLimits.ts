@@ -42,6 +42,8 @@ export const ServerProviderResetCredits = Schema.Struct({
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),
+  /** When the provider last confirmed these credits; absent when read with the usage windows. */
+  checkedAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 

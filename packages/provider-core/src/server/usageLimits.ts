@@ -94,6 +94,16 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   return reports;
 }
 
+/** Credits keep their own read time when newer windows move the snapshot's `checkedAt`. */
+function datedResetCredits(
+  limits: ServerProviderUsageLimits | undefined,
+): Pick<ServerProviderUsageLimits, "resetCredits"> {
+  const credits = limits?.resetCredits;
+  return credits
+    ? { resetCredits: { ...credits, checkedAt: credits.checkedAt ?? limits.checkedAt } }
+    : {};
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -134,7 +144,7 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+    ...datedResetCredits(previous),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
@@ -199,9 +209,19 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return {
+        ...probed,
+        ...datedResetCredits(probed),
+        checkedAt: published.checkedAt,
+        windows,
+      };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      ...datedResetCredits(probed),
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+    };
   }
   return probed;
 }
