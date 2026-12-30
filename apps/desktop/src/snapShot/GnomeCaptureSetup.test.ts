@@ -104,12 +104,12 @@ it.each([
   if (content === undefined) await NodeFSP.rm(damagedFile);
   else await NodeFSP.writeFile(damagedFile, content);
   await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
-  const { setup } = fixture({ state: 1, version: 3 });
+  const { setup } = fixture({ state: 2, version: 3 });
   expect((await setup.state()).status).toBe("update-required");
 
   await setup.perform("install-extension");
 
-  expect((await setup.state()).status).toBe("enabled");
+  expect((await setup.state()).status).toBe("disabled");
   const backups = NodePath.join(dataHome, "t3code/extension-backups");
   const [backup] = await NodeFSP.readdir(backups);
   expect(
@@ -123,8 +123,8 @@ it("uses a linked extension but never replaces it when damaged", async () => {
   await NodeFSP.cp(bundle, linked, { recursive: true });
   await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
   await NodeFSP.symlink(linked, installedPath());
-  const { setup } = fixture({ state: 1, version: 3 });
-  expect((await setup.state()).status).toBe("enabled");
+  const { setup } = fixture({ state: 2, version: 3 });
+  expect((await setup.state()).status).toBe("disabled");
 
   await NodeFSP.rm(NodePath.join(linked, "extension.js"));
   expect((await setup.state()).status).toBe("error");
@@ -133,12 +133,25 @@ it("uses a linked extension but never replaces it when damaged", async () => {
   setup.close();
 });
 
-it("does not downgrade a damaged extension that GNOME reports as newer", async () => {
-  await installGnomeCaptureBundle({ bundle, dataHome });
-  const metadata = NodePath.join(installedPath(), "metadata.json");
-  await NodeFSP.writeFile(metadata, "{broken");
-  const { setup } = fixture({ state: 1, version: 4 });
-  await expect(setup.perform("install-extension")).rejects.toThrow("A newer extension");
-  expect(await NodeFSP.readFile(metadata, "utf8")).toBe("{broken");
-  setup.close();
-});
+it.each([
+  ["unreadable metadata, newer in GNOME", "metadata.json", "{broken", { state: 2, version: 4 }],
+  ["missing payload, newer in GNOME", "extension.js", undefined, { state: 2, version: 4 }],
+  [
+    "incomplete metadata naming a newer version",
+    "metadata.json",
+    JSON.stringify({ uuid: GNOME_CAPTURE_UUID, version: 4 }),
+    {},
+  ],
+] as const)(
+  "does not downgrade a damaged extension (%s)",
+  async (_label, file, content, options) => {
+    await installGnomeCaptureBundle({ bundle, dataHome });
+    const damagedFile = NodePath.join(installedPath(), file);
+    if (content === undefined) await NodeFSP.rm(damagedFile);
+    else await NodeFSP.writeFile(damagedFile, content);
+    const { setup } = fixture(options);
+    await expect(setup.perform("install-extension")).rejects.toThrow("A newer extension");
+    expect(await NodeFSP.readFile(damagedFile, "utf8").catch(() => undefined)).toBe(content);
+    setup.close();
+  },
+);

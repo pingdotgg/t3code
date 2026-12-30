@@ -3,6 +3,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { Message, sessionBus, type MessageBus, type MessageLike } from "dbus-next";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { DesktopCaptureExtensionState } from "@t3tools/contracts/ipc";
 
@@ -31,6 +32,10 @@ const Metadata = Schema.Struct({
   "shell-version": Schema.Array(Schema.String),
 });
 const decodeMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(Metadata));
+const decodeMetadataOption = Schema.decodeUnknownOption(Schema.fromJsonString(Metadata));
+const decodeVersionOption = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.Number })),
+);
 
 const NON_DIRECTORY_MESSAGE =
   "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.";
@@ -38,11 +43,11 @@ const NEWER_DAMAGED_MESSAGE =
   "A newer extension is installed, but its files are incomplete or damaged. Update T3 Code or manage it in GNOME Extensions instead.";
 
 type SetupPaths = { readonly bundle: string; readonly dataHome: string };
+type InstalledMetadata = { readonly complete: boolean; readonly version: number | undefined };
 type InstalledBundle =
   | { readonly kind: "missing" }
   | { readonly kind: "non-directory" }
-  | { readonly kind: "damaged"; readonly linked: boolean; readonly version: number | undefined }
-  | { readonly kind: "valid"; readonly linked: boolean; readonly version: number };
+  | { readonly kind: "damaged" | "valid"; readonly linked: boolean };
 
 const UNRESOLVED_PATH_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EISDIR"]);
 
@@ -55,34 +60,34 @@ function gnomeCaptureTarget(dataHome: string) {
   return NodePath.join(dataHome, "gnome-shell", "extensions", GNOME_CAPTURE_UUID);
 }
 
-async function readInstalledVersion(target: string) {
+// Incomplete metadata can still name a version, which the downgrade guards need.
+async function readInstalledMetadata(target: string): Promise<InstalledMetadata> {
   const raw = await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8").catch(
     ignoreUnresolvedPath,
   );
-  if (raw === undefined) return undefined;
-  try {
-    return decodeMetadata(raw).version;
-  } catch {
-    return undefined;
-  }
+  return {
+    complete: Option.isSome(decodeMetadataOption(raw)),
+    version: Option.getOrUndefined(decodeVersionOption(raw))?.version,
+  };
 }
 
-async function inspectInstalledBundle(target: string): Promise<InstalledBundle> {
+async function inspectInstalledBundle(
+  target: string,
+  metadata: InstalledMetadata,
+): Promise<InstalledBundle> {
   const entry = await NodeFSP.lstat(target).catch(ignoreUnresolvedPath);
   if (!entry) return { kind: "missing" };
   const linked = entry.isSymbolicLink();
   const directory = linked ? await NodeFSP.stat(target).catch(ignoreUnresolvedPath) : entry;
   if (!directory?.isDirectory()) return { kind: "non-directory" };
 
-  const [version, ...files] = await Promise.all([
-    readInstalledVersion(target),
-    ...GNOME_CAPTURE_FILES.map((name) =>
+  const files = await Promise.all(
+    GNOME_CAPTURE_FILES.map((name) =>
       NodeFSP.stat(NodePath.join(target, name)).catch(ignoreUnresolvedPath),
     ),
-  ]);
-  return version !== undefined && files.every((file) => file?.isFile())
-    ? { kind: "valid", linked, version }
-    : { kind: "damaged", linked, version };
+  );
+  const valid = metadata.complete && files.every((file) => file?.isFile());
+  return { kind: valid ? "valid" : "damaged", linked };
 }
 
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
@@ -96,8 +101,8 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
   if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
     throw new Error(NON_DIRECTORY_MESSAGE);
   if (existing) {
-    const installedVersion = await readInstalledVersion(target);
-    if (installedVersion !== undefined && installedVersion > metadata.version)
+    const installed = await readInstalledMetadata(target);
+    if ((installed.version ?? 0) > metadata.version)
       throw new Error("A newer extension is installed. Update T3 Code instead of replacing it.");
   }
   const staged = await NodeFSP.mkdtemp(NodePath.join(parent, ".t3-capture-install-"));
@@ -177,7 +182,8 @@ export class GnomeCaptureSetup {
 
   async state(): Promise<DesktopCaptureExtensionState> {
     try {
-      const [properties, info, bundled, installed] = await Promise.all([
+      const target = gnomeCaptureTarget(this.paths.dataHome);
+      const [properties, info, bundled, metadata] = await Promise.all([
         this.call({
           interface: "org.freedesktop.DBus.Properties",
           member: "GetAll",
@@ -193,7 +199,7 @@ export class GnomeCaptureSetup {
         NodeFSP.readFile(NodePath.join(this.paths.bundle, "metadata.json"), "utf8").then(
           decodeMetadata,
         ),
-        inspectInstalledBundle(gnomeCaptureTarget(this.paths.dataHome)),
+        readInstalledMetadata(target),
       ]);
       const major = properties.ShellVersion.value.split(".")[0]!;
       if (!bundled["shell-version"].includes(major))
@@ -201,16 +207,20 @@ export class GnomeCaptureSetup {
           status: "unsupported",
           message: `The bundled extension supports GNOME ${bundled["shell-version"].join(", ")}. This session runs GNOME ${major}.`,
         };
+      const installedVersion = metadata.version ?? info.version?.value ?? 0;
+      const outdated = installedVersion < bundled.version;
+      // Settings refreshes on every window focus, so a running, current extension skips the file checks.
+      const installed: InstalledBundle =
+        info.state?.value === 1 && metadata.complete && !outdated
+          ? { kind: "valid", linked: false }
+          : await inspectInstalledBundle(target, metadata);
       if (installed.kind === "non-directory")
         return { status: "error", message: NON_DIRECTORY_MESSAGE };
-      const installedVersion =
-        (installed.kind === "missing" ? undefined : installed.version) ?? info.version?.value ?? 0;
       const damaged = installed.kind === "damaged";
-      const outdated = installedVersion < bundled.version;
       // The installer never replaces a linked directory, so do not offer a repair or update.
       if (installed.kind !== "missing" && installed.linked && (damaged || outdated))
         return { status: "error", message: NON_DIRECTORY_MESSAGE };
-      if (damaged && installedVersion > bundled.version)
+      if (damaged && Math.max(installedVersion, info.version?.value ?? 0) > bundled.version)
         return { status: "error", message: NEWER_DAMAGED_MESSAGE };
       if (!info.state && installed.kind !== "valid")
         return {
@@ -232,7 +242,7 @@ export class GnomeCaptureSetup {
         };
       if (
         installed.kind === "valid" &&
-        (!info.state || (info.version && installed.version > info.version.value))
+        (!info.state || (info.version && installedVersion > info.version.value))
       )
         return {
           status: "restart-required",
