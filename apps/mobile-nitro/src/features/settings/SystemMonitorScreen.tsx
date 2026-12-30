@@ -21,7 +21,7 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useState } from "react";
+import { Component, type ReactNode, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -51,10 +51,40 @@ import { ProviderLibrary } from "./ProviderLibrary.tsx";
 import { StorageAnalysis } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
+class MonitorBoundary extends Component<
+  { readonly children: ReactNode; readonly problem: string; readonly retry: string },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown, info: { readonly componentStack?: string | null }) {
+    void import("./crashLog.ts")
+      .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
+      .catch(() => undefined);
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <GroupedSection problem={this.props.problem}>
+        <GroupedRow
+          title={this.props.retry}
+          icon="arrow.clockwise"
+          onPress={() => this.setState({ failed: false })}
+        />
+      </GroupedSection>
+    );
+  }
+}
+
 export function SystemMonitorScreen() {
   const m = useMessages();
   const theme = useTheme();
-  const params = useRoute().params as DetailRoutes["SystemMonitor"];
+  const params = (useRoute().params ?? {}) as DetailRoutes["SystemMonitor"];
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
@@ -62,6 +92,10 @@ export function SystemMonitorScreen() {
   const [tab, setTab] = useState<MonitorTab | "doctor" | "library">(
     params.library ? "library" : params.ports ? "ports" : "overview",
   );
+  const recovery = {
+    problem: m(msg("Host resources are unavailable.")),
+    retry: m(msg("Try again")),
+  };
   const tools = [
     { value: "doctor", label: m(msg("Doctor")) },
     { value: "library", label: m(msg("AI tools")) },
@@ -71,7 +105,13 @@ export function SystemMonitorScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("System")) }} />
-      <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      <ScrollPage
+        key={host?.[0]}
+        gap={16}
+        paddingTop={16}
+        paddingBottom={24}
+        paddingHorizontal={16}
+      >
         {!host ? (
           <GroupedSection title={m(msg("Select an environment"))}>
             {hosts.length === 0 ? (
@@ -89,12 +129,15 @@ export function SystemMonitorScreen() {
             )}
           </GroupedSection>
         ) : (
-          <Fragment key={host[0]}>
+          <>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
               <Pressable
                 disabled={hosts.length === 1}
                 layout={{ flex: 1, minHeight: 36, justifyContent: "center" }}
-                onPress={() => setSelected(null)}
+                onPress={() => {
+                  setTab("overview");
+                  setSelected(null);
+                }}
               >
                 <Text fontSize={15} fontWeight="medium" numberOfLines={1} color={theme.foreground}>
                   {host[1].entry.target.label}
@@ -113,60 +156,68 @@ export function SystemMonitorScreen() {
                 </Pressable>
               ))}
             </View>
-            <SegmentedControl
-              key="tab"
-              compact
-              options={monitorTabs.map(({ value, label }) => ({ value, label: m(label) }))}
-              selected={tab === "doctor" || tab === "library" ? undefined : tab}
-              onSelect={setTab}
-            />
+            <MonitorBoundary {...recovery}>
+              <SegmentedControl
+                compact
+                options={monitorTabs.map(({ value, label }) => ({ value, label: m(label) }))}
+                selected={tab === "doctor" || tab === "library" ? undefined : tab}
+                onSelect={setTab}
+              />
+            </MonitorBoundary>
             {tab === "overview" && (
-              <ThreadProgressCard
-                key="builds"
-                environmentId={host[0]}
-                onOpenThread={(threadId) =>
-                  navigation.push("Thread", {
-                    environmentId: host[0],
-                    threadId: ThreadId.make(threadId),
-                    title: "",
-                    subtitle: "",
-                  })
-                }
-              />
+              <MonitorBoundary {...recovery}>
+                <ThreadProgressCard
+                  environmentId={host[0]}
+                  onOpenThread={(threadId) =>
+                    navigation.push("Thread", {
+                      environmentId: host[0],
+                      threadId: ThreadId.make(threadId),
+                      title: "",
+                      subtitle: "",
+                    })
+                  }
+                />
+              </MonitorBoundary>
             )}
-            {tab === "overview" && <SonyHomeTheater key="theater" environmentId={host[0]} />}
-            {tab === "doctor" ? (
-              <EnvironmentDoctor key="doctor" environmentId={host[0]} />
-            ) : tab === "ports" ? (
-              <ListeningPorts
-                key="ports"
-                environmentId={host[0]}
-                threadId={params.environmentId === host[0] ? (params.threadId ?? null) : null}
-              />
-            ) : tab === "library" ? (
-              <ProviderLibrary
-                key="library"
-                environmentId={host[0]}
-                onOpen={(threadId) =>
-                  navigation.push("Thread", {
-                    environmentId: host[0],
-                    threadId,
-                    title: "",
-                    subtitle: "",
-                  })
-                }
-              />
-            ) : (
-              <HostResources
-                key="resources"
-                environmentId={host[0]}
-                storage={tab === "storage"}
-                processes={tab === "processes"}
-                arch={host[1].serverConfig?.environment.platform.arch}
-                onStorage={() => setTab("storage")}
-              />
+            {tab === "overview" && (
+              <MonitorBoundary {...recovery}>
+                <SonyHomeTheater environmentId={host[0]} />
+              </MonitorBoundary>
             )}
-          </Fragment>
+            <MonitorBoundary key={tab === "processes" ? "overview" : tab} {...recovery}>
+              {tab === "doctor" ? (
+                <EnvironmentDoctor key="doctor" environmentId={host[0]} />
+              ) : tab === "ports" ? (
+                <ListeningPorts
+                  key="ports"
+                  environmentId={host[0]}
+                  threadId={params.environmentId === host[0] ? (params.threadId ?? null) : null}
+                />
+              ) : tab === "library" ? (
+                <ProviderLibrary
+                  key="library"
+                  environmentId={host[0]}
+                  onOpen={(threadId) =>
+                    navigation.push("Thread", {
+                      environmentId: host[0],
+                      threadId,
+                      title: "",
+                      subtitle: "",
+                    })
+                  }
+                />
+              ) : (
+                <HostResources
+                  key="resources"
+                  environmentId={host[0]}
+                  storage={tab === "storage"}
+                  processes={tab === "processes"}
+                  arch={host[1].serverConfig?.environment?.platform?.arch}
+                  onStorage={() => setTab("storage")}
+                />
+              )}
+            </MonitorBoundary>
+          </>
         )}
       </ScrollPage>
     </View>
@@ -241,7 +292,7 @@ function HostResources({
   const refreshSeconds = useAtomValue(
     environmentPresentations.presentationsAtom,
     (hosts) =>
-      hosts.get(environmentId)?.serverConfig?.settings.systemMonitorRefreshSeconds ??
+      hosts.get(environmentId)?.serverConfig?.settings?.systemMonitorRefreshSeconds ??
       DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
   );
   const atom = storage
@@ -464,7 +515,7 @@ function Storage({
   const [mount, setMount] = useState<string | null>(null);
   const mac = useAtomValue(
     environmentPresentations.presentationsAtom,
-    (hosts) => hosts.get(environmentId)?.serverConfig?.environment.platform.os === "darwin",
+    (hosts) => hosts.get(environmentId)?.serverConfig?.environment?.platform?.os === "darwin",
   );
   const [checked, setChecked] = useState<HostResourcesSnapshot | null>(null);
   const [checking, setChecking] = useState(false);

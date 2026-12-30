@@ -26,6 +26,7 @@ import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { reducesMotion } from "../../ui/uikit.ts";
 import { Switch } from "../../ui/Switch.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -244,26 +245,27 @@ function useBuildExpansion(initial: boolean) {
     if (state === "closed") return;
     const view = ref.current;
     const opening = state === "open";
-    if (view) {
-      if (opening) {
-        view.opacity = 0;
-        view.setTranslation(0, -5, 0);
-      }
-      view.animate(opening ? 0.18 : 0.12, AnimationCurve.EaseOut, () => {
-        view.opacity = opening ? 1 : 0;
-        view.setTranslation(0, opening ? 0 : -5, 0);
-      });
+    if (!view || reducesMotion()) return;
+    if (opening) {
+      view.opacity = 0;
+      view.setTranslation(0, -5, 0);
     }
-    if (!opening) {
-      const timer = setTimeout(() => setState("closed"), 120);
-      return () => clearTimeout(timer);
-    }
+    const animator = view.animate(opening ? 0.18 : 0.12, AnimationCurve.EaseOut, () => {
+      view.opacity = opening ? 1 : 0;
+      view.setTranslation(0, opening ? 0 : -5, 0);
+    });
+    animator.startAnimation();
+    const timer = opening ? undefined : setTimeout(() => setState("closed"), 120);
+    return () => {
+      clearTimeout(timer);
+      animator.stopAnimation(true);
+    };
   }, [state]);
   return {
     ref,
     expanded: state === "open",
     visible: state !== "closed",
-    toggle: () => setState(state === "open" ? "closing" : "open"),
+    toggle: () => setState(state === "open" ? (reducesMotion() ? "closed" : "closing") : "open"),
   };
 }
 

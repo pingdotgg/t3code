@@ -42,6 +42,9 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
+import { SingleScreenStack } from "../../navigation/createSheetSplitNavigator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
@@ -78,22 +81,18 @@ function useNowMinuteMs(): number {
 }
 
 /** The collapsed pill's height and the room above it. */
-const HOST_PRESSURE_COLLAPSED_HEIGHT = 42 + 2 + 8;
+const HOST_PRESSURE_COLLAPSED_HEIGHT = 44 + 8;
 
 // Leaving the warning for another screen collapses it, as opening a thread does.
 const CollapseWarning = createContext<() => void>(() => {});
 
-/**
- * apps/mobile's HostPressurePill: one warning pill however many machines are strained.
- * Expands in place to explain CPU/memory/disk breakdown, per-agent usage, Force stop, and hide options.
- */
 export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onClearanceChange?: (clearance: number) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("right");
   const bottomOffset = useFloatingBottom(12);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -131,6 +130,7 @@ export function HostPressurePill(props: {
     onClearanceChange?.(clearance);
   }, [clearance, onClearanceChange]);
 
+  if (expanded && strained.length === 0) setExpanded(false);
   if (!visible) return storeUpdate === null ? null : <StoreUpdatePill update={storeUpdate} />;
 
   const only = strained.length === 1 ? strained[0]! : null;
@@ -151,72 +151,42 @@ export function HostPressurePill(props: {
     });
   };
 
+  const close = () => setExpanded(false);
   return (
-    <View
-      layout={{
-        position: "absolute",
-        left: insets.left + 16,
-        right: insets.right + 16,
-        bottom: bottomOffset,
-      }}
-    >
-      <View
-        layout={{ borderWidth: 1, overflow: "hidden" }}
-        style={{
-          background: theme.warningBackground,
-          borderColor: theme.warningBorder,
-          cornerRadius: expanded ? 18 : 22,
-        }}
-      >
+    <>
+      <View layout={{ position: "absolute", right: insets.right + 16, bottom: bottomOffset }}>
         <Pressable
-          onPress={() => setExpanded((current) => !current)}
-          layout={{
-            minHeight: 42,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 14,
-            paddingRight: 12,
-            paddingTop: 8,
-            paddingBottom: 8,
-          }}
+          accessibilityTitle={title}
+          onPress={() => setExpanded(true)}
+          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
         >
-          <Icon name="exclamationmark.triangle" size={14} color={theme.warningForeground} />
-          <Text
-            fontSize={13}
-            fontWeight="medium"
-            color={theme.warningForeground}
-            numberOfLines={1}
-            iosRenderer="label"
-            layout={{ flex: 1, minWidth: 0 }}
+          <View
+            layout={{
+              width: 32,
+              height: 32,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+            }}
+            style={{
+              background: theme.warningBackground,
+              borderColor: theme.warningBorder,
+              cornerRadius: 16,
+            }}
           >
-            {title}
-          </Text>
-          <Icon
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={11}
-            color={theme.warningForeground}
-          />
+            <Icon name="exclamationmark.triangle" size={16} color={theme.warningForeground} />
+          </View>
         </Pressable>
-        {expanded ? (
-          <View style={{ background: theme.cardAlt }}>
-            <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
+      </View>
+      {expanded && (
+        <PresentedGroup presentation="formSheet" detents={[0.55, 0.9]} onDismiss={close}>
+          <SingleScreenStack title={title} headerShown>
             <View
-              layout={{
-                gap: 12,
-                paddingLeft: 14,
-                paddingRight: 14,
-                paddingBottom: 14,
-                paddingTop: 4,
-              }}
+              layout={{ flex: 1, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+              style={{ background: theme.screen }}
             >
-              {/* Nitro defaults to flex: 1, which collapses inside this auto-height warning. */}
-              <ScrollView
-                contentInsetAdjustmentBehavior="never"
-                isNestedScrollingEnabled
-                layout={{ flex: 0, maxHeight: 280 }}
-              >
-                <ScrollViewContent layout={{ gap: 12, paddingTop: 8 }}>
+              <ScrollView contentInsetAdjustmentBehavior="automatic" layout={{ flex: 1 }}>
+                <ScrollViewContent layout={{ gap: 12, paddingVertical: 12 }}>
                   <CollapseWarning value={() => setExpanded(false)}>
                     {only === null ? (
                       <MachinesDetails
@@ -254,11 +224,12 @@ export function HostPressurePill(props: {
                   <HideOption label={m(msg("Tomorrow"))} onPress={() => hide("tomorrow")} />
                 </View>
               </View>
+              <Button label={m(msg("Close"))} tone="secondary" onPress={close} />
             </View>
-          </View>
-        ) : null}
-      </View>
-    </View>
+          </SingleScreenStack>
+        </PresentedGroup>
+      )}
+    </>
   );
 }
 

@@ -12,6 +12,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import Animated, { FadeInUp, FadeOut, ReduceMotion } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -19,6 +20,11 @@ import { ListSection } from "../../components/ui/ListSection";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails } from "../../state/threads";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+
+const taskEnter = FadeInUp.duration(180)
+  .withInitialValues({ transform: [{ translateY: 5 }] })
+  .reduceMotion(ReduceMotion.System);
+const taskExit = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 
 function TaskAgent({
   agent,
@@ -175,7 +181,11 @@ function Checklist({
       </ListSection>
     );
   return (
-    <View className="mx-3 mb-2 overflow-hidden rounded-xl bg-subtle">
+    <Animated.View
+      entering={taskEnter}
+      exiting={taskExit}
+      className="mx-3 mb-2 overflow-hidden rounded-xl bg-subtle"
+    >
       {header}
       <View
         className="h-0.5 bg-subtle-strong"
@@ -190,6 +200,6 @@ function Checklist({
           {rows}
         </ScrollView>
       )}
-    </View>
+    </Animated.View>
   );
 }

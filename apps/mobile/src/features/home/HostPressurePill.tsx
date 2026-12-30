@@ -25,11 +25,13 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { createContext, type ReactNode, use, useState } from "react";
-import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { Toast } from "../../components/ui/Toast";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { Sheet } from "../../components/ui/Sheet";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -56,10 +58,6 @@ type Strained = {
 // Leaving the warning for another screen collapses it, as opening a thread does.
 const CollapseWarning = createContext<() => void>(() => {});
 
-/**
- * One pill however many machines are strained. It expands in place to explain and offer hide
- * options; swiping it away hides it until the problem clears.
- */
 export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onCollapsedHeightChange: (height: number) => void;
@@ -99,6 +97,7 @@ export function HostPressurePill(props: {
               ]
             : [];
         });
+  if (expanded && strained.length === 0) setExpanded(false);
   if (strained.length === 0) return props.fallback;
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(
@@ -119,31 +118,42 @@ export function HostPressurePill(props: {
     });
   };
   return (
-    <Toast
-      // A swipe leaves the toast parked off screen until the hide saves; other warnings start afresh.
-      key={strained.map((entry) => `${entry.environmentId}:${entry.kinds.join()}`).join(" ")}
-      message={title}
-      tone="warning"
-      singleLine
-      dismissMode="swipe"
-      onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
-      expanded={expanded}
-      onExpandedChange={setExpanded}
-      onCollapsedHeightChange={props.onCollapsedHeightChange}
-    >
-      <CollapseWarning value={() => setExpanded(false)}>
-        <Details
-          strained={strained}
-          machineName={only?.label ?? null}
-          canHideUntilClear={canHideUntilClear}
-          onHide={hide}
-          onOpenThread={(target) => {
-            setExpanded(false);
-            props.onOpenThread(target);
-          }}
-        />
-      </CollapseWarning>
-    </Toast>
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityState={{ expanded }}
+        onLayout={(event) => props.onCollapsedHeightChange(event.nativeEvent.layout.height)}
+        onPress={() => setExpanded(true)}
+        className="size-11 self-end items-center justify-center active:opacity-70"
+      >
+        <View className="size-8 items-center justify-center rounded-full border border-border-subtle bg-card">
+          <SymbolView
+            name="exclamationmark.triangle"
+            size={16}
+            tintColorClassName="accent-warning-foreground"
+          />
+        </View>
+      </Pressable>
+      {expanded && (
+        <Sheet title={title} onClose={() => setExpanded(false)}>
+          <SheetScrollView contentContainerStyle={{ padding: 16 }}>
+            <CollapseWarning value={() => setExpanded(false)}>
+              <Details
+                strained={strained}
+                machineName={only?.label ?? null}
+                canHideUntilClear={canHideUntilClear}
+                onHide={hide}
+                onOpenThread={(target) => {
+                  setExpanded(false);
+                  props.onOpenThread(target);
+                }}
+              />
+            </CollapseWarning>
+          </SheetScrollView>
+        </Sheet>
+      )}
+    </>
   );
 }
 
@@ -155,22 +165,19 @@ function Details(props: {
   readonly onOpenThread: OpenThread;
 }) {
   const gt = useGT();
-  const { height } = useWindowDimensions();
   const only = props.strained.length === 1 ? props.strained[0]! : null;
   return (
     <View className="gap-3">
-      {/* Several machines can outgrow the screen; the pill stays clear of the header. */}
-      <ScrollView style={{ maxHeight: height * 0.45 }} contentContainerClassName="gap-3">
-        {only === null ? (
-          <MachinesDetails strained={props.strained} onOpenThread={props.onOpenThread} />
-        ) : (
-          <SingleMachineDetails
-            entry={only}
-            machineName={props.machineName}
-            onOpenThread={props.onOpenThread}
-          />
-        )}
-      </ScrollView>
+      {only === null ? (
+        <MachinesDetails strained={props.strained} onOpenThread={props.onOpenThread} />
+      ) : (
+        <SingleMachineDetails
+          entry={only}
+          machineName={props.machineName}
+          onOpenThread={props.onOpenThread}
+        />
+      )}
+
       <AppText textRole="footnote" className="text-foreground-muted">
         {gt`Dismiss notice`}
       </AppText>

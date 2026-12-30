@@ -144,6 +144,15 @@ When an agent reports progress, the percentage appears automatically beside the 
 
 ![Remaining tasks with reported percentages and a completed count](./docs/screenshots/ak-dark-remaining-tasks.png)
 
+On desktop, **Thread details** opens with the task list collapsed. The ring shows overall progress, including partial progress on unfinished steps. Select **Tasks** to see the checklist.
+
+<p>
+  <img src="./docs/screenshots/ak-dark-task-details.png" width="360" alt="Thread details with a single overall task progress ring" />
+  <img src="./docs/screenshots/ak-dark-task-details-open.png" width="360" alt="Expanded tasks showing the active upload and a collapsed Completed section" />
+</p>
+
+On mobile, tap the warning triangle on Home to see which machine is low on disk space or other resources. Close the details to leave the icon visible, or dismiss the notice for a while.
+
 ### Parallel subagents
 
 By default, AK Code asks agents to split independent work across available subagents. This can use more of your plan. Ask the agent to work alone for one request, or turn off **Settings → Threads → Parallel subagents** for the server.

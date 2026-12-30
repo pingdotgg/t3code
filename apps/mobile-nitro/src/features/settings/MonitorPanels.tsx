@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/system-monitor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { msg } from "gt-i18n";
 import { Image, View, Text, ScrollView, ScrollViewContent } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -43,10 +43,16 @@ function Graph({
   const grid = mini
     ? ""
     : `<path d="${monitorGrid}" fill="none" stroke="#888888" stroke-opacity="0.3"/>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200">${grid}<path d="${chart.area}" fill="${color}" fill-opacity="0.4"/><path d="${chart.line}" stroke="${color}" stroke-width="${mini ? 9 : 3}" fill="none"/></svg>`;
-  const loader = new ImageLoader(() => rasterizeSvg(svg, mini ? 108 : core ? 360 : 900), {
-    allowCaching: false,
-  });
+  const plot = chart.line
+    ? `<path d="${chart.area}" fill="${color}" fill-opacity="0.4"/><path d="${chart.line}" stroke="${color}" stroke-width="${mini ? 9 : 3}" fill="none"/>`
+    : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200">${grid}${plot}</svg>`;
+  const size = mini ? 108 : core ? 360 : 900;
+  const loader = useMemo(
+    () => new ImageLoader(() => rasterizeSvg(svg, size), { allowCaching: false }),
+    [svg, size],
+  );
+  if (mini && !plot) return null;
   return (
     <Image
       image={loader}
@@ -143,7 +149,7 @@ export function MonitorPanels({
               {metrics.map((item) => (
                 <Pressable
                   key={item.id}
-                  layout={{ gap: 4, padding: 8 }}
+                  layout={{ gap: 4, padding: 8, flexShrink: 0 }}
                   style={
                     item.id === active.id ? { background: theme.subtleStrong, cornerRadius: 6 } : {}
                   }

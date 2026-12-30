@@ -9,8 +9,16 @@ import {
 } from "@t3tools/client-runtime/task-progress";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import {
+  AnimationCurve,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  View,
+  type ViewRef,
+} from "nitro-ui-renderer";
+import { useLayoutEffect, useRef, useState } from "react";
+import { reducesMotion } from "../../ui/uikit.ts";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -66,14 +74,71 @@ export function ThreadTaskCard({
   const progress = useAtomValue(
     environmentThreadDetails.structureValueAtom(threadRef, findLatestTaskList),
   );
-  if (!progress || (!details && !progress.active)) return null;
+  if (details) {
+    return (
+      progress && (
+        <Checklist
+          key={threadRef.threadId}
+          environmentId={threadRef.environmentId}
+          progress={progress}
+          details
+        />
+      )
+    );
+  }
   return (
-    <Checklist
+    <TaskBar
       key={threadRef.threadId}
       environmentId={threadRef.environmentId}
-      progress={progress}
-      details={details}
+      progress={progress?.active ? progress : null}
     />
+  );
+}
+
+function TaskBar({
+  progress,
+  environmentId,
+}: {
+  progress: TaskProgress | null;
+  environmentId: EnvironmentId;
+}) {
+  const ref = useRef<ViewRef | null>(null);
+  const [retained, setRetained] = useState(progress);
+  if (progress && retained !== progress) setRetained(progress);
+  const visible = !!progress;
+  const still = !!(progress ?? retained) && reducesMotion();
+  const value = progress ?? (still ? null : retained);
+  const mounted = !!value;
+  if (!visible && still) setRetained(null);
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!mounted || !view) return;
+    if (still) {
+      view.opacity = 1;
+      view.setTranslation(0, 0, 0);
+      return;
+    }
+    if (visible) {
+      view.opacity = 0;
+      view.setTranslation(0, 5, 0);
+    }
+    const animator = view.animate(visible ? 0.18 : 0.12, AnimationCurve.EaseOut, () => {
+      view.opacity = visible ? 1 : 0;
+      view.setTranslation(0, visible ? 0 : -5, 0);
+    });
+    animator.startAnimation();
+    const timer = visible ? undefined : setTimeout(() => setRetained(null), 120);
+    return () => {
+      clearTimeout(timer);
+      animator.stopAnimation(true);
+    };
+  }, [mounted, visible, still]);
+  return (
+    value && (
+      <View ref={ref}>
+        <Checklist environmentId={environmentId} progress={value} details={false} />
+      </View>
+    )
   );
 }
 

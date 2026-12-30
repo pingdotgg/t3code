@@ -4665,13 +4665,11 @@ export default function ChatView(props: ChatViewProps) {
                       {!isDraftHeroState ? (
                         <>
                           <ThreadProgressBar environmentId={environmentId} threadId={threadId} />
-                          {taskList?.active && (
-                            <ThreadTaskStrip
-                              key={threadId}
-                              environmentId={environmentId}
-                              progress={taskList}
-                            />
-                          )}
+                          <ThreadTaskStrip
+                            key={threadId}
+                            environmentId={environmentId}
+                            progress={taskList?.active ? taskList : null}
+                          />
                         </>
                       ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
