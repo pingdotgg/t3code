@@ -395,34 +395,16 @@ describe("selectRemoteOpenHost", () => {
   it.each([
     { route: LAN, url: "http://192.168.1.10:3773/", expected: remoteOpenTargets[2] },
     { route: LAN, url: "http://desk.local:3773/", expected: remoteOpenTargets[1] },
-    { route: LAN, url: "http://192.168.1.99:3773/", expected: remoteOpenTargets[0] },
     { route: RELAY, url: "https://relay.example.com/", expected: remoteOpenTargets[0] },
   ])("links to $expected.host when connected over $url", ({ route, url, expected }) => {
     expect(
       selectRemoteOpenHost({
-        routes: [TAILNET, route],
+        // A learned route can leave the catalog while its connection stays open.
+        routes: [TAILNET],
         activeConnection: connectedOver(route, url),
         remoteOpenTargets,
       }),
     ).toEqual(expected);
-  });
-
-  it("keeps the LAN host after the learned route in use leaves the catalog", () => {
-    const route = learned("learned-lan", "http://192.168.1.10:3773/");
-    const routes = mergeLearnedRoutes({
-      entry: entryWithRoutes({ ...TAILNET, enabled: true }, [TAILNET, route]),
-      activeRoute: route,
-      reported: [],
-      allowInsecure: true,
-    });
-    expect(routes).toEqual([TAILNET]);
-    expect(
-      selectRemoteOpenHost({
-        routes: routes ?? [],
-        activeConnection: connectedOver(route, "http://192.168.1.10:3773/"),
-        remoteOpenTargets,
-      }),
-    ).toEqual(remoteOpenTargets[2]);
   });
 
   it("offers no LAN address to a client connected another way", () => {

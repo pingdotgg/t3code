@@ -122,7 +122,7 @@ export const make = Effect.gen(function* () {
         !tailnetAddresses.has(address) &&
         !tunnelAddresses.has(address),
     );
-    // IPv4 first, so the addresses advertised as `lan` targets are probed in the first batch.
+    // IPv4 first: only IPv4 listeners become `lan` targets, and probing stops at the first hit.
     const lanListeners = yield* firstSshdListeners(
       Arr.sortWith(lanAddresses, (address) => (NodeNet.isIPv4(address) ? 0 : 1), Order.Number),
     );
