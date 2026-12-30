@@ -29,8 +29,8 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "GET /v1/auth/sso-providers",
     "GET /v1/shared-threads/:snapshotId",
   ]);
-  // An agent holds API keys and machine credentials, and must not be able to publish with them, nor
-  // to take over the account.
+  // An agent holds API keys and machine credentials, and must not be able to publish with them,
+  // speak for the person, nor take over the account.
   expect(sessionOnly).toEqual([
     "GET /v1/account/active-org",
     "PUT /v1/account/active-org",
@@ -42,7 +42,17 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "POST /v1/orgs/:orgId/shared-threads",
     "GET /v1/orgs/:orgId/shared-threads",
     "DELETE /v1/orgs/:orgId/shared-threads/:snapshotId",
+    "POST /v1/orgs/:orgId/handoffs",
+    "GET /v1/orgs/:orgId/handoffs",
+    "GET /v1/orgs/:orgId/handoff-recipients",
+    "PATCH /v1/orgs/:orgId/handoffs/:handoffId",
+    "DELETE /v1/orgs/:orgId/handoffs/:handoffId",
+    "GET /v1/environments/:environmentId/org",
+    "POST /v1/orgs/:orgId/presence",
+    "GET /v1/orgs/:orgId/presence",
+    "DELETE /v1/orgs/:orgId/presence",
   ]);
   expect(guarded).toContain("GET /v1/orgs/:orgId/issues/stream");
   expect(guarded).toContain("GET /v1/orgs/:orgId/skills");
+  expect(guarded).toContain("GET /v1/orgs/:orgId/guest-policy");
 });

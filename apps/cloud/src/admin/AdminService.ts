@@ -130,6 +130,7 @@ import {
   tunnelAllocations,
 } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
+import * as Handoffs from "../multiplayer/Handoffs.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
 import { releaseTunnel } from "../environments/TunnelAllocations.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
@@ -1266,6 +1267,7 @@ export const layer = Layer.effect(
           for (const { endpointKey } of linked) await releaseTunnel(tx, endpointKey);
           await EnvironmentLinks.revokeGrants(tx, or(grantsTo(userId), ...linked.map(grantsOf)));
           await SharedThreads.revokeLinksOf(tx, userId);
+          await Handoffs.deleteOfAccount(tx, userId);
           await tx
             .delete(orgBudgets)
             .where(and(eq(orgBudgets.scopeType, "user"), eq(orgBudgets.scopeId, userId)));

@@ -8,6 +8,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { canShareSnapshot } from "../cloud/cabricodeSharedThreads";
+import { openTeammateHandoffDialog } from "../components/chat/cabricodeHandoffDialogState";
 import { openShareSnapshotDialog } from "../components/chat/cabricodeShareSnapshotState";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -346,6 +347,9 @@ export function useThreadActionMenu(input: {
           return;
         case "share-snapshot":
           openShareSnapshotDialog(threadRef);
+          return;
+        case "teammate-handoff":
+          openTeammateHandoffDialog(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

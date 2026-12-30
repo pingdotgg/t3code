@@ -26,7 +26,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
-import { otherMessageAuthorAtom } from "../../state/threads";
+import { otherMessageAuthorAtom, otherMessageDeviceAtom } from "../../state/threads";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -757,6 +757,11 @@ function UserTimelineRow({
       ? NO_OTHER_AUTHOR
       : otherMessageAuthorAtom({ ...ctx.threadRef, messageId: row.message.id }),
   );
+  const otherAuthorDevice = useAtomValue(
+    ctx.threadRef === null || userMessage.attribution !== null
+      ? NO_OTHER_AUTHOR
+      : otherMessageDeviceAtom({ ...ctx.threadRef, messageId: row.message.id }),
+  );
   const otherAuthorName =
     otherAuthor === null
       ? gt({ context: "another person whose name is unknown" })`Teammate`
@@ -1227,7 +1232,9 @@ function UserTimelineRow({
           className="me-1 max-w-[80%] truncate text-2xs text-muted-foreground"
           data-user-message-author=""
         >
-          {otherAuthorName}
+          {otherAuthorDevice === undefined
+            ? otherAuthorName
+            : `${otherAuthorName} · ${otherAuthorDevice}`}
         </p>
       ) : null}
       <UserMessageDeliveryMarker row={row} />

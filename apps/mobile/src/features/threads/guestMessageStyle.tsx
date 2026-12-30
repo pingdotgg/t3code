@@ -5,7 +5,7 @@ import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { otherMessageAuthorAtom } from "../../state/threads";
+import { otherMessageAuthorAtom, otherMessageDeviceAtom } from "../../state/threads";
 
 /** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
 export function GuestMessageName(props: { readonly name: string }) {
@@ -27,17 +27,19 @@ export function OtherAuthorName(props: {
   readonly messageId: MessageId;
 }) {
   const gt = useGT();
-  const author = useAtomValue(
-    otherMessageAuthorAtom({
-      environmentId: props.threadRef.environmentId,
-      threadId: props.threadRef.threadId,
-      messageId: props.messageId,
-    }),
-  );
+  const target = {
+    environmentId: props.threadRef.environmentId,
+    threadId: props.threadRef.threadId,
+    messageId: props.messageId,
+  };
+  const author = useAtomValue(otherMessageAuthorAtom(target));
+  const device = useAtomValue(otherMessageDeviceAtom(target));
   if (author === undefined) return null;
   return (
     <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted" numberOfLines={1}>
-      {author ?? gt({ context: "another person whose name is unknown" })`Teammate`}
+      {[author ?? gt({ context: "another person whose name is unknown" })`Teammate`, device]
+        .filter(Boolean)
+        .join(" · ")}
     </Text>
   );
 }

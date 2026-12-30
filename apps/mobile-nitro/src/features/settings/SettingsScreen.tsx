@@ -13,6 +13,7 @@ import {
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
 import {
+  openTabDetail,
   type SelectedSplitDetail,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
@@ -23,6 +24,7 @@ import {
   useSplitRole,
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { newHandoffCountAtom } from "../../cloud/cabricodeMultiplayer.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -190,6 +192,8 @@ function settingsSections(input: {
   readonly accountLabel: string;
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
+  /** Null while signed out. */
+  readonly newHandoffs: number | null;
   readonly hasAgentFeedback: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
@@ -259,6 +263,17 @@ function settingsSections(input: {
           ],
           open: openPage("Access"),
         },
+        ...(input.newHandoffs === null
+          ? []
+          : [
+              {
+                id: "handoffs",
+                icon: "tray",
+                title: m(msg("Handoffs")),
+                ...(input.newHandoffs > 0 ? { detail: String(input.newHandoffs) } : {}),
+                open: () => openTabDetail("SettingsTab", "Handoffs"),
+              },
+            ]),
         {
           id: "notifications",
           icon: "bell.badge",
@@ -663,6 +678,7 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const newHandoffs = useAtomValue(newHandoffCountAtom);
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -671,6 +687,7 @@ export function SettingsScreen() {
         accountLabel,
         accountLoaded,
         noServerTargets,
+        newHandoffs,
         hasAgentFeedback,
         m,
       }),
@@ -680,6 +697,7 @@ export function SettingsScreen() {
       accountLabel,
       accountLoaded,
       noServerTargets,
+      newHandoffs,
       hasAgentFeedback,
       m,
     ],

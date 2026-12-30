@@ -153,6 +153,7 @@
     "./state/cabricodeAccount": "./src/state/cabricodeAccount.ts",
     "./state/cabricodeBudgetStatus": "./src/state/cabricodeBudgetStatus.ts",
     "./state/cabricodeMobileOrgDefaults": "./src/state/cabricodeMobileOrgDefaults.ts",
+    "./state/cabricodeMultiplayer": "./src/state/cabricodeMultiplayer.ts",
     "./state/cabricodeOrgWorkspaceDefaults": "./src/state/cabricodeOrgWorkspaceDefaults.ts",
     "./state/cabricodeSharedThreads": "./src/state/cabricodeSharedThreads.ts",
     "./state/cabricodeThreadAuthors": "./src/state/cabricodeThreadAuthors.ts",

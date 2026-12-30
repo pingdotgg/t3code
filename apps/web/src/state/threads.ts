@@ -1,4 +1,4 @@
-import { createOtherMessageAuthorAtom } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
+import { createOtherMessageAuthorAtoms } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -56,10 +56,8 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
 
-export const otherMessageAuthorAtom = createOtherMessageAuthorAtom(
-  connectionAtomRuntime,
-  serverEnvironment.configValueAtom,
-);
+export const { authorAtom: otherMessageAuthorAtom, deviceAtom: otherMessageDeviceAtom } =
+  createOtherMessageAuthorAtoms(connectionAtomRuntime, serverEnvironment.configValueAtom);
 
 // The host can finish a message's run before its dispatch reply arrives. An ended run proves the
 // host took the message, so the send settles instead of holding the composer and the thread's queue.

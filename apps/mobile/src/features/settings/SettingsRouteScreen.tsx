@@ -31,6 +31,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useCabriCodeHandoffsRow } from "./cabricodeHandoffsRow";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -116,6 +117,7 @@ function ConfiguredSettingsRouteScreen() {
   const { isLoaded, isSignedIn } = useAuth();
   const { user } = useUser();
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const handoffsRow = useCabriCodeHandoffsRow();
   const accountLabel = !isLoaded
     ? gt`Checking`
     : !isSignedIn
@@ -135,6 +137,7 @@ function ConfiguredSettingsRouteScreen() {
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
+        ...handoffsRow,
         {
           id: "SettingsNotifications",
           icon: "bell.badge",

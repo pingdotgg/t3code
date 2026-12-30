@@ -230,6 +230,7 @@ import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
+import * as CabriCodeGuestPolicy from "./cloud/CabriCodeGuestPolicy.ts";
 import * as CabriCodePosture from "./cloud/CabriCodePosture.ts";
 import * as CabriCodeSkillSync from "./cloud/CabriCodeSkillSync.ts";
 import * as CabriCodeUsageReporter from "./cloud/CabriCodeUsageReporter.ts";
@@ -999,6 +1000,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
+  Layer.provideMerge(CabriCodeGuestPolicy.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(

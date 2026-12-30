@@ -188,6 +188,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { CabriCodeThreadPresence } from "./CabriCodeThreadPresence.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -854,6 +855,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ...(canShareSnapshot
       ? [
           {
+            id: "thread-teammate-handoff",
+            title: m(msg("Hand off to a teammate")),
+            icon: "person.2",
+            onPress: () => navigation.push("ThreadTeammateHandoff", threadRef),
+          },
+          {
             id: "thread-share-snapshot",
             title: m(msg("Share snapshot")),
             icon: "square.and.arrow.up",
@@ -1327,6 +1334,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
+        <CabriCodeThreadPresence threadRef={threadRef} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}

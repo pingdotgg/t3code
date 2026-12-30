@@ -94,9 +94,9 @@ const askFor = async (who: CloudUser, browser = makeBrowser(cloud, secure.public
   };
 };
 type Machines = Awaited<ReturnType<typeof askFor>>["machine"];
-const enter = async (who: CloudUser) => {
+const enter = async (who: CloudUser, client?: Readonly<Record<string, string>>) => {
   const { credential, machine } = await askFor(who);
-  const session = await machine.redeem(credential);
+  const session = await machine.redeem(credential, undefined, client);
   expect(session.status, session.text).toBe(200);
   const token = session.json.access_token as string;
   return { credential, machine, token, rpc: await machine.openRpc(token) };
@@ -583,9 +583,11 @@ describe("a thread several people write in", () => {
   it("says who sent each message, and which are the reader's own", async () => {
     const [ann, bob] = [await newMember("Ann"), await newMember("Bob")];
     const paths = [await grant(ann, "operate"), await grant(bob, "operate")];
-    const [asAnn, asBob] = [(await enter(ann)).rpc, (await enter(bob)).rpc];
+    const phone = { client_label: "CabriCode Nitro", client_os: "iOS" };
+    const [asAnn, asBob] = [(await enter(ann, phone)).rpc, (await enter(bob)).rpc];
+    const fromPhone = await say(asAnn, "From Ann");
     const sent = {
-      [await say(asAnn, "From Ann")]: ann.id,
+      [fromPhone]: ann.id,
       [await say(asBob, "From Bob")]: bob.id,
       [await say(ownerRpc, "From Olive")]: owner.id,
     };
@@ -604,8 +606,10 @@ describe("a thread several people write in", () => {
       [asBob, bob],
       [ownerRpc, owner],
     ] as const) {
-      const { authorsByMessageId, authorsByUserId } = await authorsFor(rpc);
+      const { authorsByMessageId, authorsByUserId, deviceLabelsByMessageId } =
+        await authorsFor(rpc);
       expect(authorsByMessageId).toMatchObject(sent);
+      expect(deviceLabelsByMessageId).toEqual({ [fromPhone]: "iOS" });
       for (const [who, name] of [
         [ann, "Ann"],
         [bob, "Bob"],
@@ -634,10 +638,91 @@ describe("a thread several people write in", () => {
       type: "attributed",
       messageId,
       author: { userId: ann.id, displayName: "Ann", self: false },
+      actorDeviceLabel: "iOS",
     });
     await Promise.all(paths.map(revoke));
     await Promise.all([asAnn.close(), asBob.close()]);
   });
+});
+
+describe("guest links, by the policy of the org", () => {
+  it(
+    "open only as many, for as long, as it allows, and guests write only when it says so",
+    async () => {
+      const other = await run(
+        ownerRpc.client["orchestration.launchThread"]({
+          commandId: commandId(),
+          projectId: (await run(ownerRpc.client["orchestration.getThreadProjection"]({ threadId })))
+            .thread.projectId!,
+          title: "Another",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("devReplay"),
+            model: "multi-turn",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+        }),
+      );
+      const settings = `/v1/admin/orgs/${owner.orgId}/settings`;
+      const allow = async (policy: object) => {
+        const reply = await owner.api("PATCH", settings, policy);
+        expect(reply.status, reply.text).toBe(200);
+      };
+      const open = (id = threadId) =>
+        run(
+          ownerRpc.client["guestShare.create"]({ threadId: id }).pipe(
+            Effect.map(({ url, share }) => ({
+              url,
+              hours: (Date.parse(share.expiresAt) - Date.parse(share.createdAt)) / 3_600_000,
+            })),
+            Effect.catchTags({ GuestShareCreateError: (error) => Effect.succeed(error.message) }),
+          ),
+        );
+      await run(ownerRpc.client["server.updateSettings"]({ patch: { guestSharingEnabled: true } }));
+      expect(await open()).toMatchObject({ hours: expect.closeTo(24, 1) });
+
+      await allow({ maxGuestLinksPerEnv: 1, maxGuestLinkHours: 2 });
+      expect(await open(other.threadId)).toMatch(/allows 1 open guest link on each machine/);
+      // A new link for the same conversation takes the place of its old one.
+      const link = await open();
+      expect(link).toMatchObject({ hours: expect.closeTo(2, 1) });
+
+      const { url } = link as { url: string };
+      const { host: hostname, hash } = new URL(url);
+      const visit = (path: string, options: object) =>
+        cloud.send("POST", path, { host: hostname, ...options });
+      const joined = await visit("/api/guest/redeem", {
+        body: { credential: hash.slice(1), name: "Gus" },
+      });
+      expect(joined.status, joined.text).toBe(204);
+      const cookie = String(joined.headers["set-cookie"]).split(";")[0]!;
+      const shareId = hash.slice(1).split(".")[0]!;
+      const write = async () => {
+        const form = new FormData();
+        form.set("shareId", shareId);
+        form.set("text", "May I?");
+        const request = new Request("http://guest.test", { method: "POST", body: form });
+        return visit(`/api/guest/messages?share=${shareId}`, {
+          headers: { cookie, "content-type": request.headers.get("content-type")! },
+          body: await request.text(),
+        });
+      };
+      const written = await write();
+      expect(written.status, written.text).toBeLessThan(300);
+
+      await allow({ allowGuestLinks: false, maxGuestLinksPerEnv: null });
+      expect(await open()).toBe("Your organization does not allow guest links.");
+      expect(await open(other.threadId)).toBe("Your organization does not allow guest links.");
+      const refused = await write();
+      expect(refused.json).toMatchObject({ reason: "read_only" });
+      await allow({ allowGuestLinks: true, maxGuestLinkHours: null, maxGuestPermission: "read" });
+      expect(await open(other.threadId)).toMatchObject({ hours: expect.closeTo(24, 1) });
+      expect((await write()).json).toMatchObject({ reason: "read_only" });
+      await allow({ maxGuestPermission: "prompt" });
+    },
+    SLOW,
+  );
 });
 
 describe("a machine that was offline", () => {

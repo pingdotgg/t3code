@@ -399,6 +399,10 @@ describe("an open instance", () => {
         "read",
         (by, { orgId }) => status(by("GET", `/v1/orgs/${orgId}/workspace-defaults`)),
       ],
+      "GET /v1/orgs/:orgId/guest-policy": [
+        "read",
+        (by, { orgId }) => status(by("GET", `/v1/orgs/${orgId}/guest-policy`)),
+      ],
       "GET /v1/issue-scopes/:scopeKey/issues": [
         "read",
         (by, { scope }) =>

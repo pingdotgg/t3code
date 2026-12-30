@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  GUEST_SHARE_TTL_MS,
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
@@ -51,6 +50,7 @@ import {
   threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { CabriCodeGuestPolicy } from "../cloud/CabriCodeGuestPolicy.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
@@ -108,6 +108,7 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  read_only: "The owner's organization lets guests read this conversation, not write in it.",
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -127,6 +128,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      "read_only",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -265,6 +267,7 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const managedEndpoint = yield* CloudManagedEndpointRuntime;
+  const guestPolicy = yield* CabriCodeGuestPolicy;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
@@ -398,7 +401,10 @@ const make = Effect.gen(function* () {
     return { thread, share };
   });
 
-  const create = Effect.fn("GuestShareService.create")(function* (input: GuestShareCreateInput) {
+  const create = Effect.fn("GuestShareService.create")((input: GuestShareCreateInput) =>
+    guestPolicy.open(input.threadId, (ttlMs) => openShare(input, ttlMs)),
+  );
+  const openShare = Effect.fnUntraced(function* (input: GuestShareCreateInput, ttlMs: number) {
     if (!(yield* sharingEnabled)) {
       return yield* new GuestShareCreateError({ reason: "disabled" });
     }
@@ -408,7 +414,7 @@ const make = Effect.gen(function* () {
     }
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
     const now = yield* DateTime.now;
-    const expiresAt = DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS }));
+    const expiresAt = DateTime.formatIso(DateTime.add(now, { milliseconds: ttlMs }));
     yield* orchestrator
       .dispatch({
         type: "thread.guest-share.open",
@@ -524,6 +530,9 @@ const make = Effect.gen(function* () {
     }
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
+    }
+    if (!(yield* guestPolicy.guestsMayWrite)) {
+      return yield* new GuestShareAccessError({ reason: "read_only" });
     }
     const attachments = yield* storeUploads(thread.id, uploads);
     yield* dispatchGuestCommand({

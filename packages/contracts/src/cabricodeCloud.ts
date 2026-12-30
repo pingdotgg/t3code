@@ -22,6 +22,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { CABRICODE_DEVICE_LABEL_MAX_LENGTH } from "./cabricodeEnvironment.ts";
 import {
   IssueCandidates,
   IssueCommentInput,
@@ -801,6 +802,150 @@ export const CabriCodeOrgSkillList = Schema.Struct({
 });
 export type CabriCodeOrgSkillList = typeof CabriCodeOrgSkillList.Type;
 
+// Guest links
+
+/**
+ * What an org allows of the links that a linked machine gives to people without an account. The
+ * machine enforces it, and a link never lasts longer than the machine itself allows.
+ */
+export const CabriCodeGuestPolicy = Schema.Struct({
+  /** Off refuses new links, and what guests write through those that are open. */
+  allowGuestLinks: Schema.Boolean,
+  /** How many may be open at once on one machine; null is no limit. */
+  maxGuestLinksPerEnv: Schema.NullOr(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
+  /** The longest a new link may last; null is the machine's own limit. */
+  maxGuestLinkHours: Schema.NullOr(PositiveInt.check(Schema.isLessThanOrEqualTo(720))),
+  /** `read` lets guests follow a conversation without writing in it. */
+  maxGuestPermission: Schema.Literals(["read", "prompt"]),
+});
+export type CabriCodeGuestPolicy = typeof CabriCodeGuestPolicy.Type;
+
+export const CABRICODE_DEFAULT_GUEST_POLICY: CabriCodeGuestPolicy = {
+  allowGuestLinks: true,
+  maxGuestLinksPerEnv: null,
+  maxGuestLinkHours: null,
+  maxGuestPermission: "prompt",
+};
+
+// Handoffs
+
+const isPlainId = [
+  Schema.isMaxLength(SHARED_THREAD_ID_MAX_LENGTH),
+  Schema.isPattern(/^[^\p{Cc}]+$/u),
+] as const;
+
+export const CabriCodeHandoffStatus = Schema.Literals(["open", "acknowledged", "resolved"]);
+export type CabriCodeHandoffStatus = typeof CabriCodeHandoffStatus.Type;
+
+export const HANDOFF_TITLE_MAX_LENGTH = 200;
+export const HANDOFF_NOTE_MAX_LENGTH = 1_000;
+
+/** Names are what people call themselves; an email address never appears here. */
+export const CabriCodeHandoff = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  title: Schema.String,
+  note: Schema.String,
+  fromUserId: Schema.String,
+  fromName: Schema.String,
+  /** Exactly one of these two is set, and `toName` is the name of it. */
+  toUserId: Schema.NullOr(Schema.String),
+  toTeamId: Schema.NullOr(Schema.String),
+  toName: Schema.String,
+  status: CabriCodeHandoffStatus,
+  resolvedByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  resolvedAt: Schema.NullOr(IsoDateTime),
+});
+export type CabriCodeHandoff = typeof CabriCodeHandoff.Type;
+
+export const CabriCodeHandoffCreateInput = Schema.Struct({
+  environmentId: EnvironmentId.check(...isPlainId),
+  threadId: ThreadId.check(...isPlainId),
+  /** Written by the sender, never taken from the conversation. */
+  title: shortText(HANDOFF_TITLE_MAX_LENGTH),
+  note: Schema.optional(
+    Schema.String.check(
+      Schema.isMaxLength(HANDOFF_NOTE_MAX_LENGTH),
+      // Lines and tabs, but no other control characters.
+      Schema.isPattern(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/),
+    ),
+  ),
+  toUserId: Schema.optional(Schema.NullOr(shortText(256))),
+  toTeamId: Schema.optional(Schema.NullOr(shortText(256))),
+}).check(
+  Schema.makeFilter(
+    ({ toUserId, toTeamId }) =>
+      (toUserId == null) !== (toTeamId == null) || "name either one person or one team",
+  ),
+);
+export type CabriCodeHandoffCreateInput = typeof CabriCodeHandoffCreateInput.Type;
+
+export const CabriCodeHandoffUpdateInput = Schema.Struct({ status: CabriCodeHandoffStatus });
+export type CabriCodeHandoffUpdateInput = typeof CabriCodeHandoffUpdateInput.Type;
+
+export const CabriCodeHandoffListQuery = Schema.Struct({
+  /** `inbox`, the default: to the caller or a team of theirs. `all`: those and the ones they sent. */
+  box: Schema.optional(Schema.Literals(["inbox", "sent", "all"])),
+  status: Schema.optional(CabriCodeHandoffStatus),
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(200))),
+  cursor: Schema.optional(SharedThreadCursor),
+});
+export type CabriCodeHandoffListQuery = typeof CabriCodeHandoffListQuery.Type;
+
+/** Newest first. */
+export const CabriCodeHandoffPage = Schema.Struct({
+  items: Schema.Array(CabriCodeHandoff),
+  nextCursor: Schema.NullOr(SharedThreadCursor),
+});
+export type CabriCodeHandoffPage = typeof CabriCodeHandoffPage.Type;
+
+/** Whom the caller can hand a conversation to: the org's other active members, and its teams. */
+export const CabriCodeHandoffRecipients = Schema.Struct({
+  members: Schema.Array(Schema.Struct({ userId: Schema.String, displayName: Schema.String })),
+  teams: Schema.Array(Schema.Struct({ teamId: Schema.String, name: Schema.String })),
+});
+export type CabriCodeHandoffRecipients = typeof CabriCodeHandoffRecipients.Type;
+
+// Presence
+
+/** How long someone counts as present after their client last said so. */
+export const CABRICODE_PRESENCE_TTL_SECONDS = 45;
+
+export const CabriCodePresenceState = Schema.Literals(["viewing", "typing", "idle"]);
+export type CabriCodePresenceState = typeof CabriCodePresenceState.Type;
+
+export const CabriCodePresenceThread = Schema.Struct({
+  environmentId: EnvironmentId.check(...isPlainId),
+  threadId: ThreadId.check(...isPlainId),
+});
+export type CabriCodePresenceThread = typeof CabriCodePresenceThread.Type;
+
+export const CabriCodePresenceInput = Schema.Struct({
+  ...CabriCodePresenceThread.fields,
+  state: CabriCodePresenceState,
+  deviceLabel: Schema.optional(shortText(CABRICODE_DEVICE_LABEL_MAX_LENGTH)),
+});
+export type CabriCodePresenceInput = typeof CabriCodePresenceInput.Type;
+
+/** One entry for each person, whatever they have open. */
+export const CabriCodePresenceParticipant = Schema.Struct({
+  userId: Schema.String,
+  displayName: Schema.String,
+  state: CabriCodePresenceState,
+  deviceLabel: Schema.optionalKey(Schema.String),
+  updatedAt: IsoDateTime,
+});
+export type CabriCodePresenceParticipant = typeof CabriCodePresenceParticipant.Type;
+
+export const CabriCodePresenceList = Schema.Struct({
+  participants: Schema.Array(CabriCodePresenceParticipant),
+});
+export type CabriCodePresenceList = typeof CabriCodePresenceList.Type;
+
 const OrgParams = { orgId: CabriCodeOrgId };
 const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
@@ -1096,6 +1241,81 @@ const SharedThreadReaderGroup = HttpApiGroup.make("sharedThreadReader").add(
   }),
 );
 
+/** For people and for the org's machines, which enforce it. */
+const GuestPolicyGroup = HttpApiGroup.make("guestPolicy")
+  .add(
+    HttpApiEndpoint.get("get", "/v1/orgs/:orgId/guest-policy", {
+      params: OrgParams,
+      success: CabriCodeGuestPolicy,
+      error: ApiKeyReadErrors,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
+const HandoffParams = { ...OrgParams, handoffId: TrimmedNonEmptyString };
+
+// No endpoint here may be called `create`: `CabriCodeSessionAuth` lets those send megabytes.
+const HandoffsGroup = HttpApiGroup.make("handoffsClient")
+  .add(
+    HttpApiEndpoint.post("send", "/v1/orgs/:orgId/handoffs", {
+      params: OrgParams,
+      payload: CabriCodeHandoffCreateInput,
+      success: CabriCodeHandoff,
+      error: [...ReadErrors, CabriCodeRateLimitError],
+    }),
+    HttpApiEndpoint.get("list", "/v1/orgs/:orgId/handoffs", {
+      params: OrgParams,
+      query: CabriCodeHandoffListQuery,
+      success: CabriCodeHandoffPage,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.get("recipients", "/v1/orgs/:orgId/handoff-recipients", {
+      params: OrgParams,
+      success: CabriCodeHandoffRecipients,
+      error: CabriCodeNotFoundError,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/orgs/:orgId/handoffs/:handoffId", {
+      params: HandoffParams,
+      payload: CabriCodeHandoffUpdateInput,
+      success: CabriCodeHandoff,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.delete("delete", "/v1/orgs/:orgId/handoffs/:handoffId", {
+      params: HandoffParams,
+      success: HttpApiSchema.NoContent,
+      error: WriteErrors,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth);
+
+const PresenceGroup = HttpApiGroup.make("presenceClient")
+  .add(
+    // Clients know a machine by its id alone, and these endpoints need its org.
+    HttpApiEndpoint.get("locate", "/v1/environments/:environmentId/org", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Struct({ orgId: CabriCodeOrgId }),
+      error: CabriCodeNotFoundError,
+    }),
+    HttpApiEndpoint.post("heartbeat", "/v1/orgs/:orgId/presence", {
+      params: OrgParams,
+      payload: CabriCodePresenceInput,
+      success: CabriCodePresenceList,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.get("list", "/v1/orgs/:orgId/presence", {
+      params: OrgParams,
+      query: CabriCodePresenceThread,
+      success: CabriCodePresenceList,
+      error: ReadErrors,
+    }),
+    HttpApiEndpoint.delete("leave", "/v1/orgs/:orgId/presence", {
+      params: OrgParams,
+      query: CabriCodePresenceThread,
+      success: HttpApiSchema.NoContent,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth);
+
 export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   BootstrapGroup,
   InvitationsGroup,
@@ -1111,5 +1331,8 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   OrgSkillsClientGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
+  GuestPolicyGroup,
+  HandoffsGroup,
+  PresenceGroup,
 );
 export type CabriCodeCloudApi = typeof CabriCodeCloudApi;

@@ -25,6 +25,7 @@ import {
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
+  UserPlusIcon,
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
@@ -55,6 +56,7 @@ const ICONS: Record<string, LucideIcon> = {
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
   "share-2": Share2Icon,
+  "user-plus": UserPlusIcon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
@@ -70,6 +72,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
+  "teammate-handoff": ["take a look", "hand off", "assign", "ask", "review", "teammate", "team"],
   "share-snapshot": ["share", "snapshot", "publish", "link", "organization", "teammate"],
 };
 

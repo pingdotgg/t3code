@@ -17,6 +17,7 @@ import type {
 import type {
   CabriCodeAppearanceMode,
   CabriCodeBudgetScopeType,
+  CabriCodeHandoffStatus,
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
   CabriCodeOrgSkillKind,
@@ -247,6 +248,14 @@ export const orgSettings = pgTable(
       .notNull()
       .default("unrestricted")
       .$type<CabriCodeOrgSettings["mcpPolicyMode"]>(),
+    allowGuestLinks: boolean("allow_guest_links").notNull().default(true),
+    /** Null is no limit of the org's, for this one and the next. */
+    maxGuestLinksPerEnv: integer("max_guest_links_per_env"),
+    maxGuestLinkHours: integer("max_guest_link_hours"),
+    maxGuestPermission: text("max_guest_permission")
+      .notNull()
+      .default("prompt")
+      .$type<CabriCodeOrgSettings["maxGuestPermission"]>(),
     /** Null is no default, and an empty string the stock theme. No foreign key: it may be built in. */
     defaultThemeId: text("default_theme_id"),
     defaultThemeSetAt: instant("default_theme_set_at"),
@@ -263,6 +272,18 @@ export const orgSettings = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    check(
+      "cabricode_org_settings_max_guest_links_per_env",
+      sql`${table.maxGuestLinksPerEnv} is null or (${table.maxGuestLinksPerEnv} >= 1 and ${table.maxGuestLinksPerEnv} <= 100)`,
+    ),
+    check(
+      "cabricode_org_settings_max_guest_link_hours",
+      sql`${table.maxGuestLinkHours} is null or (${table.maxGuestLinkHours} >= 1 and ${table.maxGuestLinkHours} <= 720)`,
+    ),
+    check(
+      "cabricode_org_settings_max_guest_permission",
+      sql`${table.maxGuestPermission} in ('read', 'prompt')`,
+    ),
     check(
       "cabricode_org_settings_mcp_policy_mode",
       sql`${table.mcpPolicyMode} in ('unrestricted', 'allowlist')`,
@@ -965,6 +986,59 @@ export const sharedThreadSnapshots = pgTable(
       "cabricode_shared_thread_snapshots_visibility",
       sql`(${table.visibility} = 'org' and ${table.shareTokenHash} is null) or (${table.visibility} = 'link' and ${table.shareTokenHash} is not null and ${table.expiresAt} is not null)`,
     ),
+  ],
+);
+
+/** Someone asks a member or a team of the org to look at a conversation. */
+export const threadHandoffs = pgTable(
+  "cabricode_thread_handoffs",
+  {
+    id: text("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** Not foreign keys: conversations live on the machine, which may be unlinked. */
+    environmentId: text("environment_id").notNull().$type<EnvironmentId>(),
+    threadId: text("thread_id").notNull().$type<ThreadId>(),
+    title: text("title").notNull(),
+    note: text("note").notNull().default(""),
+    fromUserId: text("from_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    toUserId: text("to_user_id").references(() => user.id, { onDelete: "cascade" }),
+    toTeamId: uuid("to_team_id").references(() => teams.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("open").$type<CabriCodeHandoffStatus>(),
+    resolvedByUserId: text("resolved_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    resolvedAt: instant("resolved_at"),
+  },
+  (table) => [
+    index("cabricode_thread_handoffs_to_user").on(table.orgId, table.toUserId, table.status),
+    index("cabricode_thread_handoffs_to_team").on(table.orgId, table.toTeamId, table.status),
+    index("cabricode_thread_handoffs_from_user").on(table.orgId, table.fromUserId, table.createdAt),
+    check(
+      "cabricode_thread_handoffs_recipient",
+      sql`num_nonnulls(${table.toUserId}, ${table.toTeamId}) = 1`,
+    ),
+    check(
+      "cabricode_thread_handoffs_status",
+      sql`${table.status} in ('open', 'acknowledged', 'resolved')`,
+    ),
+    check(
+      "cabricode_thread_handoffs_environment_id",
+      sql`length(${table.environmentId}) between 1 and 191 and ${table.environmentId} !~ '[\\u0001-\\u001f\\u007f-\\u009f]'`,
+    ),
+    check(
+      "cabricode_thread_handoffs_thread_id",
+      sql`length(${table.threadId}) between 1 and 191 and ${table.threadId} !~ '[\\u0001-\\u001f\\u007f-\\u009f]'`,
+    ),
+    check("cabricode_thread_handoffs_title", sql`length(${table.title}) between 1 and 200`),
+    check("cabricode_thread_handoffs_note", sql`length(${table.note}) <= 1000`),
   ],
 );
 

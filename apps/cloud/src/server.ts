@@ -47,6 +47,8 @@ import * as App from "./http/app.ts";
 import * as IssueAccess from "./issues/IssueAccess.ts";
 import * as Issues from "./issues/Issues.ts";
 import * as IssueStream from "./issues/IssueStream.ts";
+import * as Handoffs from "./multiplayer/Handoffs.ts";
+import * as PresenceHub from "./multiplayer/PresenceHub.ts";
 import { pruneRateLimits } from "./rateLimits.ts";
 import * as ScimService from "./scim/ScimService.ts";
 import * as SharedThreads from "./sharing/SharedThreads.ts";
@@ -84,6 +86,8 @@ export const layerServices = Layer.mergeAll(
   AccountService.layer,
   SharedThreads.layer,
   OrgSkills.layer,
+  Handoffs.layer,
+  PresenceHub.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(
@@ -144,6 +148,11 @@ const sweepGrants = Effect.gen(function* () {
   );
 });
 
+const sweepPresence = Effect.gen(function* () {
+  const { sweep } = yield* PresenceHub.PresenceHub;
+  yield* sweep.pipe(Effect.repeat(Schedule.spaced("30 seconds")));
+});
+
 const deliverWebhooks = WebhookService.deliverPendingWebhooks.pipe(
   Effect.catchCause((cause) => Effect.logWarning("Delivering webhooks failed", cause)),
   Effect.forkScoped,
@@ -201,6 +210,7 @@ export const serve = Effect.gen(function* () {
   );
   yield* Effect.forkScoped(prune);
   yield* Effect.forkScoped(sweepGrants);
+  yield* Effect.forkScoped(sweepPresence);
   yield* Effect.forkScoped(deliverWebhooks);
   const address = server.address();
   return typeof address === "object" && address ? address.port : config.port;
