@@ -674,6 +674,112 @@ it.effect("reports the latest applicable reset when a queued delegate loses quot
   }),
 );
 
+it.effect.each([0, 100])(
+  "preserves an OpenCode upstream cooldown with Go quota at %s percent",
+  (usedPercent) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("opencode");
+      const model = "anthropic/claude-opus-5-5";
+      const now = yield* DateTime.now;
+      let provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("opencode"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [{ slug: model, name: "Claude Opus 5.5", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      };
+      const layerRegistry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.sync(() => [provider]),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const granted = yield* launches.acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make("opencode-upstream-start"),
+          { capacity: 1, release: Effect.void },
+          model,
+        );
+        assert.equal(granted.outcome.kind, "granted");
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("upstream-limit"),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            retry: undefined,
+            failure: {
+              class: "usage_limit",
+              message: "Upstream usage limit reached.",
+              retryable: true,
+              code: "rate_limit",
+              resetAt: null,
+            },
+          },
+          { model },
+        );
+        yield* TestClock.adjust("1 second");
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        const goResetAt = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+        provider = {
+          ...provider,
+          checkedAt,
+          usageLimits: {
+            checkedAt,
+            credentialFingerprint: "workspace:go-test",
+            windows: [
+              { id: "go_rolling", kind: "session", label: "Go", usedPercent, resetsAt: goResetAt },
+            ],
+          },
+        };
+        assert.isFalse(yield* granted.valid);
+        assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), { resetsAt: null });
+        provider = {
+          ...provider,
+          usageLimits: {
+            ...provider.usageLimits!,
+            windows: [
+              ...provider.usageLimits!.windows,
+              {
+                id: "budget_opus",
+                kind: "other",
+                label: "Opus budget",
+                usedPercent: 0,
+                modelIds: [model],
+              },
+            ],
+          },
+        };
+        assert.deepEqual(yield* launches.activeQuotaLimit(instanceId, model), { resetsAt: null });
+        yield* TestClock.adjust("5 minutes");
+        assert.isUndefined(yield* launches.activeQuotaLimit(instanceId, model));
+        assert.deepEqual(
+          yield* launches.activeQuotaLimit(instanceId, "opencode-go/glm-5"),
+          usedPercent === 100 ? { resetsAt: goResetAt } : undefined,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          DelegateLaunches.layer.pipe(
+            Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
+          ),
+        ),
+      );
+    }),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

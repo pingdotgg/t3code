@@ -6480,6 +6480,8 @@ describe("OrchestratorMcpService thread stop", () => {
     "prepare stalls",
     "no turn",
     "send stalls",
+    "late turn after acceptance",
+    "late turn after send timeout",
     "cancel",
   ] as const;
   it.effect.each(delegatedStartupScenarios)(
@@ -6506,6 +6508,9 @@ describe("OrchestratorMcpService thread stop", () => {
         });
         const childStarting = yield* Deferred.make<void>();
         const finishPrepare = yield* Deferred.make<void>();
+        const publishLateTurn = yield* Deferred.make<void>();
+        const lateTurnPublished = yield* Deferred.make<void>();
+        const lateTurnInterrupted = yield* Deferred.make<string>();
         const childClosed = yield* Deferred.make<void>();
         const parentContinuation =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
@@ -6513,17 +6518,22 @@ describe("OrchestratorMcpService thread stop", () => {
         let childOwnershipReads = 0;
         const childTurns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
         let interrupted: string | undefined;
+        const lateTurn =
+          scenario === "late turn after acceptance" || scenario === "late turn after send timeout";
         const scriptedClaude = McpToolkitSupport.makeScriptedProviderAdapter({
           instanceId: claudeInstanceId,
           driver: claudeDriver,
           model: "claude-opus-5-5",
           cwd,
-          capabilities: ClaudeProviderCapabilities,
+          capabilities: lateTurn ? CodexProviderCapabilities : ClaudeProviderCapabilities,
           turns: childTurns,
           onInterrupt: (input) =>
             Effect.sync(() => {
               interrupted = input.providerTurnId;
-            }),
+            }).pipe(
+              Effect.andThen(Deferred.succeed(lateTurnInterrupted, input.providerTurnId)),
+              Effect.asVoid,
+            ),
         });
         const claudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
           ...scriptedClaude,
@@ -6542,6 +6552,23 @@ describe("OrchestratorMcpService thread stop", () => {
               }
               yield* Effect.addFinalizer(() => Deferred.succeed(childClosed, undefined));
               if (scenario === "prepare stalls") return yield* scriptedClaude.openSession(input);
+              if (lateTurn) {
+                const sessionScope = yield* Effect.scope;
+                const runtime = yield* scriptedClaude.openSession(input);
+                return {
+                  ...runtime,
+                  startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+                    Deferred.await(publishLateTurn).pipe(
+                      Effect.andThen(runtime.startTurn(turn)),
+                      Effect.andThen(Deferred.succeed(lateTurnPublished, undefined)),
+                      Effect.forkIn(sessionScope),
+                      Effect.andThen(Deferred.succeed(childStarting, undefined)),
+                      Effect.andThen(
+                        scenario === "late turn after send timeout" ? Effect.never : Effect.void,
+                      ),
+                    ),
+                };
+              }
               if (scenario === "send stalls") {
                 const runtime = yield* scriptedClaude.openSession(input);
                 return {
@@ -6740,6 +6767,18 @@ describe("OrchestratorMcpService thread stop", () => {
             }
             if (scenario === "prepare stalls") assert.isEmpty(childTurns);
             assert.equal(failedStatus.failure?.code, "provider_start_timeout");
+            if (lateTurn) {
+              yield* Deferred.succeed(publishLateTurn, undefined);
+              yield* Deferred.await(lateTurnPublished);
+              const stopped = yield* Deferred.await(lateTurnInterrupted).pipe(Effect.forkScoped);
+              yield* TestClock.adjust("1 second");
+              assert.isDefined(stopped.pollUnsafe());
+              assert.equal(
+                yield* Fiber.join(stopped),
+                `provider-turn:${childTurns[0]!.turn.attemptId}`,
+              );
+              return;
+            }
             yield* worker.drain();
             yield* Deferred.await(childClosed);
             return;

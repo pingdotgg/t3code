@@ -2621,6 +2621,24 @@ export const layer: Layer.Layer<
         const delegatedSendTimeout = delegated
           ? yield* Deferred.make<never, DelegateLaunches.DelegatedTurnStartTimeout>()
           : undefined;
+        let startupTurnQueued = false;
+        const startupTurnSubscription = delegated
+          ? yield* (
+              input.session.subscribeEvents?.((event) => {
+                if (
+                  startupTurnQueued ||
+                  event.type !== "provider_turn.updated" ||
+                  event.providerTurn.providerThreadId !== input.providerThread.id ||
+                  event.providerTurn.runAttemptId !== input.attempt.id
+                )
+                  return false;
+                startupTurnQueued = true;
+                return true;
+              }) ?? Effect.undefined
+            )
+          : undefined;
+        let sendAttempted = false;
+        let startupTurnCleanupOwnsSubscription = false;
         const firstTurnDeadline = Deferred.await(promptAccepted).pipe(
           Effect.flatMap((accepted) =>
             accepted ? DelegateLaunches.boundDelegatedTurnStart(Effect.never) : Effect.never,
@@ -2816,6 +2834,34 @@ export const layer: Layer.Layer<
                           ? rootProviderTurn
                           : null;
                   const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
+                  const timedOutBeforeRoot =
+                    sendAttempted &&
+                    terminal === null &&
+                    openRootTurnId === null &&
+                    isRunExecutionIngestError(squashed) &&
+                    isDelegatedTurnStartTimeout(squashed.cause);
+                  if (timedOutBeforeRoot && startupTurnSubscription !== undefined) {
+                    startupTurnCleanupOwnsSubscription = true;
+                    yield* startupTurnSubscription.events.pipe(
+                      Stream.filter((event) => event.type === "provider_turn.updated"),
+                      Stream.take(1),
+                      Stream.runForEach(({ providerTurn }) =>
+                        isTerminalProviderTurnStatus(providerTurn.status)
+                          ? Effect.void
+                          : input.session.interruptTurn({
+                              providerThread,
+                              providerTurnId: providerTurn.id,
+                              requestRuntimeRestart: true,
+                            }),
+                      ),
+                      Effect.ignoreCause({
+                        log: true,
+                        message: "Failed to stop a late delegated provider turn.",
+                      }),
+                      Effect.ensuring(startupTurnSubscription.close),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
+                  }
                   let interruptUnconfirmed = false;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
@@ -2904,6 +2950,7 @@ export const layer: Layer.Layer<
                   );
                   const settledTerminal = {
                     ...(terminal ?? failedTerminal),
+                    ...(timedOutBeforeRoot && { threadDisposition: "broken" as const }),
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
                   let stepsReadFailureLogged = false;
@@ -3015,6 +3062,13 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
+            Effect.ensuring(
+              Effect.suspend(() =>
+                startupTurnCleanupOwnsSubscription
+                  ? Effect.void
+                  : (startupTurnSubscription?.close ?? Effect.void),
+              ),
+            ),
           );
 
         // A provider turn is a sign that the session is still alive. Keep
@@ -3140,7 +3194,13 @@ export const layer: Layer.Layer<
                   );
         yield* Effect.andThen(
           shouldStart,
-          delegated ? DelegateLaunches.boundDelegatedTurnStart(startTurn) : startTurn,
+          delegated
+            ? DelegateLaunches.boundDelegatedTurnStart(
+                Effect.sync(() => {
+                  sendAttempted = true;
+                }).pipe(Effect.andThen(startTurn)),
+              )
+            : startTurn,
         ).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>

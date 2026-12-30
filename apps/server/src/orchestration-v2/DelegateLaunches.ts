@@ -312,6 +312,14 @@ function reconcileQuota(
       usageLimits.unavailable?.reason === "unsupported"
     )
       return;
+    if (
+      provider.driver === "opencode" &&
+      model === undefined &&
+      !usageLimits.windows.some(
+        (window) => window.modelIds === undefined && window.providerIds === undefined,
+      )
+    )
+      continue;
     const workspace =
       typeof model !== "string" &&
       !(typeof model === "object" && model !== null && "antigravityPool" in model) &&
@@ -618,7 +626,9 @@ const make = Effect.gen(function* () {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
-    if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
+    if ((instance?.driverKind ?? cached?.driver) === "opencode") {
+      return { key: `opencode:\0${id}`, provider: cached };
+    }
     if (!instance || !binding) return { key: individual, provider: cached };
     const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
     if (binding.owner === "t3")
@@ -812,11 +822,15 @@ const make = Effect.gen(function* () {
 
   const refreshHolds = Effect.fn("DelegateLaunches.refreshHolds")(function* (
     account: Account | undefined,
+    key: string,
     provider: ServerProvider | undefined,
     now: number,
   ) {
     if (!account || !provider) return;
-    const reports = usageReports(provider);
+    const reports =
+      provider.driver === "opencode"
+        ? ((yield* accountSnapshots([provider])).latest.get(key) ?? [])
+        : usageReports(provider);
     for (const report of reports) updateLogin(account, report);
     if (reconcileHolds(account, reports, now)) yield* signal;
   });
@@ -1046,7 +1060,7 @@ const make = Effect.gen(function* () {
     const effectiveProvider = providerSnapshot ?? provider ?? cached;
     const scopedKey = launchKey(key, model ?? undefined);
     const account = accounts.get(scopedKey);
-    yield* refreshHolds(account, effectiveProvider, now);
+    yield* refreshHolds(account, scopedKey, effectiveProvider, now);
     return effectiveQuota(effectiveProvider, account, model, now);
   });
 
@@ -1152,7 +1166,7 @@ const make = Effect.gen(function* () {
           const key = launchKey(current.key, model);
           if (accounts.get(key) !== account) return false;
           const now = yield* Clock.currentTimeMillis;
-          yield* refreshHolds(account, current.provider, now);
+          yield* refreshHolds(account, key, current.provider, now);
           const launch = account.launches.get(attemptId);
           if (
             !launch ||
