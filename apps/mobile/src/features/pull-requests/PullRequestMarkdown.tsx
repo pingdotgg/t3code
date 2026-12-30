@@ -42,7 +42,6 @@ import {
 import { ThreadMarkdownImageView } from "../threads/ThreadMarkdownImage";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { SelectableMarkdownTextProps } from "../../native/SelectableMarkdownText.types";
-import { SelectionScrollGuard } from "../../native/SelectionScrollGuard";
 
 const AutolinksContext = createContext<((text: string) => ReadonlyArray<ReferenceAutolink>) | null>(
   null,
@@ -276,20 +275,18 @@ function PullRequestMarkdownContent(props: {
   const styles = useMarkdownPreviewStyles();
   return (
     <FilePreviewGallery value={props.gallery}>
-      <SelectionScrollGuard>
-        <SelectableMarkdownText
-          markdown={props.markdown}
-          localFileLinks={false}
-          preserveSoftBreaks={props.lineBreaks ?? hostLineBreaks}
-          textStyle={styles.nativeTextStyle}
-          onLinkPress={openLink}
-          renderImage={renderImage}
-          onImagePress={(href) =>
-            setPreview(pullRequestImageSource(resolveMediaUrl(href), mediaContext))
-          }
-          onTaskListItemPress={props.onTaskListItemPress}
-        />
-      </SelectionScrollGuard>
+      <SelectableMarkdownText
+        markdown={props.markdown}
+        localFileLinks={false}
+        preserveSoftBreaks={props.lineBreaks ?? hostLineBreaks}
+        textStyle={styles.nativeTextStyle}
+        onLinkPress={openLink}
+        renderImage={renderImage}
+        onImagePress={(href) =>
+          setPreview(pullRequestImageSource(resolveMediaUrl(href), mediaContext))
+        }
+        onTaskListItemPress={props.onTaskListItemPress}
+      />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
     </FilePreviewGallery>
   );

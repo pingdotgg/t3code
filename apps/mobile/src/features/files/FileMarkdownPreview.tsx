@@ -49,7 +49,6 @@ import {
 import { SourceFileSurface } from "./SourceFileSurface";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
-import { SelectionScrollGuard } from "../../native/SelectionScrollGuard";
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
@@ -280,20 +279,18 @@ export function FileMarkdownPreview(props: {
     <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
   ) : undefined;
   const renderMarkdown = (markdown: string) => (
-    <SelectionScrollGuard>
-      <SelectableMarkdownText
-        markdown={markdown}
-        {...(props.captured
-          ? {}
-          : { appLinkContext: { environmentId: props.environmentId, cwd: markdownDirectory } })}
-        fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
-        onLinkPress={onLinkPress}
-        renderImage={renderImage}
-        resolveImageSource={resolveImageSource}
-        onImagePress={onImagePress}
-        textStyle={styles.nativeTextStyle}
-      />
-    </SelectionScrollGuard>
+    <SelectableMarkdownText
+      markdown={markdown}
+      {...(props.captured
+        ? {}
+        : { appLinkContext: { environmentId: props.environmentId, cwd: markdownDirectory } })}
+      fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
+      onLinkPress={onLinkPress}
+      renderImage={renderImage}
+      resolveImageSource={resolveImageSource}
+      onImagePress={onImagePress}
+      textStyle={styles.nativeTextStyle}
+    />
   );
   const modals = (
     <>

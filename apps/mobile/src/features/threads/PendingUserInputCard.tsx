@@ -45,7 +45,6 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
-import { SelectionScrollGuard } from "../../native/SelectionScrollGuard";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -120,19 +119,17 @@ function QuestionText(props: {
     });
   };
   return (
-    <SelectionScrollGuard>
-      <SelectableMarkdownText
-        markdown={markdown}
-        textStyle={styles.nativeTextStyle}
-        writingDirection={markdownProseDirection(markdown)}
-        // Android's renderer aligns relative to each paragraph's direction.
-        textAlign={
-          Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
-        }
-        onLinkPress={openLink}
-        preserveSoftBreaks={props.preserveSoftBreaks}
-      />
-    </SelectionScrollGuard>
+    <SelectableMarkdownText
+      markdown={markdown}
+      textStyle={styles.nativeTextStyle}
+      writingDirection={markdownProseDirection(markdown)}
+      // Android's renderer aligns relative to each paragraph's direction.
+      textAlign={
+        Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
+      }
+      onLinkPress={openLink}
+      preserveSoftBreaks={props.preserveSoftBreaks}
+    />
   );
 }
 
