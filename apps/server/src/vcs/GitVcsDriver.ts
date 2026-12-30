@@ -3785,13 +3785,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       execute({
         operation: "GitVcsDriver.checkpoints.listCheckpointRefs",
         cwd,
-        args: ["for-each-ref", "--format=%(refname)", `${prefix}*`],
+        args: ["for-each-ref", "--format=%(committerdate:unix) %(refname)", `${prefix}*`],
       }).pipe(
         Effect.map(({ stdout }) =>
           stdout
             .split("\n")
-            .filter((ref) => ref !== "")
-            .map((ref) => CheckpointRef.make(ref)),
+            .filter((line) => line !== "")
+            .map((line) => {
+              const space = line.indexOf(" ");
+              return {
+                checkpointRef: CheckpointRef.make(line.slice(space + 1)),
+                committedAtSeconds: Number(line.slice(0, space)),
+              };
+            }),
         ),
       ),
 

@@ -418,7 +418,11 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     ),
   );
   /** Rewinds to the end of run `ordinal`, restoring files. */
-  const rewind = Effect.fnUntraced(function* (ordinal: number, requestId?: CommandId) {
+  const rewind = Effect.fnUntraced(function* (
+    ordinal: number,
+    requestId?: CommandId,
+    requestedAt?: DateTime.Utc,
+  ) {
     const checkpointId = yield* ids.allocate
       .checkpoint({ checkpointScopeId: rootScope.id, name: String(ordinal) })
       .pipe(Effect.orDie);
@@ -428,6 +432,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       checkpointId,
       scopeId: rootScope.id,
       ...(requestId === undefined ? {} : { requestId }),
+      ...(requestedAt === undefined ? {} : { requestedAt }),
     });
   });
   /** Run statuses by ordinal, and each folder's checkpoint statuses by ordinal. */
@@ -714,7 +719,11 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
   ),
 );
 
-it.live("a retried rewind puts back the files from before its first attempt", () =>
+/** web's contents after its rewind failed, was left partly restored, and a second one failed. */
+const webAfterSecondFailure = (options: {
+  readonly firstByOlderServer: boolean;
+  readonly secondIsNewRequest: boolean;
+}) =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
       const { path, folders, write, read, fileSystem } = thread;
@@ -730,18 +739,57 @@ it.live("a retried rewind puts back the files from before its first attempt", ()
       yield* thread.turn(1, edit("1"));
       yield* thread.turn(2, edit("2"));
       const requestId = CommandId.make("command:rewind:retried");
+      const requestedAt = yield* DateTime.now;
       thread.onRollbackThread(() => write(webLock, ""));
-      yield* thread.rewind(1, requestId).pipe(Effect.flip);
+      // Older servers named the snapshot without the request, as a rewind without an id does.
+      yield* thread
+        .rewind(1, options.firstByOlderServer ? undefined : requestId, requestedAt)
+        .pipe(Effect.flip);
       yield* fileSystem.remove(webLock);
 
       // Stands in for a folder the first attempt left partly restored.
       yield* write(file, "partly restored");
       thread.onRollbackThread(() => write(apiLock, ""));
-      yield* thread.rewind(1, requestId).pipe(Effect.flip);
+      yield* thread
+        .rewind(
+          1,
+          requestId,
+          options.secondIsNewRequest ? DateTime.add(requestedAt, { minutes: 1 }) : requestedAt,
+        )
+        .pipe(Effect.flip);
 
-      assert.equal(yield* read(file), "2");
+      return yield* read(file);
     }),
-  ),
+  );
+
+it.live("a retried rewind puts back the files from before its first attempt", () =>
+  Effect.gen(function* () {
+    const web = yield* webAfterSecondFailure({
+      firstByOlderServer: false,
+      secondIsNewRequest: false,
+    });
+    assert.equal(web, "2");
+  }),
+);
+
+it.live("a rewind replayed after a server update puts back the files from before it began", () =>
+  Effect.gen(function* () {
+    const web = yield* webAfterSecondFailure({
+      firstByOlderServer: true,
+      secondIsNewRequest: false,
+    });
+    assert.equal(web, "2");
+  }),
+);
+
+it.live("a new rewind does not put back a snapshot an older server's failed rewind left", () =>
+  Effect.gen(function* () {
+    const web = yield* webAfterSecondFailure({
+      firstByOlderServer: true,
+      secondIsNewRequest: true,
+    });
+    assert.equal(web, "partly restored");
+  }),
 );
 
 it.live("restores a task folder storage cleanup removed before rewinding it", () =>
