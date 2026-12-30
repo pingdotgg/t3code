@@ -28,8 +28,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
+  commentEditorKey,
   commentSendShortcut,
-  isCommentSendKey,
   keybindingsOf,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -284,6 +284,8 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
+  /** A held send or a held or modified Escape in the draft, which it claims and drops. */
+  HeldCommentKey: {},
   /** apps/web's draft Quote: the lines go to the composer, with the comment if one was written. */
   PressedQuoteComment: {},
   PressedRemoveComment: { id: Schema.String },
@@ -948,12 +950,16 @@ const fileCommentDraftView = (
         .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
         .on(
           "keydown",
-          (press) =>
-            isCommentSendKey(press)
+          (press) => {
+            const action = press.composing ? null : commentEditorKey(press);
+            return action === "send"
               ? FilePreviewMessage.SubmittedComment()
-              : press.key === "Escape"
+              : action === "cancel"
                 ? FilePreviewMessage.PressedCancelComment()
-                : undefined,
+                : action === "held"
+                  ? FilePreviewMessage.HeldCommentKey()
+                  : undefined;
+          },
           { preventDefault: true },
         ),
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
@@ -1298,6 +1304,7 @@ export const FilePreviewNoDeps = Html.component({
     UpdatedComment: ($, { text }) =>
       $.evolve({ commentDraft: (draft) => (draft === null ? null : { ...draft, text }) }),
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
+    HeldCommentKey: ($) => $,
     SubmittedComment: ($) => {
       const comment = draftReviewComment(
         $.props,

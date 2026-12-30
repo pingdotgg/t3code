@@ -2,6 +2,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   compileResolvedKeybindingsConfig,
+  isMacPlatform,
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -152,6 +153,34 @@ it.effect(
         .expect(Locator.text("fix(server): retry flaky provider handshakes", { exact: false }))
         .toExist();
       yield* play.expect(row(142)).toBeAbsent();
+    }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "a review reply stays open and unsent on a held or modified key, and a bare Escape closes it on the pull request, as apps/web (#69013)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(row(142));
+      yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+      const reply = HtmlLocator.label("Reply to this conversation");
+      yield* play.type(reply, "Draft");
+      yield* play.focus(reply);
+      const send = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+      // Unclaimed, Shift+Escape would reach the page and leave the pull request.
+      for (const [key, details] of [
+        ["Escape", { repeat: true }],
+        ["Escape", { shift: true }],
+        ["Enter", { ...send, repeat: true }],
+      ] as const) {
+        yield* play.press(key, details);
+        yield* play.expect(reply).toHaveValue("Draft");
+      }
+      yield* play.expect(Locator.text("Reply posted", { exact: false })).toBeAbsent();
+
+      yield* play.press("Escape");
+      yield* play.expect(reply).toBeAbsent();
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
     }).pipe(Effect.provide(pullRequestsApp())),
 );
 

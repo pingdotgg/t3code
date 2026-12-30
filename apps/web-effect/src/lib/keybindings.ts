@@ -80,6 +80,37 @@ export const isCommentSendKey = (press: {
   readonly alt: boolean;
 }) => press.key === "Enter" && (press.meta || press.ctrl) && !press.shift && !press.alt;
 
+/** apps/web's isCommentCancelShortcut: a held or modified Escape stays in the editor. */
+export const isCommentCancelKey = (press: {
+  readonly key: string;
+  readonly repeat: boolean;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}) =>
+  press.key === "Escape" &&
+  !press.repeat &&
+  !press.meta &&
+  !press.ctrl &&
+  !press.shift &&
+  !press.alt;
+
+/**
+ * A comment editor's keys, as apps/web: Cmd/Ctrl+Enter sends and a bare Escape cancels. A held
+ * send or a held or modified Escape is "held": the editor claims it and does nothing.
+ */
+export const commentEditorKey = (press: Parameters<typeof isCommentCancelKey>[0]) =>
+  isCommentSendKey(press)
+    ? press.repeat
+      ? "held"
+      : "send"
+    : press.key === "Escape"
+      ? isCommentCancelKey(press)
+        ? "cancel"
+        : "held"
+      : null;
+
 /** apps/web's isUseSelectionForFindShortcut: macOS's Cmd+E puts the selection in Find. */
 export const isUseSelectionForFindShortcut = (
   press: Pick<KeyPressLike, "key" | "meta" | "ctrl" | "alt" | "shift"> & { readonly code?: string },

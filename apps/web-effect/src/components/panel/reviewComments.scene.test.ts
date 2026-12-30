@@ -125,8 +125,13 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
       .expectIgnored()
       .keydown(field, "Enter", { ctrl: true, alt: true })
       .expectIgnored();
-    // As apps/web, Shift or Alt with the send shortcut leaves the draft unsent.
+    // As apps/web, Shift or Alt with the send shortcut leaves the draft unsent, and a held send
+    // or a held or modified Escape stays in it.
+    s.keydown(field, "Enter", { meta: true, repeat: true })
+      .keydown(field, "Escape", { repeat: true })
+      .keydown(field, "Escape", { shift: true });
     assert.isUndefined(argsOf(s, AddReviewComment.name));
+    s.expect(field).toHaveValue("  Check the bounds  ");
     s.keydown(field, "Enter", { meta: true });
     assert.deepStrictEqual(argsOf(s, AddReviewComment.name), {
       key,

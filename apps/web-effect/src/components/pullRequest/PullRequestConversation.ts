@@ -297,13 +297,18 @@ export function CommentCard(
                 label: m(msg("Edit comment")),
                 rows: 4,
                 size: "sm",
+                cancellable: true,
               },
               onEmit: (event) =>
                 event._tag === "ChangedValue"
                   ? Msg.UpdatedEditCommentBody({ value: event.value })
-                  : model.pending !== "edit-comment" && comment.kind !== "review"
-                    ? Msg.PressedSaveComment({ kind: comment.kind })
-                    : undefined,
+                  : event._tag === "PressedCancel"
+                    ? model.pending === "edit-comment"
+                      ? undefined
+                      : Msg.PressedCancelEditComment()
+                    : model.pending !== "edit-comment" && comment.kind !== "review"
+                      ? Msg.PressedSaveComment({ kind: comment.kind })
+                      : undefined,
             }),
             h.div.class("flex justify-end gap-2").children(
               Button(h, {
@@ -702,13 +707,18 @@ export function ThreadCard<Out>(
                           label: m(msg("Edit comment")),
                           rows: 4,
                           size: "sm",
+                          cancellable: true,
                         },
                         onEmit: (event) =>
                           event._tag === "ChangedValue"
                             ? wrap(Msg.UpdatedEditCommentBody({ value: event.value }))
-                            : model.pending !== "edit-comment"
-                              ? wrap(Msg.PressedSaveComment({ kind: "review-comment" }))
-                              : undefined,
+                            : event._tag === "PressedCancel"
+                              ? model.pending === "edit-comment"
+                                ? undefined
+                                : wrap(Msg.PressedCancelEditComment())
+                              : model.pending !== "edit-comment"
+                                ? wrap(Msg.PressedSaveComment({ kind: "review-comment" }))
+                                : undefined,
                       }),
                       h.div.class("flex justify-end gap-2").children(
                         Button(h, {
@@ -779,13 +789,16 @@ export function ThreadCard<Out>(
                   placeholder: m(msg({ context: "noun, placeholder" })`Reply`),
                   rows: 3,
                   size: "sm",
+                  cancellable: true,
                 },
                 onEmit: (event) =>
                   event._tag === "ChangedValue"
                     ? wrap(Msg.UpdatedReplyDraft({ value: event.value }))
-                    : model.pending !== "reply" && model.replyDraft.trim().length > 0
-                      ? wrap(Msg.PressedSendReply())
-                      : undefined,
+                    : event._tag === "PressedCancel"
+                      ? wrap(Msg.PressedCancelReply())
+                      : model.pending !== "reply" && model.replyDraft.trim().length > 0
+                        ? wrap(Msg.PressedSendReply())
+                        : undefined,
               }),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {
@@ -1243,11 +1256,14 @@ export function SummaryTab(
                   ),
                   rows: 10,
                   monospace: true,
+                  cancellable: true,
                 },
                 onEmit: (event) =>
                   event._tag === "ChangedValue"
                     ? Msg.UpdatedBodyDraft({ value: event.value })
-                    : undefined,
+                    : event._tag === "PressedCancel" && model.pending !== "body"
+                      ? Msg.PressedCancelBody()
+                      : undefined,
               }),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {

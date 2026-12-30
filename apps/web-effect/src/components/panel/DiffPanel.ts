@@ -125,7 +125,7 @@ import {
 } from "../../lib/copyFile.ts";
 import { AppClock, appClockMs } from "../../lib/appClock.ts";
 import { DesktopCopyFile } from "../../lib/desktop.ts";
-import { commentSendShortcut, isCommentSendKey } from "../../lib/keybindings.ts";
+import { commentEditorKey, commentSendShortcut } from "../../lib/keybindings.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
 import { followOvertakenReads } from "./overtakenReads.ts";
@@ -381,6 +381,8 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
+  /** A held send or a held or modified Escape in the draft, which it claims and drops. */
+  HeldCommentKey: {},
   PressedRemoveComment: { id: Schema.String },
   OpenedHeaderMenu: {
     path: Schema.String,
@@ -2013,6 +2015,7 @@ export const DiffPanelNoDeps = Html.component({
         commentDraft: (draft) => (draft === null ? null : { ...draft, text }),
       }),
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
+    HeldCommentKey: ($) => $,
     OpenedHeaderMenu: ($, menu) => $.evolve({ headerMenu: menu, openWithOpen: false }),
     DismissedHeaderMenu: ($) => $.evolve({ headerMenu: null, openWithOpen: false }),
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
@@ -3739,6 +3742,17 @@ const commentAnnotationView = (
     );
 };
 
+const commentDraftMessage = (press: Parameters<typeof commentEditorKey>[0]) => {
+  const action = commentEditorKey(press);
+  return action === "send"
+    ? DiffPanelMessage.SubmittedComment()
+    : action === "cancel"
+      ? DiffPanelMessage.PressedCancelComment()
+      : action === "held"
+        ? DiffPanelMessage.HeldCommentKey()
+        : undefined;
+};
+
 /** apps/web's DiffCommentAnnotation draft: ⌘/Ctrl+Enter comments, Escape cancels. */
 const commentDraftView = (
   h: Html.H<DiffPanelMessage>,
@@ -3753,11 +3767,9 @@ const commentDraftView = (
       "px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground",
     )
     // Escape from its buttons too cancels the comment, rather than closing the panel's sheet.
-    .on(
-      "keydown",
-      ({ key }) => (key === "Escape" ? DiffPanelMessage.PressedCancelComment() : undefined),
-      { preventDefault: true },
-    )
+    .on("keydown", (press) => (press.key === "Escape" ? commentDraftMessage(press) : undefined), {
+      preventDefault: true,
+    })
     .children(
       Textarea(h, { size: "sm" })
         .onMount(FocusCommentField({}))
@@ -3770,11 +3782,9 @@ const commentDraftView = (
         .attr("rows", "3")
         .value(text)
         .on("input", ({ value }) => DiffPanelMessage.UpdatedComment({ text: value }))
-        .on(
-          "keydown",
-          (press) => (isCommentSendKey(press) ? DiffPanelMessage.SubmittedComment() : undefined),
-          { preventDefault: true },
-        ),
+        .on("keydown", (press) => (press.composing ? undefined : commentDraftMessage(press)), {
+          preventDefault: true,
+        }),
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
         h.span
           .class("mr-auto text-3xs text-muted-foreground/70")

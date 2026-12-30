@@ -24,7 +24,7 @@ import { CircleCheck, CircleDot } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { isCommentSendKey } from "../../lib/keybindings.ts";
+import { commentEditorKey } from "../../lib/keybindings.ts";
 import { LucideIcon, Popover, Textarea } from "../../ui/index.ts";
 import { mergeClasses } from "../../ui/internal.ts";
 import { SearchPullRequestCompletions } from "./pullRequestListQueries.ts";
@@ -44,12 +44,16 @@ const Props = Schema.Struct({
   rows: Schema.Number,
   size: Schema.optional(Schema.Literals(["sm", "default"])),
   monospace: Schema.optional(Schema.Boolean),
+  /** apps/web's PR editors: Escape cancels them, so every Escape stays in the box. */
+  cancellable: Schema.optional(Schema.Boolean),
 });
 
 export const PullRequestMarkdownTextareaEvents = UiSchema.TaggedEnum({
   ChangedValue: { value: Schema.String },
   /** A bare Cmd/Ctrl+Enter the suggestion list did not take. */
   PressedSend: {},
+  /** A bare Escape the suggestion list did not take, in a `cancellable` box. */
+  PressedCancel: {},
 });
 export type PullRequestMarkdownTextareaEvents = typeof PullRequestMarkdownTextareaEvents.Type;
 
@@ -62,6 +66,9 @@ const Message = UiSchema.TaggedEnum({
   HighlightedCompletion: { query: Schema.String, index: Schema.Number },
   PickedCompletion: { token: Schema.String },
   PressedSend: {},
+  PressedCancel: {},
+  /** A held send or a held or modified Escape: claimed so it reaches nothing else, then dropped. */
+  HeldKey: {},
   PressedOption: {},
   SettledSearchKey: { key: Schema.NullOr(Schema.String) },
 });
@@ -166,6 +173,8 @@ const PullRequestMarkdownTextareaBase = Html.component({
         .run(HtmlCommand.select(TextareaRef, () => Component.noop, { start: next.cursor }));
     },
     PressedSend: ($) => $.emit(PullRequestMarkdownTextareaEvents.PressedSend()),
+    PressedCancel: ($) => $.emit(PullRequestMarkdownTextareaEvents.PressedCancel()),
+    HeldKey: ($) => $,
     PressedOption: ($) => $,
     SettledSearchKey: ($, { key }) => $.evolve({ sentKey: key }),
   },
@@ -247,7 +256,16 @@ const PullRequestMarkdownTextareaBase = Html.component({
               }
             }
           }
-          return isCommentSendKey(press) ? Message.PressedSend() : undefined;
+          if (press.composing) return undefined;
+          const action = commentEditorKey(press);
+          if (action === null || (press.key === "Escape" && props.cancellable !== true)) {
+            return undefined;
+          }
+          return action === "send"
+            ? Message.PressedSend()
+            : action === "cancel"
+              ? Message.PressedCancel()
+              : Message.HeldKey();
         },
         { preventDefault: true },
       );
