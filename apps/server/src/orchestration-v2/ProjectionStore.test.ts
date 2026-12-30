@@ -2032,7 +2032,10 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
       statement.includes("provider_instance_id = instance.value"),
     );
     const plan = (yield* queryPlan(latest)).join("\n");
-    assert.include(plan, "orchestration_v2_projection_runs_last_executed_idx");
+    assert.include(
+      plan,
+      "orchestration_v2_projection_runs_thread_instance_idx (thread_id=? AND provider_instance_id=?)",
+    );
     assert.notInclude(plan, "TEMP B-TREE");
     assert.equal(bounded.runsFloor?.id, id(11));
     assert.deepEqual(
