@@ -616,6 +616,22 @@ if ListeningChange.from(listening: false, to: true, pillCanShow: false) == .refu
   failures += 1
   print("FAIL - listening changes")
 }
+do {
+  let asleep = SessionPillState(listening: true, sleeping: true)
+  let off = SessionPillState()
+  let busy = SessionPillState(listening: true, working: true, status: "Checking Stripe")
+  var gate = HearingGate()
+  if asleep.mark == .moon, asleep.mic == .waiting, asleep.words == "Sleeping",
+    off.mark == .fadedLogo, off.mic == .crossed, off.words == "Off",
+    busy.mark == .stop, busy.mic == .open, busy.words == "Checking Stripe",
+    gate.hears(0.3, at: 1), gate.hears(0.01, at: 1.4), !gate.hears(0.01, at: 2)
+  {
+    print("ok - the session pill crosses out the microphone only when off, and its ring holds between words")
+  } else {
+    failures += 1
+    print("FAIL - session pill states")
+  }
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

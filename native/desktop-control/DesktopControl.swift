@@ -141,8 +141,12 @@ final class Session {
   private(set) var active = false
   private var running = 0
   private var tracked = false
+  private var trackedText = "Thinking"
   private var idle: DispatchWorkItem?
   private static let quiet: TimeInterval = 20
+
+  /// Between steps the session's pill keeps saying what the work is; today's pill says "Thinking".
+  private var steady: String { launcher.sessionVoice ? trackedText : "Thinking" }
 
   func begin(_ status: String) {
     idle?.cancel()
@@ -156,7 +160,7 @@ final class Session {
   /// Why a step is held up, said between commands, where the pill otherwise reads "Thinking".
   func notice(_ words: String) {
     if active {
-      launcher.say(words.isEmpty ? "Thinking" : words)
+      launcher.say(words.isEmpty ? steady : words)
     } else if !words.isEmpty {
       begin(words)
       end()
@@ -167,7 +171,7 @@ final class Session {
     running = max(0, running - 1)
     guard active, running == 0 else { return }
     if tracked {
-      launcher.say("Thinking")
+      launcher.say(steady)
       return
     }
     let item = DispatchWorkItem { [weak self] in self?.finish("Done") }
@@ -178,9 +182,10 @@ final class Session {
   func track(working: Bool, text: String) {
     if working {
       tracked = true
+      trackedText = text
       idle?.cancel()
       start()
-      launcher.agentWorking(running > 0 ? text : "Thinking")
+      launcher.agentWorking(running > 0 ? text : steady)
     } else {
       finish(text)
     }
@@ -594,6 +599,11 @@ func handle(_ line: String) async {
       launcher.sessionVoice = request["session"] as? Bool ?? false
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }
+    answer([:])
+  case "session-pill":
+    let sleeping = request["sleeping"] as? Bool ?? false
+    let asking = request["asking"] as? Bool ?? false
+    onMain { launcher.sessionMood = (sleeping, asking) }
     answer([:])
   case "live-session":
     guard let grant = request["grant"] as? [String: Any], let config = LiveVoiceSessionConfig(grant) else {

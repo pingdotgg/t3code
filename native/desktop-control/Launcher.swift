@@ -26,7 +26,10 @@ final class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 }
 
-enum Rim { case plain, focused, listening, error }
+/// Seen against anything the glass sits on, light or dark.
+let hairline = NSColor.gray.withAlphaComponent(0.4)
+
+enum Rim { case plain, outlined, focused, listening, asking, error }
 
 /// The pill with the optional answer card under it. Empty space between them lets clicks through.
 final class PillStack: NSView {
@@ -131,10 +134,13 @@ final class PillBackground: NSView {
     let stroke: NSColor? =
       switch rim {
       case .plain: nil
+      case .outlined: hairline
       case .focused: truhubBlue.withAlphaComponent(0.42)
       case .listening: truhubBlue.withAlphaComponent(0.55)
+      case .asking: srgb(0xFFC857)
       case .error: srgb(0xFF6B6B, 0.45)
       }
+    focusRim.lineWidth = rim == .asking ? 2 : 1.25
     focusRim.strokeColor = stroke?.cgColor
     CATransaction.commit()
   }
@@ -231,7 +237,7 @@ final class ScreenStreamBadge: NSView {
 
 /// A round button in the pill's style; the agent's own clicks never press it.
 final class PillButton: NSView {
-  enum Style { case quiet, accent, danger, bare }
+  enum Style { case quiet, accent, danger, bare, inverse }
   var symbol: String { didSet { if symbol != oldValue { needsDisplay = true } } }
   var style: Style = .quiet { didSet { if style != oldValue { needsDisplay = true } } }
   var action: () -> Void = {}
@@ -272,6 +278,7 @@ final class PillButton: NSView {
       case .accent: hovering ? srgb(0x5E9BFF) : truhubBlue
       case .danger: hovering ? srgb(0xE5484D) : srgb(0xDC353B)
       case .bare: hovering ? NSColor.labelColor.withAlphaComponent(0.10) : nil
+      case .inverse: NSColor.labelColor.withAlphaComponent(hovering ? 0.8 : 1)
       }
     if let fill {
       fill.setFill()
@@ -279,7 +286,7 @@ final class PillButton: NSView {
     }
     if symbol == "stop" {
       let side: CGFloat = bounds.width > 26 ? 8.5 : 8
-      NSColor.white.setFill()
+      (style == .inverse ? NSColor.windowBackgroundColor : .white).setFill()
       NSBezierPath(
         roundedRect: NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side),
         xRadius: 1.8, yRadius: 1.8
@@ -290,6 +297,7 @@ final class PillButton: NSView {
       switch style {
       case .quiet: hovering ? .labelColor : .secondaryLabelColor
       case .accent, .danger: .white
+      case .inverse: .windowBackgroundColor
       case .bare: hovering ? .labelColor : .tertiaryLabelColor
       }
     let weight: NSFont.Weight = symbol == "arrow.up" ? .bold : symbol == "xmark" ? .semibold : .medium
@@ -743,6 +751,31 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let close = PillButton(symbol: "xmark")
   private let history = LauncherHistory()
 
+  /// Tandem's live session listens: it gets every change of the words and decides what they mean.
+  /// Its pill is one size and stays up.
+  var sessionVoice = false {
+    didSet {
+      guard sessionVoice != oldValue else { return }
+      if sessionVoice {
+        present(anchorAgain: !panel.isVisible)
+      } else if panel.isVisible {
+        layout()
+        if !composing && !listening && !working { fadeOut(after: 0) }
+      }
+    }
+  }
+  /// What only the server knows about the session: whether it sleeps, and whether an approval waits.
+  var sessionMood = (sleeping: false, asking: false) {
+    didSet { if sessionMood != oldValue, panel.isVisible { layout() } }
+  }
+  private let sessionMark = SessionPillMark()
+  private var hearingGate = HearingGate()
+  private var sessionState: SessionPillState {
+    SessionPillState(
+      listening: listening, sleeping: listening && sessionMood.sleeping, working: working,
+      asking: sessionMood.asking, failed: failed && !listening, toGoogle: liveListening, status: status)
+  }
+
   private var failed = false
   private var draggingPill = false
   private var layoutDeferredDuringDrag = false
@@ -774,8 +807,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
-  /// Tandem's live session listens: it gets every change of the words and decides what they mean.
-  var sessionVoice = false
   private var sentTranscript = ""
   private var realtimeEndpointer = RealtimeVoiceEndpointer()
   private var unacked: [String: (payload: [String: Any], sentAt: TimeInterval, attempts: Int)] = [:]
@@ -839,7 +870,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     close.action = { [weak self] in self?.dismiss() }
     close.toolTip = "Hide Tandem (⌥Space)"
 
-    for view in [blossom, badge, label, divider, meter, streamBadge, liveBadge, editorScroll, mic, send, stop, close] as [NSView] {
+    for view in [blossom, sessionMark, badge, label, divider, meter, streamBadge, liveBadge, editorScroll, mic, send, stop, close] as [NSView] {
       background.addContentSubview(view)
     }
     let handleDragState: (Bool) -> Void = { [weak self] dragging in
@@ -893,6 +924,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     card.addContentSubview(showAnswer)
     background.onClick = { [weak self] in
       guard let self, !self.composing else { return false }
+      if self.sessionVoice, !self.listening {
+        self.toggleListening()
+        return true
+      }
       self.morphing { self.summon() }
       return true
     }
@@ -985,7 +1020,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if hidden {
       panel.orderOut(nil)
       shadowPanel.orderOut(nil)
-    } else if composing || working || listening || !answer.isEmpty {
+    } else if composing || working || listening || sessionVoice || !answer.isEmpty {
       shadowPanel.orderFrontRegardless()
       panel.orderFrontRegardless()
     }
@@ -1019,7 +1054,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     editor.string = ""
     history.resetNavigation()
     giveBackKeyboard()
-    if working || listening { layout() } else { fadeOut(after: 0) }
+    if working || listening || sessionVoice { layout() } else { fadeOut(after: 0) }
   }
 
   func agentWorking(_ words: String) {
@@ -1058,6 +1093,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
     status = text
     failed = true
     present(anchorAgain: !panel.isVisible)
+    // The session's pill says only "Problem", so the reason goes in the card under it.
+    if sessionVoice { agentAnswered(text) }
   }
 
   private func present(anchorAgain: Bool) {
@@ -1087,7 +1124,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     generation += 1
     let mine = generation
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-      guard generation == mine, !composing, !listening, !working, answer.isEmpty else { return }
+      guard generation == mine, !composing, !listening, !working, !sessionVoice, answer.isEmpty else { return }
       NSAnimationContext.runAnimationGroup({ context in
         context.duration = delay == 0 ? 0.14 : 0.3
         context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
@@ -1173,12 +1210,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
       return
     }
     let big = composing
+    let session = sessionVoice && !big ? sessionState : nil
+    let failed = session?.failed ?? self.failed
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
     // While listening, the pill still shows what it is working on or its answer until new words arrive.
     let saysSomething = !status.isEmpty && !done && !stopped
     let shownStatus =
-      listening && !composing && heardText.isEmpty
+      session != nil ? session!.words : listening && !composing && heardText.isEmpty
       ? (saysSomething && status != "Listening" ? status : "") : listening ? heardText : status
     let font = big ? Self.composerFont : Self.font
     func width(_ text: String) -> CGFloat {
@@ -1189,7 +1228,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     var right: [PillButton] = []
     // Careful listening waits for a pause; the send button sends what was said right away.
     let sayable = listening && endpointer.careful && !heardText.isEmpty
-    if big {
+    if session != nil {
+      right = [mic]
+    } else if big {
       if working {
         right = typed ? [stop, send] : sayable ? [stop, send, mic] : [stop, mic]
       } else {
@@ -1205,22 +1246,29 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
     let inset: CGFloat = big ? 8 : 5
     let gap: CGFloat = 6
-    func side(_ button: PillButton) -> CGFloat { big ? (button === close ? 24 : 28) : 24 }
+    func side(_ button: PillButton) -> CGFloat {
+      session != nil ? SessionPillMark.side : big ? (button === close ? 24 : 28) : 24
+    }
     let buttonsWidth = right.reduce(0) { $0 + side($1) } + gap * CGFloat(max(0, right.count - 1))
 
-    let blossomSize: CGFloat = big ? 26 : 22
-    let left: CGFloat = big ? 10 : 8
+    let blossomSize: CGFloat = session != nil ? SessionPillMark.side : big ? 26 : 22
+    let left: CGFloat = session != nil ? inset : big ? 10 : 8
     let textLeft = left + blossomSize + (big ? 10 : 8)
-    let badgeName: String? = failed ? "exclamationmark.triangle.fill" : done ? "checkmark.circle.fill"
+    let badgeName: String? = session != nil ? nil : failed ? "exclamationmark.triangle.fill" : done ? "checkmark.circle.fill"
       : stopped ? "stop.circle.fill" : nil
     let badgeWidth: CGFloat = badgeName == nil ? 0 : 14 + 5
-    let meterWidth: CGFloat = listening ? 14 + 8 : 0
-    let streamWidth: CGFloat = streamingFrames ? 16 + 6 : 0
+    let showsMeter = listening && session == nil
+    let showsStream = streamingFrames && session == nil
+    let showsLive = liveListening && session == nil
+    let meterWidth: CGFloat = showsMeter ? 14 + 8 : 0
+    let streamWidth: CGFloat = showsStream ? 16 + 6 : 0
 
-    let liveWidth: CGFloat = liveListening ? ceil(liveBadge.intrinsicContentSize.width) + 6 : 0
+    let liveWidth: CGFloat = showsLive ? ceil(liveBadge.intrinsicContentSize.width) + 6 : 0
 
     let targetWidth: CGFloat =
-      big
+      session != nil
+      ? SessionPillState.width
+      : big
       ? Self.composerWidth
       : listening
         ? min(Self.listeningMaxWidth + liveWidth, max(Self.listeningMinWidth, textLeft + meterWidth + streamWidth + liveWidth + badgeWidth
@@ -1237,7 +1285,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let editorH = big ? measureEditorHeight(width: editorW) : 0
     let targetHeight: CGFloat = big
       ? max(Self.composerMinHeight, min(Self.composerMaxEditorHeight, editorH + 18))
-      : (working ? Self.activityHeight : Self.compactHeight)
+      : (working && session == nil ? Self.activityHeight : Self.compactHeight)
     let size = morphed(NSSize(width: targetWidth, height: targetHeight))
     let w = size.width
     let h = size.height
@@ -1253,26 +1301,43 @@ final class Launcher: NSObject, NSTextViewDelegate {
     }
 
     blossom.frame = NSRect(x: left, y: (h - blossomSize) / 2, width: blossomSize, height: blossomSize)
-    mic.style = listening ? .accent : .quiet
+    // The composer shows the logo too, so the pill's face doesn't change as it opens.
+    blossom.isHidden = sessionVoice
+    sessionMark.isHidden = !sessionVoice
+    if sessionVoice {
+      let state = sessionState
+      sessionMark.frame = SessionPillMark.frame(aroundDisc: blossom.frame)
+      sessionMark.mark = big && state.mark == .stop ? .logo : state.mark
+      sessionMark.streaming = streamingFrames
+      sessionMark.toolTip = streamingFrames ? "Sending screen frames to click finder" : nil
+      if !listening || state.sleeping { sessionMark.hearing = false }
+    }
+    if session?.mark == .stop {
+      stop.isHidden = false
+      stop.frame = blossom.frame
+    }
+    stop.style = session == nil ? .danger : .inverse
+    mic.symbol = session?.mic == .crossed ? "mic.slash.fill" : "mic.fill"
+    mic.style = session.map { $0.mic == .open } ?? listening ? .accent : .quiet
     mic.toolTip = listening ? "Stop voice listening" : "Start voice listening"
     send.toolTip = working ? "Stop current step and steer (↩)" : "Send (↩, ⇧↩ newline)"
-    background.rim = failed ? .error : listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain
+    background.rim = failed ? .error : session != nil ? (session!.asking ? .asking : .outlined) : listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain
 
     var cursor = textLeft
-    meter.isHidden = !listening
-    if listening {
+    meter.isHidden = !showsMeter
+    if showsMeter {
       meter.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 14, height: 14)
       cursor += 14 + 8
     } else {
       meter.rest()
     }
-    streamBadge.isHidden = !streamingFrames
-    if streamingFrames {
+    streamBadge.isHidden = !showsStream
+    if showsStream {
       streamBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 16, height: 14)
       cursor += 16 + 6
     }
-    liveBadge.isHidden = !liveListening
-    if liveListening {
+    liveBadge.isHidden = !showsLive
+    if showsLive {
       liveBadge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: liveWidth - 6, height: 14)
       cursor += liveWidth
     }
@@ -1285,7 +1350,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     }
 
     label.font = font
-    label.textColor = failed ? srgb(0xFF6B6B) : stopped ? .secondaryLabelColor : .labelColor
+    label.textColor = failed ? srgb(0xFF6B6B) : session?.dimmed ?? stopped ? .secondaryLabelColor : .labelColor
     label.stringValue = shownStatus
     let labelHeight = ceil(font.boundingRectForFont.height)
     if big {
@@ -1596,6 +1661,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
             if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
           }
           self.meter.level(level)
+          self.sessionHears(Double(level), at: now)
           self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
         }
       },
@@ -1610,6 +1676,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self?.problem(message)
         }
       })
+  }
+
+  private func sessionHears(_ level: Double, at now: TimeInterval) {
+    let hears = hearingGate.hears(level, at: now)
+    sessionMark.hearing = hears && listening && !sessionMood.sleeping
   }
 
   // MARK: Listening through a live voice provider
@@ -1631,6 +1702,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     live.onLevel = { [weak self] level in
       guard let self, self.liveListening else { return }
       self.meter.level(CGFloat(level))
+      self.sessionHears(Double(level), at: ProcessInfo.processInfo.systemUptime)
       self.blossom.setState(voice: true, thinking: self.working, speech: level)
     }
     live.onConnected = { [weak self] in

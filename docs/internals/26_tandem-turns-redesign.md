@@ -869,7 +869,7 @@ phases in this doc; each ships behind the setting and a person turns it on.
 - **2026-12-29, for the build:** something small on the cluster listens while Tandem sleeps; words
   said in the first second of push-to-talk count; a yes approves the version he saw; the pill shows
   the newest of several things; answers mostly leave the pill.
-- **Still open:** the orchestrator model (1) and the pill's look (20).
+- **Still open:** the orchestrator model (1).
 
 ## Open questions for Braden
 
@@ -916,12 +916,10 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     message can't be edited.
 19. **Any "yes" counts** (leaning): more clearly soon after the bubble appears, with the
     orchestrator judging context. Confirm?
-20. **The pill, to solve together** (no fixes designed yet): the icon is hard to make out; it
-    should keep one size instead of snapping between widths (today `Launcher.swift` recomputes the
-    width from its text on each layout: 108–220 pt listening, 120–320 otherwise, 429 composing);
-    "thinking" flickers (`agentWorking` and `agentFinished` toggle it every turn); and it grows when
-    the Stop button appears (the button exists only while working, and the height goes from 36 to
-    38 pt). Braden picks from mockups before a new look ships.
+20. _Closed:_ the pill's look (Braden's pick, 2026-12-29): the logo, one size in every state, with
+    Stop taking the logo's place while Tandem works and a blue ring while it hears him. The
+    crossed-out microphone means off and nothing else, because audio still leaves the computer
+    while it sleeps; sleeping shows a moon.
 21. **Following a moving target:** how (Accessibility element, window id plus offset, visual
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
