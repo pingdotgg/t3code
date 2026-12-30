@@ -1831,7 +1831,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const { h, open, agentLaunches, registrations } =
           yield* makeMcpNamingHarness(T3_MCP_OWN_CALLS);
         const first = yield* open("first", "token-1");
-        const releasing = yield* Scope.make();
+        const releasing = yield* Scope.fork(yield* Effect.scope);
         const second = yield* open("second", "token-2").pipe(Scope.provide(releasing));
         yield* Effect.all([expectT3Turn(first), expectT3Turn(second)], { concurrency: 2 });
         const nativeId =

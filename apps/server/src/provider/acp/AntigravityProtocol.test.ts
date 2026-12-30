@@ -1063,7 +1063,7 @@ describe("Antigravity served reads", () => {
         },
         new Set([own]),
       ).update;
-    expect(updateFrom(own)).toMatchObject({ rawInput: { message: "Hello" } });
+    expect(updateFrom(own)).toHaveProperty("rawInput", { message: "Hello" });
     expect(updateFrom("t3-code")).toMatchObject({ rawInput });
     expect(updateFrom("t3-code_deadbeef")).toMatchObject({ rawInput });
   });
