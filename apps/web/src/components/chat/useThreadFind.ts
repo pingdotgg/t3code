@@ -1,12 +1,10 @@
 import type { InlineSkill } from "@t3tools/shared/inlineSkills";
-import type {
-  OrchestrationV2SearchThreadResult,
-  ProviderInstanceId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
-import { noneSelectedMessage } from "@t3tools/shared/questionAnswer";
-import { useMessages } from "gt-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
+import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -49,32 +47,31 @@ export function useThreadFind({
   providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
   const skillsKey = serverSkills
     ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
     : "";
-  const lastContentRef = useRef(content);
-  const lastSkillsKeyRef = useRef(skillsKey);
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshAfterSearchRef = useRef(false);
   const threadKey = thread ? scopedThreadKey(thread) : null;
   const isOpen = useThreadFindOpen(thread, enabled);
   const store = threadFindStoreOf(useOwnerWindow());
   const stored = useStore(store);
   const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const trackLiveContent = isOpen && state.query.trim().length > 0;
+  // Read only while find is open with a query: streamed deltas otherwise re-render
+  // ThreadFindProvider on every token even while find is closed.
+  const content = useThreadProjection(trackLiveContent ? thread : null)?.projection;
+  const wasTrackingRef = useRef(trackLiveContent);
+  const lastContentRef = useRef(content);
+  const lastSkillsKeyRef = useRef(skillsKey);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshAfterSearchRef = useRef(false);
   const theme = useRenderedAppearance();
-  const m = useMessages();
-  const noneSelectedLabel = m(noneSelectedMessage);
-  const renderKey = JSON.stringify([theme, noneSelectedLabel]);
   const requestId =
-    state.localSelection && state.localSelection.renderKey !== renderKey
+    state.localSelection && state.localSelection.theme !== theme
       ? state.navigationId
       : state.requestId;
   const stepped = state.localSelection;
   const restart =
-    stepped && stepped.renderKey !== renderKey && stepped.navigationId > state.requestId
+    stepped && stepped.theme !== theme && stepped.navigationId > state.requestId
       ? { entryId: stepped.match.entryId, occurrence: stepped.match.occurrence }
       : null;
   const setState = (update: (previous: ThreadFindState) => Partial<ThreadFindState>) =>
@@ -91,7 +88,6 @@ export function useThreadFind({
     providerInstanceId,
     progressive,
     theme,
-    noneSelectedLabel,
   );
   const status: "loading" | "error" | null = remote.error
     ? "error"
@@ -102,7 +98,7 @@ export function useThreadFind({
     state.localSelection,
     remote.data,
     remote.navigationId,
-    renderKey,
+    theme,
   );
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
@@ -133,7 +129,7 @@ export function useThreadFind({
         previous.localSelection,
         remote.data,
         remote.navigationId,
-        renderKey,
+        theme,
       );
       const pending = previous.navigationId !== (local?.navigationId ?? remote.navigationId);
       const selected = local?.match ?? remote.data?.match;
@@ -164,7 +160,7 @@ export function useThreadFind({
           ...previous,
           navigationId: nextNavigationId,
           localSelection: {
-            renderKey,
+            theme,
             base: remote.data,
             baseNavigationId: remote.navigationId,
             activeIndex: nextIndex,
@@ -229,17 +225,28 @@ export function useThreadFind({
   }, [remote.isPending, remote.error]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
+    if (!trackLiveContent) {
+      wasTrackingRef.current = false;
+      lastContentRef.current = undefined;
+      return;
+    }
+    if (!wasTrackingRef.current) {
+      wasTrackingRef.current = true;
+      lastContentRef.current = content;
+      lastSkillsKeyRef.current = skillsKey;
+      return;
+    }
     const contentChanged = lastContentRef.current !== content;
     const skillsChanged = serverSkills && lastSkillsKeyRef.current !== skillsKey;
     if (!contentChanged && !skillsChanged) return;
     lastContentRef.current = content;
     lastSkillsKeyRef.current = skillsKey;
-    if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
+    if (refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       refreshLiveResults();
     }, 300);
-  }, [content, isOpen, serverSkills, skillsKey, state.query]);
+  }, [content, serverSkills, skillsKey, trackLiveContent]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending refresh timer when the thread, open state or query changes
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;
@@ -266,8 +273,7 @@ export function useThreadFind({
       onQueryChange: (query: string) => {
         if (threadKey !== null) setThreadFindQuery(threadKey, query);
       },
-      onNext: () => step(1),
-      onPrevious: () => step(-1),
+      onStep: step,
       onClose: () => {
         if (threadKey !== null) closeThreadFindIn(threadKey);
       },
@@ -306,9 +312,9 @@ function rebaseLocalSelection(
   selection: ThreadFindLocalSelection | null,
   data: OrchestrationV2SearchThreadResult | null,
   navigationId: number,
-  renderKey: string,
+  theme: ThemeAppearance,
 ) {
-  if (!selection || !data || selection.renderKey !== renderKey) return null;
+  if (!selection || !data || selection.theme !== theme) return null;
   if (selection.base === data && selection.baseNavigationId === navigationId) return selection;
   if (navigationId >= selection.navigationId) return null;
   const entry = data.navigation?.find((entry) => entry.entryId === selection.match.entryId);
@@ -328,8 +334,8 @@ function useServerResults(
   providerInstanceId: ProviderInstanceId | null,
   progressive: boolean,
   theme: ThemeAppearance,
-  noneSelectedLabel: string,
 ) {
+  const answerLabel = noneSelectedLabel(useMessages());
   const skillLabels = serverSkills
     ? null
     : skills.map(({ name, displayName }) => ({ name, displayName }));
@@ -345,12 +351,12 @@ function useServerResults(
             threadId,
             query: debouncedQuery,
             theme,
-            noneSelectedLabel,
             start,
             offset,
             skills: skillLabels ?? EMPTY_SKILLS,
             serverSkills,
             providerInstanceId,
+            noneSelectedLabel: answerLabel,
           }),
         }
       : null;
@@ -372,7 +378,7 @@ function useServerResults(
         normalizedQuery,
         serverSkills ? providerInstanceId : skillLabels,
         theme,
-        noneSelectedLabel,
+        answerLabel,
       ])
     : null;
   const [previous, setPrevious] = useState({

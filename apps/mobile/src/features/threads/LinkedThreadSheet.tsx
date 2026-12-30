@@ -20,7 +20,8 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -49,6 +50,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -132,26 +134,28 @@ function ActivityRow(props: {
     : !activity.fetchesDetail
       ? turnItemOutputText(row.item)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
+        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : gt`No output.`))
         : fetched.error
           ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
             ? gt`Output is no longer available.`
             : gt`Loading output…`;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      disabled={!activity.canExpand}
-      onPress={() => setOpen(!open)}
-      className="active:opacity-70"
-    >
-      <Text
-        numberOfLines={open ? undefined : 1}
-        className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        className={open ? "min-h-[44px] justify-center active:opacity-70" : "active:opacity-70"}
       >
-        {activity.summary}
-      </Text>
+        <Text
+          numberOfLines={open ? undefined : 1}
+          className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+        >
+          {activity.summary}
+        </Text>
+      </Pressable>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -166,12 +170,15 @@ function ActivityRow(props: {
           </Text>
         </View>
       ) : null}
+      {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
+      ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">
           <Button size="compact" tone="secondary" label={gt`Try again`} onPress={fetched.refresh} />
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -188,6 +195,7 @@ function LinkedThreadEntry(props: {
       ? props.entry.answeredQuestion
       : props.entry;
   const styles = useMarkdownPreviewStyles();
+  const m = useMessages();
   if (entry.type === "activity-group") {
     return (
       <View className="gap-1.5">
@@ -199,7 +207,12 @@ function LinkedThreadEntry(props: {
   }
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
-    return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
+    return (
+      <SelectableMarkdownText
+        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+        textStyle={styles.nativeTextStyle}
+      />
+    );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
@@ -209,7 +222,10 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
+    <SelectableMarkdownText
+      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+      textStyle={styles.nativeTextStyle}
+    />
   );
 }
 
@@ -453,6 +469,7 @@ export function LinkedThreadView(props: {
   const connect = async () => {
     const outcome = await connection.connect();
     if (outcome.type === "unreachable" || !shown.current) return;
+    if (!inInspector && !navigation.isFocused()) return;
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {

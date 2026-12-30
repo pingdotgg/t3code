@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {
@@ -13,6 +13,17 @@ import {
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
+  deleteFile: vi.fn(),
+}));
+
+vi.mock("expo-file-system", () => ({
+  File: class {
+    readonly exists = true;
+    readonly delete: () => void;
+    constructor(uri: string) {
+      this.delete = () => nativeImage.deleteFile(uri);
+    }
+  },
 }));
 
 vi.mock("expo-image-manipulator", () => ({
@@ -21,6 +32,7 @@ vi.mock("expo-image-manipulator", () => ({
     manipulate: (source: string | { width: number; height: number }) => {
       let size = typeof source === "string" ? { width: 3000, height: 1500 } : source;
       const context = {
+        release: vi.fn(),
         resize: (next: { width: number; height: number }) => {
           nativeImage.resize(next);
           size = next;
@@ -126,6 +138,8 @@ describe("incoming native shares", () => {
 
     expect(nativeImage.resize).toHaveBeenCalledWith({ width: 2000, height: 1000 });
     expect(persistFile).toHaveBeenCalledWith("file:///cache/resized.png", "screenshot");
+    expect(persistFile).toHaveBeenCalledBefore(nativeImage.deleteFile);
+    expect(nativeImage.deleteFile).toHaveBeenCalledWith("file:///cache/resized.png");
     expect(draft.attachments).toEqual([
       {
         id: "share-resize-image-0",
@@ -139,6 +153,30 @@ describe("incoming native shares", () => {
     ]);
     expect(draft.warnings).toEqual([]);
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
+  });
+
+  it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
+    const persistedUri = "file:///documents/t3-composer-attachments/photo.jpg";
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-jpg",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/photo.jpg", mimeType: "image/jpg" },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => "YWJj",
+        persistFile: async () => persistedUri,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(draft.warnings).toEqual([]);
+    expect(draft.attachments).toEqual([
+      expect.objectContaining({ type: "image", mimeType: "image/jpeg", fileUri: persistedUri }),
+    ]);
   });
 
   it("compresses oversized shared images without metadata when resizeImages is false", async () => {

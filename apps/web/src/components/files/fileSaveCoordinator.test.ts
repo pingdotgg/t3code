@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 
@@ -43,6 +43,18 @@ describe("FileSaveCoordinator", () => {
     await vi.runAllTimersAsync();
     expect(persist).toHaveBeenCalledTimes(2);
     expect(persist).toHaveBeenLastCalledWith("latest");
+    expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
+
+    // Taking an edit back during a write leaves nothing to save after it.
+    const thirdWrite = deferred();
+    persist.mockReturnValueOnce(thirdWrite.promise);
+    coordinator.change("third");
+    await vi.advanceTimersByTimeAsync(500);
+    coordinator.change("third, more");
+    coordinator.change("third");
+    thirdWrite.resolve(AsyncResult.success(undefined));
+    await vi.runAllTimersAsync();
+    expect(persist).toHaveBeenCalledTimes(3);
     expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
   });
 
@@ -89,6 +101,33 @@ describe("FileSaveCoordinator", () => {
 
     expect(persist).toHaveBeenCalledTimes(2);
     expect(persist).toHaveBeenLastCalledWith("latest");
+  });
+
+  it("debounces edits made after a flush instead of writing each one immediately", async () => {
+    vi.useFakeTimers();
+    const inFlight = deferred();
+    const persist = vi
+      .fn<(contents: string) => Promise<AtomCommandResult<void, never>>>()
+      .mockReturnValueOnce(inFlight.promise)
+      .mockResolvedValue(AsyncResult.success(undefined));
+    const coordinator = new FileSaveCoordinator({
+      debounceMs: 500,
+      persist,
+      onPendingChange: vi.fn(),
+      onConfirmed: vi.fn(),
+    });
+
+    coordinator.change("first");
+    await vi.advanceTimersByTimeAsync(500);
+    coordinator.flush();
+    coordinator.change("typed after flush");
+    inFlight.resolve(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(persist).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(persist).toHaveBeenCalledTimes(2);
+    expect(persist).toHaveBeenLastCalledWith("typed after flush");
   });
 
   it("leaves the file pending when the latest write fails", async () => {

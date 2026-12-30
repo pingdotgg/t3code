@@ -1,4 +1,9 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,11 +17,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import {
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
 import { firstNonEmptyLine } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -160,9 +160,12 @@ const requiredChecksLayer = (
     },
   });
 
-it.effect.each([["ci/required-deploy", true]] as const)(
-  "keeps missing required pattern %s pending (supported: %s)",
-  ([missing, supported]) =>
+it.effect.each([
+  ["ci/required-*", "ci/required-deploy"],
+  ["ci/{required,gated}-[a-z]*", "ci/{deploy,release}"],
+] as const)(
+  "marks checks matching %s required and keeps missing %s pending",
+  ([pattern, missing]) =>
     Effect.gen(function* () {
       const provider = yield* ForgejoPullRequestProvider.make;
       const readChecks = provider.getChangeRequestChecks;
@@ -172,24 +175,12 @@ it.effect.each([["ci/required-deploy", true]] as const)(
       for (const checks of [summary.checks, detail.checks]) {
         assert.deepStrictEqual(
           checks.map((check) => [check.name, check.status, check.required]),
-          supported
-            ? [
-                ["ci/optional-lint", "failure", undefined],
-                ["ci/required-build", "success", true],
-                [missing, "pending", true],
-              ]
-            : [
-                ["ci/required-build", "success", undefined],
-                ["ci/optional-lint", "success", undefined],
-                [missing, "pending", undefined],
-              ],
+          [
+            ["ci/optional-lint", "failure", undefined],
+            ["ci/required-build", "success", true],
+            [missing, "pending", true],
+          ],
         );
-        if (!supported) {
-          assert.strictEqual(
-            checks.at(-1)?.description,
-            "Required check pattern cannot be evaluated.",
-          );
-        }
       }
     }).pipe(
       Effect.provide(
@@ -198,14 +189,41 @@ it.effect.each([["ci/required-deploy", true]] as const)(
             name: "release/1.x",
             protected: true,
             enable_status_check: true,
-            status_check_contexts: ["ci/required-*", missing, missing],
+            status_check_contexts: [pattern, missing, missing],
           }),
-          supported
-            ? requiredChecksStatuses
-            : requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
         ),
       ),
     ),
+);
+
+it.effect.each([
+  ["wildcard alternative", "ci/{required-*,gate}"],
+  ["deeply nested braces", `${"{".repeat(1499)}xx${"}".repeat(1499)}`],
+] as const)("keeps a brace pattern with %s pending", ([, pattern]) =>
+  Effect.gen(function* () {
+    const provider = yield* ForgejoPullRequestProvider.make;
+    const { checks } = yield* provider.getChangeRequest(requiredChecksInput);
+    assert.deepStrictEqual(
+      checks.map((check) => [check.name, check.status, check.required, check.description]),
+      [
+        ["ci/required-build", "success", undefined, null],
+        ["ci/optional-lint", "success", undefined, null],
+        [pattern, "pending", undefined, "Required check pattern cannot be evaluated."],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      requiredChecksLayer(
+        Effect.succeed({
+          name: "release/1.x",
+          protected: true,
+          enable_status_check: true,
+          status_check_contexts: [pattern],
+        }),
+        requiredChecksStatuses.map((status) => ({ ...status, status: "success" })),
+      ),
+    ),
+  ),
 );
 
 const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.ForgejoCliError>) => {
@@ -450,6 +468,8 @@ it.effect("loads Forgejo pull request references from files and commits views", 
     for (const reference of [
       "42",
       "#42",
+      "42\u00a0",
+      "#42\u00a0",
       "https://forgejo.test/maria/project/pulls/42",
       "https://forgejo.test/maria/project/pulls/42/",
       "https://forgejo.test/maria/project/pulls/42/files?w=1#diff-1",
@@ -664,35 +684,52 @@ it.effect(
       state: "COMMENT",
       submitted_at: "2026-09-12T00:00:00Z",
       html_url: "https://forgejo.test/maria/project/pulls/2#issuecomment-37",
+      comments_count: 4,
+    };
+    const otherReview = {
+      ...review,
+      id: 9,
+      submitted_at: "2026-09-13T00:00:00Z",
+      html_url: "",
       comments_count: 1,
     };
     const comment = { id: 12, body: "ordinary", user, created_at: review.submitted_at };
+    const inline = {
+      ...comment,
+      id: 38,
+      body: "inline",
+      path: "file.ts",
+      position: 1,
+      original_position: 0,
+      commit_id: "head",
+      original_commit_id: "head",
+      resolver: null,
+    };
     const responses: Record<string, unknown> = {
       user,
       "repos/maria/project/issues/2/comments": [comment],
-      "repos/maria/project/pulls/2/reviews": [review],
+      "repos/maria/project/pulls/2/reviews": [review, otherReview],
       "repos/maria/project/pulls/2/reviews/8": review,
-      "repos/maria/project/pulls/2/reviews/9": { ...review, id: 9, html_url: "" },
+      "repos/maria/project/pulls/2/reviews/9": otherReview,
       "repos/maria/project/pulls/2/commits": [],
       "repos/maria/project/issues/2/reactions": [],
+      // Line 1 is resolved and has a reply. Lines 1-3 and line 3 are one open conversation.
       "repos/maria/project/pulls/2/reviews/8/comments": [
-        {
-          ...comment,
-          id: 38,
-          body: "inline",
-          path: "file.ts",
-          position: 1,
-          original_position: 1,
-          commit_id: "head",
-          original_commit_id: "head",
-          resolver: null,
-        },
+        { ...inline, resolver: user },
+        { ...inline, id: 39 },
+        { ...inline, id: 40, extra_lines_count: 2 },
+        { ...inline, id: 41, position: 3, extra_lines_count: 0 },
       ],
+      "repos/maria/project/pulls/2/reviews/9/comments": [{ ...inline, id: 42 }],
       "repos/maria/project/issues/comments/12/reactions": [{ content: "+1", user }],
       "repos/maria/project/issues/comments/37/reactions": [{ content: "heart", user }],
       "repos/maria/project/issues/comments/38/reactions": [
         { content: "rocket", user: { login: "reviewer" } },
       ],
+      "repos/maria/project/issues/comments/39/reactions": [],
+      "repos/maria/project/issues/comments/40/reactions": [],
+      "repos/maria/project/issues/comments/41/reactions": [],
+      "repos/maria/project/issues/comments/42/reactions": [],
     };
     const writes: ForgejoCli.ForgejoApiInput[] = [];
     let reactionReads = 0;
@@ -701,7 +738,7 @@ it.effect(
       const input = { cwd: "/repo", repository: "maria/project", host: "forgejo.test", number: 2 };
       const activity = yield* provider.getChangeRequestActivity(input);
       assert.deepStrictEqual(
-        activity.comments.map((entry) => ({
+        activity.comments.slice(0, 3).map((entry) => ({
           id: entry.id,
           kind: entry.kind,
           reactions: entry.reactions,
@@ -726,9 +763,19 @@ it.effect(
           },
         ],
       );
-      const inlineComment = activity.comments[2];
-      assert.ok(inlineComment);
-      assert.deepStrictEqual(activity.reviewThreads[0]?.comments, [inlineComment]);
+      assert.deepStrictEqual(
+        activity.reviewThreads.map(({ id, isResolved, comments }) => ({
+          id,
+          isResolved,
+          comments: comments.map((entry) => entry.id),
+        })),
+        [
+          { id: "38", isResolved: true, comments: ["38", "39"] },
+          { id: "40", isResolved: false, comments: ["40", "41"] },
+          { id: "42", isResolved: false, comments: ["42"] },
+        ],
+      );
+      assert.deepStrictEqual(activity.reviewThreads[0]?.comments[0], activity.comments[2]);
       for (const reacted of [true, false]) {
         yield* provider.setReaction({ ...input, subjectId: "review:8", content: "heart", reacted });
         yield* provider.setReaction({ ...input, subjectId: "38", content: "rocket", reacted });
@@ -766,16 +813,7 @@ it.effect(
       assert.strictEqual(writes.length, 4);
       responses["repos/maria/project/pulls/2/reviews/8/comments"] = Array.from(
         { length: 501 },
-        (_, index) => ({
-          ...comment,
-          id: 1000 + index,
-          path: "file.ts",
-          position: 1,
-          original_position: 1,
-          commit_id: "head",
-          original_commit_id: "head",
-          resolver: null,
-        }),
+        (_, index) => ({ ...inline, id: 1000 + index, position: 1 + index }),
       );
       for (let index = 0; index < 500; index++) {
         responses[`repos/maria/project/issues/comments/${1000 + index}/reactions`] = [];
@@ -1250,6 +1288,64 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect("says a pull request lookup timed out when gt does not finish in time", () =>
+  Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provideService(ForgejoCli.ForgejoCli, cli),
+    );
+    const error = yield* provider
+      .listChangeRequests({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("forgejo"),
+            name: "Forgejo",
+            baseUrl: "https://forgejo.test",
+          },
+          remoteName: "origin",
+          remoteUrl: "https://forgejo.test/maria/project.git",
+        },
+        headSelector: "feature",
+        state: "open",
+      })
+      .pipe(Effect.flip);
+    assert.match(error.detail, /timed out/i);
+  }).pipe(
+    Effect.provideService(HostProcess.HomeDirectory, "/home/maria"),
+    Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => {
+        throw new Error("gt must handle its own HTTP request");
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            input.command === "gt" && input.args[0] === "api"
+              ? Effect.fail(
+                  new VcsProcessTimeoutError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    timeoutMs: 30_000,
+                  }),
+                )
+              : Effect.succeed(
+                  processOutput(
+                    input.command === "gt"
+                      ? encodeJson([{ host: "https://forgejo.test", user: "maria", active: true }])
+                      : "",
+                  ),
+                ),
+        },
+      }),
+    ),
+  ),
 );
 
 it.effect("checks out a pull request with gt on the resolved server and account", () => {
@@ -1770,4 +1866,56 @@ it.effect(
       assert.strictEqual(timedOut.detail, "Forgejo API request timed out.");
     });
   },
+);
+
+it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's byte limit", () =>
+  Effect.gen(function* () {
+    const posts: Array<unknown> = [];
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            resolveRepository: () =>
+              Effect.succeed({
+                repository: "maria/project",
+                host: "forgejo.test",
+                login: "maria",
+                baseUrl: "https://forgejo.test",
+                command: "fj" as const,
+              }),
+            api: (input) => {
+              posts.push(input.body);
+              return Effect.succeed(processOutput("{}"));
+            },
+          }),
+          FileSystem.layerNoop({
+            readFileString: () => Effect.succeed("Body"),
+          }),
+          TestSourceControlHost.layer(),
+        ),
+      ),
+    );
+    assert.strictEqual(provider.createsDraftChangeRequests, true);
+    const base = {
+      cwd: "/repo",
+      baseRefName: "main",
+      headSelector: "feature",
+      bodyFile: "/tmp/body.md",
+      draft: true,
+    };
+    yield* provider.createChangeRequest({ ...base, title: "Add relay" });
+    yield* provider.createChangeRequest({ ...base, title: "[WIP] Already draft" });
+    const tooLong = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: "é".repeat(126) }),
+    );
+    const tooLongPrefixed = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: `WIP: ${"é".repeat(126)}` }),
+    );
+    assert.strictEqual(tooLong._tag, "Failure");
+    assert.strictEqual(tooLongPrefixed._tag, "Failure");
+    assert.deepStrictEqual(posts, [
+      { base: "main", head: "feature", title: "WIP: Add relay", body: "Body" },
+      { base: "main", head: "feature", title: "[WIP] Already draft", body: "Body" },
+    ]);
+  }),
 );

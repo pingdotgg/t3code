@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const SAVED_VIEW_NAME_MAX_LENGTH = 80;
@@ -13,7 +13,7 @@ export function savedViewNameError(
   name: string,
   views: ReadonlyArray<typeof SavedViewIdentity.Type>,
   editingId?: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const trimmed = name.trim();
   if (!trimmed) return resolve(msg("Enter a name for this view."));
@@ -25,4 +25,15 @@ export function savedViewNameError(
   )
     ? resolve(msg("A view with this name already exists."))
     : null;
+}
+
+/** The view a list shows as chosen: the one picked or last matched, else the first match. */
+export function savedViewSelection<View extends { readonly id: string }>(
+  views: ReadonlyArray<View>,
+  selectedId: string | null,
+  matches: (view: View) => boolean,
+): { readonly view: View | undefined; readonly modified: boolean } {
+  const selected = views.find((view) => view.id === selectedId);
+  if (selected) return { view: selected, modified: !matches(selected) };
+  return { view: views.find(matches), modified: false };
 }

@@ -31,7 +31,11 @@ const awaitLockWait = Effect.gen(function*() {
       sql<{ n: number }>`
         SELECT COUNT(*)::int AS n FROM pg_stat_activity
         WHERE wait_event_type = 'Lock' AND datname = current_database()`,
-    mysql: () => sql<{ n: number }>`SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits`,
+    mysql: () =>
+      sql<{ n: number }>`
+        SELECT COUNT(*) AS n FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.threads t ON t.THREAD_ID = w.REQUESTING_THREAD_ID
+        WHERE t.PROCESSLIST_DB = DATABASE()`,
     mssql: () => sql<{ n: number }>`SELECT COUNT(*) AS n FROM sys.dm_exec_requests WHERE blocking_session_id <> 0`,
     orElse: () => Effect.die("competing writers need a server dialect")
   })
@@ -85,7 +89,8 @@ const competingWrites = Effect.fnUntraced(function*(
 export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unknown>) =>
   it.layer(
     Layer.mergeAll(Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto, layer),
-    { timeout: "60 seconds", excludeTestServices: true }
+    // Sequential: awaitLockWait sees every lock wait in the database, including another test's.
+    { concurrent: false, timeout: "60 seconds", excludeTestServices: true }
   )(`SqlEventLogServerEncrypted storage (${name})`, (it) => {
     it.effect("stores a batch with more ids than one statement can bind", () =>
       Effect.gen(function*() {

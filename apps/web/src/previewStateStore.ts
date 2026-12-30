@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type DesktopPreviewColorScheme,
-  type DesktopPreviewFavicon,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopPreviewColorScheme, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
+import * as Atom from "effect/reactivity/Atom";
 
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -456,16 +455,20 @@ export function applyPreviewDesktopState(
   });
 }
 
-export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): void {
+export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {
+  let fallbackTabId: string | undefined;
   updateThreadPreviewState(ref, (current) => {
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.add(tabId);
+    const next = removeSession(current, tabId);
+    if (current.activeTabId === tabId) fallbackTabId = next.snapshot?.tabId;
     return {
-      ...removeSession(current, tabId),
+      ...next,
       suppressedTabIds,
       closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
+  return fallbackTabId;
 }
 
 /** Marks a tab as closing while its session, and so its page, stays until the server confirms. */
@@ -487,6 +490,7 @@ export function cancelPreviewSessionClose(
   ref: ScopedThreadRef,
   snapshot: PreviewSessionSnapshot | null,
   tabId: string,
+  fallbackTabId?: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
     if (current.closingTabIds.has(tabId)) {
@@ -498,18 +502,17 @@ export function cancelPreviewSessionClose(
     if (!snapshot) {
       return { ...current, suppressedTabIds };
     }
-    const recentlySeenUrls =
-      snapshot.navStatus._tag !== "Idle"
-        ? dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url)
-        : current.recentlySeenUrls;
+    // Only undo the selection made by this close. The user may have switched tabs meanwhile.
+    const active =
+      current.activeTabId === fallbackTabId ? snapshot : (current.snapshot ?? snapshot);
     return {
       ...current,
-      snapshot,
+      snapshot: active,
       sessions: { ...current.sessions, [snapshot.tabId]: snapshot },
       suppressedTabIds,
-      activeTabId: snapshot.tabId,
-      desktopOverlay: current.desktopByTabId[snapshot.tabId] ?? null,
-      recentlySeenUrls,
+      activeTabId: active.tabId,
+      desktopOverlay: current.desktopByTabId[active.tabId] ?? null,
+      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }

@@ -68,31 +68,57 @@ function niriCaptureNode(node: KdlNode, appId: string) {
   );
 }
 
+const HYPRLAND_MODIFIER_ALIASES = new Map([
+  ["mod1", "alt"],
+  ["mod4", "meta"],
+  ["win", "meta"],
+  ["logo", "meta"],
+]);
+
+// Hyprland also accepts `_` between modifiers, but key names such as Super_L contain it.
+function normalizeHyprlandKeys(mods: string, key?: string) {
+  const parts = key === undefined ? mods.trim().split(/[\s+]+/) : [mods, key];
+  const keyToken = (parts.pop() ?? "").trim();
+  const tokens = parts
+    .join(" ")
+    .split(/[\s+_]+/)
+    .filter(Boolean)
+    .map((token) => HYPRLAND_MODIFIER_ALIASES.get(token.toLowerCase()) ?? token);
+  return [...tokens, keyToken].join("+");
+}
+
 function hyprlandBinds(source: string, lua: boolean) {
   const bindings: { start: number; end: number; keys: string; action: string }[] = [];
   let start = 0;
   for (const line of source.split(/(?<=\n)/)) {
     const legacy =
-      !lua &&
-      /^\s*bind[a-z]*\s*=\s*([^,]*),\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(
-        line.trimEnd(),
-      );
+      !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
     const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
     const global =
       modern &&
       /^\s*hl\.dsp\.global\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
-    if (legacy)
+    if (legacy) {
+      // The d flag inserts a description field before the dispatcher.
+      const fields = legacy[4]!.split(",");
+      const dispatcher = legacy[1]!.includes("d") ? 1 : 0;
       bindings.push({
         start,
         end: start + line.length,
-        keys: `${legacy[1]!.trim().replace(/\s+/g, "+")}+${legacy[2]!.trim()}`,
-        action: legacy[3]!.trim() === "global" ? legacy[4]!.trim() : "",
+        keys: normalizeHyprlandKeys(legacy[2]!, legacy[3]!),
+        action:
+          fields[dispatcher]?.trim() === "global"
+            ? fields
+                .slice(dispatcher + 1)
+                .join(",")
+                .trim()
+            : "",
       });
+    }
     if (modern)
       bindings.push({
         start,
         end: start + line.length,
-        keys: modern[2]!,
+        keys: normalizeHyprlandKeys(modern[2]!),
         action: global ? global[2]! : "",
       });
     start += line.length;

@@ -12,7 +12,8 @@ import {
   type ThreadFeedEntry,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -32,6 +33,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 function LinkedAnswer({ activity }: { readonly activity: ThreadFeedActivity }) {
@@ -60,6 +62,7 @@ function LinkedAnswer({ activity }: { readonly activity: ThreadFeedActivity }) {
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const entry =
     props.entry.type === "message" && props.entry.answeredQuestion
       ? props.entry.answeredQuestion
@@ -85,7 +88,9 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View
@@ -104,7 +109,7 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </Text>
     </View>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
   );
 }
 
@@ -151,10 +156,11 @@ export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
  * this app is connected to. The app never connects to the linked one, so the view only reads.
  */
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
+  const locale = useLocale();
   const theme = useTheme();
   const m = useMessages();
-  const locale = useLocale();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const footerBottom = useFloatingBottom(6, 10);
   const routeParams = useRoute().params as DetailRoutes["LinkedThread"];
   const inspector = props?.inspector;
   const params = inspector ?? routeParams;
@@ -283,7 +289,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
         layout={{
           marginLeft: insets.left + 12,
           marginRight: insets.right + 12,
-          marginBottom: Math.max(insets.bottom, 10) + 6,
+          marginBottom: footerBottom,
           paddingLeft: 16,
           paddingRight: 16,
           paddingTop: 12,

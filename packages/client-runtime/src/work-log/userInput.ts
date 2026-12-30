@@ -1,10 +1,10 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
-  UserInputAttachmentAnswerPayload,
-} from "@t3tools/contracts";
-
-export { getQuestionAnswerHistory } from "@t3tools/shared/questionAnswer";
+} from "@t3tools/contracts/orchestrationV2";
+import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
+import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import { mSource, msg, type M } from "gt-i18n";
 
 // Keep the message as the later run's navigation and search target, but show the
 // question there. A page containing only one half must still show that half.
@@ -40,6 +40,28 @@ export function indexQuestionAnswers(rows: ReadonlyArray<OrchestrationV2Projecte
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
+}
+
+export function noneSelectedLabel(resolve: M = mSource) {
+  return resolve(msg("None selected"));
+}
+
+export function getQuestionAnswerHistory(
+  answer: UserInputAttachmentAnswerPayload,
+  questions: ReturnType<typeof userInputRequestQuestions>,
+  resolve: M = mSource,
+) {
+  const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
+    ...entry,
+    text: noneSelected ? noneSelectedLabel(resolve) : entry.text,
+  }));
+  const preview =
+    entries
+      .map((entry) => entry.text)
+      .filter(Boolean)
+      .join(" · ") ||
+    entries.flatMap((entry) => entry.attachments.map((file) => file.name)).join(", ");
+  return { entries, preview: preview.replace(/\s+/g, " ").trim() };
 }
 
 export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload): string {

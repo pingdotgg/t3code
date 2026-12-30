@@ -51,6 +51,9 @@
     { "path": "packages/tools/npm-promote" },
     { "path": "packages/tools/oxc" },
     { "path": "packages/tools/utils" },
+    { "path": "packages/ui/devtools" },
+    { "path": "packages/ui/native" },
+    { "path": "packages/ui/opentui" },
     { "path": "packages/vitest" }
   ]
 }
