@@ -478,6 +478,8 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
   return {
     service: {
       kind,
+      resolveRemoteWebHost: ({ context }) =>
+        Effect.succeed(context.remoteUrl.startsWith("git@github-work:") ? "github.com" : null),
       createsDraftChangeRequests: scenario.createsDraftChangeRequests ?? true,
       ...(scenario.privateRemote === undefined
         ? {}
@@ -5676,8 +5678,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["commit", "-m", "Pushed PR commit"]);
         yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
         if (localBranch === "ahead") {
-          yield* runGit(repoDir, ["config", `url.${remoteDir}.insteadOf`, "gh:team/repo"]);
-          yield* runGit(repoDir, ["remote", "set-url", "origin", "gh:team/repo"]);
+          yield* runGit(repoDir, ["config", "protocol.ssh.allow", "never"]);
+          yield* runGit(repoDir, ["config", "url.git@github-work:.insteadOf", "gh:"]);
+          yield* runGit(repoDir, ["remote", "add", "work", "gh:pingdotgg/codething-mvp.git"]);
+          yield* runGit(repoDir, ["config", "branch.feature/pr-existing.remote", "work"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "My unpublished commit"]);

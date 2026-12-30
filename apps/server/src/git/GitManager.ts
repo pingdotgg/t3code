@@ -1396,33 +1396,40 @@ export const make = Effect.gen(function* () {
     const url = result.exitCode === 0 ? result.stdout.trim() : "";
     const key = pullRequestRepositoryKey(pullRequest.url);
     const provider = sourceControlDefinitions.recognizeRemote(url);
-    if (!key || !provider || provider.kind === "unknown") {
-      const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
-      const headRemote =
-        repository === null
-          ? yield* gitCore.resolvePrimaryRemoteName(cwd)
-          : yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository).pipe(
-              Effect.orElseSucceed(() => null),
-            );
-      return remote === headRemote;
+    if (key && provider) {
+      if (matchesPullRequestRepository(url, key)) return true;
+      // A short SSH alias can be known to the PR host even when discovery cannot place it.
+      if (isSshRemoteUrl(url)) {
+        const owner = yield* changeRequestProvider(cwd, pullRequest.url);
+        if (
+          (provider.kind === "unknown" || owner.kind === provider.kind) &&
+          owner.resolveRemoteWebHost
+        ) {
+          const host = yield* owner
+            .resolveRemoteWebHost({
+              cwd,
+              context: { provider, remoteName: remote, remoteUrl: url },
+              resolveContext: (input) =>
+                sourceControlProviders
+                  .resolveHandle(input)
+                  .pipe(Effect.map((handle) => handle.context)),
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          const path = parseRepositoryNameWithOwnerFromRemoteUrl(url, owner);
+          if (host && path) return matchesPullRequestRepository(`https://${host}/${path}`, key);
+        }
+      }
+      if (provider.kind !== "unknown") return false;
     }
-    if (matchesPullRequestRepository(url, key)) return true;
-    if (!isSshRemoteUrl(url)) return false;
 
-    const owner = yield* changeRequestProvider(cwd, pullRequest.url);
-    if (owner.kind !== provider.kind || !owner.resolveRemoteWebHost) return false;
-    const host = yield* owner
-      .resolveRemoteWebHost({
-        cwd,
-        context: { provider, remoteName: remote, remoteUrl: url },
-        resolveContext: (input) =>
-          sourceControlProviders.resolveHandle(input).pipe(Effect.map((handle) => handle.context)),
-      })
-      .pipe(Effect.orElseSucceed(() => null));
-    const path = parseRepositoryNameWithOwnerFromRemoteUrl(url, owner);
-    return (
-      host !== null && path !== null && matchesPullRequestRepository(`https://${host}/${path}`, key)
-    );
+    const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
+    const headRemote =
+      repository === null
+        ? yield* gitCore.resolvePrimaryRemoteName(cwd)
+        : yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+    return remote === headRemote;
   });
 
   const resolvePullRequestWorktreeBranch = Effect.fn("GitManager.resolvePullRequestWorktreeBranch")(
