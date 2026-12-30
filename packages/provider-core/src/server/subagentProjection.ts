@@ -26,6 +26,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -215,13 +216,19 @@ export function withExecutedModelNote(
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
 export const PROVIDER_STOP_REASON_SIGNAL = "provider-stop-reason";
 
-/** Turn item types `subagentResultForRun` reads; load at least these for its projection. */
-export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
+/** Workflow steps consume a single terminal reply. */
+export const LAST_REPLY_TURN_ITEM_TYPES = [
   "assistant_message",
   "error",
   "system_notice",
   "run_interrupt_result",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
+/** Delegated tasks also need the boundaries between replies in a steered run. */
+export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
+  ...LAST_REPLY_TURN_ITEM_TYPES,
+  "user_message",
+] as const;
 
 /** The item carrying a provider's stop reason for a run, which its delegated result ends with. */
 export function subagentStopNotice(
@@ -321,7 +328,7 @@ export function delegatedTaskReportRuns(
 
 /**
  * `runs` scopes where a run that completed without saying anything finds its report, see
- * `delegatedTaskReportRuns`. The projection must hold the assistant records of every run given.
+ * `delegatedTaskReportRuns`. Include user turn items to retain replies across delivered steers.
  */
 export function subagentResultForRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns"> & {
@@ -347,6 +354,8 @@ export function subagentResultForRun(
   return result;
 }
 
+type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
+
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
@@ -354,18 +363,39 @@ function resultOfRun(
   readonly text: string;
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+  readonly earlierReplies: readonly AssistantItem[];
 } {
-  const turnItem =
-    projection.turnItems
-      .filter(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
-          candidate.runId === run.id &&
-          candidate.type === "assistant_message" &&
-          candidate.text.trim().length > 0,
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
+  const items = projection.turnItems
+    .filter(
+      (item) =>
+        item.runId === run.id &&
+        ((item.type === "assistant_message" && item.text.trim().length > 0) ||
+          (run.status === "completed" &&
+            item.type === "user_message" &&
+            item.status === "completed" &&
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"))),
+    )
+    .toSorted((left, right) => left.ordinal - right.ordinal);
+  const turnItem = items.findLast((item) => item.type === "assistant_message") ?? null;
+  // Each delivered steer closes a segment. Keep its last substantive answer, never
+  // duplicating the terminal reply when a trailing steer got no answer.
+  const earlierReplies: AssistantItem[] = [];
+  let answer: AssistantItem | undefined;
+  for (const item of items) {
+    if (item === turnItem) break;
+    if (item.type === "user_message") {
+      if (answer) earlierReplies.push(answer);
+      answer = undefined;
+    } else if (
+      item.type === "assistant_message" &&
+      item.status === "completed" &&
+      !item.streaming &&
+      item.delivery !== "async" &&
+      (item.phase === "final_answer" || (item.phase === undefined && isSubstantiveReply(item)))
+    ) {
+      answer = item;
+    }
+  }
   const messages = projection.messages.filter(
     (candidate) =>
       candidate.runId === run.id &&
@@ -373,14 +403,16 @@ function resultOfRun(
       candidate.text.trim().length > 0,
   );
   // Prefer turn item order; providers can finalize messages with identical timestamps.
+  // A missing terminal message must not repeat an earlier segment in its place.
   const message =
     messages.find((candidate) => candidate.id === turnItem?.messageId) ??
-    messages.toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
-        DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-    )[0] ??
-    null;
+    (earlierReplies.length > 0
+      ? null
+      : messages.toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
+            DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+        )[0]);
   const failure =
     run.status === "failed"
       ? projection.turnItems
@@ -391,7 +423,13 @@ function resultOfRun(
     failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
       ? (message?.text ?? turnItem.text)
       : undefined;
-  const report = message?.text ?? turnItem?.text;
+  let report = message?.text ?? turnItem?.text;
+  if (earlierReplies.length > 0) {
+    const byId = new Map(messages.map((entry) => [entry.id, entry.text]));
+    report = [...earlierReplies.map((item) => byId.get(item.messageId) ?? item.text), report].join(
+      "\n\n",
+    );
+  }
   const text =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined
@@ -417,6 +455,7 @@ function resultOfRun(
         : withExecutedModelNote(text, run.modelSelection.model, executedModel),
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,
     turnItemId: failure?.id ?? turnItem?.id ?? null,
+    earlierReplies,
   };
 }
 

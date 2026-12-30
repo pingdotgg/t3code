@@ -43,6 +43,39 @@ describe("Spec: Delegated Completion Delivery", () => {
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
 
+  it.effect("[#69153] delivers the child's report and its answer to a same-run steer", () => {
+    const parent = Thread.ref("report-parent");
+    const child = Thread.ref("report-child");
+    const report =
+      "DIFF_REVIEWED. The profiler shows that opening the panel reads the entire history. The fix limits that query to the visible page and loads older entries on demand.";
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "Checking the diff.")),
+      Story.emit(Provider.assistantMessage(child, report)),
+      Story.when(
+        Thread.steer(child, "check the tests too", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parent,
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: child }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.assistantMessage(child, "Checking the tests.")),
+      Story.emit(Provider.assistantMessage(child, "TESTS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(child, ["completed"]),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.result, report + "\n\nTESTS_PASSED");
+      }),
+      Story.turnStarts(parent, /DIFF_REVIEWED[\s\S]*TESTS_PASSED/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");
     const child = Thread.ref("steer-child");

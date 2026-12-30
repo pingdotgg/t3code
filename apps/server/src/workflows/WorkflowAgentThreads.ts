@@ -9,7 +9,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  LAST_REPLY_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -352,7 +352,7 @@ const make = Effect.gen(function* () {
             messageRoles: ["assistant"],
             messageRunIds: [run.id],
             turnItemRunId: run.id,
-            turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            turnItemTypes: LAST_REPLY_TURN_ITEM_TYPES,
             providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));

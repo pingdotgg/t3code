@@ -1039,7 +1039,7 @@ function pageIncludesTerminalTaskResult(input: {
         item.text !== null &&
         !item.textTruncated,
     );
-  // The result ends with the stop reason, so the page shows it only when it has both.
+  // A page showing only the last reply must not suppress delivery of the earlier answers.
   const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(
@@ -1048,6 +1048,13 @@ function pageIncludesTerminalTaskResult(input: {
         (result.messageId !== null &&
           item.type === "assistant_message" &&
           item.messageId === result.messageId),
+    ) &&
+    result.earlierReplies.every((reply) =>
+      onPage(
+        (item) =>
+          item.itemId === reply.id ||
+          (item.type === "assistant_message" && item.messageId === reply.messageId),
+      ),
     ) &&
     (notice === undefined || onPage((item) => item.itemId === notice.id))
   );
