@@ -217,6 +217,8 @@ export function newProviderInstanceIdProblem(
 }
 
 // Reusing a name or instance ID after removal must not reopen the old Claude login.
+export const newClaudeAccountFolder = (uuid: string) => `~/.claude-t3/${uuid}`;
+
 export function newClaudeAccountConfig(
   uuid: string,
   config: Record<string, unknown> | undefined,
@@ -225,7 +227,7 @@ export function newClaudeAccountConfig(
   // A folder copied into the draft can become managed when another environment is selected.
   const { homePath, ...rest } = config ?? {};
   if (homeLocked || homePath === "") return rest;
-  return { ...rest, homePath: homePath ?? `~/.claude-t3/${uuid}` };
+  return { ...rest, homePath: homePath ?? newClaudeAccountFolder(uuid) };
 }
 
 const CHATGPT_NAME_PREFIX = "ChatGPT - ";
@@ -384,7 +386,7 @@ function instanceForDestination(
 }
 
 /** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
-function holdsSentProvider(
+export function holdsSentProvider(
   held: ProviderInstanceConfig | undefined,
   sent: ProviderInstanceConfig,
 ): boolean {

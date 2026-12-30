@@ -5,12 +5,15 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
   defaultNewProviderName,
+  holdsSentProvider,
   NEW_PROVIDER_DEFINITIONS,
   newClaudeAccountConfig,
+  newClaudeAccountFolder,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
   newProviderNameProblem,
+  type SentProvider,
   takenProviderInstanceIds,
 } from "@t3tools/client-runtime/new-provider";
 import {
@@ -32,7 +35,7 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -322,6 +325,7 @@ export function AddProviderInstanceDialog({
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [claudeAccountId] = useState(randomUUID);
+  const [unconfirmedClaude, setUnconfirmedClaude] = useState<SentProvider | null>(null);
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -351,6 +355,7 @@ export function AddProviderInstanceDialog({
   const definition = providerClients.get(driver) ?? ACP_DEFINITION;
   const draft = drafts[key] ?? newDraft(choice);
   const updateDraft = (patch: Partial<Draft>) => {
+    setUnconfirmedClaude(null);
     setSaveError(null);
     setDrafts((existing) => ({
       ...existing,
@@ -406,6 +411,25 @@ export function AddProviderInstanceDialog({
     !driverLocks?.configKeys.has("setupMode");
   const usesChatGpt = choosesCodexAccount && codexAccount === "chatgpt";
 
+  const confirmed =
+    unconfirmedClaude &&
+    !isSaving &&
+    driver === "claudeAgent" &&
+    step === 1 &&
+    holdsSentProvider(
+      settings.providerInstances[unconfirmedClaude.instanceId],
+      unconfirmedClaude.instance,
+    )
+      ? unconfirmedClaude
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a settings push can confirm a create whose reply was lost
+  useEffect(() => {
+    if (!confirmed || closed.current) return;
+    closed.current = true;
+    onCreated?.(confirmed.instanceId, confirmed.instance.driver);
+    onOpenChange(false);
+  }, [confirmed, onCreated, onOpenChange]);
+
   const close = () => {
     closed.current = true;
     onOpenChange(false);
@@ -459,13 +483,16 @@ export function AddProviderInstanceDialog({
     setSaveError(null);
     const id = ProviderInstanceId.make(instanceId);
     const name = label.trim();
-    const result = await persistProviderInstance({
-      operation: "create",
-      instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label, config }),
-    });
+    const instance = newProviderInstance({ ...draft, driver, label, config });
+    const result = await persistProviderInstance({ operation: "create", instanceId: id, instance });
     setIsSaving(false);
     if (result._tag === "Failure") {
+      if (
+        driver === "claudeAgent" &&
+        config?.homePath === newClaudeAccountFolder(claudeAccountId)
+      ) {
+        setUnconfirmedClaude({ instanceId: id, instance });
+      }
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error

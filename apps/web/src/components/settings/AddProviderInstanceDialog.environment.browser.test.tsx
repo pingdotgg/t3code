@@ -9,6 +9,7 @@ import { act, render } from "../../../test/render";
 const actions = vi.hoisted(() => ({
   toast: vi.fn(),
   onOpenChange: vi.fn(),
+  onCreated: vi.fn(),
   canManageProviders: true,
 }));
 const settingsHooks = vi.hoisted(() => ({
@@ -106,6 +107,7 @@ const dialog = () => (
     environmentId={remoteEnvironmentId}
     environmentLabel="Remote device"
     onOpenChange={actions.onOpenChange}
+    onCreated={actions.onCreated}
   />
 );
 function button(label: string) {
@@ -137,6 +139,7 @@ function setup() {
   actions.canManageProviders = true;
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
+  actions.onCreated.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
   settingsHooks.mutate.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
   settingsHooks.useMutation.mockReset().mockReturnValue(settingsHooks.mutate);
@@ -162,6 +165,27 @@ describe("AddProviderInstanceDialog environment routing", () => {
         config: { setupMode: "existing" },
       },
     });
+  });
+
+  it("recognizes a Claude folder saved before the connection dropped", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Add provider");
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+
+    const { instanceId, instance } = settingsHooks.mutate.mock.calls[0]![0];
+    const other = { ...instance, config: { homePath: "~/.other" } };
+    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: other } });
+    await screen.rerender(dialog());
+    expect(actions.onCreated).not.toHaveBeenCalled();
+    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: instance } });
+    await screen.rerender(dialog());
+    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+    expect(actions.onCreated).toHaveBeenCalledWith(instanceId, "claudeAgent");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
   // regression: #2813 the wizard advanced past an invalid instance id
