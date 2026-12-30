@@ -13,7 +13,8 @@ import * as TandemSession from "./TandemSession.ts";
 interface Pill {
   /** What the pill's status says; repeats are dropped. */
   readonly show: (working: boolean, text: string) => Effect.Effect<void>;
-  readonly reply: (text: string) => Effect.Effect<void>;
+  /** `subjectChanged` clears what was said about the subject before. */
+  readonly reply: (text: string, subjectChanged: boolean) => Effect.Effect<void>;
   readonly listen: (on: boolean) => Effect.Effect<void>;
   /** One line about the screen. */
   readonly screen: Effect.Effect<string | undefined>;
@@ -53,7 +54,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     Stream.runForEach((output) => {
       switch (output.kind) {
         case "reply":
-          return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH));
+          return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
         case "listen":
           return pill.listen(output.state === "listening");
         case "decided":

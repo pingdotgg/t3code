@@ -34,6 +34,7 @@ import type {
   TruSphereVoiceSessionGrant,
   TruSphereVoiceUsageInput,
 } from "@t3tools/contracts/tandemVoice";
+import { type TandemCard, TandemSessionHelperEvent } from "@t3tools/contracts/tandemSession";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -66,6 +67,7 @@ import { contextEpoch } from "./ContextEpoch.ts";
 import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
+import * as TandemCards from "./TandemCards.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -236,6 +238,8 @@ const HelperActOutput = Schema.Struct({
       status: Schema.Literals(["done", "failed"]),
       detail: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
       ms: Schema.optional(Schema.Number),
+      /** The window a click or mark landed in; only while the live session is on. */
+      windowId: Schema.optional(Schema.Int),
     }),
   ),
   stopped: Schema.optional(BatchStop),
@@ -404,11 +408,11 @@ export class MacHelper extends Context.Service<
       first: boolean,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The scrollable reader card on the active display; empty text takes it away. */
-    readonly reader: (input: {
-      readonly id: string;
-      readonly title: string;
-      readonly text: string;
-    }) => Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly reader: (
+      input: TandemCards.ReaderInput,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** The live session's cards; absent where the helper can't draw them. */
+    readonly cards?: TandemCards.CardSurface;
     /** Whether the pill waits for finished sentences before it sends speech. */
     readonly voice: (
       careful: boolean,
@@ -1177,6 +1181,20 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   const liveSession = yield* Effect.serviceOption(TandemSession.TandemSession);
+  const placed =
+    helper.cards !== undefined && Option.isSome(liveSession)
+      ? yield* TandemCards.make({
+          surface: helper.cards,
+          session: liveSession.value,
+          reader: helper.reader,
+        })
+      : undefined;
+  /** Where the live session's words go; without it they stay on and under the pill. */
+  const cardsNow = Effect.gen(function* () {
+    return placed !== undefined && Option.isSome(liveSession) && (yield* liveSession.value.on)
+      ? placed
+      : undefined;
+  });
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
     const threads = new Set([
       yield* Ref.get(pillThread),
@@ -1198,6 +1216,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // Starting the helper and telling it how to listen and look; it forgets on a restart, so this
   // runs then too.
   const keep = Effect.gen(function* () {
+    if (placed !== undefined && (yield* cardsNow) === undefined) yield* placed.reset;
     if (!(yield* wanted)) {
       yield* resetGenerations;
       yield* helper.stop;
@@ -1246,6 +1265,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   yield* helper.exits.pipe(
     Stream.runForEach(() =>
       resetGenerations.pipe(
+        Effect.andThen(placed?.reset ?? Effect.void),
         Effect.andThen(live?.reset ?? Effect.void),
         Effect.andThen(finder.endStream),
         Effect.andThen(Effect.sleep(HELPER_RESTART)),
@@ -1521,7 +1541,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const showAnswer = Effect.fn("DesktopControl.showAnswer")(function* (
     input: TandemShowInput,
-    _caller: Caller,
+    caller: Caller,
   ) {
     if (!(yield* ledgerOn)) {
       return yield* unavailable(
@@ -1546,7 +1566,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (input.idempotencyKey === undefined
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
-    yield* helper.reader({ id, title: heading, text: dismiss ? "" : input.text });
+    const reader = { id, title: heading, text: dismiss ? "" : input.text };
+    const cards = yield* cardsNow;
+    yield* cards === undefined ? helper.reader(reader) : cards.reader(reader, caller.threadId);
     return { shown: !dismiss, id };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
@@ -2013,6 +2035,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               : Effect.void,
           ),
           Effect.andThen(show(false, "Couldn't send")),
+          Effect.andThen(cardsNow),
+          Effect.flatMap((cards) => cards?.notice(error.reason) ?? Effect.void),
         ),
       ),
     );
@@ -2023,7 +2047,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.orElseSucceed(() => undefined),
     ),
     listen: (on) => helper.listening(on).pipe(Effect.ignore),
-    reply: (text) => speakReply({ text }, {}).pipe(Effect.ignore),
+    reply: Effect.fnUntraced(function* (text, subjectChanged) {
+      if (subjectChanged) yield* (yield* cardsNow)?.subjectChanged ?? Effect.void;
+      yield* speakReply({ text }, {}).pipe(Effect.ignore);
+    }),
     reached: (event) =>
       Ref.update(routed, (n) => Math.max(n, event.generation)).pipe(
         Effect.andThen(
@@ -2063,8 +2090,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* admitted;
     let told = false;
     // Once the user has stopped Tandem, a notice would only bring its pill back.
+    const cards = yield* cardsNow;
     const notice = (text: string) =>
-      admitted.pipe(Effect.andThen(helper.notice(text)), Effect.ignore);
+      admitted.pipe(Effect.andThen(cards?.notice(text) ?? helper.notice(text)), Effect.ignore);
     return yield* finder
       .locate(
         frame,
@@ -2409,6 +2437,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           generation,
         ),
       );
+      if (caller.threadId !== undefined) {
+        yield* (
+          (yield* cardsNow)?.acted(
+            caller.threadId,
+            run.map(({ step }) => step),
+            output.results,
+          ) ?? Effect.void
+        );
+      }
       if (caller.threadId !== undefined && output.postedAt !== undefined) {
         const usesFrame = run.some(
           ({ step }) =>
@@ -2518,6 +2555,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       hubApp: INSTALL_IDENTITY.productName,
     });
     const reply = yield* TANDEM_WRITES.has(op) ? changingScreen(request) : request;
+    if (caller.threadId !== undefined) {
+      yield* (yield* cardsNow)?.used(caller.threadId, op, reply) ?? Effect.void;
+    }
     if (!options?.screenshot) return reply;
     const read = Option.getOrUndefined(decodeActiveDisplay(reply));
     const display = info.displays.find((d) => d.id === read?.result.activeDisplay.id);
@@ -2564,7 +2604,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const pill = platform === "darwin";
     const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
-      if (pill) yield* helper.answer(text);
+      const cards = yield* cardsNow;
+      if (cards !== undefined) {
+        yield* cards.answer(text, caller.threadId);
+        // The callout the agent drew to answer in; the card has its place now.
+        yield* helper.answer("");
+      } else if (pill) yield* helper.answer(text);
       let spoken = true;
       if (call !== null) yield* helper.liveResult(call.callId, call.summary);
       else if (liveTalking) yield* helper.speak(text);
@@ -2659,7 +2704,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const working = (yield* turns.current(threadId))?.running === true;
     yield* Ref.set(title, "");
     yield* show(working, working ? "Working" : "");
-    yield* helper.answer(`Now talking to "${name}"`).pipe(Effect.ignore);
+    const said = `Now talking to "${name}"`;
+    yield* ((yield* cardsNow)?.notice(said) ?? helper.answer(said)).pipe(Effect.ignore);
     return { threadId, title: name };
   });
 
@@ -2707,6 +2753,7 @@ const isLiveHandoff = Schema.is(LiveVoiceBridge.HelperLiveHandoff);
 const isLiveUsage = Schema.is(LiveVoiceBridge.HelperLiveUsage);
 const isHelperFrame = Schema.is(HelperFrame);
 const isHelperStreamStopped = Schema.is(HelperStreamStopped);
+const isCardEvent = Schema.is(TandemSessionHelperEvent);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const usageOf = ({
@@ -2743,6 +2790,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const exits = yield* PubSub.unbounded<void>();
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
+  const cardEvents = yield* PubSub.unbounded<TandemSessionHelperEvent>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -2885,7 +2933,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                       }),
                                     ),
                                   )
-                                : Queue.offer(replies, Option.some(value)),
+                                : isCardEvent(value)
+                                  ? PubSub.publish(cardEvents, value)
+                                  : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -3022,11 +3072,13 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           .play(pcm, rate, first)
           .pipe(Effect.mapError(() => unavailable("Windows could not play Tandem's voice.")));
   // `card`, not `id`: a request's `id` numbers the helper's replies.
-  const reader = (input: { readonly id: string; readonly title: string; readonly text: string }) =>
-    request(
-      { op: "reader", card: input.id, title: input.title, text: input.text },
-      Duration.seconds(10),
-    ).pipe(Effect.flatMap(done));
+  const reader = ({ id, ...input }: TandemCards.ReaderInput) =>
+    request({ op: "reader", card: id, ...input }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const cards: TandemCards.CardSurface = {
+    show: (card: TandemCard) => request({ op: "card", card }, undefined).pipe(Effect.flatMap(done)),
+    clear: (cardId) => request({ op: "card-clear", cardId }, undefined).pipe(Effect.flatMap(done)),
+    events: Stream.fromPubSub(cardEvents),
+  };
   const voice = (
     careful: boolean,
     realtime: boolean,
@@ -3091,6 +3143,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     listening,
     cursor,
     ack,
+    ...(platform === "darwin" ? { cards } : {}),
   });
 });
 

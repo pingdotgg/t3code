@@ -79,6 +79,8 @@ export class TandemSession extends Context.Service<
     /** A bubble told the user something. */
     readonly reported: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     readonly taskNews: (news: TaskNews) => Effect.Effect<void>;
+    /** One line of news for the next decision. */
+    readonly noted: (line: string) => Effect.Effect<void>;
     /** Ends one bubble, as the user asked from a client. */
     readonly pop: (bubbleId: string) => Effect.Effect<void>;
     /** The threads of the bubbles at work now. */
@@ -403,6 +405,7 @@ export const make = Effect.gen(function* () {
       );
       yield* tell(`Task ${task.id} (${task.title}): ${said.finding}`);
     }, lock.withPermits(1)),
+    noted: tell,
     pop: Effect.fn("TandemSession.pop")(function* (bubbleId) {
       const applied = TandemBoardLogic.applyDecision(
         yield* SubscriptionRef.get(state),
