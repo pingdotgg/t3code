@@ -155,6 +155,8 @@ export function TeamRelayTimeline({
               </p>
             ) : undefined
           }
+          // The typing line floats just above the composer, over the list's bottom edge.
+          ListFooterComponent={<div aria-hidden className="h-6" />}
           renderItem={({ item, index: row }) => {
             if ("kind" in item) return intro;
             const index = row - offset;
