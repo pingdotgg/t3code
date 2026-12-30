@@ -360,18 +360,14 @@ const make = Effect.gen(function* () {
       .pipe(Effect.scoped);
   });
 
-  const relay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
+  const relay = yield* TeamRelay.TeamRelay;
   const hasPing = yield* Ref.make(false);
   /** Asks the relay, so ahead of a goal and on the side, never while one waits to start. */
-  const lookForPing = Option.match(relay, {
-    onNone: () => Effect.void,
-    onSome: ({ status }) =>
-      status.pipe(
-        Effect.map(({ state }) => state === "connected"),
-        Effect.orElseSucceed(() => false),
-        Effect.flatMap((connected) => Ref.set(hasPing, connected)),
-      ),
-  });
+  const lookForPing = relay.status.pipe(
+    Effect.map(({ state }) => state === "connected"),
+    Effect.orElseSucceed(() => false),
+    Effect.flatMap((connected) => Ref.set(hasPing, connected)),
+  );
 
   const warm: TandemBubbles["Service"]["warm"] = Effect.gen(function* () {
     yield* Effect.forkIn(lookForPing, scope, { startImmediately: true });
