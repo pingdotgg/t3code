@@ -668,6 +668,38 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
   ),
 );
 
+it.live("a failed rewind keeps edits made after an earlier rewind that could not be undone", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read, fileSystem } = thread;
+      const file = path.join(folders.web, "a.txt");
+      const newer = path.join(folders.web, "b.txt");
+      const lockOf = (cwd: string) =>
+        thread
+          .run(cwd, "rev-parse", "--git-path", "index.lock")
+          .pipe(Effect.map((lock) => path.resolve(cwd, lock)));
+      const webLock = yield* lockOf(folders.web);
+      const apiLock = yield* lockOf(folders.api);
+      const edit = (contents: string) =>
+        Effect.all([write(file, contents), write(path.join(folders.api, "a.txt"), contents)]);
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+      // Locked after preflight, web can be neither restored nor put back.
+      thread.onRollbackThread(() => write(webLock, ""));
+      yield* thread.rewind(1, CommandId.make("command:rewind:first")).pipe(Effect.flip);
+      yield* fileSystem.remove(webLock);
+      assert.equal(yield* read(file), "2");
+
+      yield* write(file, "newer edit");
+      yield* write(newer, "newer file");
+      thread.onRollbackThread(() => write(apiLock, ""));
+      yield* thread.rewind(1, CommandId.make("command:rewind:second")).pipe(Effect.flip);
+
+      assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["newer edit", "newer file"]);
+    }),
+  ),
+);
+
 it.live("restores a task folder storage cleanup removed before rewinding it", () =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
