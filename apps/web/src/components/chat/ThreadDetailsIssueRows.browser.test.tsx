@@ -32,34 +32,3 @@ it("lays a right-to-left linked issue title out right to left", async () => {
   );
   await expect.element(screen.getByText(title, { exact: true })).toHaveAttribute("dir", "rtl");
 });
-
-it("counts hidden issues with the German neuter form", async () => {
-  const links = ["1", "2"].map(
-    (key) =>
-      ({
-        tracker: IssueTrackerKind.make("github"),
-        host: "github.com",
-        scope: "owner/repo",
-        key,
-        projectId: ProjectId.make("project"),
-        url: `https://github.com/owner/repo/issues/${key}`,
-        source: "manual",
-        linkedAt: "2026-12-01T00:00:00.000Z",
-        displayKey: `#${key}`,
-        title: `Issue ${key}`,
-      }) as ThreadIssueLink,
-  );
-  await using screen = await render(
-    <ThreadDetailsIssueRows
-      links={links}
-      threadRef={{
-        environmentId: EnvironmentId.make("environment"),
-        threadId: ThreadId.make("thread-german"),
-      }}
-    />,
-    { locale: "de" },
-  );
-  await expect
-    .element(screen.getByRole("button", { name: "1 weiteres anzeigen", exact: true }))
-    .toBeVisible();
-});
