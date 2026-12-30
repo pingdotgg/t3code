@@ -41,8 +41,8 @@ function rank(query: string): string[] {
 }
 
 describe("rankComposerModelMentions", () => {
-  it.each([""])("offers no models for a bare or separator-only @%s", (query) => {
-    expect(rank(query)).toEqual([]);
+  it("offers no models for a bare @", () => {
+    expect(rank("")).toEqual([]);
   });
 
   it("finds a model under every provider that serves it", () => {
@@ -161,6 +161,12 @@ describe("modelMentionLinkPattern", () => {
     ["“model:codex/team-v2”", undefined],
   ])("links the known model in %s", (text, expected) => {
     expect(link(text, ["model:codex/team"])).toBe(expected);
+  });
+
+  it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
+    const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(["model:codex/team"])) ?? [];
+    expect(first).toBeDefined();
+    expect(first).not.toMatch(/[*+{]/u);
   });
 
   it("links a saved model whose name ends in a curly quote or ’s before the shorter one", () => {
