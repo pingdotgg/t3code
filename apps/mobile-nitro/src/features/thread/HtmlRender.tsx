@@ -1,4 +1,9 @@
 import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+  refreshAssetUrlWithTimeout,
+} from "@t3tools/client-runtime/file-preview";
+import {
   HTML_RENDER_CITE_HEIGHT,
   htmlRenderCitation,
   htmlRenderCiteTop,
@@ -19,7 +24,8 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
@@ -106,11 +112,34 @@ function HtmlRenderFrame(props: {
   const theme = useHtmlRenderTheme();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
+  const [committed, setCommitted] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const crashes = useRef(0);
+  const erroredGeneration = useRef(-1);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
+  const reportLoadError = () => {
+    if (erroredGeneration.current === generation) return;
+    erroredGeneration.current = generation;
+    loadWatchdog.current?.stop();
+    props.onLoadError?.();
+  };
+  const onLoadTimeout = useEffectEvent(() => reportLoadError());
+  const loadKey = loaded || committed ? null : `${props.uri}:${generation}`;
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      loadKey === null ? null : props.uri,
+      onLoadTimeout,
+    );
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [loadKey, props.uri]);
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;
@@ -119,11 +148,12 @@ function HtmlRenderFrame(props: {
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
-      props.onLoadError?.();
+      reportLoadError();
       return;
     }
     setSelected("");
     shownTheme.current = null;
+    setCommitted(false);
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
@@ -157,13 +187,23 @@ function HtmlRenderFrame(props: {
             if (post.current === send) post.current = null;
           };
         }}
+        onLoadCommit={(url) => {
+          if (erroredGeneration.current === generation) return;
+          if (loadWatchdog.current?.noteCommit(url)) setCommitted(true);
+        }}
+        onLoadProgress={(progress) => {
+          if (erroredGeneration.current === generation) return;
+          loadWatchdog.current?.noteProgress(progress);
+        }}
         onLoadEnd={() => {
+          if (erroredGeneration.current === generation) return;
+          loadWatchdog.current?.stop();
           setLoaded(true);
           props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
         }}
-        onLoadError={() => props.onLoadError?.()}
+        onLoadError={reportLoadError}
         onTerminate={restart}
         onMessage={(data) => {
           const message = parseMessage(data);
@@ -213,7 +253,7 @@ function HtmlRenderFrame(props: {
           </Text>
         </Pressable>
       ) : null}
-      {loaded ? null : (
+      {loaded || committed ? null : (
         <View
           layout={{
             position: "absolute",
@@ -237,45 +277,65 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  if (!refreshing && uri === null && asset._tag === "Success") {
+    setUri(asset.url);
+    if (failed) setFailed(false);
+  }
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
   const loaded = useRef(false);
+  const refreshController = useRef<AbortController | null>(null);
+  useEffect(() => () => refreshController.current?.abort(), []);
+  const startRefresh = () => {
+    refreshController.current?.abort();
+    const controller = new AbortController();
+    refreshController.current = controller;
+    loaded.current = false;
+    setRefreshing(true);
+    setFailed(false);
+    void refreshAssetUrlWithTimeout((signal) => refreshAssetUrl(environmentId, resource, signal), {
+      signal: controller.signal,
+    }).then((next) => {
+      if (refreshController.current !== controller || controller.signal.aborted) return;
+      refreshController.current = null;
+      setRefreshing(false);
+      if (next === null) {
+        setFailed(true);
+        return;
+      }
+      setUri(next);
+      setAttempt((value) => value + 1);
+    });
+  };
   const handleLoadError = () => {
+    if (refreshController.current !== null) return;
     if (retried.current) {
       setFailed(true);
       return;
     }
     retried.current = true;
-    void refreshAssetUrl(environmentId, resource).then((next) => {
-      loaded.current = false;
-      setFailed(next === null);
-      if (next === null) return;
-      if (next !== uri) setUri(next);
-      else setAttempt((value) => value + 1);
-    });
+    startRefresh();
   };
   const reload = () => {
     retried.current = false;
-    setFailed(false);
-    if (uri === null) {
-      void refreshAssetUrl(environmentId, resource).then((next) => next !== null && setUri(next));
-    }
+    startRefresh();
   };
+  const pageFailed = failed || (!refreshing && uri === null && asset._tag === "Failure");
   return {
-    uri: failed ? null : uri,
+    uri: failed || refreshing ? null : uri,
     key: `${uri}:${attempt}`,
-    failed: failed || (uri === null && asset._tag === "Failure"),
+    failed: pageFailed,
     handleLoad: () => {
       loaded.current = true;
     },
     handleLoadError,
     /** Loads a page again that failed or has not finished. */
     handleNewSession: () => {
-      if (uri === null || (loaded.current && !failed)) return;
+      if (!pageFailed && !refreshing && (uri === null || loaded.current)) return;
       retried.current = false;
-      handleLoadError();
+      startRefresh();
     },
     reload,
   };
@@ -404,7 +464,7 @@ export function HtmlRenderScreen() {
   const locked = useComposerQuoteLocked(params);
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const page = useHtmlRenderPage(params.environmentId, resource);
-  // Android sets no time limit, so a load over a connection that went silent never fails.
+  // Reload an unfinished or failed load as soon as the environment reconnects.
   useNewSession(params.environmentId, page.handleNewSession);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

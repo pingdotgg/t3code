@@ -227,7 +227,7 @@ export function useAttachmentDocument(input: {
   };
   useNewSession(environmentId, () => {
     retriedLoad.current = false;
-    // Android sets no time limit, so a load over a connection that went silent never fails.
+    // Reload an unfinished or failed load as soon as the environment reconnects.
     const loaded = needsText
       ? content !== null || openNative
       : loadError === null && (loadedRevision === revision || !["html", "epub"].includes(kind));

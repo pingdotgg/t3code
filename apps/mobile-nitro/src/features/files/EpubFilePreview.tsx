@@ -1,6 +1,11 @@
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+} from "@t3tools/client-runtime/file-preview";
 import { epubPreviewUrl } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -30,9 +35,31 @@ function EpubPage(props: {
   // A page that fails to load is tried once more by itself.
   const [attempt, setAttempt] = useState(0);
   const failed = attempt > 1;
-  const handleLoadError = () => setAttempt(attempt + 1);
+  const failedAttempt = useRef(-1);
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const [loading, setLoading] = useState(true);
   const readerUrl = props.url ? epubPreviewUrl(props.url, props.name) : null;
+  const handleLoadError = () => {
+    if (failedAttempt.current === attempt) return;
+    failedAttempt.current = attempt;
+    loadWatchdog.current?.stop();
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  };
+  const onLoadTimeout = useEffectEvent(handleLoadError);
+  const loadKey = loading && !failed && readerUrl !== null ? `${readerUrl}:${attempt}` : null;
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      loadKey === null ? null : readerUrl,
+      onLoadTimeout,
+    );
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [loadKey, readerUrl]);
 
   if (props.url === null) {
     return (
@@ -66,13 +93,27 @@ function EpubPage(props: {
         opensLinksExternally
         injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable");'
         onMessage={(data) => {
+          if (failedAttempt.current === attempt) return;
           if (data === "unavailable") handleLoadError();
           else if (data === "ready") {
+            loadWatchdog.current?.stop();
             setLoading(false);
             props.onLoad();
           }
         }}
-        onLoadEnd={() => setLoading(false)}
+        onLoadCommit={(commitUrl) => {
+          if (failedAttempt.current === attempt) return;
+          if (loadWatchdog.current?.noteCommit(commitUrl)) setLoading(false);
+        }}
+        onLoadProgress={(progress) => {
+          if (failedAttempt.current === attempt) return;
+          loadWatchdog.current?.noteProgress(progress);
+        }}
+        onLoadEnd={() => {
+          if (failedAttempt.current === attempt) return;
+          loadWatchdog.current?.stop();
+          setLoading(false);
+        }}
         onLoadError={handleLoadError}
         layout={{ flex: 1 }}
       />

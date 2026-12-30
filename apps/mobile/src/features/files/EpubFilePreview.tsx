@@ -1,7 +1,11 @@
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+} from "@t3tools/client-runtime/file-preview";
 import { epubPreviewUrl } from "@t3tools/shared/filePreview";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { View } from "react-native";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import {
   useContentBottomInset,
@@ -23,10 +27,28 @@ export function EpubFilePreview(props: {
   const bottom = useContentBottomInset() + useUnadjustedBottomInset();
   const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const errored = useRef(false);
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const handleLoadError = () => {
+    if (errored.current) return;
+    errored.current = true;
+    loadWatchdog.current?.stop();
+    setSettled(true);
     setFailed(true);
     props.onLoadError?.();
   };
+  const onLoadTimeout = useEffectEvent(handleLoadError);
+  const watchdogUrl = settled || failed ? null : url;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(Platform.OS, watchdogUrl, onLoadTimeout);
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [watchdogUrl]);
   const cutLoad = useCutWebViewLoad(handleLoadError);
   if (!props.uri) return <FilePreviewLoading message={gt`Loading file...`} />;
   if (!url || failed) {
@@ -67,10 +89,25 @@ export function EpubFilePreview(props: {
         onOpenWindow={(event) => {
           void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
         }}
-        onLoadStart={cutLoad.handleLoadStart}
-        onLoadProgress={cutLoad.handleLoadProgress}
-        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
-        onLoadEnd={cutLoad.handleLoadEnd}
+        onLoadStart={(event) => {
+          cutLoad.handleLoadStart();
+          if (errored.current) return;
+          if (loadWatchdog.current?.noteCommit(event.nativeEvent.url)) setSettled(true);
+        }}
+        onLoadProgress={(event) => {
+          cutLoad.handleLoadProgress(event);
+          if (errored.current) return;
+          loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
+        }}
+        onLoad={(event) => {
+          if (errored.current) return;
+          if (!event.nativeEvent.loading) props.onLoad?.();
+        }}
+        onLoadEnd={() => {
+          loadWatchdog.current?.stop();
+          setSettled(true);
+          cutLoad.handleLoadEnd();
+        }}
         onError={handleLoadError}
         onHttpError={(event) => {
           if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();

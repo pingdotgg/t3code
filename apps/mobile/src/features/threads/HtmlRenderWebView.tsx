@@ -1,5 +1,10 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+  refreshAssetUrlWithTimeout,
+} from "@t3tools/client-runtime/file-preview";
+import {
   HTML_RENDER_CITE_HEIGHT,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
@@ -19,7 +24,7 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Dimensions,
   Platform,
@@ -132,13 +137,37 @@ export function HtmlRenderWebView(props: {
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
+  const [committed, setCommitted] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
+  const erroredGeneration = useRef(-1);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
   const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
+  const reportLoadError = () => {
+    if (erroredGeneration.current === generation) return;
+    erroredGeneration.current = generation;
+    loadWatchdog.current?.stop();
+    props.onLoadError?.();
+  };
+  const onLoadTimeout = useEffectEvent(reportLoadError);
+  const loadKey = loaded || committed ? null : `${props.uri}:${generation}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      loadKey === null ? null : props.uri,
+      onLoadTimeout,
+    );
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [loadKey, props.uri]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -148,16 +177,17 @@ export function HtmlRenderWebView(props: {
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
-      props.onLoadError?.();
+      reportLoadError();
       return;
     }
     setSelected("");
     shownTheme.current = null;
+    setCommitted(false);
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
-  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
+  const cutLoad = useCutWebViewLoad(reportLoadError);
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
@@ -201,17 +231,30 @@ export function HtmlRenderWebView(props: {
           const url = event.nativeEvent.targetUrl;
           if (/^https?:/i.test(url)) void openLink(url);
         }}
-        onLoadStart={cutLoad.handleLoadStart}
-        onLoadProgress={cutLoad.handleLoadProgress}
-        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
+        onLoadStart={(event) => {
+          cutLoad.handleLoadStart();
+          if (erroredGeneration.current === generation) return;
+          if (loadWatchdog.current?.noteCommit(event.nativeEvent.url)) setCommitted(true);
+        }}
+        onLoadProgress={(event) => {
+          cutLoad.handleLoadProgress(event);
+          if (erroredGeneration.current === generation) return;
+          loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
+        }}
+        onLoad={(event) => {
+          if (erroredGeneration.current === generation) return;
+          if (!event.nativeEvent.loading) props.onLoad?.();
+        }}
         onLoadEnd={() => {
+          if (erroredGeneration.current === generation) return;
+          loadWatchdog.current?.stop();
           cutLoad.handleLoadEnd();
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
         }}
-        onError={props.onLoadError}
-        onHttpError={props.onLoadError}
+        onError={reportLoadError}
+        onHttpError={reportLoadError}
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
@@ -268,7 +311,7 @@ export function HtmlRenderWebView(props: {
           })`Cite`}</Text>
         </Pressable>
       ) : null}
-      {loaded ? null : (
+      {loaded || committed ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
           <AppActivityIndicator />
         </View>
@@ -308,36 +351,59 @@ export function ThreadHtmlRender(props: {
     disposition: "inline" as const,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
-  const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  if (!refreshing && uri === null && asset._tag === "Success") {
+    setUri(asset.url);
+    if (failed) setFailed(false);
+  }
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
+  const refreshController = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight URL refresh on unmount
+  useEffect(() => () => refreshController.current?.abort(), []);
+  const startRefresh = () => {
+    refreshController.current?.abort();
+    const controller = new AbortController();
+    refreshController.current = controller;
+    setRefreshing(true);
+    setFailed(false);
+    void refreshAssetUrlWithTimeout(
+      (signal) => refreshAssetUrl(props.environmentId, resource, signal),
+      { signal: controller.signal },
+    ).then((next) => {
+      if (refreshController.current !== controller || controller.signal.aborted) return;
+      refreshController.current = null;
+      setRefreshing(false);
+      if (next === null) {
+        setFailed(true);
+        return;
+      }
+      setUri(next);
+      setAttempt((value) => value + 1);
+    });
+  };
   const handleLoadError = () => {
+    if (refreshController.current !== null) return;
     if (retried.current) {
       setFailed(true);
       return;
     }
     retried.current = true;
-    void refresh().then((next) => {
-      setFailed(next === null);
-      if (next === null) return;
-      if (next !== uri) setUri(next);
-      else setAttempt((value) => value + 1);
-    });
+    startRefresh();
   };
   const reload = () => {
     retried.current = false;
-    setFailed(false);
-    if (uri === null) void refresh().then((next) => next !== null && setUri(next));
+    startRefresh();
   };
+  const pageFailed = failed || (!refreshing && uri === null && asset._tag === "Failure");
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
       <View style={{ height: ACTION_ROW_HEIGHT }} className="flex-row items-start justify-end">
-        {uri !== null && !failed ? (
+        {uri !== null && !failed && !refreshing ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Open ${{ title }}`}
@@ -366,7 +432,7 @@ export function ThreadHtmlRender(props: {
         ) : null}
       </View>
       <View style={{ height }}>
-        {uri !== null && !failed ? (
+        {uri !== null && !failed && !refreshing ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
             uri={uri}
@@ -375,17 +441,15 @@ export function ThreadHtmlRender(props: {
             nested
             onLoadError={handleLoadError}
           />
-        ) : failed || asset._tag === "Failure" ? (
+        ) : pageFailed ? (
           <>
-            {failed ? (
-              <NewSessionListener
-                environmentId={props.environmentId}
-                onSession={() => {
-                  retried.current = false;
-                  handleLoadError();
-                }}
-              />
-            ) : null}
+            <NewSessionListener
+              environmentId={props.environmentId}
+              onSession={() => {
+                retried.current = false;
+                startRefresh();
+              }}
+            />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Reload ${{ title }}`}

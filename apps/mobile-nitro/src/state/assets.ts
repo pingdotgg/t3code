@@ -159,6 +159,7 @@ export function useNewSession(environmentId: EnvironmentId, onSession: () => voi
 export async function refreshAssetUrl(
   environmentId: EnvironmentId,
   resource: AssetResource,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
@@ -167,6 +168,7 @@ export async function refreshAssetUrl(
     label: atom.label?.[0] ?? "asset url",
     refresh: true,
     reportFailure: false,
+    ...(signal ? { signal } : {}),
   });
   if (result._tag === "Failure") return null;
   const connection = appAtomRegistry.get(connectionAtom);

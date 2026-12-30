@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { MarkedText, messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { ASSET_URL_REFRESH_TIMEOUT_MS } from "@t3tools/client-runtime/file-preview";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   assetUrlStateFromResult,
@@ -227,6 +228,10 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
           cause,
         }),
     }).pipe(
+      Effect.timeoutOrElse({
+        duration: ASSET_URL_REFRESH_TIMEOUT_MS,
+        orElse: () => Effect.succeed(null),
+      }),
       Effect.flatMap((url) =>
         url
           ? Effect.map(Clock.currentTimeMillis, (authorizedAt): AuthorizedAssetUrl => ({

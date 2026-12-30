@@ -1,5 +1,10 @@
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+} from "@t3tools/client-runtime/file-preview";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -30,8 +35,10 @@ function HtmlPage(props: {
   const [generation, setGeneration] = useState(0);
   const retried = useRef(false);
   const failedGeneration = useRef(-1);
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   // The reload takes the freshest signature, since the first may have expired.
   const reload = () => {
+    loadWatchdog.current?.stop();
     props.onLoaded(false);
     setFailed(false);
     setLoading(true);
@@ -39,11 +46,28 @@ function HtmlPage(props: {
   };
 
   const handleLoadError = () => {
+    if (failedGeneration.current === generation) return;
     failedGeneration.current = generation;
+    loadWatchdog.current?.stop();
     if (retried.current) return setFailed(true);
     retried.current = true;
     reload();
   };
+
+  const onLoadTimeout = useEffectEvent(handleLoadError);
+  const loadKey = loading && !failed && url !== null ? `${url}:${generation}` : null;
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      loadKey === null ? null : url,
+      onLoadTimeout,
+    );
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [loadKey, url]);
 
   if (failed) {
     return (
@@ -72,9 +96,18 @@ function HtmlPage(props: {
           key={generation}
           source={{ url }}
           opensLinksExternally
+          onLoadCommit={(commitUrl) => {
+            if (failedGeneration.current === generation) return;
+            if (loadWatchdog.current?.noteCommit(commitUrl)) setLoading(false);
+          }}
+          onLoadProgress={(progress) => {
+            if (failedGeneration.current === generation) return;
+            loadWatchdog.current?.noteProgress(progress);
+          }}
           onLoadEnd={() => {
             // Android ends a load that failed as well.
             if (failedGeneration.current === generation) return;
+            loadWatchdog.current?.stop();
             setLoading(false);
             props.onLoaded(true);
           }}

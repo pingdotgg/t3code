@@ -47,6 +47,14 @@ final class HybridWebView: HybridWebViewSpec {
     view.onMessage = listener
   }
 
+  func setOnLoadCommit(listener: (any Callback<(String), Void>)?) throws {
+    view.onLoadCommit = listener
+  }
+
+  func setOnLoadProgress(listener: (any Callback<(Double), Void>)?) throws {
+    view.onLoadProgress = listener
+  }
+
   func setOnLoadEnd(listener: (any Callback<(String), Void>)?) throws {
     view.onLoadEnd = listener
   }
@@ -80,11 +88,14 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
   var onMessage: (any Callback<(String), Void>)?
+  var onLoadCommit: (any Callback<(String), Void>)?
+  var onLoadProgress: (any Callback<(Double), Void>)?
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
   var onTerminate: (any Callback<(), Void>)?
 
   private var webView: WKWebView?
+  private var progressObservation: NSKeyValueObservation?
   private var allowedKeys: Set<String> = []
 
   override init(frame: CGRect) {
@@ -97,6 +108,7 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   }
 
   deinit {
+    progressObservation?.invalidate()
     webView?.configuration.userContentController.removeScriptMessageHandler(
       forName: Self.messageHandlerName)
   }
@@ -162,6 +174,10 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
     webView.uiDelegate = self
     addSubview(webView)
     self.webView = webView
+    progressObservation = webView.observe(\.estimatedProgress, options: [.new]) {
+      [weak self] webView, _ in
+      self?.onLoadProgress?.callAndForget(webView.estimatedProgress)
+    }
     applyScrollStyle()
     return webView
   }
@@ -228,6 +244,10 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
       onLoadError?.callAndForget(Double(http.statusCode), "")
     }
     decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    onLoadCommit?.callAndForget(webView.url?.absoluteString ?? "")
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
+import {
+  type AndroidWebViewLoadWatchdog,
+  createAndroidWebViewLoadWatchdog,
+  decodeUndeclaredUtf8Html,
+} from "@t3tools/client-runtime/file-preview";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -74,15 +78,32 @@ function DocumentWebPreview(
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
+  const [loadSettled, setLoadSettled] = useState(false);
   // Android ends a load that failed as well.
   const failed = useRef(false);
+  const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const handleLoadError = (url: string, description?: string) => {
+    if (failed.current) return;
     failed.current = true;
+    loadWatchdog.current?.stop();
+    setLoadSettled(true);
     setLoadProgress(0);
     setLoadError(description || gt`The file could not be rendered.`);
     // A page linked from the file can fail too, and must not reload the file.
     if (!url || url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
   };
+  const onLoadTimeout = useEffectEvent(() => handleLoadError(props.uri));
+  const watchdogUri =
+    loadSettled || props.html != null || isPdfPreviewUri(props.uri) ? null : props.uri;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
+  useEffect(() => {
+    const watchdog = createAndroidWebViewLoadWatchdog(Platform.OS, watchdogUri, onLoadTimeout);
+    loadWatchdog.current = watchdog;
+    return () => {
+      watchdog?.stop();
+      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+    };
+  }, [watchdogUri]);
   const cutLoad = useCutWebViewLoad(handleLoadError);
 
   useHardwareBack(linkedPdf !== null, () => {
@@ -144,10 +165,13 @@ function DocumentWebPreview(
           startInLoadingState
           onLoadProgress={(event) => {
             cutLoad.handleLoadProgress(event);
+            if (!failed.current) loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
             setLoadProgress(event.nativeEvent.progress);
           }}
-          onLoadStart={() => {
+          onLoadStart={(event) => {
             cutLoad.handleLoadStart();
+            const committed = loadWatchdog.current?.noteCommit(event?.nativeEvent?.url);
+            if (committed) setLoadSettled(true);
             failed.current = false;
             setLoadProgress(0.05);
             setLoadError(null);
@@ -156,6 +180,8 @@ function DocumentWebPreview(
             if (!event.nativeEvent.loading && !failed.current) props.onLoad?.();
           }}
           onLoadEnd={() => {
+            loadWatchdog.current?.stop();
+            setLoadSettled(true);
             cutLoad.handleLoadEnd();
             setLoadProgress(0);
           }}

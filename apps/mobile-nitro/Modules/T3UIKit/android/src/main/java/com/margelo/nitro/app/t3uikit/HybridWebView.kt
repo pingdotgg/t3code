@@ -2,12 +2,14 @@ package com.margelo.nitro.app.t3uikit
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -28,7 +30,10 @@ private constructor(
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
+  private var loadFailed = false
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
+  private var onLoadCommitListener: Callback<(url: String) -> Unit>? = null
+  private var onLoadProgressListener: Callback<(progress: Double) -> Unit>? = null
   private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
   private var onTerminateListener: Callback<() -> Unit>? = null
@@ -73,6 +78,7 @@ private constructor(
     if (!dirtySource) return
     dirtySource = false
     val src = source ?: return
+    loadFailed = false
     val html = src.html
     val url = src.url
     when {
@@ -97,6 +103,14 @@ private constructor(
 
   override fun setOnMessage(listener: Callback<(data: String) -> Unit>?) {
     onMessageListener = listener
+  }
+
+  override fun setOnLoadCommit(listener: Callback<(url: String) -> Unit>?) {
+    onLoadCommitListener = listener
+  }
+
+  override fun setOnLoadProgress(listener: Callback<(progress: Double) -> Unit>?) {
+    onLoadProgressListener = listener
   }
 
   override fun setOnLoadEnd(listener: Callback<(url: String) -> Unit>?) {
@@ -131,7 +145,16 @@ private constructor(
       allowContentAccess = false
     }
     webView.addJavascriptInterface(Bridge(), "ReactNativeWebView")
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun onProgressChanged(view: WebView, newProgress: Int) {
+        onLoadProgressListener?.callAndForget(newProgress.toDouble() / 100.0)
+      }
+    }
     webView.webViewClient = object : WebViewClient() {
+      override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        loadFailed = false
+      }
+
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url?.toString() ?: return false
         if (target == "about:blank") return false
@@ -150,7 +173,14 @@ private constructor(
         return false
       }
 
+      override fun onPageCommitVisible(view: WebView, url: String?) {
+        if (!loadFailed) {
+          onLoadCommitListener?.callAndForget(url ?: "")
+        }
+      }
+
       override fun onPageFinished(view: WebView, url: String?) {
+        if (loadFailed) return
         if (injectedScript.isNotEmpty()) {
           view.evaluateJavascript(injectedScript, null)
         }
@@ -163,6 +193,7 @@ private constructor(
         error: WebResourceError,
       ) {
         if (request.isForMainFrame) {
+          loadFailed = true
           onLoadErrorListener?.callAndForget(0.0, error.description?.toString() ?: "Load failed")
         }
       }
@@ -173,6 +204,7 @@ private constructor(
         errorResponse: WebResourceResponse,
       ) {
         if (request.isForMainFrame) {
+          loadFailed = true
           onLoadErrorListener?.callAndForget(
             errorResponse.statusCode.toDouble(),
             errorResponse.reasonPhrase ?: "HTTP ${errorResponse.statusCode}",

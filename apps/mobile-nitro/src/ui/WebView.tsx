@@ -73,6 +73,8 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   /** False lets media play without a tap. Read on the first load only. */
   readonly mediaPlaybackRequiresUserAction?: boolean;
   readonly onMessage?: (data: string) => void;
+  readonly onLoadCommit?: (url: string) => void;
+  readonly onLoadProgress?: (progress: number) => void;
   readonly onLoadEnd?: (url: string) => void;
   readonly onLoadError?: (status: number, description: string) => void;
   readonly onTerminate?: () => void;
@@ -93,6 +95,8 @@ export function WebView(props: WebViewProps) {
   const [attach] = useState(() => (view: NativeWebView | null) => {
     if (view === null) return;
     view.setOnMessage((data) => handlers.current.onMessage?.(data));
+    view.setOnLoadCommit((url) => handlers.current.onLoadCommit?.(url));
+    view.setOnLoadProgress((progress) => handlers.current.onLoadProgress?.(progress));
     view.setOnLoadEnd((url) => handlers.current.onLoadEnd?.(url));
     view.setOnLoadError((status, description) =>
       handlers.current.onLoadError?.(status, description),
@@ -105,6 +109,8 @@ export function WebView(props: WebViewProps) {
     return () => {
       detach?.();
       view.setOnMessage(undefined);
+      view.setOnLoadCommit(undefined);
+      view.setOnLoadProgress(undefined);
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);
       view.setOnTerminate(undefined);
