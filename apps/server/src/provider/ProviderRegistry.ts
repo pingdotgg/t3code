@@ -641,9 +641,12 @@ export const layer = Layer.effect(
     const hydratedInstances = new WeakSet<ProviderInstance>(bootInstances);
     // Read after the snapshots: a snapshot read as awaiting is the pre-check placeholder.
     const awaitingInitialCheckInstances = new WeakSet<ProviderInstance>();
+    // Tracks rows still holding an unconfirmed hydrated seed so a mid-sync replacement keeps first-check protection.
+    const hydratedSeedInstanceIds = new Set<ProviderInstanceId>();
     for (const instance of bootInstances) {
       if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
         awaitingInitialCheckInstances.add(instance);
+        hydratedSeedInstanceIds.add(instance.instanceId);
       }
     }
 
@@ -778,6 +781,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly hydratedSeed?: boolean;
         readonly source?: SnapshotSource;
       },
     ) {
@@ -806,6 +810,11 @@ export const layer = Layer.effect(
             const provider = applyProviderUpdateState(rawProvider);
             const key = snapshotInstanceKey(provider);
             updatedKeys.add(key);
+            if (options?.hydratedSeed === true) {
+              hydratedSeedInstanceIds.add(key);
+            } else {
+              hydratedSeedInstanceIds.delete(key);
+            }
             mergedProviders.set(
               key,
               options?.replace === true
@@ -1280,7 +1289,11 @@ export const layer = Layer.effect(
             return false;
           }
           const existing = currentByInstance.get(instanceId);
-          return existing === undefined || existing.availability === "unavailable";
+          return (
+            existing === undefined ||
+            existing.availability === "unavailable" ||
+            hydratedSeedInstanceIds.has(instanceId)
+          );
         });
         let unpublishedSeededByInstance:
           | ReadonlyMap<ProviderInstanceId, ServerProvider>
@@ -1326,6 +1339,7 @@ export const layer = Layer.effect(
               persist: false,
               replace: true,
               publish: true,
+              hydratedSeed: true,
             });
           }
           const currentCompletedSeeds = (yield* Effect.filter(
@@ -1337,6 +1351,7 @@ export const layer = Layer.effect(
               persist: false,
               replace: true,
               publish: false,
+              hydratedSeed: true,
             });
             const completedSeedIds = new Set(currentCompletedSeeds.map(snapshotInstanceKey));
             unpublishedSeededByInstance = new Map(
@@ -1454,6 +1469,11 @@ export const layer = Layer.effect(
         );
         if (haveProvidersChanged(previousProviders, providers)) {
           yield* PubSub.publish(changesPubSub, providers);
+        }
+        for (const instanceId of hydratedSeedInstanceIds) {
+          if (!knownInstanceIds.has(instanceId)) {
+            hydratedSeedInstanceIds.delete(instanceId);
+          }
         }
         MutableRef.update(maintenanceActionStatesRef, (previous) => {
           const next = new Map(previous);

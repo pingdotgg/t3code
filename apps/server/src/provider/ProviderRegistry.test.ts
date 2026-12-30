@@ -2395,9 +2395,19 @@ it.layer(
             const releaseSecrets = yield* Deferred.make<void>();
             const x1ReadingSnapshot = yield* Deferred.make<void>();
             const releaseX1Snapshot = yield* Deferred.make<void>();
-            const x2Snapshot = yield* Ref.make<ServerProvider>(preCheckAntigravity);
-            const x2AwaitingFirstCheck = yield* Ref.make(true);
-            const x2SnapshotChanges = yield* PubSub.unbounded<ServerProvider>();
+            const x2AfterSeedPublished = yield* Deferred.make<void>();
+            const releaseX2AfterSeed = yield* Deferred.make<void>();
+            let x2AwaitingChecks = 0;
+            const x3Subscribed = yield* Deferred.make<void>();
+            const x3Snapshot = yield* Ref.make<ServerProvider>(preCheckAntigravity);
+            const x3AwaitingFirstCheck = yield* Ref.make(true);
+            const x3SnapshotChanges = yield* PubSub.unbounded<ServerProvider>();
+            const x4Subscribed = yield* Deferred.make<void>();
+            const rebuiltAntigravity = {
+              ...checkedAntigravity,
+              checkedAt: "2026-09-04T19:05:02.000Z",
+              version: "1.7.0",
+            } satisfies ServerProvider;
             let generation = 0;
 
             const driver: AnyProviderDriver<never> = {
@@ -2434,16 +2444,44 @@ it.layer(
                               Effect.andThen(Deferred.await(releaseX1Snapshot)),
                               Effect.as(preCheckAntigravity),
                             )
-                          : Ref.get(x2Snapshot),
+                          : instanceGeneration === 2
+                            ? Effect.succeed(preCheckAntigravity)
+                            : instanceGeneration === 3
+                              ? Ref.get(x3Snapshot)
+                              : Effect.succeed(rebuiltAntigravity),
                       isAwaitingFirstCheck:
                         instanceGeneration === 1
                           ? Effect.succeed(true)
-                          : Ref.get(x2AwaitingFirstCheck),
-                      refresh: Ref.get(x2Snapshot),
+                          : instanceGeneration === 2
+                            ? Effect.suspend(() => {
+                                x2AwaitingChecks += 1;
+                                if (x2AwaitingChecks === 1) {
+                                  return Effect.succeed(true);
+                                }
+                                // Second check runs after seed publication and before nextSubs records X2.
+                                return Deferred.succeed(x2AfterSeedPublished, undefined).pipe(
+                                  Effect.andThen(Deferred.await(releaseX2AfterSeed)),
+                                  Effect.as(true),
+                                );
+                              })
+                            : instanceGeneration === 3
+                              ? Ref.get(x3AwaitingFirstCheck)
+                              : Effect.succeed(true),
+                      refresh:
+                        instanceGeneration === 4
+                          ? Effect.succeed(rebuiltAntigravity)
+                          : Ref.get(x3Snapshot),
                       streamChanges:
-                        instanceGeneration === 1
-                          ? Stream.empty
-                          : Stream.fromPubSub(x2SnapshotChanges),
+                        instanceGeneration === 3
+                          ? Stream.fromEffect(Deferred.succeed(x3Subscribed, undefined)).pipe(
+                              Stream.drain,
+                              Stream.concat(Stream.fromPubSub(x3SnapshotChanges)),
+                            )
+                          : instanceGeneration === 4
+                            ? Stream.fromEffect(Deferred.succeed(x4Subscribed, undefined)).pipe(
+                                Stream.drain,
+                              )
+                            : Stream.empty,
                       applyUsageLimits: () => Effect.void,
                     },
                     orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
@@ -2495,22 +2533,43 @@ it.layer(
               yield* Deferred.succeed(releaseSecrets, undefined);
               yield* Deferred.await(x1ReadingSnapshot);
 
-              // Supersede X1 with X2 while syncLiveSources #1 is suspended mid-hydration.
+              // Supersede X1 with X2 while syncLiveSources #1 is suspended before seed publication.
               yield* mutator.rebuild([antigravityInstanceId]);
               assert.strictEqual(generation, 2);
 
               yield* Deferred.succeed(releaseX1Snapshot, undefined);
               const [hydrated] = yield* hydratedPull;
 
-              // X2 must hydrate from disk and stay on cached status while awaiting its first check.
+              // X2 hydrates from disk and publishes its awaiting seed.
               assert.strictEqual(hydrated?.status, "ready");
               assert.strictEqual(hydrated?.installed, true);
               assert.deepStrictEqual(hydrated?.auth, cachedAntigravity.auth);
               assert.deepStrictEqual(hydrated?.models, cachedAntigravity.models);
-              assert.strictEqual(
-                (yield* readProviderStatusCache(filePath))?.checkedAt,
-                cachedAntigravity.checkedAt,
-              );
+
+              // Wait until X2 has published its hydrated seed but has not yet been recorded in liveSubsRef,
+              // then supersede X2 with X3.
+              yield* Deferred.await(x2AfterSeedPublished);
+              yield* mutator.rebuild([antigravityInstanceId]);
+              assert.strictEqual(generation, 3);
+              yield* Deferred.succeed(releaseX2AfterSeed, undefined);
+
+              // Wait for syncLiveSources to subscribe and finish processing X3.
+              yield* Deferred.await(x3Subscribed);
+              const afterX3Sync = (yield* registry.refreshInstance(
+                ProviderInstanceId.make("sync-barrier"),
+              )).find((provider) => provider.instanceId === antigravityInstanceId);
+
+              // X3 must inherit first-check protection from X2's awaiting hydrated seed and neither
+              // publish nor persist its pre-check placeholder.
+              assert.strictEqual(afterX3Sync?.status, "ready");
+              assert.strictEqual(afterX3Sync?.installed, true);
+              assert.strictEqual(afterX3Sync?.checkedAt, cachedAntigravity.checkedAt);
+              assert.deepStrictEqual(afterX3Sync?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(afterX3Sync?.models, cachedAntigravity.models);
+              const cacheBeforeX3Check = yield* readProviderStatusCache(filePath);
+              assert.strictEqual(cacheBeforeX3Check?.status, "ready");
+              assert.strictEqual(cacheBeforeX3Check?.installed, true);
+              assert.strictEqual(cacheBeforeX3Check?.checkedAt, cachedAntigravity.checkedAt);
 
               const checkedPull = yield* Stream.toPull(
                 registry.streamChanges.pipe(
@@ -2523,9 +2582,9 @@ it.layer(
                   ),
                 ),
               );
-              yield* Ref.set(x2AwaitingFirstCheck, false);
-              yield* Ref.set(x2Snapshot, checkedAntigravity);
-              yield* PubSub.publish(x2SnapshotChanges, checkedAntigravity);
+              yield* Ref.set(x3AwaitingFirstCheck, false);
+              yield* Ref.set(x3Snapshot, checkedAntigravity);
+              yield* PubSub.publish(x3SnapshotChanges, checkedAntigravity);
               const [afterCheck] = yield* checkedPull;
 
               assert.strictEqual(afterCheck?.status, "ready");
@@ -2539,6 +2598,17 @@ it.layer(
               assert.deepStrictEqual(persisted?.auth, cachedAntigravity.auth);
               assert.deepStrictEqual(persisted?.models, cachedAntigravity.models);
               assert.strictEqual(persisted?.checkedAt, checkedAntigravity.checkedAt);
+
+              // Once X3 has completed its first check, rebuilding into X4 preserves existing rebuild
+              // behavior instead of suppressing X4's snapshot behind awaiting-seed protection.
+              yield* mutator.rebuild([antigravityInstanceId]);
+              assert.strictEqual(generation, 4);
+              yield* Deferred.await(x4Subscribed);
+              const afterX4Rebuild = (yield* registry.refreshInstance(
+                ProviderInstanceId.make("sync-barrier"),
+              )).find((provider) => provider.instanceId === antigravityInstanceId);
+              assert.strictEqual(afterX4Rebuild?.checkedAt, rebuiltAntigravity.checkedAt);
+              assert.strictEqual(afterX4Rebuild?.version, rebuiltAntigravity.version);
             }).pipe(
               Effect.provide(
                 ProviderRegistry.layer.pipe(
