@@ -12,7 +12,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 
-import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
+import {
+  canShareGroup,
+  holdLaunchGroup,
+  newGroupFor,
+  releaseLaunchGroup,
+} from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { LaunchGroup, LaunchGroupStep } from "../peer/PeerMcpClient.ts";
 
@@ -28,8 +33,6 @@ type Batch = {
   launches: number;
   made: ThreadGroup[];
   readonly joined: Set<string>;
-  /** The new group that launches which found the parent ungrouped send, until one of them claims it. */
-  reserved: ThreadGroup | undefined;
   /** Set while the parent leaves an empty group. A launch that starts meanwhile waits for it. */
   undoing: Deferred.Deferred<void> | undefined;
 };
@@ -41,10 +44,11 @@ const enterBatch = (parentId: ThreadId) =>
       launches: 0,
       made: [],
       joined: new Set<string>(),
-      reserved: undefined,
       undoing: undefined,
     };
     batches.set(parentId, batch);
+    // Launches here and on linked machines that find the parent ungrouped make one group.
+    holdLaunchGroup(parentId);
     batch.launches += 1;
     return batch;
   });
@@ -56,9 +60,9 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
     const empty = batch.made.filter((group) => !batch.joined.has(group.id));
     batch.made = [];
     batch.joined.clear();
-    batch.reserved = undefined;
     if (empty.length === 0) {
       batches.delete(parentId);
+      releaseLaunchGroup(parentId);
       return Effect.void;
     }
     const undoing = Deferred.makeUnsafe<void>();
@@ -87,7 +91,10 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
       Effect.ensuring(
         Effect.sync(() => {
           batch.undoing = undefined;
-          if (batch.launches === 0) batches.delete(parentId);
+          if (batch.launches === 0) {
+            batches.delete(parentId);
+            releaseLaunchGroup(parentId);
+          }
           Deferred.doneUnsafe(undoing, Effect.void);
         }),
       ),
@@ -152,10 +159,7 @@ const claimGroup = (
       }),
       Effect.tap((claim) =>
         Effect.sync(() => {
-          if (claim !== "claimed" || expected !== null) return;
-          batch.made.push(group);
-          // A launch that finds the parent ungrouped after this found it taken out of the group.
-          if (batch.reserved?.id === group.id) batch.reserved = undefined;
+          if (claim === "claimed" && expected === null) batch.made.push(group);
         }),
       ),
       Effect.uninterruptible,
@@ -208,7 +212,7 @@ const launchInBatch = Effect.fnUntraced(function* <A, E, R, E2, R2>(
   const groupFor: GroupFor = (parent) => {
     // A subagent made before subagents stopped inheriting groups still carries its parent's.
     if (!canShareGroup(parent)) return undefined;
-    const made = parent.group ? undefined : (batch.reserved ??= newGroupFor(parent));
+    const made = parent.group ? undefined : newGroupFor(parent);
     const group = parent.group ?? made;
     if (group === undefined) return undefined;
     return (retryKey) => ({

@@ -723,6 +723,22 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(sentB, sentA);
       assert.deepEqual(yield* groupOf(parent), sentA);
       assert.deepEqual(regroups, []);
+      // A launch here that finishes while a linked one waits to leave makes the group already
+      // chosen for it, so the thread there starts in the parent's group and is never moved.
+      yield* setGroup(parent, null);
+      const chosen = yield* Deferred.make<void>();
+      const leave = yield* Deferred.make<void>();
+      const heldBack = yield* linked("joined", {
+        beforeSend: Deferred.succeed(chosen, undefined).pipe(Effect.andThen(Deferred.await(leave))),
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(chosen);
+      const besideLinked = yield* launch(agent(true), "Worker beside a linked launch");
+      yield* Deferred.succeed(leave, undefined);
+      const sentBeside = yield* Fiber.join(heldBack);
+      assert.isDefined(sentBeside);
+      assert.deepEqual(yield* groupOf(besideLinked), sentBeside);
+      assert.deepEqual(yield* groupOf(parent), sentBeside);
+      assert.deepEqual(regroups, []);
       // A machine with Thread groups off starts the thread ungrouped, so the parent leaves again.
       yield* setGroup(parent, null);
       yield* linked("notJoined");
@@ -817,6 +833,45 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.isNotNull(regroups[0]);
       assert.deepEqual(yield* groupOf(parent), regroups[0]);
       yield* setGroup(parent, shared);
+
+      // A thread a linked machine starts in a group whose open threads here are all snoozed is
+      // snoozed with them from its first event, as one that joins the group later is.
+      const sleepy = { id: "sleepy", name: "Sleepy" };
+      const create = (name: string, more: object) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${name}`),
+            threadId: ThreadId.make(`thread:${name}`),
+            projectId,
+            title: name,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "agent",
+            creationSource: "mcp",
+            group: sleepy,
+            ...more,
+          })
+          .pipe(Effect.andThen(projections.getThreadShell(ThreadId.make(`thread:${name}`))));
+      yield* create("sleeper", {});
+      const wakeAt = "2099-01-01T00:00:00.000Z";
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("snooze:sleeper"),
+        threadId: ThreadId.make("thread:sleeper"),
+        snoozedUntil: wakeAt,
+      });
+      const fromLink = yield* create("from-link", {
+        launchedFrom: {
+          environmentId: EnvironmentId.make("environment:laptop"),
+          threadId: ThreadId.make("thread:far-parent"),
+        },
+      });
+      assert.deepEqual(fromLink?.group, sleepy);
+      assert.equal(fromLink?.snoozedUntil && DateTime.formatIso(fromLink.snoozedUntil), wakeAt);
 
       // Off again: the threads keep their group, and no result shows it.
       assert.isFalse("group" in (yield* listed(agent(false))));

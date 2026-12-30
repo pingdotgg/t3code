@@ -313,7 +313,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { canShareGroup, newGroupFor } from "./threadGroups.ts";
+import { canShareGroup, forgetLaunchGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -5430,14 +5430,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       launcher.settledOverride !== "settled" &&
       launcher.settledAt === null &&
       (launcher.snoozedUntil == null || DateTime.isLessThanOrEqualTo(launcher.snoozedUntil, now));
+    // A launcher on a linked machine says nothing about the group's threads here.
+    const launchedFromLink = command.launchedFrom?.environmentId !== undefined;
     const snoozedUntil =
-      launcher !== undefined && group !== undefined && !launcherIsAwake
-        ? yield* groupWakeTime(
+      group === undefined || launcherIsAwake || (launcher === undefined && !launchedFromLink)
+        ? null
+        : yield* groupWakeTime(
             command,
-            madeGroup === undefined ? { groupId: group.id } : { threadIds: [launcher.id] },
+            launcher === undefined || madeGroup === undefined
+              ? { groupId: group.id }
+              : { threadIds: [launcher.id] },
             now,
-          )
-        : null;
+          );
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -6023,6 +6027,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (sameThreadGroup(command.group, thread.group)) return;
+      forgetLaunchGroup(command.threadId, command.group);
     }
     if (
       command.type === "thread.metadata.update" &&
