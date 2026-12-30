@@ -503,6 +503,17 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
   private static let pageGap: CGFloat = 20
 
+  static func allowsRotation(in window: UIWindow) -> Bool {
+    var presented = window.rootViewController?.presentedViewController
+    while let controller = presented {
+      if let viewer = (controller as? T3ImageViewerNavigation)?.viewControllers.first as? T3ImageViewerController {
+        return viewer.revealed
+      }
+      presented = controller.presentedViewController
+    }
+    return false
+  }
+
   init(titles: [String], selectedIndex: Int) {
     self.titles = titles
     currentIndex = selectedIndex
@@ -687,6 +698,7 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
       for waiter in self.revealWaiters { waiter.resume() }
       self.revealWaiters.removeAll()
       self.setNeedsStatusBarAppearanceUpdate()
+      self.setNeedsUpdateOfSupportedInterfaceOrientations()
       UIAccessibility.post(notification: .screenChanged, argument: page.imageView)
       if self.closeRequested { self.close() }
     }

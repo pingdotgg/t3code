@@ -44,6 +44,10 @@ class T3NativeControlsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
+    View(T3ImageViewerRotationView::class) {
+      Name("ImageViewerRotation")
+    }
+
     AsyncFunction("setApplicationNightMode", ::setApplicationNightMode)
 
     AsyncFunction("setNavigationBarStyle", ::setNavigationBarStyle).runOnQueue(Queues.MAIN)

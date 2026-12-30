@@ -1,3 +1,4 @@
+import { requireNativeView } from "expo";
 import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
@@ -172,6 +173,8 @@ function DocumentPreview(props: {
   );
 }
 
+const ImageViewerRotation = requireNativeView("T3NativeControls", "ImageViewerRotation");
+
 type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
@@ -226,6 +229,7 @@ function ImagePreview(props: ImagePreviewProps) {
         swipeToCloseEnabled={false}
         doubleTapToZoomEnabled
         HeaderComponent={ImagePreviewHeader}
+        FooterComponent={ImageViewerRotation}
       />
     </ImagePreviewContext>
   );
@@ -253,6 +257,7 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
       onRequestClose={props.onRequestClose}
       swipeToCloseEnabled={false}
       doubleTapToZoomEnabled
+      FooterComponent={ImageViewerRotation}
     />
   );
 }
