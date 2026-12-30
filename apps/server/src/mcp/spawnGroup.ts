@@ -151,36 +151,45 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           .getThreadShell(parentId)
           .pipe(Effect.orElseSucceed(() => null));
         if (!parent || !canShareGroup(parent)) return yield* forward();
-        if (once && (yield* threads.hasReceipt(once)))
-          return yield* forward(parent.group ?? undefined);
-        const pending = once && batch.pending.get(once);
+        const replay = once !== undefined && (yield* threads.hasReceipt(once));
+        if (replay && !parent.group) return yield* forward();
+        const pending = !replay && once ? batch.pending.get(once) : undefined;
         const group =
           pending ??
           parent.group ??
           (yield* claimGroup(threads, parentId, batch, newGroupFor(parent)));
         if (!group) return yield* forward();
-        if (once) batch.pending.set(once, group);
+        if (once && !replay) batch.pending.set(once, group);
+        const missed = once && CommandId.make(`${once}:missed:${group.id}`);
         let membership: boolean | "unknown" | undefined;
         const result = yield* forward(group, (joined) => {
-          membership = joined;
+          membership ??= joined;
         }).pipe(
           Effect.onExit((exit) =>
             Effect.gen(function* () {
               if (
                 Exit.isFailure(exit) &&
-                membership !== "unknown" &&
+                membership === undefined &&
                 !Exit.hasInterrupts(exit) &&
                 !mayHaveLanded(Cause.squash(exit.cause))
               ) {
-                if (once) batch.pending.delete(once);
+                if (!replay && once) batch.pending.delete(once);
                 return;
               }
-              if (Exit.isFailure(exit) || membership === true) batch.joined.add(group.id);
-              if (once) yield* remember(threads, parentId, group, once);
+              if (membership === true || (Exit.isFailure(exit) && membership !== false))
+                batch.joined.add(group.id);
+              if (once && !replay) {
+                yield* remember(threads, parentId, group, once);
+                // A lost reply can precede the first legacy join. Resume it only in the
+                // original group, never one the parent joined after a manual removal.
+                if (missed && Exit.isFailure(exit) && typeof membership !== "boolean")
+                  yield* remember(threads, parentId, group, missed);
+              }
             }),
           ),
         );
         if (membership === undefined && isLaunch(result)) {
+          if (replay && (!missed || !(yield* threads.hasAcceptedReceipt(missed)))) return result;
           // Legacy senders recorded this key even on launches with a client request id.
           const key = CommandId.make(`spawn-group:launch:${environmentId}:${result.threadId}`);
           if (yield* remember(threads, parentId, group, key)) {

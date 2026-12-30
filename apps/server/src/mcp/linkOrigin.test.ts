@@ -691,22 +691,17 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const laptopId = EnvironmentId.make("environment:laptop");
       const running = { threadId: ThreadId.make("thread:replay"), runId: RunId.make("run:replay") };
       const noFallback = () => Effect.die("Current peers group at creation");
+      const fromLaptop = <A, E, R>(
+        send: (
+          group?: ThreadGroup,
+          report?: (joined: boolean | "unknown") => void,
+        ) => Effect.Effect<A, E, R>,
+        key?: string,
+      ) => SpawnGroup.launchLinked(agent(true), threads, parent, laptopId, send, noFallback, key);
       // A refused launch must roll back and allow the corrected request to try again.
-      yield* SpawnGroup.launchLinked(
-        agent(true),
-        threads,
-        parent,
-        laptopId,
-        () => Effect.fail("refused"),
-        noFallback,
-        "concurrent",
-      ).pipe(Effect.flip);
+      yield* fromLaptop(() => Effect.fail("refused"), "concurrent").pipe(Effect.flip);
       assert.isNull(yield* groupOf(parent));
-      yield* SpawnGroup.launchLinked(
-        agent(true),
-        threads,
-        parent,
-        laptopId,
+      yield* fromLaptop(
         (group, accepted) =>
           Effect.gen(function* () {
             const local = yield* launch(agent(true), "Local beside a linked launch");
@@ -715,17 +710,12 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             accepted?.(true);
             return running;
           }),
-        noFallback,
         "concurrent",
       );
       // A removal during the call wins even if a new group already exists on reply.
       for (const keyed of [true, false]) {
         yield* setGroup(parent, keyed ? moved : null);
-        yield* SpawnGroup.launchLinked(
-          agent(true),
-          threads,
-          parent,
-          laptopId,
+        yield* fromLaptop(
           (_, accepted) =>
             Effect.gen(function* () {
               accepted?.(true);
@@ -734,7 +724,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
               if (keyed) yield* launch(agent(true), "New group before the reply");
               return { threadId: ThreadId.make(`thread:delayed-${keyed}`) };
             }),
-          () => Effect.die("An old launch cannot follow a removal"),
           keyed ? "delayed" : undefined,
         );
         if (keyed) {
@@ -746,30 +735,28 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, moved);
       // The first reply never arrived. Replaying after removal or another launch must
       // return the worker without moving it to the parent's next group.
+      const lostReply = (id: string) =>
+        fromLaptop(
+          () => Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" })),
+          id,
+        ).pipe(Effect.flip);
       const existing = { ...running, threadId: ThreadId.make("thread:lost") };
-      const request = (lose: boolean) =>
-        SpawnGroup.launchLinked(
-          agent(true),
-          threads,
-          parent,
-          laptopId,
-          (_, accepted) =>
-            Effect.suspend(() => {
-              accepted?.(true);
-              return lose
-                ? Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }))
-                : Effect.succeed(existing);
+      const retryRemoved = () =>
+        fromLaptop(
+          (_, report) =>
+            Effect.sync(() => {
+              report?.(false);
+              return existing;
             }),
-          () => Effect.die("A removed parent must not move its worker"),
           "lost",
         );
-      yield* request(true).pipe(Effect.flip);
+      yield* lostReply("lost");
       yield* setGroup(parent, null);
-      assert.deepEqual(yield* request(false), existing);
+      assert.deepEqual(yield* retryRemoved(), existing);
       assert.isNull(yield* groupOf(parent));
       const next = yield* launch(agent(true), "New work");
       assert.isNotNull(yield* groupOf(next));
-      assert.deepEqual(yield* request(false), existing);
+      assert.deepEqual(yield* retryRemoved(), existing);
       assert.deepEqual(yield* groupOf(parent), yield* groupOf(next));
 
       yield* setGroup(parent, null);
@@ -782,17 +769,12 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         commandId: CommandId.make(`spawn-group:launch:${laptopId}:${running.threadId}`),
       });
       for (const version of ["legacy", "current"]) {
-        const replayed = yield* SpawnGroup.launchLinked(
-          agent(true),
-          threads,
-          parent,
-          laptopId,
+        const replayed = yield* fromLaptop(
           (_, report) =>
             Effect.sync(() => {
               if (version === "current") report?.(false);
               return running;
             }),
-          noFallback,
           version,
         );
         assert.deepEqual(replayed, running);
@@ -803,6 +785,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         service: typeof threads,
         id: string,
         confirm: (group: ThreadGroup) => Effect.Effect<unknown, E>,
+        key?: string,
       ) =>
         SpawnGroup.launchLinked(
           agent(true),
@@ -811,6 +794,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           EnvironmentId.make("environment:laptop"),
           () => Effect.succeed({ threadId: ThreadId.make(id) }),
           (_, group) => confirm(group),
+          key,
         );
       let joins = 0;
       const linked = (join: Effect.Effect<void, PeerMcpClient.PeerTransportFailure>) =>
@@ -839,6 +823,41 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, null);
       yield* startLinked(threads, "old-peer", () => Effect.fail("unsupported"));
       assert.equal(yield* groupOf(parent), null);
+      // Losing the launch reply leaves the first legacy join outstanding, only for
+      // the original group. The worker receipt still protects later manual removal.
+      let joinedLegacy = 0;
+      const retryLegacy = (id: string) =>
+        startLinked(threads, id, () => Effect.sync(() => joinedLegacy++), id);
+      yield* lostReply("missed");
+      yield* retryLegacy("missed");
+      yield* retryLegacy("missed");
+      assert.equal(joinedLegacy, 1);
+      yield* lostReply("moved-away");
+      yield* setGroup(parent, null);
+      yield* setGroup(parent, moved);
+      yield* retryLegacy("moved-away");
+      assert.equal(joinedLegacy, 1);
+      yield* setGroup(parent, null);
+
+      // The retry can be the first request that actually reaches the peer. Its worker
+      // must keep the shared group when the sibling that claimed it is refused.
+      yield* lostReply("missed-current");
+      yield* setGroup(parent, null);
+      let retryGroup: ThreadGroup | undefined;
+      yield* startLinked(threads, "refusing-sibling", () =>
+        fromLaptop(
+          (group, report) =>
+            Effect.sync(() => {
+              retryGroup = group;
+              report?.(true);
+              return running;
+            }),
+          "missed-current",
+        ).pipe(Effect.andThen(Effect.fail("refused"))),
+      );
+      assert.isDefined(retryGroup);
+      assert.deepEqual(yield* groupOf(parent), retryGroup);
+      yield* setGroup(parent, null);
       // A launch that joins the new group while the refusal is on its way keeps the parent in it,
       // also when the user has taken the new thread out since.
       const asked = yield* Deferred.make<void>();
