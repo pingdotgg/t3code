@@ -336,6 +336,17 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it("says a saved token may lack access to the repository, not only that another account might", () => {
+    const hint = GitHubCredentials.credentialAccessHint({
+      host: "github.com",
+      source: "settings",
+      account: "octocat",
+    });
+    expect(hint).toContain("the token saved in Settings for github.com (account octocat)");
+    // A fine-grained token can belong to the right account and still not include the repository.
+    expect(hint).toMatch(/\baccess\b/i);
+  });
+
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
     vi.stubEnv("GH_TOKEN", "env-token");
     const { layer, calls } = harness({}, [], { "github.com": "saved-token" });
