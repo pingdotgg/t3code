@@ -1390,6 +1390,57 @@ describe("AntigravityAdapter silent prompts", () => {
   );
 });
 
+describe("AntigravityAdapter declined approvals", () => {
+  it.effect("carries on with the turn after the user declines one action", () =>
+    Effect.gen(function* () {
+      let prompts = 0;
+      const agy = yield* openAgyHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: Effect.fn("declined.onPrompt")(function* (_p, _o, ctrl) {
+            const send = (update: EffectAcpSchema.SessionUpdate) =>
+              ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+              );
+            prompts += 1;
+            if (prompts > 1) {
+              yield* send(u.msg("STEP TWO REACHED"));
+              return END_TURN;
+            }
+            const command = {
+              toolCallId: "call_touch",
+              kind: "execute",
+              title: "touch marker-one.txt",
+            } as const;
+            yield* send({ sessionUpdate: "tool_call", ...command, status: "pending" });
+            yield* ctrl.requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: { ...command, status: "pending" },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            });
+            // agy ends the prompt itself after a refusal, without asking the model again.
+            yield* send({ sessionUpdate: "tool_call_update", ...command, status: "failed" });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("Touch the marker, then reply.");
+      const request = yield* turn.awaitRequest();
+      yield* turn.respond({ requestId: request.id, decision: "decline" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        agy.harness
+          .turnItems(turn)
+          .flatMap((item) => (item.type === "assistant_message" ? [item.text] : [])),
+        ["STEP TWO REACHED"],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter html_render pages", () => {
   it.effect("shows the page html_render published when the agent reports only a summary", () =>
     Effect.gen(function* () {
