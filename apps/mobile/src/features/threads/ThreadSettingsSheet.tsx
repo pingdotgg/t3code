@@ -68,8 +68,8 @@ import {
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
-  withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
@@ -1431,16 +1431,14 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(
-          option,
-          selectedThread.modelSelection,
-          modelSelection,
-        );
+      onSelectModel={({ selection }) => {
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      restoreSelection={withRememberedModelOptions}
+      // Rows built after a pick on another model carry no options for the thread's own model.
+      restoreSelection={(pick) =>
+        withStoredModelOptions(withRememberedModelOptions(pick), selectedThread.modelSelection)
+      }
       onUpdateOptionSelections={(options) => {
         const selection = { ...modelSelection, options };
         rememberModelOptions(selection);
