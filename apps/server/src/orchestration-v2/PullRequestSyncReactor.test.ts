@@ -1137,6 +1137,18 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a create captured in a quoted variable",
+      input: 'PR_URL="$(gh pr create --title "Fix it" --fill)" && echo "$PR_URL"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after an API read captured in a quoted variable",
+      input: 'BASE="$(gh api repos/o/r -q .default_branch)" && gh pr create --base "$BASE"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
       name: "a create after reading the signed-in user",
       input: "gh api user -q .login && gh pr create --fill",
       output: "octocat\nhttps://github.com/owner/repository/pull/124",
