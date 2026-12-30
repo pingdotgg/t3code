@@ -29,6 +29,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   type PullRequestCheck,
+  type PullRequestChecks,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
@@ -74,6 +75,7 @@ export interface ObservedPullRequestSummary {
   /** Client arrival time, the only ordering older servers leave us for same-dated snapshots. */
   readonly observedAt: number;
   readonly rows?: ObservedPullRequestChecks["rows"];
+  readonly checksUnavailable?: boolean | undefined;
 }
 
 /** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
@@ -206,7 +208,9 @@ export function newestPullRequestObservation(
   };
 }
 
-export interface ObservedPullRequestChecks {
+type PullRequestChecksRevision = Pick<PullRequestChecks, "headSha" | "baseBranch">;
+
+export interface ObservedPullRequestChecks extends PullRequestChecksRevision {
   readonly checksState: PullRequestChecksState | null;
   /** Server read time, when the server reports one. */
   readonly readAt: number | undefined;
@@ -226,6 +230,8 @@ export interface PullRequestObservations {
   readonly checks: ObservedPullRequestChecks | null;
   /** The newest read with rows. A list can be newer than it and still know less. */
   readonly checkRows?: ObservedPullRequestChecks | null;
+  /** The revision reported by a detail read that could not observe checks. */
+  readonly unavailableChecksRevision?: PullRequestChecksRevision | undefined;
 }
 
 const noObservations: PullRequestObservations = { metadata: null, checks: null };
@@ -287,10 +293,23 @@ function isNewerChecksRead(
   );
 }
 
+function checksMatchRevision(
+  checks: ObservedPullRequestChecks | null | undefined,
+  revision: PullRequestChecksRevision | undefined,
+): boolean {
+  return (
+    revision === undefined ||
+    (revision.headSha !== undefined &&
+      checks?.headSha === revision.headSha &&
+      checks.baseBranch === revision.baseBranch)
+  );
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
 ): PullRequestObservations {
+  if (!checksMatchRevision(incoming, current.unavailableChecksRevision)) return current;
   const newer = isNewerChecksRead(current.checks, incoming);
   const newerRows = incoming.rows !== undefined && isNewerChecksRead(current.checkRows, incoming);
   if (!newer && !newerRows) return current;
@@ -302,8 +321,15 @@ export function observePullRequestChecks(
 }
 
 // The host's rollup passes while a required check has yet to report.
-function observedChecksState({ checks, checkRows }: PullRequestObservations) {
+function observedChecksState({
+  checks,
+  checkRows,
+  unavailableChecksRevision,
+}: PullRequestObservations) {
+  // Explicitly hide an older revision's badge, including any saved snapshot badge.
+  if (!checksMatchRevision(checks, unavailableChecksRevision)) return null;
   return checks?.checksState === "passing" &&
+    checksMatchRevision(checkRows, unavailableChecksRevision) &&
     checkRows?.checksState !== "passing" &&
     checkRows?.rows?.some((check) => check.unreported)
     ? "pending"
@@ -315,7 +341,14 @@ export function observePullRequestMetadata(
   incoming: ObservedPullRequestSummary,
 ): PullRequestObservations {
   const metadata = newestPullRequestObservation(current.metadata, incoming);
-  const next = metadata === current.metadata ? current : { ...current, metadata };
+  const unavailableChecksRevision =
+    metadata === current.metadata || incoming.checksUnavailable === undefined
+      ? current.unavailableChecksRevision
+      : incoming.checksUnavailable
+        ? { headSha: incoming.summary.headSha, baseBranch: incoming.summary.baseBranch }
+        : undefined;
+  const next =
+    metadata === current.metadata ? current : { ...current, metadata, unavailableChecksRevision };
   const { checksState } = incoming.summary;
   return checksState === undefined
     ? next
@@ -323,6 +356,8 @@ export function observePullRequestMetadata(
         checksState,
         readAt: incoming.summary.observedAt,
         observedAt: incoming.observedAt,
+        headSha: incoming.summary.headSha,
+        baseBranch: incoming.summary.baseBranch,
         rows: incoming.rows,
       });
 }
@@ -364,9 +399,10 @@ function observePullRequestSummary(
   summary: PullRequestSummary,
   observedAt: number,
   rows: ObservedPullRequestChecks["rows"],
+  checksUnavailable?: boolean,
 ): void {
   recordObservation(registry, key, (current) =>
-    observePullRequestMetadata(current, { summary, observedAt, rows }),
+    observePullRequestMetadata(current, { summary, observedAt, rows, checksUnavailable }),
   );
 }
 
@@ -603,6 +639,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         },
         at,
         detail.checksUnavailable ? undefined : detail.checks,
+        detail.checksUnavailable === true,
       );
     }),
   checks: ({ environmentId, input }, checks, registry) =>
@@ -616,6 +653,8 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
             checksState: pullRequestChecksState(checks.checks),
             readAt: checks.observedAt,
             observedAt,
+            headSha: checks.headSha,
+            baseBranch: checks.baseBranch,
             rows: checks.checks,
           }),
       );
@@ -789,7 +828,7 @@ function restoreSharedPullRequestDetail(
   reference: PullRequestRef,
   observationReference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
-): PullRequestSummary | null {
+): PullRequestDetail | null {
   const storage = snapshotStorage();
   let detail = readPullRequestDetailSnapshot(storage, environmentId, reference);
   if (!identity?.provider || observationReference.host === undefined) return detail;
@@ -845,7 +884,10 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
     const cached = restoreDetail
       ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
       : null;
-    const remembered = newestPullRequestSummary(saved, cached);
+    const remembered = newestPullRequestSummary(
+      saved,
+      cached?.checksUnavailable ? { ...cached, checksState: null } : cached,
+    );
     const summary = newestPullRequestSummary(remembered, observed);
     const withDraft =
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
