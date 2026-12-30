@@ -240,6 +240,8 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** A placeholder that wraps keeps its height under the draft typed over it, so the caret stays put. */
+  placeholderKeepsHeight?: boolean;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1423,6 +1425,7 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    placeholderKeepsHeight,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -1480,6 +1483,8 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
+  // Only the text the draft replaced holds its room: a later placeholder must not resize a draft.
+  const [replacedPlaceholder, setReplacedPlaceholder] = useState<string | null>(null);
   const draftKey = props.answeringQuestion
     ? questionAnswerKey(props.draftKey ?? "")
     : (props.draftKey ?? "");
@@ -1488,6 +1493,7 @@ function ComposerPromptEditorTiptapInner(
     setRenderedDraftKey(draftKey);
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
+    setReplacedPlaceholder(null);
   }
   const hiddenThread = use(HiddenThreadContext);
   const appliedDraftKeyRef = useRef(draftKey);
@@ -1536,6 +1542,9 @@ function ComposerPromptEditorTiptapInner(
     selectionRangeRef.current = nextSelectionRange;
     setIsEmpty(nextValue.length === 0);
     const previousSnapshot = snapshotRef.current;
+    if (previousSnapshot.value.length === 0 && nextValue.length > 0) {
+      setReplacedPlaceholder(placeholderKeepsHeight ? placeholder : null);
+    }
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
@@ -2812,11 +2821,15 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {(isEmpty || replacedPlaceholder === placeholder) &&
+            contextRecords.size === 0 &&
+            placeholder ? (
               <div
                 dir="auto"
+                aria-hidden={isEmpty ? undefined : true}
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",
+                  !isEmpty && "invisible",
                   placeholderClassName,
                 )}
               >

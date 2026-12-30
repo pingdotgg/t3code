@@ -45,15 +45,19 @@ const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
-/** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
+/**
+ * `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row.
+ * `heldContentHeight`: room the editor keeps however short the draft is.
+ */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
   hasContent: boolean,
   animate: boolean,
+  heldContentHeight = 0,
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
-  const contentHeight = contentSize.height;
+  const contentHeight = Math.max(contentSize.height, heldContentHeight);
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
   const editorWidth = useSharedValue(0);
@@ -124,6 +128,7 @@ export function useCompactComposerEditor(
   const containerStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
   return {
     isExpanded,
+    measuredContentHeight: contentSize.height,
     rowHeight,
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
@@ -149,7 +154,7 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled: Platform.OS === "android" || contentSize.height >= text.lineHeight * 4,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);

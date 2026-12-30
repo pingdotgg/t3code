@@ -671,12 +671,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
   const [compactRowWidth, setCompactRowWidth] = useState(0);
+  // The wrapped suggestion the draft was typed over keeps its room, so the composer does not
+  // collapse under the caret on the first character. Its height is for that text at that width.
+  const [replacedSuggestion, setReplacedSuggestion] = useState<{
+    readonly text: string;
+    readonly rowWidth: number;
+    readonly contentHeight: number;
+  } | null>(null);
+  const heldSuggestionHeight =
+    replacedSuggestion !== null &&
+    draftMessage.length > 0 &&
+    replacedSuggestion.text === props.promptSuggestion &&
+    replacedSuggestion.rowWidth === compactRowWidth
+      ? replacedSuggestion.contentHeight
+      : 0;
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
+    heldSuggestionHeight,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -1211,6 +1226,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       return;
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
+                    if (offeredPromptSuggestion !== null && text.length > 0) {
+                      setReplacedSuggestion(
+                        compactEditor.isExpanded
+                          ? {
+                              text: offeredPromptSuggestion,
+                              rowWidth: compactRowWidth,
+                              contentHeight: compactEditor.measuredContentHeight,
+                            }
+                          : null,
+                      );
+                    }
                     props.onChangeDraftMessage(text);
                     offerToSecurePastedKeys(previous, text);
                   }}

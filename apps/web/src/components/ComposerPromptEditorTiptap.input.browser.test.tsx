@@ -87,6 +87,7 @@ function Composer({
   editorRef = createRef<ComposerPromptEditorHandle>(),
   placeholder = "",
   placeholderSuffix,
+  placeholderKeepsHeight = false,
 }: {
   value: string;
   richTextEnabled: boolean;
@@ -99,6 +100,7 @@ function Composer({
   editorRef?: ComposerPromptEditorProps["editorRef"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
+  placeholderKeepsHeight?: boolean;
 }) {
   const [prompt, setPrompt] = useState({ value, cursor: value.length });
   return (
@@ -112,6 +114,7 @@ function Composer({
       disabled={disabled}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
+      placeholderKeepsHeight={placeholderKeepsHeight}
       onChange={(...args) => {
         setPrompt({ value: args[0], cursor: args[1] });
         onChange?.(...args);
@@ -1469,4 +1472,33 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+it("keeps a wrapped suggestion's room under the draft typed over it, and no later one's", async () => {
+  const offer = "Run the whole suite again and tell me which failures are new. ".repeat(3);
+  const view = (placeholder: string) => (
+    <div style={{ width: 240 }}>
+      <Composer
+        value=""
+        richTextEnabled
+        skills={[]}
+        placeholder={placeholder}
+        placeholderKeepsHeight
+      />
+    </div>
+  );
+  await using screen = await render(view(offer));
+  const editor = editorIn(screen.container);
+  const row = () => screen.container.querySelector("div")!.getBoundingClientRect().height;
+  const offered = row();
+
+  await act(async () => {
+    editor.commands.focus("end");
+    typeText(editor, editor.state.selection.from, editor.state.selection.to, "x");
+  });
+  expect(row()).toBe(offered);
+
+  // A longer offer that arrives under the draft was never replaced by it.
+  await screen.rerender(view(offer + offer));
+  expect(row()).toBeLessThan(offered);
 });
