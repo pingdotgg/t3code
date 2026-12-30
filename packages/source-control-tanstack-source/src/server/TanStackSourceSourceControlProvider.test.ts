@@ -134,6 +134,52 @@ function checkout(options: {
   return { run, git, config };
 }
 
+describe("TanStackSourceSourceControlProvider.listChangeRequests", () => {
+  it.effect("finds merged pulls for worktree cleanup without mixing merged and closed", () => {
+    const merged = { ...PULL, number: 44, state: "merged", mergedAt: 2_000 };
+    const closed = { ...PULL, number: 43, state: "closed" };
+    const api = TanStackSourceApi.TanStackSourceApi.of({
+      request: ({ path }) => {
+        const pulls = [merged, closed, PULL];
+        const detail = pulls.find((pr) => path === `/repos/acme/web/pulls/${pr.number}`);
+        if (detail) return Effect.succeed(JSON.stringify(detail));
+        const url = new URL(path, REMOTE);
+        assert.strictEqual(url.pathname, "/repos/acme/web/pulls");
+        assert.strictEqual(url.searchParams.get("head"), PULL.head);
+        const state = url.searchParams.get("state") ?? "open";
+        const items = state === "all" ? pulls : state === "closed" ? [merged, closed] : [PULL];
+        return Effect.succeed(JSON.stringify({ items, next: null }));
+      },
+      response: () => Effect.die("unexpected response read"),
+    });
+
+    return Effect.gen(function* () {
+      const provider = yield* TanStackSourceSourceControlProvider.make;
+      const list = (state: "all" | "merged" | "closed" | "open") =>
+        provider
+          .listChangeRequests({ cwd: "/repo", headSelector: "bob:fix-thing", state })
+          .pipe(Effect.map((pulls) => pulls.map((pr) => pr.state)));
+      assert.deepStrictEqual(yield* list("all"), ["merged", "closed", "open"]);
+      assert.deepStrictEqual(yield* list("open"), ["open"]);
+      assert.deepStrictEqual(yield* list("merged"), ["merged"]);
+      assert.deepStrictEqual(yield* list("closed"), ["closed"]);
+    }).pipe(
+      Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
+      Effect.provide(
+        Layer.merge(
+          TestSourceControlHost.layer({
+            git: {
+              resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+              readConfigValue: () => Effect.succeed(REMOTE),
+            },
+          }),
+          FileSystem.layerNoop({}),
+        ),
+      ),
+    );
+  });
+});
+
 describe("TanStackSourceSourceControlProvider.checkoutChangeRequest", () => {
   it.effect(
     "refuses a pr-<n> branch T3 did not make for this pull request, and leaves it alone",
