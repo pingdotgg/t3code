@@ -19,7 +19,6 @@ import {
   subscribeThreadMessageJump,
   threadMessageJumpStep,
 } from "@t3tools/client-runtime/thread-message-jump";
-import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
@@ -141,7 +140,6 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
-import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -483,7 +481,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const theme = useTheme();
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
-  const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -779,6 +776,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
+    ...(hasSubagents && inspectorPreview === undefined
+      ? [
+          {
+            id: "thread-agents",
+            title: m(msg("Agents")),
+            icon: "person.2",
+            onPress: openAgents,
+          },
+        ]
+      : []),
     ...(canShowSideChats
       ? [
           {
@@ -805,7 +812,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -815,16 +821,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ...(environmentLabel === undefined ? {} : { subtitle: environmentLabel }),
             disabled: !canOperate,
             onPress: () => void openInDevin(),
-          },
-        ]
-      : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
           },
         ]
       : []),
@@ -1251,15 +1247,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
-  const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
-      ? iosThreadMenuTitle(
-          title,
-          subtitle,
-          contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
-        )
-      : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
@@ -1382,12 +1369,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <NavigationBar
           minimization="automatic"
           title={{
-            text: header.title,
-            subtitle: header.subtitle,
+            text: title,
+            subtitle,
+            paneWidth: contentSides.contentWidth,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
+          menu={{ title: m(msg("More actions")), items: activityMenuItems }}
           {...(inspectorPreview !== undefined
-            ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
+            ? {}
             : {
                 menus: [
                   {
@@ -1413,6 +1402,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             : {
                 actions: {
                   items: headerActions,
+                  foldable: ["files"],
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();

@@ -146,12 +146,13 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
+  const moreItems: AppBarMenuItem[] = [...(props.activityMenu?.items ?? [])];
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
-      accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
+    moreItems.push({
+      id: "thread-open-in-devin",
+      title: gt`Open in ${{ editor: "Devin" }}`,
       icon: "desktopcomputer",
       subtitle: serverConfig.environment.label,
-      overflowOnly: true,
       disabled: !canOperate,
       onPress: async () => {
         if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
@@ -166,11 +167,17 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  const moreMenu: AppBarMenu | null = moreItems.length
+    ? {
+        title: gt`More actions`,
+        icon: "ellipsis",
+        separateBackground: false,
+        items: moreItems,
+      }
+    : null;
+  const menus = [gitMenu, terminalMenu, moreMenu].filter(
+    (menu): menu is AppBarMenu => menu !== null,
+  );
 
   const bar = (
     <AppBar
