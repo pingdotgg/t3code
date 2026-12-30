@@ -1,6 +1,7 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { visibleThreadRefs } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -153,7 +154,7 @@ const sendableChatsAtom = Atom.make((get) => {
 /** Failed sends per chat. Not reactive: write it before the atom change that shows it. */
 const attempts = new Map<MessageId, number>();
 
-/** The chats the outbox may send now, first sends and retries alike. */
+/** The chats the outbox may send now, first sends and retries alike, hidden threads included. */
 const dispatchableChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   return get(sendableChatsAtom).filter(
@@ -166,7 +167,10 @@ const dispatchableChatsAtom = Atom.make((get) => {
  * Unsent row, so the rows below do not move on every attempt.
  */
 export const launchingChatsAtom = Atom.make((get) =>
-  get(dispatchableChatsAtom).filter((chat) => !attempts.has(chat.messageId)),
+  visibleThreadRefs(
+    get(dispatchableChatsAtom),
+    get(environmentThreadShells.hiddenThreadKeysAtom),
+  ).filter((chat) => !attempts.has(chat.messageId)),
 ).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
@@ -174,7 +178,7 @@ export type PendingTask = QueuedNewChat & { readonly key: string };
 /** apps/mobile's "Unsent" rows: queued chats waiting or being retried, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
-  return get(threadOutboxAtom)
+  return visibleThreadRefs(get(threadOutboxAtom), get(environmentThreadShells.hiddenThreadKeysAtom))
     .filter((chat) => !sending.has(chat.messageId))
     .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
