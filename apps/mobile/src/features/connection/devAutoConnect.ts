@@ -70,36 +70,21 @@ async function connect(pairingUrl: string) {
   });
 }
 
-// Monotonic counter stamped on in-app link refills so opening the same pairing link twice still remounts the form.
-let pairingLinkDeliverySeq = 0;
-
 /**
- * `routeFor` and `linked` target a pairing at a saved environment (skipping the duplicate-ID
- * guard), and `linkNonce` is reserved for in-app refill dispatches. Only in-app navigation may
- * set them, never a link.
+ * `routeFor` and `linked` make a pairing an "Add route" to a saved environment, which skips the
+ * guard against a pairing taking over that environment's id. Only in-app navigation may set them,
+ * never a link.
  */
 export function withoutPairingTarget(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
   return updateLinkedRoute(state, PAIRING_FORM_ROUTES, (route) => {
-    if (
-      route.params === undefined ||
-      (!("routeFor" in route.params) &&
-        !("linked" in route.params) &&
-        !("linkNonce" in route.params))
-    ) {
-      return route;
-    }
+    if (!route.params) return route;
     const {
       routeFor: _routeFor,
       linked: _linked,
-      linkNonce: _linkNonce,
       ...params
-    } = route.params as {
-      readonly routeFor?: unknown;
-      readonly linked?: unknown;
-      readonly linkNonce?: unknown;
-    };
+    } = route.params as { readonly routeFor?: unknown; readonly linked?: unknown };
     return { ...route, params };
   });
 }
@@ -136,10 +121,12 @@ export function startDevAutoConnect(
   return state;
 }
 
+let linkDeliveries = 0;
+
 /**
  * A pairing link that lands on an open pairing form fills that form. React Navigation would push
  * `ConnectionsNew` over the Settings page's `SettingsEnvironmentNew`, stacking two copies of the
- * same form. The form keys on the link's pairing URL, so new params remount it with the prefill.
+ * same form. The form refills whenever `linkNonce` changes, so opening the same link again works.
  */
 export function pairingFormLinkAction(
   link: PartialState<NavigationState>,
@@ -149,10 +136,7 @@ export function pairingFormLinkAction(
   const open = current?.routes[current.index];
   if (!linked || !current || !open || !PAIRING_FORM_ROUTES.includes(open.name)) return undefined;
   return {
-    ...CommonActions.replaceParams({
-      ...linked.params,
-      linkNonce: ++pairingLinkDeliverySeq,
-    }),
+    ...CommonActions.replaceParams({ ...linked.params, linkNonce: ++linkDeliveries }),
     source: open.key,
     target: current.key,
   };

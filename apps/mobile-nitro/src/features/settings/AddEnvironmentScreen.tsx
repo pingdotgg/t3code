@@ -43,41 +43,22 @@ function firstError(cause: Cause.Cause<unknown>): string {
 }
 
 export function AddEnvironmentScreen() {
-  // A pairing link (`t3code://pair?pairingUrl=…` or `t3nitro://connections/new?pairingUrl=…`)
-  // fills the form; it never connects. Keying on the link target remounts the form cleanly so an
-  // in-flight submit cannot affect a different link, while repeated deliveries of the same link
-  // refill inside `AddEnvironmentForm` without interrupting an in-flight submit.
-  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
-  const linkedPairingUrl = params?.pairingUrl?.trim() ?? "";
-  return (
-    <AddEnvironmentForm
-      key={`${linkedPairingUrl}:${params?.routeFor ?? ""}`}
-      params={params}
-      linkedPairingUrl={linkedPairingUrl}
-    />
-  );
-}
-
-function AddEnvironmentForm({
-  params,
-  linkedPairingUrl,
-}: {
-  readonly params: SettingsRoutes["AddEnvironment"];
-  readonly linkedPairingUrl: string;
-}) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const linkNonce = params?.linkNonce ?? 0;
+  // A pairing link (`t3code://pair?pairingUrl=…`) fills the form; it never connects.
+  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
+  const linkedPairingUrl = params?.pairingUrl ?? "";
+  const linkNonce = params?.linkNonce;
   const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
-  const [deferredLinkRefill, setDeferredLinkRefill] = useState(false);
+  const openLinkRef = useRef<string | null>(linkedPairingUrl);
+  // Lets a pairing that settles later see that this form is gone (null) or now holds another link.
+  useEffect(() => {
+    openLinkRef.current = linkedPairingUrl;
+    return () => {
+      openLinkRef.current = null;
+    };
+  }, [linkedPairingUrl]);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -90,8 +71,8 @@ function AddEnvironmentForm({
   const routeFor = params?.routeFor;
   const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl;
-  // Wait for a tap when sign-in comes first or a link already filled the form, and park the camera
-  // after a good scan.
+  // Wait for a tap when sign-in comes first or a link filled the form, and park the camera after a
+  // good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst || linkedPairingUrl !== "");
   const connectDisabled = connecting || host.trim() === "";
 
@@ -100,25 +81,14 @@ function AddEnvironmentForm({
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
-
+  // A link over the open form replaces its params; refill from it, also when it is the same link.
   if (linkNonce !== appliedLinkNonce) {
-    if (connecting) {
-      if (!deferredLinkRefill) {
-        setDeferredLinkRefill(true);
-      }
-    } else {
-      setAppliedLinkNonce(linkNonce);
-      if (deferredLinkRefill) {
-        setDeferredLinkRefill(false);
-      }
+    setAppliedLinkNonce(linkNonce);
+    if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
-      if (!deferredLinkRefill) {
-        setError(null);
-      }
-      setScannerPaused(signInFirst || linkedPairingUrl !== "");
+      setError(null);
+      setScannerPaused(true);
     }
-  } else if (deferredLinkRefill) {
-    setDeferredLinkRefill(false);
   }
 
   // A pasted pairing link fills both fields, whichever one it lands in. Split a pasted link only:
@@ -187,13 +157,13 @@ function AddEnvironmentForm({
             expectedEnvironmentId: routeFor,
           });
     void paired.then((result) => {
-      if (!mountedRef.current) return;
+      if (openLinkRef.current === null) return;
       setConnecting(false);
       if (result._tag !== "Success") {
         setError(firstError(result.cause));
         return;
       }
-      if (!navigation.isFocused()) return;
+      if (openLinkRef.current !== linkedPairingUrl || !navigation.isFocused()) return;
       navigation.goBack();
     });
   };

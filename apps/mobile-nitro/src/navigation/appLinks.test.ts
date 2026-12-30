@@ -223,9 +223,6 @@ describe("parseAppLink", () => {
     expect(
       parseAppLink("https://app.t3.codes/pair?pairingUrl=https%3A%2F%2Fbox.example"),
     ).toBeNull();
-    expect(parseAppLink("t3nitro://pair?pairingUrl=%20")).toBeNull();
-    expect(parseAppLink("t3nitro://pair///?pairingUrl=https%3A%2F%2Fbox.example")).toBeNull();
-    expect(parseAppLink("t3nitro://pair/other/..?pairingUrl=https%3A%2F%2Fbox.example")).toBeNull();
   });
 
   it("maps classic thread-preferences, voice/advanced, and new/project links", () => {

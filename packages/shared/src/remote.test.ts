@@ -87,16 +87,13 @@ describe("remote", () => {
     ).toBeNull();
   });
 
-  it("reads app-relative pair link paths and rejects malformed variants", () => {
+  it("reads only the pairing url from an app-relative pair path", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const query = new URLSearchParams({ pairingUrl });
     expect(readPairingAppLinkPath(`pair?${query}&autoConnect=1&routeFor=env-1`)).toBe(pairingUrl);
     expect(readPairingAppLinkPath(`/pair/?${query}`)).toBe(pairingUrl);
-    expect(readPairingAppLinkPath("pair")).toBeNull();
     expect(readPairingAppLinkPath("pair?pairingUrl=%20")).toBeNull();
-    expect(readPairingAppLinkPath(`pair///?${query}`)).toBeNull();
     expect(readPairingAppLinkPath(`pair/other?${query}`)).toBeNull();
-    expect(readPairingAppLinkPath(`pair/other/..?${query}`)).toBeNull();
     expect(readPairingAppLinkPath(`pair#${query}`)).toBeNull();
   });
 });

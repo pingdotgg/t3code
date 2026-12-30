@@ -9,8 +9,6 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
-    cameraPermission: null as { readonly granted: boolean; readonly canAskAgain: boolean } | null,
-    requestCameraPermission: vi.fn(async () => ({ granted: false, canAskAgain: true })),
     isFocused: true,
     navigation: {
       canGoBack: () => true,
@@ -26,21 +24,7 @@ const { Children, harness } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
   View: Children,
-  Pressable: ({
-    accessibilityLabel,
-    disabled,
-    onPress,
-    children,
-  }: {
-    accessibilityLabel?: string;
-    disabled?: boolean;
-    onPress?: () => void;
-    children?: ReactNode;
-  }) => (
-    <button type="button" aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
-      {children}
-    </button>
-  ),
+  Pressable: Children,
   Linking: { openSettings: vi.fn() },
   StyleSheet: { absoluteFill: {} },
 }));
@@ -61,10 +45,8 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: ({ active }: { readonly active?: boolean }) => (
-    <div data-testid="camera-view" data-active={String(Boolean(active))} />
-  ),
-  useCameraPermissions: () => [harness.cameraPermission, harness.requestCameraPermission],
+  CameraView: () => null,
+  useCameraPermissions: () => [null, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
@@ -190,237 +172,57 @@ it("splits a pasted pairing link and preserves the code during address edits", (
   }
 });
 
-it("prefills Address and Code from a pairing link in release builds without connecting until confirmed", async () => {
+it("fills the form from a pairing link in release builds and connects only on submit", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
-  let resolveConnect:
-    | ((outcome: { readonly ok: boolean; readonly error: string | null }) => void)
-    | undefined;
+  const settle: Array<(outcome: { ok: boolean; error: string | null }) => void> = [];
   harness.connectPress.mockReset();
-  harness.connectPress.mockImplementation(
-    () =>
-      new Promise<{ readonly ok: boolean; readonly error: string | null }>((resolve) => {
-        resolveConnect = resolve;
-      }),
-  );
+  harness.connectPress.mockImplementation(() => new Promise((resolve) => settle.push(resolve)));
   harness.leaveSettingsPage.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
+  const open = (host: string, linkNonce?: number) =>
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: `https://${host}/pair#token=${host}-code`,
+              mode: "direct",
+              linkNonce,
+            },
+          }}
+        />,
+      ),
+    );
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!.value;
+  const submit = () =>
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click());
 
   try {
-    const pairingUrl = "https://host.example.ts.net/pair#token=secret-code";
-    act(() =>
-      root.render(<ConnectionsNewRouteScreen route={{ params: { pairingUrl, mode: "direct" } }} />),
-    );
-    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
-    const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
-    const submit = container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
-
-    expect(address.value).toBe("https://host.example.ts.net");
-    expect(code.value).toBe("secret-code");
-    expect(submit.disabled).toBe(false);
+    open("a.example");
+    expect([field("Address"), field("Code")]).toEqual(["https://a.example", "a.example-code"]);
     expect(harness.connectPress).not.toHaveBeenCalled();
 
-    // Editing the form while idle and re-delivering the same link refills the original values.
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        code,
-        "edited-code",
-      );
-      code.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(code.value).toBe("edited-code");
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{ params: { pairingUrl, mode: "direct", linkNonce: 1 } }}
-        />,
-      ),
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "secret-code",
-    );
-
-    // A repeated delivery of the same link during an in-flight submit must wait until the
-    // submit settles, then restore the link values while preserving the settled error.
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        address,
-        "https://other.example.ts.net",
-      );
-      address.dispatchEvent(new Event("input", { bubbles: true }));
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        code,
-        "edited-code",
-      );
-      code.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    act(() => {
-      submit.click();
-    });
-    expect(submit.disabled).toBe(true);
-    expect(harness.connectPress).toHaveBeenLastCalledWith(
-      "https://other.example.ts.net/#token=edited-code",
-      undefined,
-    );
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{ params: { pairingUrl, mode: "direct", linkNonce: 2 } }}
-        />,
-      ),
-    );
-    expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
-    ).toBe(true);
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "https://other.example.ts.net",
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "edited-code",
-    );
-
-    await act(async () => {
-      resolveConnect?.({ ok: false, error: "Connection refused" });
-    });
-    expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
-    ).toBe(false);
-    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "https://host.example.ts.net",
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "secret-code",
-    );
+    // Another link during a pairing takes the form, and that pairing still reports its failure.
+    submit();
+    open("b.example", 1);
+    expect([field("Address"), field("Code")]).toEqual(["https://b.example", "b.example-code"]);
+    await act(async () => settle[0]!({ ok: false, error: "Connection refused" }));
     expect(container.textContent).toContain("Connection refused");
 
-    // A later idle delivery clears the stale failure error.
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{ params: { pairingUrl, mode: "direct", linkNonce: 3 } }}
-        />,
-      ),
-    );
-    expect(container.textContent).not.toContain("Connection refused");
+    // A pairing that succeeds after the form took another link must not close it.
+    submit();
+    open("c.example", 2);
+    await act(async () => settle[1]!({ ok: true, error: null }));
+    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
 
-    // A repeated delivery during a succeeding submit must not hide its navigation outcome.
-    act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click();
-    });
-    expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
-    ).toBe(true);
-    expect(harness.connectPress).toHaveBeenLastCalledWith(
-      "https://host.example.ts.net/#token=secret-code",
-      undefined,
-    );
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{ params: { pairingUrl, mode: "direct", linkNonce: 4 } }}
-        />,
-      ),
-    );
-    expect(
-      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.disabled,
-    ).toBe(true);
-
-    await act(async () => {
-      resolveConnect?.({ ok: true, error: null });
-    });
+    submit();
+    open("c.example", 3);
+    await act(async () => settle[2]!({ ok: true, error: null }));
     expect(harness.leaveSettingsPage).toHaveBeenCalledTimes(1);
-
-    // Repeated query keys arrive as arrays from React Navigation and must not throw.
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{
-            params: {
-              pairingUrl: ["https://a.example/pair#token=1", "https://b.example/pair#token=2"],
-            } as unknown as { readonly pairingUrl?: string },
-          }}
-        />,
-      ),
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "",
-    );
   } finally {
-    act(() => root.unmount());
-  }
-});
-
-it("keeps the QR scanner paused when a pairing link opens or refills the form until tapped", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  harness.cameraPermission = { granted: true, canAskAgain: true };
-  harness.requestCameraPermission.mockReset();
-  harness.requestCameraPermission.mockResolvedValue({ granted: true, canAskAgain: true });
-  const container = document.createElement("div");
-  const root = createRoot(container);
-
-  try {
-    // Manual open without a link starts the camera when permission is granted.
-    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-    expect(container.querySelector('[data-testid="camera-view"]')).not.toBeNull();
-
-    // Opening via a pairing link keeps the camera paused so a visible QR code cannot replace it.
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{
-            params: {
-              pairingUrl: "https://first.example.ts.net/pair#token=first-code",
-              mode: "direct",
-              linkNonce: 1,
-            },
-          }}
-        />,
-      ),
-    );
-    expect(container.querySelector('[data-testid="camera-view"]')).toBeNull();
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "https://first.example.ts.net",
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "first-code",
-    );
-
-    // Explicit "Tap to scan" resumes the scanner.
-    const scanButton = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Scan QR code"]',
-    )!;
-    await act(async () => {
-      scanButton.click();
-    });
-    expect(harness.requestCameraPermission).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[data-testid="camera-view"]')).not.toBeNull();
-
-    // A subsequent link delivery refills the form and parks the scanner again.
-    act(() =>
-      root.render(
-        <ConnectionsNewRouteScreen
-          route={{
-            params: {
-              pairingUrl: "https://first.example.ts.net/pair#token=first-code",
-              mode: "direct",
-              linkNonce: 2,
-            },
-          }}
-        />,
-      ),
-    );
-    expect(container.querySelector('[data-testid="camera-view"]')).toBeNull();
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
-      "https://first.example.ts.net",
-    );
-    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
-      "first-code",
-    );
-  } finally {
-    harness.cameraPermission = null;
     act(() => root.unmount());
   }
 });

@@ -42,7 +42,7 @@ type ConnectionsNewRouteParams = {
   readonly pairingUrl?: string;
   readonly autoConnect?: string;
   readonly routeFor?: EnvironmentId;
-  /** Internal counter bumped when a new link refills an open form with the same URL. */
+  /** Changes with every link that lands on the open form, so the same link can fill it again. */
   readonly linkNonce?: number;
   /** A linked machine this app chose to pair with; its details come from app state, never the link. */
   readonly linked?: string;
@@ -52,21 +52,18 @@ export function ConnectionsNewRouteScreen({
   route,
 }: StaticScreenProps<ConnectionsNewRouteParams | undefined>) {
   const params = route.params ?? {};
-  // A pairing link only prefills Address and Code; the user still reads the host and taps Add.
-  // Silent auto-connect remains dev/probe-only in `startDevAutoConnect`.
-  // Repeated query keys arrive as arrays from React Navigation, so guard string/number types.
+  // A pairing link only fills the form: the user reads the address and taps Add.
+  // React Navigation parses a repeated query key as an array.
   const routePairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
-  const linkNonce = typeof params.linkNonce === "number" ? params.linkNonce : 0;
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
-  const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
-  // A different link target remounts the form cleanly; repeated deliveries of the same link
-  // refill inside `PairingForm` without interrupting an in-flight submit.
+  const Form = hasCloudPublicConfig() ? CloudPairingForm : PairingForm;
   return (
     <Form
-      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
+      key={linked?.environmentId ?? ""}
+      direct={params.mode === "direct"}
       routePairingUrl={routePairingUrl}
-      linkNonce={linkNonce}
+      linkNonce={params.linkNonce}
       routeFor={params.routeFor ?? linked?.environmentId}
       linked={linked}
     />
@@ -74,8 +71,9 @@ export function ConnectionsNewRouteScreen({
 }
 
 type PairingFormProps = {
+  readonly direct: boolean;
   readonly routePairingUrl: string;
-  readonly linkNonce: number;
+  readonly linkNonce: number | undefined;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
 };
@@ -85,7 +83,9 @@ function CloudPairingForm(props: PairingFormProps) {
   return (
     <PairingForm
       {...props}
-      account={isSignedIn ? "signed-in" : isLoaded ? "signed-out" : "loading"}
+      account={
+        props.direct ? undefined : isSignedIn ? "signed-in" : isLoaded ? "signed-out" : "loading"
+      }
     />
   );
 }
@@ -96,7 +96,9 @@ function PairingForm({
   routeFor,
   linked,
   account,
-}: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
+}: PairingFormProps & {
+  readonly account?: "loading" | "signed-in" | "signed-out" | undefined;
+}) {
   const m = useMessages();
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
@@ -104,7 +106,6 @@ function PairingForm({
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
-  const [deferredLinkRefill, setDeferredLinkRefill] = useState(false);
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
@@ -121,42 +122,31 @@ function PairingForm({
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
-  const mountedRef = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
+  const openLinkRef = useRef<string | null>(routePairingUrl);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a pairing that settles later see that this form is gone (null) or now holds another link
   useEffect(() => {
-    mountedRef.current = true;
+    openLinkRef.current = routePairingUrl;
     return () => {
-      mountedRef.current = false;
+      openLinkRef.current = null;
     };
-  }, []);
+  }, [routePairingUrl]);
   const [scannerLocked, setScannerLocked] = useState(false);
   const addsRoute = routeFor !== undefined && linked === null;
   const showSignIn = !addsRoute && (account === "signed-out" || account === "loading");
   const signInFirst = showSignIn && !routeFor && !routePairingUrl;
-  // Wait for a tap when sign-in comes first or a link already filled the form, and park the camera
-  // after a good scan.
+  // Wait for a tap when sign-in comes first or a link filled the form, and park the camera after a
+  // good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst || routePairingUrl !== "");
   if (linkNonce !== appliedLinkNonce) {
-    if (isSubmitting) {
-      if (!deferredLinkRefill) {
-        setDeferredLinkRefill(true);
-      }
-    } else {
-      setAppliedLinkNonce(linkNonce);
-      if (deferredLinkRefill) {
-        setDeferredLinkRefill(false);
-      }
-      const nextPairing = parsePairingUrl(routePairingUrl || connectionPairingUrl);
-      setHostInput(linked?.host ?? nextPairing.host);
-      setCodeInput(nextPairing.code);
-      if (!deferredLinkRefill) {
-        setSubmitError(null);
-        setOwnAttempt(false);
-      }
-      setScannerPaused(signInFirst || routePairingUrl !== "");
+    setAppliedLinkNonce(linkNonce);
+    if (routePairingUrl !== "") {
+      const pairing = parsePairingUrl(routePairingUrl);
+      setHostInput(pairing.host);
+      setCodeInput(pairing.code);
+      setSubmitError(null);
+      setOwnAttempt(false);
+      setScannerPaused(true);
     }
-  } else if (deferredLinkRefill) {
-    setDeferredLinkRefill(false);
   }
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
 
@@ -241,7 +231,7 @@ function PairingForm({
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
-    if (!mountedRef.current) return;
+    if (openLinkRef.current === null) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
     if (!navigation.isFocused()) return;
@@ -250,7 +240,7 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
-    if (outcome.ok) {
+    if (outcome.ok && openLinkRef.current === routePairingUrl) {
       // Replacing with Home would nest it inside any sheet below; return to the opener.
       if (!navigation.canGoBack()) {
         navigation.dispatch(StackActions.replace("Home"));

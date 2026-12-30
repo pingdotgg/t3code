@@ -69,13 +69,12 @@ it("only prefills without the flag, and ignores the flag in production builds", 
   expect(harness.pair).not.toHaveBeenCalled();
 });
 
-it("strips routeFor, linked, and linkNonce from pairing links while keeping pairingUrl", () => {
+it("never lets a link target a saved environment", () => {
   const sanitized = withoutPairingTarget(
     settingsLink({
       pairingUrl: PAIRING_URL,
       routeFor: "env-victim",
       linked: "env-linked",
-      linkNonce: 99,
     }),
   );
   expect(sanitized?.routes[1]?.state?.routes[0]?.params).toEqual({ pairingUrl: PAIRING_URL });
