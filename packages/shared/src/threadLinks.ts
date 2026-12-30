@@ -9,7 +9,6 @@ import { subtokenize } from "micromark-util-subtokenize";
 import type {
   Code,
   Construct,
-  ConstructRecord,
   Effects,
   Event,
   Extension,
@@ -301,11 +300,15 @@ export function threadLinkRefs(
 }
 
 const isScriptPunctuationCode = (code: Code) =>
-  code !== null && code >= 0x060c && SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
+  code !== null &&
+  code >= 0x060c &&
+  code <= 0xffef &&
+  SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
 
 // GFM runs bare URLs past CJK, fullwidth, and Arabic punctuation until ASCII whitespace.
-// End an all-ASCII URL at such a mark, matching `remarkEndAutolinksAtScriptPunctuation`,
-// so later URLs, links, emphasis, and code spans tokenize on their own.
+// End an ASCII URL at such a mark while keeping non-ASCII URLs (such as CJK Wikipedia paths)
+// intact, matching `remarkEndAutolinksAtScriptPunctuation` and Words' `autolinkBoundaries`
+// so relabeling and underscore escaping stay aligned with every renderer.
 function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
   return {
     ...construct,
@@ -313,21 +316,29 @@ function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
       let allAscii = true;
       let currentCode: Code = null;
       const wrapped = new Set<State>();
+      const wrapOne = (value: Construct | Array<Construct> | undefined, restore: boolean) =>
+        Array.isArray(value)
+          ? value.map((item) => wrapConstruct(item, restore))
+          : value && wrapConstruct(value, restore);
+      const wrapTarget = (
+        child: Parameters<Effects["attempt"]>[0],
+        restore: boolean,
+      ): Parameters<Effects["attempt"]>[0] =>
+        Array.isArray(child) || ("tokenize" in child && typeof child.tokenize === "function")
+          ? wrapOne(child as Construct | Array<Construct>, restore)!
+          : Object.fromEntries(Object.entries(child).map(([k, v]) => [k, wrapOne(v, restore)]));
       const wrapConstruct = (sub: Construct, restoreOnOk: boolean): Construct => ({
         ...sub,
         tokenize(this: TokenizeContext, subEffects, subOk, subNok) {
           const saved = allAscii;
           let exited = false;
-          const finishOk: State = () => {
-            exited = true;
-            if (restoreOnOk) allAscii = saved;
-            return subOk(currentCode);
-          };
-          const finishNok: State = () => {
-            exited = true;
-            allAscii = saved;
-            return subNok(currentCode);
-          };
+          const finish =
+            (restore: boolean, next: State): State =>
+            () => {
+              exited = true;
+              if (restore) allAscii = saved;
+              return next(currentCode);
+            };
           const cache = new Map<State, State>();
           const wrap = (state: State | undefined): State | undefined => {
             if (!state || wrapped.has(state)) return state;
@@ -343,42 +354,37 @@ function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
             }
             return fn;
           };
-          const wrapTarget = (
-            child: Construct | Array<Construct> | ConstructRecord,
-            restore: boolean,
-          ): Construct | Array<Construct> | ConstructRecord =>
-            Array.isArray(child)
-              ? child.map((item) => wrapConstruct(item, restore))
-              : "tokenize" in child && typeof child.tokenize === "function"
-                ? wrapConstruct(child as Construct, restore)
-                : Object.fromEntries(
-                    Object.entries(child as ConstructRecord).map(([key, value]) => [
-                      key,
-                      Array.isArray(value)
-                        ? value.map((item) => wrapConstruct(item, restore))
-                        : value
-                          ? wrapConstruct(value, restore)
-                          : value,
-                    ]),
-                  );
+          const hook = (
+            kind: "attempt" | "check",
+            child: Parameters<Effects["attempt"]>[0],
+            onOk: State,
+            onNok?: State,
+          ) => {
+            const state = subEffects[kind](
+              wrapTarget(child, kind === "check"),
+              wrap(onOk)!,
+              wrap(onNok),
+            );
+            wrapped.add(state);
+            return state;
+          };
           const scopedEffects: Effects = {
             ...subEffects,
             consume(code) {
               if (code === null || code < 0x21 || code > 0x7e) allAscii = false;
               subEffects.consume(code);
             },
-            attempt(child, onOk, onNok) {
-              const hook = subEffects.attempt(wrapTarget(child, false), wrap(onOk)!, wrap(onNok));
-              wrapped.add(hook);
-              return hook;
-            },
-            check(child, onOk, onNok) {
-              const hook = subEffects.check(wrapTarget(child, true), wrap(onOk)!, wrap(onNok));
-              wrapped.add(hook);
-              return hook;
-            },
+            attempt: (child, onOk, onNok) => hook("attempt", child, onOk, onNok),
+            check: (child, onOk, onNok) => hook("check", child, onOk, onNok),
           };
-          return wrap(sub.tokenize.call(this, scopedEffects, finishOk, finishNok))!;
+          return wrap(
+            sub.tokenize.call(
+              this,
+              scopedEffects,
+              finish(restoreOnOk, subOk),
+              finish(true, subNok),
+            ),
+          )!;
         },
       });
       return wrapConstruct(construct, false).tokenize.call(this, effects, ok, nok);
@@ -386,19 +392,18 @@ function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
   };
 }
 
-function withScriptPunctuationAutolinks(
+function mapTextConstructs(
   list: ReadonlyArray<Extension> | undefined,
+  transform: (rule: Construct) => Construct | undefined,
 ): Array<Extension> | undefined {
   return list?.map((extension) => ({
     ...extension,
     text: Object.fromEntries(
-      Object.entries(extension.text ?? {}).map(([key, value]) => {
-        if (!value) return [key, value];
-        const mapRule = (rule: Construct) =>
-          rule.name === "protocolAutolink" || rule.name === "wwwAutolink"
-            ? endAutolinkAtScriptPunctuation(rule)
-            : rule;
-        return [key, Array.isArray(value) ? value.map(mapRule) : mapRule(value)];
+      Object.entries(extension.text ?? {}).flatMap(([key, value]) => {
+        const rules = (Array.isArray(value) ? value : value ? [value] : [])
+          .map(transform)
+          .filter((rule): rule is Construct => rule !== undefined);
+        return rules.length ? [[key, rules]] : [];
       }),
     ),
   }));
@@ -406,20 +411,15 @@ function withScriptPunctuationAutolinks(
 
 const extensions = unified().use(remarkGfm).use(remarkMath).freeze().data().micromarkExtensions;
 // GFM attempts an email autolink at every letter. Without an @ it can never succeed.
-const withoutEmail = extensions?.map((extension) => ({
-  ...extension,
-  text: Object.fromEntries(
-    Object.entries(extension.text ?? {}).flatMap(([key, value]) => {
-      if (!value) return [];
-      const rules = (Array.isArray(value) ? value : [value]).filter(
-        (rule) => rule.name !== "emailAutolink",
-      );
-      return rules.length ? [[key, rules]] : [];
-    }),
-  ),
-}));
-const scriptPunctuationExtensions = withScriptPunctuationAutolinks(extensions);
-const scriptPunctuationWithoutEmail = withScriptPunctuationAutolinks(withoutEmail);
+const withoutEmail = mapTextConstructs(extensions, (rule) =>
+  rule.name === "emailAutolink" ? undefined : rule,
+);
+const withScriptPunctuation = (rule: Construct) =>
+  rule.name === "protocolAutolink" || rule.name === "wwwAutolink"
+    ? endAutolinkAtScriptPunctuation(rule)
+    : rule;
+const scriptPunctuationExtensions = mapTextConstructs(extensions, withScriptPunctuation);
+const scriptPunctuationWithoutEmail = mapTextConstructs(withoutEmail, withScriptPunctuation);
 
 // For long unformatted paragraphs use the parser's own trigger characters. A GFM web
 // address starts with a scheme or www, so ordinary words starting in h or w are cheap.
