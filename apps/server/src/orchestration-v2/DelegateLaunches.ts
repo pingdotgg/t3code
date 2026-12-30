@@ -161,9 +161,14 @@ interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
+  readonly confirmed?: true;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
+}
+
+function isGateway(auth: Pick<ServerProvider["auth"], "endpoint" | "type">) {
+  return auth.endpoint !== undefined || auth.type === "customEndpoint";
 }
 
 function quotaDeadline(hold: QuotaHold | undefined) {
@@ -256,10 +261,13 @@ function reconcileQuota(
       continue;
     }
     if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
+    // A confirmed gateway limit blocks every route, so a partial tick cannot extend it.
+    if (!confirmed && next?.confirmed && isGateway({ ...next.auth, ...auth })) continue;
     next = {
       at: confirmedAt,
       auth,
       reset,
+      ...((confirmed || next?.confirmed) && { confirmed: true }),
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
@@ -283,12 +291,23 @@ interface Account {
   >;
 }
 
-// OpenCode routes provider/model names to separate upstream credentials.
-// Its Console usage snapshot cannot lift another provider's deadline.
+function endpointKey(instanceId: ProviderInstanceId) {
+  return `endpoint:\0${instanceId}`;
+}
+
+// Every launch on a gateway waits in a route pool below this key. The key's own entry
+// holds only limits a usage probe confirmed, which cover all routes.
+function gatewayKey(key: string) {
+  return key.startsWith("endpoint:") ? key.split("\0", 2).join("\0") : undefined;
+}
+
+// OpenCode and custom gateways can route each provider/model prefix to its own credentials.
 function launchKey(binding: string, model: string | undefined) {
-  if (!binding.startsWith("opencode:") || !model?.includes("/")) return binding;
-  const upstream = model.slice(0, model.indexOf("/"));
-  return upstream === "opencode" ? binding : `${binding}\0${upstream}`;
+  const upstream = model?.includes("/") ? model.slice(0, model.indexOf("/")) : "";
+  if (gatewayKey(binding)) return `${binding}\0${upstream}`;
+  return !binding.startsWith("opencode:") || !upstream || upstream === "opencode"
+    ? binding
+    : `${binding}\0${upstream}`;
 }
 
 function openCodePools(instanceId: ProviderInstanceId, window: ServerProviderUsageWindow) {
@@ -310,28 +329,27 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
+function holdLimitsModel({ model: scope }: QuotaHold, model: string) {
+  return typeof scope === "object"
+    ? (scope.modelIds?.includes(model) ?? windowLimitsModel(scope, model))
+    : scope === model;
+}
+
+function modelBlocked(account: Account | undefined, model: string | undefined) {
   return (
     model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    account?.modelResets.size &&
+    account.modelResets.values().some((hold) => holdLimitsModel(hold, model))
   );
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+function nextJob(account: Account, waiting: ReadonlySet<string>, shared: Account | undefined) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelBlocked(account, job.model) || modelBlocked(shared, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -384,7 +402,15 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      served?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly startedAt: number;
+      },
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -406,11 +432,9 @@ const make = Effect.gen(function* () {
     const individual = `instance:\0${id}`;
     if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
     if (!instance || !binding) return { key: individual, provider: cached };
-    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
-    if (binding.owner === "t3")
-      return { key: shared, provider: cached ?? (yield* instance.snapshot.getSnapshot) };
     // The driver can confirm a new login before registry enrichment finishes.
-    const provider = yield* instance.snapshot.getSnapshot;
+    const provider =
+      cached && binding.owner === "t3" ? cached : yield* instance.snapshot.getSnapshot;
     const known = knownAccounts.get(instance);
     let { auth } = provider;
     // A failed probe omits the auth type. Keep the last known override for
@@ -423,10 +447,18 @@ const make = Effect.gen(function* () {
         (providers && (yield* providers.getProviders).find((p) => p.instanceId === id)?.auth) ??
         auth;
     }
+    if (isGateway(auth)) {
+      const key = endpointKey(id);
+      knownAccounts.set(instance, key);
+      return { key, provider };
+    }
+    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
+    if (binding.owner === "t3") {
+      knownAccounts.delete(instance);
+      return { key: shared, provider };
+    }
     const key =
-      !auth.endpoint &&
       auth.type !== "apiKey" &&
-      auth.type !== "customEndpoint" &&
       auth.type !== "bedrock" &&
       auth.type !== "vertex" &&
       (auth.status === "unknown" || auth.email || auth.workspaceId || auth.profileId)
@@ -459,6 +491,27 @@ const make = Effect.gen(function* () {
     };
     accounts.set(key, account);
     return account;
+  };
+  const sharedAccount = (key: string) => {
+    const gateway = gatewayKey(key);
+    return gateway ? accounts.get(gateway) : undefined;
+  };
+  const shareConfirmed = (key: string, account: Account) => {
+    const gateway = gatewayKey(key);
+    if (!gateway || gateway === key) return;
+    const share = () => {
+      const shared = accountFor(gateway);
+      if (account.login) shared.login ??= account.login;
+      return shared;
+    };
+    for (const [id, hold] of account.modelResets) {
+      if (!hold.confirmed) continue;
+      share().modelResets.set(id, hold);
+      account.modelResets.delete(id);
+    }
+    if (!account.quota?.confirmed) return;
+    share().quota = account.quota;
+    delete account.quota;
   };
 
   // The driver can see a new login before the registry publishes it. Move older
@@ -617,22 +670,31 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
-          for (const [key, reports] of latest) {
-            const account = accounts.get(key);
-            if (!account) continue;
+          for (const [key, account] of accounts) {
+            // A gateway reports login and usage on the instance, not per route. A route
+            // with nothing to release picks up a new login at its next launch.
+            const gateway = gatewayKey(key);
+            if (
+              gateway &&
+              !account.quota &&
+              !account.modelResets.size &&
+              account.pressure.phase === "healthy"
+            )
+              continue;
+            const reports = latest.get(gateway ?? key);
+            if (!reports) continue;
             for (const report of reports) updateLogin(account, report);
             const hold = account.quota;
             reconcileModels(account, reports, now, hold?.at ?? Infinity);
-            if (!hold) continue;
-            const quota = reconcileQuota(hold, reports, now);
-            if (quota === hold) continue;
-            if (quota) {
+            const quota = hold && reconcileQuota(hold, reports, now);
+            if (quota && quota !== hold) {
               account.quota = quota;
               if (quota.reset && account.pressure.phase !== "recovering") limit(account, now);
-            } else {
+            } else if (hold && !quota) {
               delete account.quota;
               account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
+            shareConfirmed(key, account);
           }
           yield* signal;
         }),
@@ -666,9 +728,7 @@ const make = Effect.gen(function* () {
           account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
         }
       }
-    }
-    for (const [key, account] of accounts) {
-      const { launches, pending } = account;
+      // A gateway's shared limits also gate its routes, which can come first below.
       for (const [model, { reset }] of account.modelResets) {
         if (reset > now) deadline = Math.min(deadline, reset);
         else {
@@ -676,7 +736,11 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
-      const blockedUntil = quotaDeadline(account.quota);
+    }
+    for (const [key, account] of accounts) {
+      const { launches, pending } = account;
+      const shared = sharedAccount(key);
+      const blockedUntil = Math.max(quotaDeadline(account.quota), quotaDeadline(shared?.quota));
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
         continue;
@@ -713,7 +777,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const job = nextJob(account, waiting, shared);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -754,13 +818,25 @@ const make = Effect.gen(function* () {
             blocked.push([instanceId, null]);
             continue;
           }
-          if (!account?.modelResets.size) continue;
+          const held = gatewayKey(key)
+            ? accounts
+                .entries()
+                .some(
+                  ([route, { quota, modelResets }]) =>
+                    gatewayKey(route) === key && (quotaDeadline(quota) > now || modelResets.size),
+                )
+            : account?.modelResets.size;
+          if (!held) continue;
         }
         // A delegate's run keeps the model name its parent typed, which can be an alias.
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (
+              quotaDeadline(pool?.quota) > now ||
+              modelBlocked(pool, model) ||
+              modelBlocked(sharedAccount(key), model)
+            )
               blocked.push([instanceId, model]);
           }
       }
@@ -823,6 +899,8 @@ const make = Effect.gen(function* () {
         const valid = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
           const { account } = job;
+          const shared = sharedAccount(current.key);
+          const now = yield* Clock.currentTimeMillis;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
           const launch = account.launches.get(attemptId);
@@ -830,11 +908,12 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model)
+            quotaDeadline(shared?.quota) > now ||
+            modelBlocked(account, model) ||
+            modelBlocked(shared, model)
           )
             return false;
           if (launch.phase === "starting") return true;
-          const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&
@@ -894,7 +973,8 @@ const make = Effect.gen(function* () {
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
       const key = launchKey(source.key, restoring ? item.model : context?.model);
-      const current = latest.get(key);
+      const gateway = gatewayKey(key);
+      const current = latest.get(gateway ?? key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
@@ -929,15 +1009,28 @@ const make = Effect.gen(function* () {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
-        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+        const previous = account.modelResets.get(id);
+        if (end > Math.max(now, previous?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        else if (gateway && previous && end > now)
+          account.modelResets.set(id, { ...previous, at: Math.max(previous.at, at) });
       }
       if (current) reconcileModels(account, current, now, at);
+      shareConfirmed(key, account);
       if (!checkQuota) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (!previous || quota.reset > previous.reset) account.quota = quota;
+        if (gateway && quota.confirmed) {
+          account.quota = quota;
+          shareConfirmed(key, account);
+        } else if (gateway && previous && previous.reset > now) {
+          // A repeated refusal can have the same deadline as the first one.
+          account.quota = {
+            ...(quota.reset > previous.reset ? quota : previous),
+            at: Math.max(previous.at, quota.at),
+          };
+        } else if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
@@ -953,19 +1046,38 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, served) {
+      const now = yield* Clock.currentTimeMillis;
+      let changed = false;
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
         if (succeeded && launch.phase !== "stale")
-          account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
+          account.pressure = transition(account.pressure, now, {
             type: "success",
             launchedAt: launch.launchedAt,
           });
-        yield* signal;
-        return;
+        changed = true;
+        break;
       }
+      // Foreground turns bypass admission. Only a request sent after the last refusal
+      // can disprove a gateway deadline, and never a limit confirmed by a usage probe.
+      if (succeeded && served) {
+        const account = accounts.get(launchKey(endpointKey(served.instanceId), served.model));
+        const disproved = (hold: QuotaHold) => !hold.confirmed && served.startedAt > hold.at;
+        if (account?.quota && disproved(account.quota)) {
+          delete account.quota;
+          account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+          changed = true;
+        }
+        for (const [id, hold] of account?.modelResets ?? []) {
+          if (!disproved(hold) || !holdLimitsModel(hold, served.model)) continue;
+          account?.modelResets.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) yield* signal;
     }),
   });
 });

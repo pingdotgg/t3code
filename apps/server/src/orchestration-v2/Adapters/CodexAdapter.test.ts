@@ -8524,7 +8524,7 @@ describe("CodexAdapter native goals", () => {
         assert.notInclude(methods, "thread/goal/clear");
         assert.notInclude(methods, "thread/goal/set");
         assert.notInclude(methods, "turn/start");
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.include(yield* turn.awaitTerminal(), { status: "completed", localCommand: true });
         assert.equal(
           harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
           objective,

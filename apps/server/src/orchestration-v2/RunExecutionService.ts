@@ -32,6 +32,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -1511,6 +1512,26 @@ export const layer: Layer.Layer<
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
+        let submittedAt: number | undefined;
+        const finishLaunch = Effect.fnUntraced(function* (terminal: ProviderTerminalEvent | null) {
+          const succeeded = terminal?.status === "completed";
+          const turn = yield* Ref.get(latestRootProviderTurn);
+          yield* launches.finish(
+            input.attempt.id,
+            succeeded,
+            succeeded &&
+              submittedAt !== undefined &&
+              !terminal.localCommand &&
+              !terminal.promptDropped &&
+              !turn?.turnTokenUsage?.localCommand
+              ? {
+                  instanceId: input.run.providerInstanceId,
+                  model: input.run.modelSelection.model,
+                  startedAt: submittedAt,
+                }
+              : undefined,
+          );
+        });
         const analyticsContext = {
           runId: input.run.id,
           modelSelection: input.modelSelection,
@@ -2589,7 +2610,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finishLaunch(event);
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -2689,7 +2710,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
-                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  yield* finishLaunch(terminal);
                   const failureObservedAt = yield* DateTime.now;
                   const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);
@@ -3017,6 +3038,7 @@ export const layer: Layer.Layer<
         );
         if (prepared === null) return;
         const { providerEventFiber, appContext, providerThread, shouldStart } = prepared;
+        if (!input.resume) submittedAt = yield* Clock.currentTimeMillis;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
