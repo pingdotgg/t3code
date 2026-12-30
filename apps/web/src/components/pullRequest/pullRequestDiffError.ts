@@ -4,7 +4,7 @@ import type { MessageResolver } from "~/i18n/messages";
 
 import type { ChangeRequestTermKind } from "./changeRequestTerm";
 
-/** Diff failures currently include transport wrappers, so recognize the reason inside them. */
+/** Recognizes provider rate limits in diff failure messages. */
 export function describePullRequestDiffError(
   error: string,
   providerName: string,

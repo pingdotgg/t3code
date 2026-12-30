@@ -148,8 +148,7 @@ type LoaderDef = {
     opts?: { readonly threadId?: ThreadId; readonly timeoutMs?: number },
   ) => Effect.Effect<
     unknown,
-    | RpcHttp.RemoteEnvironmentRequestError
-    | PullRequestDiffLoader.PullRequestDiffCredentialRejectedError,
+    RpcHttp.RemoteEnvironmentRequestError | PullRequestDiffLoader.PullRequestDiffLoadError,
     HttpClient.HttpClient
   >;
 };

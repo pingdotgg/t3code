@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
-import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import {
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
@@ -172,24 +171,19 @@ export const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
     return "disconnected" as const;
   }
 
-  return yield* executeConnectedEnvironmentHttpRequest<
-    "connect",
-    HttpClientResponse.HttpClientResponse,
-    unknown,
-    never
-  >({
+  return yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
     method: "POST",
     url: (urls) => urls.liveActivityPreference(),
     timeoutMs: 8_000,
     requestInit: { redirect: "error" },
-    isUnauthorizedResponse: (response) => response.status === 401,
     request: ({ client, headers }) =>
       client.liveActivityPreference({
         headers,
         payload: { liveActivitiesEnabled },
         responseMode: "response-only",
       }),
+    isUnauthorizedResponse: (response) => response.status === 401,
   }).pipe(
     Effect.flatMap((response) =>
       Effect.gen(function* () {

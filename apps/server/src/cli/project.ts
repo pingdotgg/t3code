@@ -67,12 +67,14 @@ export class ProjectLiveServerDeclaredResponseError extends Schema.TaggedError<P
   {
     operation: Schema.Literal("callLiveServer"),
     code: Schema.String,
-    traceId: Schema.String,
+    traceId: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Server request failed (${this.code}, trace ${this.traceId}).`;
+    return this.traceId === undefined
+      ? `Server request failed (${this.code}).`
+      : `Server request failed (${this.code}, trace ${this.traceId}).`;
   }
 }
 
@@ -295,8 +297,8 @@ function projectCommandErrorFromServerAnswer<E>(cause: E) {
   if (isEnvironmentHttpCommonError(cause)) {
     return new ProjectLiveServerDeclaredResponseError({
       operation: "callLiveServer",
-      code: cause.code,
-      traceId: cause.traceId,
+      code: cause._tag === "EnvironmentHttpForbiddenError" ? "forbidden" : cause.code,
+      ...(cause._tag === "EnvironmentHttpForbiddenError" ? {} : { traceId: cause.traceId }),
       cause,
     });
   }

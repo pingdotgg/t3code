@@ -6,7 +6,9 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@t3tools/contracts/environment";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -24,8 +26,12 @@ import {
   makeEnvironmentHttpApiUrlBuilder,
   RemoteEnvironmentAuthFetchError,
   RemoteEnvironmentAuthTimeoutError,
-  type RemoteEnvironmentRequestError,
+  type EnvironmentHttpRequestError,
 } from "../rpc/http.ts";
+
+const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
+const isRemoteEnvironmentAuthFetchError = Schema.is(RemoteEnvironmentAuthFetchError);
+const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeoutError);
 
 export interface EnvironmentHttpAuthHeaders {
   readonly authorization?: string;
@@ -99,6 +105,39 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
   },
 );
 
+export interface AuthenticatedEnvironmentHttpRequestInput<
+  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
+  A,
+  E,
+  R,
+> {
+  readonly prepared: Pick<
+    PreparedConnection,
+    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
+  >;
+  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly remoteAuthorization?: Option.Option<
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+  >;
+  readonly method: HttpMethod.HttpMethod;
+  /**
+   * The URL to sign, from the group's contract URL builder. It encodes path
+   * params exactly like the request client, so the DPoP proof matches the
+   * URL actually sent.
+   */
+  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
+  readonly timeoutMs: number;
+  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
+  readonly requestInit?: RequestInit;
+  readonly group: Group;
+  readonly request: (input: {
+    readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
+    readonly headers: EnvironmentHttpAuthHeaders;
+  }) => Effect.Effect<A, E, R>;
+  /** Some endpoints report rejected credentials in a successful response. */
+  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
+}
+
 /**
  * A DPoP request is T3 Connect work, so its span starts an exported trace that
  * the environment continues; its local caller's span would leave that trace
@@ -110,7 +149,7 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
   E,
   R,
 >(
-  input: Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+  input: AuthenticatedEnvironmentHttpRequestInput<Group, A, E, R>,
 ) =>
   input.prepared.httpAuthorization?._tag === "Dpop"
     ? executeEnvironmentRequest(input).pipe(
@@ -121,10 +160,10 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
 
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
-function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boolean {
+function isHttpOriginTransportFailure(error: unknown): boolean {
   return (
-    error._tag === "RemoteEnvironmentAuthTimeoutError" ||
-    (error._tag === "RemoteEnvironmentAuthFetchError" &&
+    isRemoteEnvironmentAuthTimeoutError(error) ||
+    (isRemoteEnvironmentAuthFetchError(error) &&
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.reason._tag === "TransportError")
   );
@@ -135,7 +174,7 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
 )(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
   input: Omit<
-    Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
+    AuthenticatedEnvironmentHttpRequestInput<Group, A, E, R>,
     "prepared" | "signer" | "remoteAuthorization"
   >,
 ) {
@@ -164,35 +203,11 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   A,
   E,
   R,
->(input: {
-  readonly prepared: Pick<
-    PreparedConnection,
-    "environmentId" | "httpBaseUrl" | "httpAuthorization" | "target"
-  >;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
-  readonly remoteAuthorization?: Option.Option<
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
-  >;
-  readonly method: HttpMethod.HttpMethod;
-  /**
-   * The URL to sign, from the group's contract URL builder. It encodes path
-   * params exactly like the request client, so the DPoP proof matches the
-   * URL actually sent.
-   */
-  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
-  readonly timeoutMs: number;
-  /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
-  readonly requestInit?: RequestInit;
-  readonly group: Group;
-  readonly request: (input: {
-    readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
-    readonly headers: EnvironmentHttpAuthHeaders;
-  }) => Effect.Effect<A, E, R>;
-  /** Some endpoints report rejected credentials in a successful response. */
-  readonly isUnauthorizedResponse?: (response: NoInfer<A>) => boolean;
-}): Effect.fn.Return<
+>(
+  input: AuthenticatedEnvironmentHttpRequestInput<Group, A, E, R>,
+): Effect.fn.Return<
   A,
-  RemoteEnvironmentRequestError,
+  EnvironmentHttpRequestError<E>,
   Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
 > {
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
@@ -301,7 +316,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         if (
           authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
-          result.failure._tag === "EnvironmentAuthInvalidError" &&
+          isEnvironmentAuthInvalidError(result.failure) &&
           result.failure.reason === "invalid_credential" &&
           (authorization.directConnection === undefined ||
             (result.failure.credentialFailureReason !== "session_revoked" &&
@@ -313,7 +328,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         if (isHttpOriginTransportFailure(result.failure)) {
           yield* reportHttpOriginTransportFailure(httpBaseUrl);
         }
-        return yield* result.failure;
+        return yield* Effect.fail(result.failure);
       }
 
       if (

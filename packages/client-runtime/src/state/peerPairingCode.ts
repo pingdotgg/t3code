@@ -66,7 +66,7 @@ const mintPairingCredential = Effect.fn("clientRuntime.state.mintPairingCredenti
         new PeerPairingCodeError({
           reason:
             cause._tag === "EnvironmentScopeRequiredError" ||
-            cause._tag === "EnvironmentOperationForbiddenError"
+            cause._tag === "EnvironmentHttpForbiddenError"
               ? "not_allowed"
               : "unavailable",
           cause,

@@ -325,6 +325,7 @@ export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentAuthInvalidError,
   EnvironmentScopeRequiredError,
   EnvironmentOperationForbiddenError,
+  EnvironmentHttpForbiddenError,
   EnvironmentResourceNotFoundError,
   EnvironmentInternalError,
   EnvironmentConnectApprovalPendingError,

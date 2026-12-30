@@ -3,6 +3,7 @@ import type {
   AuthCreatePairingCredentialInput,
   AuthSessionState,
 } from "@t3tools/contracts/auth";
+import { EnvironmentHttpForbiddenError } from "@t3tools/contracts/environmentConnectHttp";
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { createBrowserHistory } from "@tanstack/react-router";
@@ -382,5 +383,16 @@ describe("resolveInitialServerAuthGateState", () => {
       auth: LOOPBACK_AUTH,
     });
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
+  });
+
+  it("maps EnvironmentHttpForbiddenError to HTTP 403 in PrimaryEnvironmentRequestError", async () => {
+    const { PrimaryEnvironmentRequestError } = await import("./environments/primary/auth");
+    const error = PrimaryEnvironmentRequestError.fromCause({
+      operation: "create-pairing-credential",
+      cause: new EnvironmentHttpForbiddenError({
+        message: "Remote clients are disabled by policy.",
+      }),
+    });
+    expect(error.status).toBe(403);
   });
 });

@@ -316,6 +316,13 @@ export function mapRemoteEnvironmentError(
         hop: "server",
         via,
       });
+    case "EnvironmentHttpForbiddenError":
+      return new ConnectionBlockedError({
+        reason: "permission",
+        ...detailFromError(error),
+        hop: "server",
+        via,
+      });
     case "EnvironmentRequestInvalidError":
       return new ConnectionBlockedError({
         reason: "configuration",

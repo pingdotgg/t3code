@@ -15,7 +15,6 @@ import {
 } from "@t3tools/contracts/environmentConnectHttp";
 import { EnvironmentCloudEndpointUnavailableError } from "@t3tools/contracts/environmentHttp";
 import { RelayOkResponse, type RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
-import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -129,24 +128,19 @@ const updateLinkedEnvironmentLiveActivityPreference = Effect.fn(
     return "disconnected" as const;
   }
 
-  return yield* executeConnectedEnvironmentHttpRequest<
-    "connect",
-    HttpClientResponse.HttpClientResponse,
-    unknown,
-    never
-  >({
+  return yield* executeConnectedEnvironmentHttpRequest({
     group: "connect",
     method: "POST",
     url: (urls) => urls.liveActivityPreference(),
     timeoutMs: 8_000,
     requestInit: { redirect: "error" },
-    isUnauthorizedResponse: (response) => response.status === 401,
     request: ({ client, headers }) =>
       client.liveActivityPreference({
         headers,
         payload: { liveActivitiesEnabled },
         responseMode: "response-only",
       }),
+    isUnauthorizedResponse: (response) => response.status === 401,
   }).pipe(
     Effect.flatMap((response) =>
       Effect.gen(function* () {

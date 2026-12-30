@@ -74,7 +74,7 @@ export function usePullRequestDiff(params: PullRequestParams) {
   }, [key, pages, m, locale, ignoreWhitespace]);
   const nextCursor = pages.at(-1)?.result.nextCursor ?? null;
   const pending = result.waiting || result._tag === "Initial";
-  const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
+  const error = result._tag === "Failure" ? formatQueryError(result.cause, m) : null;
   const loadMore = useCallback(() => {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
     setState({ key, cursor: nextCursor, pages });

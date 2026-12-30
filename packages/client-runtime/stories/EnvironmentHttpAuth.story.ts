@@ -153,6 +153,39 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         HttpAuth.fetch(relayHost, "pr-diff"),
         HttpAuth.expectFailure({ _tag: "EnvironmentAuthInvalidError" }),
         HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
+
+        HttpAuth.respond(relayHost, "pr-diff", {
+          kind: "status",
+          status: 503,
+          body: {
+            _tag: "PullRequestOperationError",
+            operation: "diff",
+            detail: "github requests to github.com are paused until the rate limit resets.",
+            reason: "not-found",
+          },
+        }),
+        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.expectFailure({
+          _tag: "PullRequestOperationError",
+          operation: "diff",
+          reason: "not-found",
+        }),
+        HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
+
+        HttpAuth.respond(relayHost, "pr-diff", {
+          kind: "status",
+          status: 503,
+          body: {
+            _tag: "PullRequestUnavailableError",
+            reason: "cli-unauthenticated",
+          },
+        }),
+        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.expectFailure({
+          _tag: "PullRequestUnavailableError",
+          reason: "cli-unauthenticated",
+        }),
+        HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
       );
     },
   );
