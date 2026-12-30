@@ -124,7 +124,10 @@ import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
+import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -587,9 +590,8 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: getShortcutContext(),
     });
-    if (command === null || isRightPanelShortcutBlockedByContextMenu(command)) return;
-    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     if (command === "thread.copyReference") {
+      if (document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
       const target = readActiveCopyTarget();
       if (target === null) return;
       event.preventDefault();
@@ -599,6 +601,8 @@ export function IssuesPage() {
     }
     if (command === "rightPanel.close" && !rightPanelState.isOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;

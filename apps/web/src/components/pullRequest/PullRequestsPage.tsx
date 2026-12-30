@@ -148,7 +148,10 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
+  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+} from "../chat/composerFocusRedirect";
 
 function getShortcutContext() {
   return {
@@ -1639,6 +1642,7 @@ export function PullRequestsPage() {
   };
 
   const copyPullRequestFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
     const target = readActiveCopyTarget();
     if (target === null) return;
     event.preventDefault();
@@ -1672,11 +1676,12 @@ export function PullRequestsPage() {
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
-      if (
-        command === null ||
-        isRightPanelShortcutBlockedByContextMenu(command) ||
-        document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
-      )
+      if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+      const isPanelCommand =
+        command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        command === "rightPanel.toggleMaximized";
+      if (isPanelCommand && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return;
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);

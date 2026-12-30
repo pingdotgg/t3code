@@ -23,6 +23,7 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   ESCAPE_LAYER_SELECTOR,
   eventPathContainsSelector,
   isComposerBehindModal,
@@ -304,6 +305,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
       if (doc.querySelector(selector)) return;
     }
+    if (
+      command === "thread.copyReference" &&
+      doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR)
+    )
+      return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -358,6 +364,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
+    if (
+      command === "thread.copyReference" &&
+      pane.ownerDocument.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR)
+    )
+      return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (

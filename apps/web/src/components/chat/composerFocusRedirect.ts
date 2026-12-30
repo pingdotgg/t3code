@@ -38,10 +38,17 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
-/** Whether an open modal dialog covers `doc` (or covers `target`, allowing controls inside the modal). Excludes sheets. */
-export function hasOpenModalDialog(doc: Document, target?: Node | null): boolean {
-  const modals = doc.querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR);
-  return target == null ? modals.length > 0 : [...modals].some((modal) => !modal.contains(target));
+/**
+ * Layers that block the copy link and copy number shortcuts. The narrow right panel's sheet and
+ * thread details can show the copied item, and a menu that lists the shortcut must not disable it.
+ */
+export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"],[data-workspace-area="details"],[data-copy-reference-menu])`;
+
+/** Whether a modal dialog other than one holding `target` is open. Sheets do not count. */
+export function hasOpenModalDialog(doc: Document, target: Node | null = null): boolean {
+  return [...doc.querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR)].some(
+    (modal) => !modal.contains(target),
+  );
 }
 
 /** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */

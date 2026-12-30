@@ -10,7 +10,7 @@ import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 
 import { announce } from "../../lib/announce";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
@@ -20,15 +20,8 @@ import { hasOpenModalDialog } from "./composerFocusRedirect";
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
 
-function isOpenFavoriteEditorBlocked(event: KeyboardEvent, view: Window, target?: Node | null) {
-  if (isCommandPaletteOpen(view) || hasOpenModalDialog(view.document, target)) return true;
-  return (
-    isElementOfAnyWindow(event.target) &&
-    event.target.closest(
-      '[data-keybinding-capture], [role="alertdialog"]:not([aria-modal="false"])',
-    ) !== null
-  );
-}
+const isBehindModal = (view: Window, button: Node | null = null) =>
+  isCommandPaletteOpen(view) || hasOpenModalDialog(view.document, button);
 
 /**
  * `editor.openFavorite` presses the marked OpenInPicker primary button, so the shortcut opens
@@ -45,12 +38,7 @@ export function registerOpenFavoriteEditorCommand(view: Window = window): () => 
             `[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`,
           ),
         ].at(-1);
-        if (
-          button === undefined ||
-          button.disabled ||
-          isOpenFavoriteEditorBlocked(event, view, button)
-        )
-          return false;
+        if (button === undefined || button.disabled || isBehindModal(view, button)) return false;
         event.preventDefault();
         button.click();
       },
@@ -91,7 +79,7 @@ export function useOpenFavoriteEditorShortcut({
         event.repeat ||
         event.defaultPrevented ||
         !isOpenFavoriteEditorShortcut(event, keybindings) ||
-        isOpenFavoriteEditorBlocked(event, view)
+        isBehindModal(view)
       )
         return;
       if (!openInCwd || !preferredEditor) return;
