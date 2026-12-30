@@ -1981,6 +1981,40 @@ describe("ChatMarkdown copy of file link labels", () => {
   });
 });
 
+describe("ChatMarkdown sent message line direction", () => {
+  const ARABIC = "السلام عليكم، البيلد طايح عندي";
+  const ENGLISH = "error TS2322: Type 'string' is not assignable to type 'number'.";
+
+  it.each([
+    { name: "mostly English", lines: [ARABIC, ENGLISH, "src/user.ts(12,5)", "وش الحل؟"] },
+    { name: "mostly Arabic", lines: [ARABIC, ENGLISH, "وش الحل؟"] },
+  ])("keeps each line on its own side: $name", async ({ lines }) => {
+    setup();
+    await using screen = await renderText(lines.join("\n"), {
+      className: "user-message-markdown",
+      lineBreaks: true,
+      parseRawHtml: false,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    const box = screen.container.querySelector("p")!.getBoundingClientRect();
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    const sides: Record<string, string> = {};
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent?.trim();
+      if (!text) continue;
+      const range = document.createRange();
+      range.selectNodeContents(walker.currentNode);
+      const line = range.getBoundingClientRect();
+      sides[text] = line.left - box.left < box.right - line.right ? "left" : "right";
+    }
+    expect(sides).toEqual(
+      Object.fromEntries(
+        lines.map((line) => [line, /\p{Script=Arabic}/u.test(line) ? "right" : "left"]),
+      ),
+    );
+  });
+});
+
 describe("ChatMarkdown copy of line breaks", () => {
   it.each([{ text: "first line\nsecond line", user: true }])(
     "copies each line break once: $text",
