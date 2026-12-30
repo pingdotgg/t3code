@@ -288,6 +288,9 @@ it("a pen or touch tap aimed at Stop right after a send stops the turn", async (
     );
   }
   await using screen = await render(<FollowUp />);
+  // A thread pop-out's clicks come from its own window, whose PointerEvent is another constructor.
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const { PointerEvent } = frame.contentWindow as Window & typeof globalThis;
   const tap = (name: string, pointerType: string, edge: "left" | "right") => {
     const button = screen.getByRole("button", { name }).element();
     const { left, right, top, height } = button.getBoundingClientRect();
@@ -310,4 +313,5 @@ it("a pen or touch tap aimed at Stop right after a send stops the turn", async (
   await tap("Steer message", "pen", "left");
   await tap("Stop generation", "pen", "right");
   expect(props.onInterrupt).toHaveBeenCalledTimes(2);
+  frame.remove();
 });

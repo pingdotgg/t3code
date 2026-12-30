@@ -126,8 +126,10 @@ function pointerPress(event: ReactMouseEvent): ComposerPress | null {
     at: performance.now(),
     x: event.clientX,
     y: event.clientY,
-    // Browsers that still send a plain MouseEvent for click name no input.
-    source: native instanceof PointerEvent ? native.pointerType : null,
+    // Read by shape: a pop-out's events come from another window's PointerEvent, and some
+    // browsers still send a plain MouseEvent for click, which names no input.
+    source:
+      "pointerType" in native && typeof native.pointerType === "string" ? native.pointerType : null,
   };
 }
 
