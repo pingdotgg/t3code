@@ -1,87 +1,21 @@
-import type { CodeViewScrollTarget } from "@pierre/diffs";
+import type { CodeViewScrollTarget, NumericScrollLineAnchor } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createCodeViewScrollRestore } from "./useCodeViewScrollRestore";
 
-const rect = (top: number, bottom = top + 20) => ({ top, bottom, left: 0, width: 600 }) as DOMRect;
-
-// A file whose first readable row under the sticky header is `topLineNumber`.
-function renderedFile(topLineNumber: number) {
-  const row = {
-    getAttribute: (name: string) =>
-      name === "data-line" ? String(topLineNumber) : "change-addition",
-    closest: () => null,
-    getBoundingClientRect: () => rect(33),
-    nextElementSibling: null,
-  };
-  return {
-    id: "notes.txt",
-    element: {
-      getBoundingClientRect: () => rect(-500, 2000),
-      // The menu that switches the diff still covers it when the viewer detaches.
-      shadowRoot: { elementsFromPoint: () => [{ closest: () => null }, { closest: () => row }] },
-    } as unknown as HTMLElement,
-  };
-}
-
-function splitRow(lineNumber: number, lineType: string, pane: "deletions" | "additions") {
-  return {
-    getAttribute: (name: string) => (name === "data-line" ? String(lineNumber) : lineType),
-    closest: (selector: string) =>
-      selector === (pane === "deletions" ? "[data-deletions]" : "[data-additions]") ? {} : null,
-    getBoundingClientRect: () => rect(33),
-    nextElementSibling: null,
-  };
-}
-
-function splitViewer(hits: Partial<Record<number, ReturnType<typeof splitRow>>>) {
+function viewer(scrollHeight: number, line?: NumericScrollLineAnchor) {
   const instance = {
-    scrollHeight: 10_000,
+    scrollHeight,
     height: 500,
-    scrollTop: 644,
     getHeight: () => instance.height,
     getScrollHeight: () => instance.scrollHeight,
-    getScrollTop: () => instance.scrollTop,
     getRenderedItems: () => [
       {
         id: "notes.txt",
-        element: {
-          getBoundingClientRect: () => rect(-500, 2000),
-          shadowRoot: {
-            elementsFromPoint: (x: number) => [{ closest: () => hits[x] ?? null }],
-          },
-        } as unknown as HTMLElement,
+        instance: { getVirtualizedHeight: () => 2000, getNumericScrollAnchor: () => line },
       },
     ],
     getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
-    getContainerElement: () => ({ getBoundingClientRect: () => rect(0) }) as unknown as HTMLElement,
-  };
-  const targets: CodeViewScrollTarget[] = [];
-  return {
-    instance,
-    targets,
-    getInstance: () => instance,
-    scrollTo: (target: CodeViewScrollTarget) => {
-      targets.push(target);
-    },
-  };
-}
-
-function viewer(scrollHeight: number, height = 500, topLineNumber: number | null = null) {
-  const instance = {
-    scrollHeight,
-    height,
-    scrollTop: 0,
-    getHeight: () => instance.height,
-    getScrollHeight: () => instance.scrollHeight,
-    getScrollTop: () => instance.scrollTop,
-    getRenderedItems: () =>
-      topLineNumber === null ? [{ id: "notes.txt" }] : [renderedFile(topLineNumber)],
-    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
-    getContainerElement: () =>
-      topLineNumber === null
-        ? undefined
-        : ({ getBoundingClientRect: () => rect(0) } as unknown as HTMLElement),
   };
   // Where Pierre lands each request: an item target at its top less the offset, clamped.
   const scrolls: number[] = [];
@@ -129,43 +63,25 @@ describe("createCodeViewScrollRestore", () => {
   );
 
   // Rows not drawn since the remount, such as review threads, have estimated heights.
-  it("puts a remounted viewer back at the line it left, not the same offset", () => {
-    const first = viewer(10_000, 500, 18);
-    const left = mount("line-scope", first);
-    first.instance.scrollTop = 644;
-    left.onScroll(644, first.instance);
-    left.attach(null);
+  it.each([
+    {
+      place: "line",
+      scrollTop: 644,
+      line: { lineNumber: 18, side: "additions" as const, top: 560 },
+      target: { type: "line", lineNumber: 18, side: "additions", offset: 4 },
+    },
+    { place: "folded file", scrollTop: 100, line: undefined, target: { type: "item", offset: 20 } },
+  ])(
+    "puts a remounted viewer back at the $place it left, not the same offset",
+    ({ place, scrollTop, line, target }) => {
+      const first = viewer(10_000, line);
+      const left = mount(place, first);
+      left.onScroll(scrollTop, first.instance);
+      left.attach(null);
 
-    const again = viewer(10_160);
-    mount("line-scope", again);
-    expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
-    ]);
-  });
-
-  it("anchors split diff scroll restore to the additions pane when the midpoint hits the gutter", () => {
-    const first = splitViewer({ 450: splitRow(24, "change-addition", "additions") });
-    const left = mount("split-add", first);
-    left.onScroll(644, first.instance);
-    left.attach(null);
-
-    const again = viewer(10_160);
-    mount("split-add", again);
-    expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 24, side: "additions", align: "start" },
-    ]);
-  });
-
-  it("falls back to the deletions pane and keeps its side for a context row", () => {
-    const first = splitViewer({ 150: splitRow(9, "context", "deletions") });
-    const left = mount("split-ctx-del", first);
-    left.onScroll(644, first.instance);
-    left.attach(null);
-
-    const again = viewer(10_160);
-    mount("split-ctx-del", again);
-    expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 9, side: "deletions", align: "start" },
-    ]);
-  });
+      const again = viewer(10_160);
+      mount(place, again);
+      expect(again.targets).toEqual([{ id: "notes.txt", align: "start", ...target }]);
+    },
+  );
 });
