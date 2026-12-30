@@ -24,24 +24,25 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "- fix(web): keep `<style>` blocks out of previews",
         "- fix: type `Promise<void>` and ``Record<string, unknown>`` results",
         "- <b>Fix</b> the `<b>` shortcut",
+        "- fix: show `<br>` and `` `<li>` `` in source",
       ].join("\n"),
       "1.2.3",
       "latest",
     );
     expect(result.releaseNotes[0]?.items).toEqual([
+      "fix: show `<br>` and `` `<li>` `` in source",
       "Fix the `<b>` shortcut",
       "fix: type `Promise<void>` and ``Record<string, unknown>`` results",
       "fix(web): keep `<style>` blocks out of previews",
     ]);
   });
 
-  it("reads backticks around an HTML line break as text", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      "Press ` to open.<br>Press ` to close.",
-      "1.2.3",
-      "latest",
-    );
-    expect(result.releaseNotes[0]?.items).toEqual(["Press ` to close.", "Press ` to open."]);
+  it.each([
+    ["Press ` to open.<br>Press ` to close.", ["Press ` to close.", "Press ` to open."]],
+    ["Press ` to <b>open</b> and ` to close.", ["Press ` to open and ` to close."]],
+  ])("reads backticks in an HTML note as text: %s", (note, items) => {
+    const result = normalizeDesktopUpdateReleaseNotes(note, "1.2.3", "latest");
+    expect(result.releaseNotes[0]?.items).toEqual(items);
   });
 
   it("shows the newest changes and counts all real changes", () => {
@@ -111,6 +112,8 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "Link machines (beta).",
         "## Fixes",
         ...fixes,
+        "- **Preview.** Keep `<style>` and `Promise<void>`",
+        "- **Editor.** Show ``<br>`` in source",
         "<details>",
         "<summary>Full changelog</summary>",
         "* fix: raw entry by @human in https://github.com/pingdotgg/t3code/pull/1",
@@ -127,8 +130,12 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         releasedAt: "2026-10-29T10:00:00.000Z",
         stats: "12 changes from 3 contributors",
         intro: "Link machines (beta).",
-        items: fixes.map((_, index) => `Fix ${index + 1}`),
-        totalItems: 10,
+        items: [
+          ...fixes.map((_, index) => `Fix ${index + 1}`),
+          "**Preview.** Keep `<style>` and `Promise<void>`",
+          "**Editor.** Show ``<br>`` in source",
+        ],
+        totalItems: 12,
       },
     ]);
   });
