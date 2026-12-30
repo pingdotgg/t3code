@@ -354,6 +354,11 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
       UPDATE orchestration_v2_projection_runs SET payload_json = '{'
       WHERE thread_id = ${malformed} OR run_id = ${source}
     `;
+    // The thread list and the settlement sweep read the same rows once startup is done.
+    const listed = (yield* projections.getShellSnapshot()).threads.map((thread) => thread.id);
+    const swept = (yield* projections.getSettlementCandidates()).map((thread) => thread.id);
+    assert.sameMembers(listed, [unreadable, readable, malformed]);
+    assert.sameMembers(swept, [unreadable, readable, malformed]);
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET payload_json = json_set(payload_json, '$.settledOverride', 'from-a-newer-build')
