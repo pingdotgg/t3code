@@ -12,7 +12,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { SubagentProviderMark, useCurrentSubagentModel, useSubagentProvider } from "./SubagentRow";
+import {
+  SubagentProviderMark,
+  useCurrentSubagentInstanceId,
+  useSubagentProvider,
+} from "./SubagentRow";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
@@ -25,8 +29,9 @@ import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item: SubagentItem }) {
-  const agent = useCurrentSubagentModel(environmentId, item);
-  return <SubagentProviderMark provider={useSubagentProvider(environmentId, agent)} size={16} />;
+  const providerInstanceId = useCurrentSubagentInstanceId(environmentId, item);
+  const provider = useSubagentProvider(environmentId, { ...item, providerInstanceId });
+  return <SubagentProviderMark provider={provider} size={16} />;
 }
 
 function AgentElapsed({

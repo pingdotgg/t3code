@@ -134,7 +134,7 @@ import {
 } from "./MessageAttachments.tsx";
 import {
   SubagentProviderMark,
-  useCurrentSubagentModel,
+  useCurrentSubagentInstanceId,
   useSubagentProvider,
   SubagentStatusDot,
 } from "./SubagentMeta.tsx";
@@ -1950,13 +1950,10 @@ function AgentMark(props: {
   item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
 }) {
   const { threadRef } = useActions();
-  const agent = useCurrentSubagentModel(threadRef.environmentId, props.item);
-  return (
-    <SubagentProviderMark
-      provider={useSubagentProvider(threadRef.environmentId, agent)}
-      size={16}
-    />
-  );
+  const { item } = props;
+  const providerInstanceId = useCurrentSubagentInstanceId(threadRef.environmentId, item);
+  const provider = useSubagentProvider(threadRef.environmentId, { ...item, providerInstanceId });
+  return <SubagentProviderMark provider={provider} size={16} />;
 }
 
 function Subagents({

@@ -1,6 +1,9 @@
 import "~/index.css";
 import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -14,7 +17,7 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
-  remoteShells: new Map<string, { title: string }>(),
+  remoteShells: new Map<string, Pick<OrchestrationV2ThreadShell, "title" | "modelSelection">>(),
   connectedEnvironment: null as EnvironmentId | null,
   family: null as OrchestrationV2ThreadFamily | null,
   familyQuery: {},
@@ -66,7 +69,7 @@ vi.mock(import("../../state/entities"), () => ({
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadShellSelector: ((
     ref: { environmentId: EnvironmentId; threadId: ThreadId } | null,
-    select: (shell: { title: string } | null) => unknown,
+    select: (shell: Pick<OrchestrationV2ThreadShell, "title" | "modelSelection"> | null) => unknown,
   ) =>
     select(
       ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
@@ -357,7 +360,10 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
     completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
     updatedAt: DateTime.makeUnsafe(startedAt),
   });
-  state.remoteShells.set("linked/remote-thread", { title: "Remote work" });
+  state.remoteShells.set("linked/remote-thread", {
+    title: "Remote work",
+    modelSelection: projection.thread.modelSelection,
+  });
   state.projection = {
     ...projection,
     subagents: [

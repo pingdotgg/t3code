@@ -326,6 +326,8 @@ function LineageSubagentTooltip({
 
 const selectShellTitle = (shell: { readonly title: string } | null) =>
   shell === null ? null : shell.title;
+const selectShellInstanceId = (shell: Pick<OrchestrationV2ThreadShell, "modelSelection"> | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
 
 /**
  * A task delegated to a linked environment. It has no thread here, so it opens the thread there:
@@ -335,7 +337,8 @@ function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
-  readonly provider: ServerProvider | undefined;
+  /** The providers of the environment the task runs in. */
+  readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly anyInstanceBadge: boolean;
 }) {
   const gt = useGT();
@@ -343,6 +346,9 @@ function RemoteSubagentRow(props: {
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
+  const providerInstanceId =
+    useQuietThreadShellSelector(childRef, selectShellInstanceId) ?? props.agent.providerInstanceId;
+  const provider = props.providers?.find((entry) => entry.instanceId === providerInstanceId);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
   const titles = useEnvironmentQuery(
     connected && childTitle === null
@@ -382,8 +388,8 @@ function RemoteSubagentRow(props: {
         >
           <ThreadRelationshipIcon
             // The task's own driver here is only a "remote" label.
-            driver={props.provider?.driver}
-            provider={props.provider}
+            driver={provider?.driver}
+            provider={provider}
             anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
             status={status}
@@ -1324,10 +1330,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                       key={row.remote.id}
                       agent={row.remote}
                       parentRef={ref}
-                      // Its provider instance belongs to the environment it runs in.
-                      provider={providersByEnvironment
-                        .get(row.remote.remoteChild.environmentId)
-                        ?.find((entry) => entry.instanceId === row.remote.providerInstanceId)}
+                      providers={providersByEnvironment.get(row.remote.remoteChild.environmentId)}
                       anyInstanceBadge={hasInstanceBadge(providerEntries)}
                     />
                   ) : (

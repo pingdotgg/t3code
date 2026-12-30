@@ -241,18 +241,29 @@ export function useSubagentProvider(
   };
 }
 
-/** The subagent with the model its thread uses now; see withCurrentSubagentModel. */
-export function useCurrentSubagentModel<
-  Agent extends Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId"> &
-    Partial<Pick<OrchestrationV2Subagent, "origin" | "remoteChild">>,
->(environmentId: EnvironmentId, subagent: Agent): Agent {
-  const childRef = subagentChildThreadRef(environmentId, subagent);
-  const child = useAtomValue(
-    childRef === null
-      ? NO_THREAD_SHELL_ATOM
-      : environmentThreadShells.quietThreadShellAtom(childRef),
-  )?.source;
-  return withCurrentSubagentModel(subagent, child);
+const selectModelSelection = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection;
+const selectInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+
+/** The provider instance a subagent's thread uses now; see withCurrentSubagentModel. */
+export function useCurrentSubagentInstanceId(
+  environmentId: EnvironmentId,
+  subagent: Pick<
+    OrchestrationV2Subagent,
+    "origin" | "providerInstanceId" | "childThreadId" | "remoteChild"
+  >,
+): ProviderInstanceId {
+  const childRef =
+    subagent.origin === "app_owned" ? subagentChildThreadRef(environmentId, subagent) : null;
+  return (
+    useAtomValue(
+      childRef === null
+        ? NO_THREAD_SHELL_ATOM
+        : environmentThreadShells.quietThreadShellAtom(childRef),
+      selectInstanceId,
+    ) ?? subagent.providerInstanceId
+  );
 }
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
@@ -342,7 +353,17 @@ function RemoteSubagentMetadataSegments(
   },
 ) {
   const { environmentId, ...rest } = props;
-  const subagent = useCurrentSubagentModel(environmentId, props.subagent);
+  const childRef = subagentChildThreadRef(environmentId, props.subagent);
+  const modelSelection = useAtomValue(
+    childRef === null
+      ? NO_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(childRef),
+    selectModelSelection,
+  );
+  const subagent = withCurrentSubagentModel(
+    props.subagent,
+    modelSelection === null ? null : { modelSelection },
+  );
   return (
     <ResolvedSubagentMetadataSegments
       {...rest}

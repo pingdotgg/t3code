@@ -552,7 +552,8 @@ function SubagentTimelineLink(props: {
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const childInstanceId = useQuietThreadShellSelector(
-    props.origin === "app_owned"
+    // A background row has no logo.
+    props.origin === "app_owned" && props.background === undefined
       ? subagentChildThreadRef(props.parentRef.environmentId, {
           childThreadId: threadId,
           remoteChild: remote,

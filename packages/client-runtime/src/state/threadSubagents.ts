@@ -10,7 +10,6 @@ import {
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
 
 import { scopeThreadRef } from "../environment/scoped.ts";
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
@@ -405,11 +404,9 @@ export function withCurrentSubagentModel<
 ): Agent {
   const selection = childShell?.modelSelection;
   if (subagent.origin !== "app_owned" || selection === undefined) return subagent;
-  const recorded = subagent.modelSelection;
-  if (recorded !== undefined && modelSelectionsEqual(recorded, selection)) return subagent;
   if (
     selection.instanceId === subagent.providerInstanceId &&
-    selection.model === (recorded?.model ?? subagent.model)
+    selection.model === (subagent.modelSelection?.model ?? subagent.model)
   ) {
     return { ...subagent, modelSelection: selection };
   }
