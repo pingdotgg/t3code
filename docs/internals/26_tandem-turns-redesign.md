@@ -722,13 +722,21 @@ feature is "bubbles excluded until promoted".
   typing hands control back at once, as today (`stopped: "user-input"`), and the queue resumes only
   when the user is idle. Typing in the pill never queues.
 
-**One constraint the queue rests on.** The helper's stdin loop (`DesktopControl.swift`) handles one
-request and waits for it to finish before reading the next, and the server's `request` holds a
-one-permit lock for the whole exchange. So every server-to-helper op, `ack` included, waits behind
-a running `act` (on the server's lock, so the 5 s `ack` timeout does not start until it is sent).
-Doc 21's "acks never wait behind a running batch" is stale. Today only the helper itself (pill
-events, the user's keys and mouse) can stop a batch mid-flight. Two fixes, both needed: short
-slices, and a second reader for a `cancel` op that sets `StopSignal` from the server.
+**One constraint the queue rests on.** The helper answers one request at a time, and the server's
+`request` holds a one-permit lock for the whole exchange, so every server-to-helper op, `ack`
+included, waits behind a running `act`. Short slices keep that wait short. `cancel-act` is the one op
+that passes a running batch: the helper reads it on its own thread and sets `StopSignal`. Popping or
+correcting a bubble has to use it, because a provider that cancels a tool call can leave the call
+running in The Hub.
+
+**What a bubble sees after its wait.** Its last look no longer shows the screen once another bubble
+acted. The server brings the bubble's own window back in front when it is still where it was, with
+the same title, and the planned lines run on. If it moved, changed or closed, the lines that are left
+don't run and the bubble is asked to look again. Windows has no window list, so there a bubble always
+looks again after another one acted.
+
+**The pointer goes home when no bubble waits.** A menu that stays open only under the cursor can
+close between two calls of the same bubble.
 
 ## Tidy screen and the board
 

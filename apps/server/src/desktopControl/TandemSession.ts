@@ -31,6 +31,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
+import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import { CALLED_BACK, leftBoard } from "./TandemRules.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
@@ -113,6 +114,7 @@ export const make = Effect.gen(function* () {
   const fallback = yield* TandemFallbackSource.TandemFallback;
   const engine = yield* DecisionEngine.DecisionEngine;
   const log = yield* TandemSessionLog.TandemSessionLog;
+  const queue = yield* TandemQueue.TandemQueue;
   const scope = yield* Effect.scope;
   const startedAt = yield* Clock.currentTimeMillis;
 
@@ -211,6 +213,11 @@ export const make = Effect.gen(function* () {
         return;
       }
       case "send":
+        // Its hands stop now; its run is replaced by the message that follows.
+        if (effect.restart) {
+          yield* queue.drop(effect.threadId, "corrected");
+          yield* queue.favour(effect.threadId, "correction");
+        }
         yield* bubbles
           .send({
             threadId: effect.threadId,
@@ -227,8 +234,10 @@ export const make = Effect.gen(function* () {
               }),
             ),
           );
+        if (effect.restart) yield* queue.admit(effect.threadId);
         return;
       case "end":
+        yield* queue.drop(effect.threadId, "popped");
         yield* Effect.forkIn(
           bubbles.end(effect.threadId, "Its goal left the Tandem board."),
           scope,
@@ -377,6 +386,7 @@ export const make = Effect.gen(function* () {
   yield* bubbles.events.pipe(
     Stream.runForEach((event) =>
       Effect.gen(function* () {
+        if (event.kind === "started") yield* queue.admit(event.threadId);
         const now = yield* SubscriptionRef.get(state);
         const bubble = TandemBoardLogic.bubbleOfThread(now, event.threadId);
         if (bubble === undefined || !TandemBoardLogic.isOwned(bubble)) return;
@@ -424,6 +434,13 @@ export const make = Effect.gen(function* () {
           }
         }
       }).pipe(lock.withPermits(1)),
+    ),
+    Effect.forkScoped,
+  );
+
+  yield* queue.views.pipe(
+    Stream.runForEach((view) =>
+      edit((now) => TandemBoardLogic.withScreen(now, view)).pipe(lock.withPermits(1)),
     ),
     Effect.forkScoped,
   );
@@ -508,6 +525,9 @@ export const make = Effect.gen(function* () {
       yield* edit((now) =>
         working.reduce((next, bubble) => TandemBoardLogic.landed(next, bubble.id, "Stopped"), now),
       );
+      yield* Effect.forEach(threadsOf(working), (threadId) => queue.drop(threadId, "stopped"), {
+        discard: true,
+      });
       yield* Effect.forEach(
         threadsOf(working),
         (threadId) => bubbles.interrupt(threadId, "The user stopped Tandem."),
@@ -536,6 +556,7 @@ export const fromOption = <A, E, R>(
   Option.isNone(session) ? Effect.fail(unavailable) : use(session.value);
 
 export const layer = Layer.effect(TandemSession, make).pipe(
+  Layer.provideMerge(TandemQueue.layer),
   Layer.provide(
     Layer.mergeAll(
       TandemBubbles.layer.pipe(Layer.provide(TandemTaskLedger.layer)),

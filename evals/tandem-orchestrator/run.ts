@@ -29,6 +29,7 @@ import {
   askText,
   FALLBACK_INSTRUCTIONS,
 } from "../../apps/server/src/desktopControl/TandemRules.ts";
+import * as TandemQueue from "../../apps/server/src/desktopControl/TandemQueue.ts";
 import * as TandemSession from "../../apps/server/src/desktopControl/TandemSession.ts";
 import * as TandemSessionLog from "../../apps/server/src/desktopControl/TandemSessionLog.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../../apps/server/src/provider/ClaudeModelCatalog.ts";
@@ -144,6 +145,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
   const session = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
+        TandemQueue.layer,
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         Layer.succeed(TandemFallbackSource.TandemFallback, source),
         Layer.succeed(TandemSessionLog.TandemSessionLog, {

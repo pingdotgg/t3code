@@ -77,6 +77,7 @@ import * as TandemCards from "./TandemCards.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemSession from "./TandemSession.ts";
+import * as TandemTurns from "./TandemTurns.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import { makeReplyVoice } from "./TandemReplyVoice.ts";
 import * as TandemVoice from "./TandemVoice.ts";
@@ -219,8 +220,15 @@ export type PillEvent =
   | { readonly kind: "closed" }
   /** The user is still talking into the pill (careful voice only); at most once a second. */
   | { readonly kind: "heard" };
-/** Why a batch ended early: a stop, steering, or the user taking back the pointer. */
-const BatchStop = Schema.Literals(["escape", "button", "shortcut", "steer", "user-input"]);
+/** Why a batch ended early: a stop, steering, the user taking back the pointer, or the session. */
+const BatchStop = Schema.Literals([
+  "escape",
+  "button",
+  "shortcut",
+  "steer",
+  "user-input",
+  "cancelled",
+]);
 type BatchStop = typeof BatchStop.Type;
 
 const HelperInfo = Schema.Struct({
@@ -241,6 +249,8 @@ const HelperInfo = Schema.Struct({
   ink: Schema.Array(HelperMark),
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   monotonicSeconds: Schema.optional(Schema.Number),
+  /** How long ago the user last touched the mouse or keyboard. */
+  userIdleMs: Schema.optional(Schema.Number),
 });
 export type HelperInfo = typeof HelperInfo.Type;
 type HelperDisplay = HelperInfo["displays"][number];
@@ -374,16 +384,23 @@ export class MacHelper extends Context.Service<
     ) => Effect.Effect<Capture, DesktopControlUnavailableError>;
     /**
      * `generation`: the newest pill request these steps take into account. The helper stops them
-     * before the first with `steer` when it has seen a newer one.
+     * before the first with `steer` when it has seen a newer one. `allowed` is checked as the
+     * steps go out: false answers `cancelled` with nothing done.
      */
     readonly act: (
       steps: ReadonlyArray<HelperStep>,
       generation: number,
+      allowed?: Effect.Effect<boolean>,
     ) => Effect.Effect<HelperActOutput, DesktopControlUnavailableError>;
+    /** Stops the running batch or write from outside the request lane. */
+    readonly cancelAct?: Effect.Effect<void>;
+    /** Gives the user's pointer back before the agent's work is over. */
+    readonly pointerHome?: Effect.Effect<void, DesktopControlUnavailableError>;
     /** A core tool request; the reply holds `result` or `failure`. */
     readonly extended: (
       op: TandemOp,
       params: Readonly<Record<string, unknown>>,
+      allowed?: Effect.Effect<boolean>,
     ) => Effect.Effect<unknown, DesktopControlUnavailableError>;
     /** Ends the helper, which takes its cursor and ink off the screen. */
     readonly stop: Effect.Effect<void>;
@@ -1079,6 +1096,9 @@ const STEERED =
 const USER_INTERRUPTED =
   "Blocked or interrupted by user input. Earlier commands may already have taken effect; check a fresh screenshot before continuing.";
 
+const CANCELLED =
+  "The user changed what they want, which stopped these actions. Earlier commands may already have taken effect.";
+
 /** The pill's last word for a run that ended; the work ending says enough when it completed. */
 const FINISHED: Partial<Record<OrchestrationV2RunStatus, string>> = {
   completed: "",
@@ -1222,6 +1242,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? placed
       : undefined;
   });
+  const screenTurns = yield* TandemTurns.make(
+    helper,
+    Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false),
+  );
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
     const threads = new Set([
       yield* Ref.get(pillThread),
@@ -2283,12 +2307,23 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     caller: Caller,
   ) {
     yield* admit(caller);
-    const info = yield* ready;
-    if (!info.screenRecording) return yield* noScreenRecording();
-    const { index: displayIndex, display } = yield* pickDisplay(info, input.display);
-    yield* touch(display);
-    const size = imageSize(display);
-    const shot = yield* frameOf(display);
+    const { info, displayIndex, display, size, shot } = yield* screenTurns.use(
+      caller.threadId,
+      Effect.fnUntraced(function* (turn) {
+        yield* turn.look;
+        const seen = yield* ready;
+        if (!seen.screenRecording) return yield* noScreenRecording();
+        const picked = yield* pickDisplay(seen, input.display);
+        yield* touch(picked.display);
+        return {
+          info: seen,
+          displayIndex: picked.index,
+          display: picked.display,
+          size: imageSize(picked.display),
+          shot: yield* frameOf(picked.display),
+        };
+      }),
+    );
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
@@ -2334,9 +2369,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
-  const act = Effect.fn("DesktopControl.act")(function* (
+  const runCommands = Effect.fn("DesktopControl.runCommands")(function* (
     input: { readonly display?: number | undefined; readonly commands: string },
     caller: Caller,
+    turn: TandemTurns.Turn,
   ) {
     const stops = yield* admit(caller);
     const generation = yield* generationOf(caller);
@@ -2483,14 +2519,20 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const found = new Map<number, { readonly at: Point; readonly ms: number }>();
     let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
     let stopped: BatchStop | undefined;
-    const flush = Effect.gen(function* () {
-      if (pending.length === 0) return true;
-      const run = pending;
-      pending = [];
+    /** Takes the screen for the line at `index`; its view may be gone since it was planned. */
+    const takeFor = Effect.fnUntraced(function* (index: number) {
+      const { command, line } = parsed.lines[index]!;
+      if (yield* turn.take({ fresh: command.kind === "open" })) return true;
+      results[index] = { line, status: "failed", detail: TandemTurns.LOOK_AGAIN };
+      return false;
+    });
+    const runSlice = Effect.fnUntraced(function* (run: typeof pending) {
+      if (!(yield* takeFor(run[0]!.index))) return false;
       const output = yield* changingScreen(
         helper.act(
           run.map(({ step }) => step),
           generation,
+          turn.allowed,
         ),
       );
       if (caller.threadId !== undefined) {
@@ -2534,11 +2576,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         };
       });
       stopped = output.stopped;
+      if (stopped === "user-input") yield* turn.interrupted;
+      yield* turn.pass(run.length);
       return (
         output.stopped === undefined &&
         output.results.length === run.length &&
         output.results.every((result) => result.status === "done")
       );
+    });
+    const flush = Effect.gen(function* () {
+      const run = pending;
+      pending = [];
+      for (const slice of turn.slices(run)) {
+        if (slice.length > 0 && !(yield* runSlice([...slice]))) return false;
+      }
+      return true;
     });
 
     for (const [index, { command, line }] of parsed.lines.entries()) {
@@ -2547,7 +2599,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         pending.push({ index, step: stepOf(command, undefined) });
         continue;
       }
-      if (!(yield* flush)) break;
+      if (!(yield* flush) || !(yield* takeFor(index))) break;
       const started = yield* Clock.currentTimeMillis;
       const point = yield* locate(display, described, {
         caller,
@@ -2585,14 +2637,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               ? STEERED
               : stopped === "user-input"
                 ? USER_INTERRUPTED
-                : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
+                : stopped === "cancelled"
+                  ? CANCELLED
+                  : `${STOPPED[stopped]}, which stops Tandem and ends this turn.`,
         };
   });
 
-  const extended = Effect.fn("DesktopControl.extended")(function* (
+  const act = Effect.fn("DesktopControl.act")(
+    (input: { readonly display?: number | undefined; readonly commands: string }, caller: Caller) =>
+      screenTurns.use(caller.threadId, (turn) => runCommands(input, caller, turn)),
+  );
+
+  const runTool = Effect.fn("DesktopControl.runTool")(function* (
     op: TandemOp,
     params: Readonly<Record<string, unknown>>,
     caller: Caller,
+    turn: TandemTurns.Turn,
     options?: { readonly screenshot?: boolean },
   ) {
     yield* admit(caller);
@@ -2605,12 +2665,17 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       );
     }
     if (options?.screenshot && !info.screenRecording) return yield* noScreenRecording();
-    const request = helper.extended(op, {
-      ...params,
-      generation,
-      hubApp: INSTALL_IDENTITY.productName,
-    });
+    // Lists of windows and tabs need no frame, so they never wait for the screen.
+    if (op === "read_screen") yield* turn.look;
+    else if (op === "act_element") yield* turn.drive;
+    else if (TANDEM_WRITES.has(op)) yield* turn.take({ fresh: true });
+    const request = helper.extended(
+      op,
+      { ...params, generation, hubApp: INSTALL_IDENTITY.productName },
+      TANDEM_WRITES.has(op) ? turn.allowed : undefined,
+    );
     const reply = yield* TANDEM_WRITES.has(op) ? changingScreen(request) : request;
+    yield* turn.check;
     if (caller.threadId !== undefined) {
       yield* (yield* cardsNow)?.used(caller.threadId, op, reply) ?? Effect.void;
     }
@@ -2632,6 +2697,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       },
     };
   });
+
+  const extended = Effect.fn("DesktopControl.extended")(
+    (
+      op: TandemOp,
+      params: Readonly<Record<string, unknown>>,
+      caller: Caller,
+      options?: { readonly screenshot?: boolean },
+    ) => screenTurns.use(caller.threadId, (turn) => runTool(op, params, caller, turn, options)),
+  );
 
   const speakReply = Effect.fn("DesktopControl.speakReply")(function* (
     input: TandemSpeakReplyInput,
@@ -3045,8 +3119,20 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     return running;
   });
 
+  const CANCEL_ACT = '{"op":"cancel-act"}';
   const writeLine = (running: Running, line: string) =>
     Stream.run(Stream.encodeText(Stream.make(`${line}\n`)), running.handle.stdin);
+
+  /** Stops the batch at work, whose caller goes on: its reply says where it stopped. */
+  const cancelAct = Ref.get(current).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (running) => writing.withPermits(1)(writeLine(running, CANCEL_ACT)),
+      }),
+    ),
+    Effect.ignore,
+  );
 
   // The helper answers one request at a time, in order, so a request is one line out and the next
   // line back.
@@ -3059,6 +3145,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     body: Record<string, unknown>,
     timeout: Duration.Input | undefined,
     cancels = false,
+    allowed?: Effect.Effect<boolean>,
   ) => {
     /** The helper at work on this request; unset again before the next request can go out. */
     let sentTo: Running | undefined;
@@ -3071,14 +3158,17 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const line = yield* encodeRequest({ ...body, id }).pipe(
           Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
-        yield* writing
-          .withPermits(1)(
-            Effect.suspend(() => {
-              sentTo = running;
-              return writeLine(running, line);
-            }),
-          )
-          .pipe(Effect.catch(() => lost(`${helperName} stopped.`)));
+        // Checked with the line about to leave, so a cancel is either behind it or seen here.
+        const written = yield* Effect.gen(function* () {
+          if (allowed !== undefined && !(yield* allowed)) return false;
+          sentTo = running;
+          yield* writeLine(running, line);
+          return true;
+        }).pipe(
+          writing.withPermits(1),
+          Effect.catch(() => lost(`${helperName} stopped.`)),
+        );
+        if (!written) return { id, ok: true, results: [], stopped: "cancelled" };
         const take = Queue.take(running.replies);
         const next =
           timeout === undefined
@@ -3103,9 +3193,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     // The one line with no id and no reply. A helper that is gone has stopped too.
     const cancelSent = writing
       .withPermits(1)(
-        Effect.suspend(() =>
-          sentTo === undefined ? Effect.void : writeLine(sentTo, '{"op":"cancel-act"}'),
-        ),
+        Effect.suspend(() => (sentTo === undefined ? Effect.void : writeLine(sentTo, CANCEL_ACT))),
       )
       .pipe(Effect.ignore);
     return Effect.uninterruptibleMask((restore) =>
@@ -3147,14 +3235,21 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ).pipe(Effect.flatMap((value) => decodeCapture(value).pipe(Effect.mapError(unreadable))));
 
   // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
-  const act = (steps: ReadonlyArray<HelperStep>, generation: number) =>
-    request({ op: "act", steps, generation }, undefined, true).pipe(
+  const act = (
+    steps: ReadonlyArray<HelperStep>,
+    generation: number,
+    allowed?: Effect.Effect<boolean>,
+  ) =>
+    request({ op: "act", steps, generation }, undefined, true, allowed).pipe(
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
     );
 
   // Longer than the helper's own limits: a waitFor of 10s, and a browser script of 8s.
-  const extended = (op: TandemOp, params: Readonly<Record<string, unknown>>) =>
-    request({ ...params, op }, Duration.seconds(40), TANDEM_WRITES.has(op));
+  const extended = (
+    op: TandemOp,
+    params: Readonly<Record<string, unknown>>,
+    allowed?: Effect.Effect<boolean>,
+  ) => request({ ...params, op }, Duration.seconds(40), TANDEM_WRITES.has(op), allowed);
 
   const stop = lock.withPermits(1)(
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
@@ -3228,6 +3323,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const stream = (fps: number) =>
     request({ op: "stream", fps }, Duration.seconds(10)).pipe(Effect.flatMap(done));
+  const pointerHome = request({ op: "pointer-home" }, Duration.seconds(10)).pipe(
+    Effect.flatMap(done),
+  );
   const cursor = (style: TandemCursorStyle, color: string) =>
     request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const ack = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
@@ -3239,6 +3337,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     info,
     capture,
     act,
+    cancelAct,
+    pointerHome,
     extended,
     stop,
     stops: Stream.fromPubSub(stops),

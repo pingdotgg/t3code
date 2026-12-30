@@ -6,6 +6,7 @@ import type {
   TandemDecision,
   TandemIntentSlip,
   TandemListeningState,
+  TandemQueueKind,
   TandemSessionLogEntry,
   TandemSessionPath,
 } from "@t3tools/contracts/tandemSession";
@@ -528,6 +529,40 @@ export const resumed = (state: SessionState, bubble: TandemBubble): SessionState
 /** The bubble waits for an answer from the user. */
 export const needsUser = (state: SessionState, bubble: TandemBubble): SessionState =>
   withBubble(state, bubble.id, { status: "Needs you" });
+
+/** Who holds the shared screen and who waits for it, by thread. */
+export const withScreen = (
+  state: SessionState,
+  screen: {
+    readonly driving: ThreadId | null;
+    readonly waiting: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly kind: TandemQueueKind;
+    }>;
+  },
+): SessionState => {
+  const idOf = (threadId: ThreadId | null) =>
+    threadId === null ? undefined : bubbleOfThread(state, threadId)?.id;
+  const driving = idOf(screen.driving) ?? null;
+  const queue = screen.waiting.flatMap(({ threadId, kind }) => {
+    const bubbleId = idOf(threadId);
+    return bubbleId === undefined ? [] : [{ bubbleId, kind }];
+  });
+  if (state.board.driving === driving && queue.length === 0 && state.board.queue.length === 0) {
+    return state;
+  }
+  const bubbles = state.board.bubbles.map((bubble): TandemBubble => {
+    if (!isOwned(bubble) || bubble.state === "landed") return bubble;
+    const next =
+      bubble.id === driving
+        ? "driving"
+        : queue.some(({ bubbleId }) => bubbleId === bubble.id)
+          ? "waiting"
+          : "preparing";
+    return bubble.state === next ? bubble : { ...bubble, state: next };
+  });
+  return withBoard(state, { driving, queue, bubbles });
+};
 
 export const withPath = (state: SessionState, path: TandemSessionPath): SessionState =>
   state.board.path === path ? state : withBoard(state, { path });

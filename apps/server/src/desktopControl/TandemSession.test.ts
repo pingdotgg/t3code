@@ -15,6 +15,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
+import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
@@ -35,6 +36,7 @@ const makeSession = (choice?: "conflict" | "addition") =>
     const session = yield* TandemSession.make.pipe(
       Effect.provide(
         Layer.mergeAll(
+          TandemQueue.layer,
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
           Layer.succeed(TandemBubbles.TandemBubbles, {
             warm: Effect.void,
