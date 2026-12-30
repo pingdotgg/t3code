@@ -10,14 +10,12 @@ import { startTurnsInMode } from "./startTurnsInMode.ts";
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
 
-function setup(options: { readonly startTurnFails?: boolean } = {}) {
+function setup(options: { readonly fails?: "startTurn" | "setRuntimeMode" } = {}) {
   const calls: Array<{ readonly command: string; readonly input: unknown }> = [];
-  const record =
-    (command: string, fails = false) =>
-    async (request: { readonly input: unknown }) => {
-      calls.push({ command, input: request.input });
-      return fails ? failure : AsyncResult.success(undefined);
-    };
+  const record = (command: string) => async (request: { readonly input: unknown }) => {
+    calls.push({ command, input: request.input });
+    return command === options.fails ? failure : AsyncResult.success(undefined);
+  };
   const base = {
     thread: {
       environmentId: EnvironmentId.make("env"),
@@ -32,7 +30,7 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
     createdAt: "2026-10-30T00:00:00.000Z",
     setRuntimeMode: record("setRuntimeMode"),
     setInteractionMode: record("setInteractionMode"),
-    startTurn: record("startTurn", options.startTurnFails),
+    startTurn: record("startTurn"),
     resumeQueue: record("resumeQueue"),
   } as const;
   return { calls, base };
@@ -52,7 +50,7 @@ describe("resumeThread", () => {
   });
 
   it("does not resume the queue when the continuation fails", async () => {
-    const { calls, base } = setup({ startTurnFails: true });
+    const { calls, base } = setup({ fails: "startTurn" });
     const result = await resumeThread({ ...base, resumableRunId: runId, queueHeld: true });
 
     expect(result).toBe(failure);
@@ -81,6 +79,22 @@ describe("resumeThread", () => {
     await resumeThread({ ...base, resumableRunId: null, queueHeld: true });
 
     expect(calls.map((call) => call.command)).toEqual(["resumeQueue"]);
+  });
+
+  it("saves a changed permission mode before releasing the queue, which stays held if that fails", async () => {
+    const lowered = {
+      runtimeMode: "approval-required",
+      resumableRunId: null,
+      queueHeld: true,
+    } as const;
+    const saved = setup();
+    await resumeThread({ ...saved.base, ...lowered });
+    const refused = setup({ fails: "setRuntimeMode" });
+    const result = await resumeThread({ ...refused.base, ...lowered });
+
+    expect(saved.calls.map((call) => call.command)).toEqual(["setRuntimeMode", "resumeQueue"]);
+    expect(refused.calls.map((call) => call.command)).toEqual(["setRuntimeMode"]);
+    expect(result).toBe(failure);
   });
 });
 

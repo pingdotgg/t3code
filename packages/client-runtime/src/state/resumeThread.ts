@@ -14,38 +14,61 @@ type Command<Input, E> = (request: {
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
 
-/** Resolves to the first failed command's result, or the last successful one. */
-export async function resumeThread<E>(input: {
+interface ResumeQueueInput<E> {
   readonly thread: {
     readonly environmentId: EnvironmentId;
     readonly id: ThreadId;
     readonly runtimeMode: RuntimeMode;
-    readonly interactionMode: ProviderInteractionMode;
   };
-  readonly resumableRunId: RunId | null;
-  readonly queueHeld: boolean;
+  /** The mode the picker shows, which the thread may not have yet. */
   readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly modelSelection: ModelSelection | null;
-  readonly messageId: MessageId;
   readonly createdAt: string;
   readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
-  readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
-  readonly startTurn: Command<StartThreadTurnInput, E>;
   readonly resumeQueue: Command<ResumeThreadQueueInput, E>;
-}): Promise<AtomCommandResult<unknown, E>> {
+}
+
+/** What runs next follows the thread's saved mode, so a different pick is saved first. */
+async function savePickedMode<E>({
+  thread,
+  runtimeMode,
+  createdAt,
+  setRuntimeMode,
+}: ResumeQueueInput<E>) {
+  if (runtimeMode === thread.runtimeMode) return null;
+  const saved = await setRuntimeMode({
+    environmentId: thread.environmentId,
+    input: { threadId: thread.id, runtimeMode, createdAt },
+  });
+  return saved._tag === "Failure" ? saved : null;
+}
+
+/** Releases a held queue, unless saving the picked permission mode fails. */
+export async function resumeHeldQueue<E>(
+  input: ResumeQueueInput<E>,
+): Promise<AtomCommandResult<unknown, E>> {
+  const { environmentId, id: threadId } = input.thread;
+  return (await savePickedMode(input)) ?? input.resumeQueue({ environmentId, input: { threadId } });
+}
+
+/** Resolves to the first failed command's result, or the last successful one. */
+export async function resumeThread<E>(
+  input: ResumeQueueInput<E> & {
+    readonly thread: { readonly interactionMode: ProviderInteractionMode };
+    readonly resumableRunId: RunId | null;
+    readonly queueHeld: boolean;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly modelSelection: ModelSelection | null;
+    readonly messageId: MessageId;
+    readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
+    readonly startTurn: Command<StartThreadTurnInput, E>;
+  },
+): Promise<AtomCommandResult<unknown, E>> {
   const { thread, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
   if (input.resumableRunId !== null) {
-    // A turn on an existing thread runs with the thread's saved modes, not the turn's.
-    if (runtimeMode !== thread.runtimeMode) {
-      const saved = await input.setRuntimeMode({
-        environmentId,
-        input: { threadId: thread.id, runtimeMode, createdAt },
-      });
-      if (saved._tag === "Failure") return saved;
-    }
+    const unsaved = await savePickedMode(input);
+    if (unsaved !== null) return unsaved;
     if (interactionMode !== thread.interactionMode) {
       const saved = await input.setInteractionMode({
         environmentId,
@@ -72,6 +95,7 @@ export async function resumeThread<E>(input: {
       },
     });
     if (continued._tag === "Failure" || !input.queueHeld) return continued;
+    return input.resumeQueue({ environmentId, input: { threadId: thread.id } });
   }
-  return input.resumeQueue({ environmentId, input: { threadId: thread.id } });
+  return resumeHeldQueue(input);
 }

@@ -11,6 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { resumeHeldQueue } from "@t3tools/client-runtime/state/resume-thread";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -48,6 +49,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -167,8 +169,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-  const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+  const resumeQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
+    reportFailure: false,
+  });
+  const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, {
+    label: "save permission mode",
     reportFailure: false,
   });
   const [resuming, setResuming] = useState(false);
@@ -284,12 +290,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             label={gt`Resume queue`}
             disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
-              if (workspaceMissing || busyRef.current) return;
+              if (workspaceMissing || busyRef.current || threadShell === null) return;
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
-                ...target,
-                input: { threadId: target.threadId },
+                thread: threadShell,
+                runtimeMode:
+                  getComposerDraftSnapshot(threadKey).runtimeMode ?? threadShell.runtimeMode,
+                createdAt: new Date().toISOString(),
+                setRuntimeMode,
+                resumeQueue,
               });
               busyRef.current = false;
               setResuming(false);

@@ -7,7 +7,7 @@ import {
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
+import { resumeHeldQueue, resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -86,6 +86,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   type ComposerSettings,
+  composerSettingsAtom,
   setComposerModelSelection,
   selectThreadModel,
   threadEnvironment,
@@ -221,9 +222,17 @@ export async function resumeThreadRun(ref: ThreadRef, picks: ComposerSettings) {
 }
 
 export async function resumeQueue(ref: ThreadRef) {
-  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
-    environmentId: ref.environmentId,
-    input: { threadId: ref.threadId },
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  if (thread === null) return null;
+  const { runtimeMode } = thread.projection.thread;
+  const result = await resumeHeldQueue({
+    thread: { environmentId: ref.environmentId, id: ref.threadId, runtimeMode },
+    runtimeMode: appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ?? runtimeMode,
+    createdAt: new Date().toISOString(),
+    setRuntimeMode: (request) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, request),
+    resumeQueue: (request) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, request),
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
