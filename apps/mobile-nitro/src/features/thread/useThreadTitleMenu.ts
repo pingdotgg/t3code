@@ -18,7 +18,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
@@ -91,9 +91,14 @@ export function useThreadTitleMenu(
   };
   const leave = (action: "archive" | "delete") => {
     const state = navigation.getState();
-    const routes = routesAfterThreadRemoval(state.routes, ref, action, (threadId) =>
-      appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })),
-    );
+    const routes = routesAfterThreadRemoval(state.routes, ref, action, (threadId) => {
+      const target = { environmentId, threadId };
+      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
+      if (shell || action !== "delete") return shell;
+      const detail = environmentThreadDetails.threadAtom(target);
+      if (!appAtomRegistry.getNodes().has(detail)) return null;
+      return appAtomRegistry.get(detail)?.projection.thread ?? null;
+    });
     if (routes?.length) navigation.reset({ ...state, index: routes.length - 1, routes });
   };
   const run: Record<ThreadTitleRowAction, () => unknown> = {

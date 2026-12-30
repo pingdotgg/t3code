@@ -26,7 +26,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { leaveRemovedThread } from "../../lib/android-workspace-navigation";
 import { useNowAfter } from "../../lib/clock";
@@ -150,9 +150,14 @@ export function ThreadHeader(props: {
     const ref = { environmentId, threadId: thread.id };
 
     const leave = (action: "archive" | "delete") =>
-      leaveRemovedThread(navigation, ref, action, (threadId) =>
-        appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })),
-      );
+      leaveRemovedThread(navigation, ref, action, (threadId) => {
+        const target = { environmentId, threadId };
+        const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(target));
+        if (shell || action !== "delete") return shell;
+        const detail = environmentThreadDetails.threadAtom(target);
+        if (!appAtomRegistry.getNodes().has(detail)) return null;
+        return appAtomRegistry.get(detail)?.projection.thread ?? null;
+      });
     const regenerating = thread.titleRegeneration != null;
     const never = thread.autoSettleDisabledAt != null;
     const rowActions = {
