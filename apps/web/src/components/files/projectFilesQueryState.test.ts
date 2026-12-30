@@ -18,7 +18,7 @@ vi.mock("~/rpc/atomRegistry", async () => {
     }),
   };
 });
-import { clearEnvironmentFileDrafts } from "./fileDraftStorage";
+import { clearEnvironmentFileDrafts } from "./environmentFileDrafts";
 import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
@@ -82,6 +82,15 @@ describe("project files queries", () => {
     });
     // Saved text must not come back from an old copy.
     expect(storage.length).toBe(0);
+
+    // A decision to overwrite is not asked for again unless its save turns out not to have landed.
+    updateUnsavedProjectFile(environmentId, "/repo", "convex.json", { replaces: null });
+    storeUnsavedProjectFiles(storage, () => null);
+    restoreUnsavedProjectFiles(storage);
+    expect(draft()).toMatchObject({
+      changedOnDisk: false,
+      replaces: [fileContentRevision("mine")],
+    });
 
     storeUnsavedProjectFiles(storage, () => null);
     clearEnvironmentFileDrafts(environmentId, storage);

@@ -57,7 +57,7 @@ import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
-import { clearEnvironmentFileDrafts } from "../components/files/fileDraftStorage";
+import { clearEnvironmentFileDrafts } from "../components/files/environmentFileDrafts";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";

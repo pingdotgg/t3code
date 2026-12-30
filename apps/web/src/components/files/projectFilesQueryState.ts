@@ -18,18 +18,18 @@ import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
-import type {
-  OptimisticProjectFile,
-  OptimisticProjectFileTarget,
-} from "@t3tools/client-runtime/state/projects";
+import type { OptimisticProjectFileTarget } from "@t3tools/client-runtime/state/projects";
+import {
+  isProjectFileDraftUnsaved,
+  projectFileDraftToStore,
+  storeProjectFileDraft,
+  takeStoredProjectFileDrafts,
+  type UnsavedProjectFile,
+} from "@t3tools/client-runtime/state/project-file-drafts";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
-import {
-  onEnvironmentFileDraftsCleared,
-  storeFileDraft,
-  takeStoredFileDrafts,
-} from "./fileDraftStorage";
+import { onEnvironmentFileDraftsCleared } from "./environmentFileDrafts";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -157,8 +157,6 @@ export function getProjectFileContents(
   return data?.exists === false ? undefined : data?.contents;
 }
 
-type UnsavedProjectFile = OptimisticProjectFile & { readonly saved: false };
-
 export function getUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
@@ -182,55 +180,37 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Every draft, and whether its text is not on disk, going by the finished saves. */
 const projectFileDrafts = () =>
   [...unsavedFileMounts].flatMap(([atom, { target }]) => {
     const file = appAtomRegistry.get(atom);
-    if (file?.saved !== false) return [];
-    // An edit taken back leaves the text the file already holds.
-    const revision = fileContentRevision(file.data.contents);
-    const isFileText =
-      !file.changedOnDisk &&
-      !!file.replaces?.length &&
-      file.replaces.every((replaced) => replaced === revision);
-    return [{ target, file, revision, isUnsaved: !isFileText }];
+    return file?.saved === false ? [{ target, file }] : [];
   });
 
 /** Whether a file has typed text that is not on disk. */
 export const hasUnsavedProjectFile = (): boolean =>
-  projectFileDrafts().some(({ isUnsaved }) => isUnsaved);
+  projectFileDrafts().some(({ file }) => isProjectFileDraftUnsaved(file));
 
-/**
- * Keeps unsaved text for the next start, for a page that closes without asking.
- * `olderDraftBeingWritten` is the text a running save sends that the draft has since replaced.
- */
+/** Keeps unsaved text for the next start, for a page that closes without asking. */
 export function storeUnsavedProjectFiles(
   storage: Storage,
   olderDraftBeingWritten: (target: OptimisticProjectFileTarget) => string | null,
 ): void {
-  for (const { target, file, revision, isUnsaved } of projectFileDrafts()) {
-    const older = olderDraftBeingWritten(target);
-    // An edit taken back still has to replace the older text once that save lands.
-    if (!isUnsaved && older === null) continue;
-    storeFileDraft(storage, {
-      ...target,
-      contents: file.data.contents,
-      // Saves sent before closing may still arrive, and are not somebody else's change.
-      replaces: [
-        ...new Set([
-          ...(file.replaces ?? []),
-          ...(older === null ? [] : [fileContentRevision(older)]),
-          revision,
-        ]),
-      ],
-      changedOnDisk: file.changedOnDisk,
-    });
+  for (const { target, file } of projectFileDrafts()) {
+    const draft = projectFileDraftToStore(target, file, olderDraftBeingWritten(target));
+    if (draft === null) continue;
+    storeProjectFileDraft(storage, draft, (error) =>
+      console.error("Could not keep an unsaved file.", error),
+    );
   }
 }
 
 /** Brings back what the last page stored; opening such a file saves it or asks which text to keep. */
 export function restoreUnsavedProjectFiles(storage: Storage): void {
-  for (const { contents, replaces, changedOnDisk, ...target } of takeStoredFileDrafts(storage)) {
+  const drafts = takeStoredProjectFileDrafts(storage, (error) =>
+    console.error("Could not read an unsaved file.", error),
+  );
+  for (const draft of drafts) {
+    const { contents, replaces, changedOnDisk, ...target } = draft;
     setUnsavedFile(target, {
       saved: false,
       replaces,
