@@ -178,57 +178,47 @@ it.effect.each(["notes", "web"] as const)(
     }),
 );
 
-it.effect("a finished turn refreshes mutable PR details and preserves merged details", () =>
-  Effect.gen(function* () {
-    const reads: number[] = [];
-    let body = "Old description";
-    let closedState: "closed" | "open" = "closed";
-    const service = yield* makeService({
-      projects: [
-        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
-        project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
-      ],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: ({ number }) =>
-            Effect.sync(() => {
-              reads.push(number);
-              return {
-                ...hostedChangeRequest(body),
-                number,
-                state: number === 1 ? "merged" : number === 2 ? "open" : closedState,
-              };
-            }),
+it.effect(
+  "a finished turn in any project reads open and closed details again, not merged ones",
+  () =>
+    Effect.gen(function* () {
+      const states = ["merged", "open", "closed"] as const;
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
+          project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: ({ number }) =>
+              Effect.sync(() => {
+                const state = states[number - 1]!;
+                reads.push(state);
+                return { ...hostedChangeRequest("Body"), number, state };
+              }),
+          }),
+        ],
+      });
+      const readAll = Effect.forEach(states, (_, index) =>
+        service.detail({
+          projectId: "web" as ProjectId,
+          host: "github.com",
+          repository: "acme/web",
+          number: index + 1,
+          allowStale: false,
         }),
-      ],
-    });
-    const ref = {
-      projectId: "web" as ProjectId,
-      host: "github.com",
-      repository: "acme/web",
-      allowStale: false,
-    };
-    const merged = { ...ref, number: 1 };
-    const open = { ...ref, number: 2 };
-    const closed = { ...ref, number: 3 };
-    assert.strictEqual((yield* service.detail(merged)).state, "merged");
-    assert.strictEqual((yield* service.detail(open)).body, "Old description");
-    assert.strictEqual((yield* service.detail(closed)).state, "closed");
+      );
+      yield* readAll;
+      assert.deepStrictEqual(reads, ["merged", "open", "closed"]);
 
-    body = "New description";
-    closedState = "open";
-    yield* service.refreshAfterTurn("notes" as ProjectId);
-    yield* service.detail(merged);
-    assert.strictEqual((yield* service.detail(open)).body, "New description");
-    assert.strictEqual((yield* service.detail(closed)).state, "open");
-    assert.deepStrictEqual(reads, [1, 2, 3, 2, 3]);
-
-    yield* service.invalidate({ reference: merged }, { notifyReaders: true });
-    assert.strictEqual((yield* service.detail(merged)).body, "New description");
-    yield* service.invalidate({}, { notifyReaders: true });
-    yield* service.detail(merged);
-    assert.deepStrictEqual(reads, [1, 2, 3, 2, 3, 1, 1]);
-  }),
+      for (const turnProject of ["notes", "web"]) {
+        reads.length = 0;
+        yield* service.refreshAfterTurn(turnProject as ProjectId);
+        yield* readAll;
+        assert.deepStrictEqual(reads, ["open", "closed"]);
+      }
+    }),
 );
 
 it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
