@@ -27,7 +27,6 @@ import { m as mNow, type MessageResolver, useMessages } from "../../i18n/message
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -216,18 +215,6 @@ export function PullRequestReviewersScreen() {
                     selected={requested}
                     disabled={!allowed}
                     leading={<Avatar actor={person} size={32} />}
-                    trailing={
-                      requested ? (
-                        <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <Text fontSize={12} color={theme.muted}>
-                            {m(msg({ context: "reviewer state" })`Requested`)}
-                          </Text>
-                          <Icon name="checkmark" size={14} color={theme.icon} />
-                        </View>
-                      ) : (
-                        <Icon name="plus" size={16} color={theme.iconMuted} />
-                      )
-                    }
                     onPress={() =>
                       setDraft((current) =>
                         toggleSelection(current, id, person, person.isRequested),

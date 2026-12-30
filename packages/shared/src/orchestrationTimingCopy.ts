@@ -30,6 +30,19 @@ export function formatLiveDuration(
   return resolve(msg`${{ seconds: format.format(tenths / 10) }}s`);
 }
 
+export function formatWholeSecondsDuration(
+  durationMs: number,
+  resolve: M = mSource,
+  locale?: string,
+): string {
+  const totalSeconds =
+    Number.isFinite(durationMs) && durationMs > 0 ? Math.floor(durationMs / 1_000) : 0;
+  if (totalSeconds < 60) {
+    return resolve(msg`${{ seconds: formatDurationNumber(totalSeconds, locale) }}s`);
+  }
+  return formatDuration(totalSeconds * 1_000, resolve, locale);
+}
+
 /** @public */
 export function formatDuration(durationMs: number, resolve: M = mSource, locale?: string): string {
   const n = (value: number) => formatDurationNumber(value, locale);
