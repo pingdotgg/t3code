@@ -495,8 +495,17 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         step("failed", 3, { status: "failed" }),
         step("page", 4, { output: { htmlRender: { attachmentId: "page" } } }),
         step("recording", 5, { toolName: "mcp__t3-code__preview_recording_stop" }),
+        step("artifact", 6, {
+          toolName: "Artifact",
+          input: { file_path: "report.html" },
+          output: {
+            artifact_id: "report",
+            title: "Report",
+            url: "https://claude.ai/artifact/report",
+          },
+        }),
         turnItemUpdatedEvent(`event:${id}:answer`, {
-          ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 6 }),
+          ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 7 }),
           type: "assistant_message",
           messageId: MessageId.make(`message:${id}`),
           text: "Done",
@@ -547,7 +556,11 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         makeRun(working, RunId.make("run:working"), now, { status: "running" }),
       ),
     ]);
-    const all = ["read", "unnamed", "failed", "page", "recording", "answer"];
+    const sql = yield* SqlClient.SqlClient;
+    // Threads written before artifact tracking have no persistent output flag.
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET inline_work_output = 0
+      WHERE turn_item_id LIKE '%/artifact'`;
+    const all = ["read", "unnamed", "failed", "page", "recording", "artifact", "answer"];
     const kept = all.slice(2);
     const remaining = Effect.forEach(
       ["child", "main", "side", "working", "forked", "native"],

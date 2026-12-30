@@ -1694,6 +1694,8 @@ export const t3Default = (
     };
   };
   switch (name) {
+    case "remove_thread_artifact":
+      return { wasListed: true };
     case "t3_thread_launch":
       return newThread(input, input.message);
     case "create_threads":

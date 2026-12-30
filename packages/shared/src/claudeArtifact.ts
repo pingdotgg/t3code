@@ -14,6 +14,11 @@ const PUBLISH_TOOL_NAMES: ReadonlySet<string> = new Set([
   "mcp__claude-artifacts__edit_version",
   "mcp__claude-artifacts__create_from_type",
 ]);
+export const CLAUDE_ARTIFACT_TOOL_NAMES = [
+  BUILT_IN_TOOL_NAME,
+  DELETE_TOOL_NAME,
+  ...PUBLISH_TOOL_NAMES,
+] as const;
 const DELETE_SLUG = /^[\w-]+$/;
 
 function readText(value: unknown): string {

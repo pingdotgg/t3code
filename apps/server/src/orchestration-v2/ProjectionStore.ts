@@ -1,4 +1,4 @@
-import { claudeArtifactChange } from "@t3tools/shared/claudeArtifact";
+import { CLAUDE_ARTIFACT_TOOL_NAMES, claudeArtifactChange } from "@t3tools/shared/claudeArtifact";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
@@ -14313,8 +14313,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ON item.thread_id = wanted.value
               AND item.type = 'dynamic_tool' AND item.status = 'completed'
           WHERE CASE WHEN json_valid(item.payload_json) THEN
-            json_extract(item.payload_json, '$.toolName') = 'Artifact'
-              OR json_extract(item.payload_json, '$.toolName') GLOB 'mcp__claude-artifacts__*'
+            json_extract(item.payload_json, '$.toolName') IN ${sql.in(CLAUDE_ARTIFACT_TOOL_NAMES)}
             ELSE 0 END
           ORDER BY COALESCE(json_extract(item.payload_json, '$.completedAt'), item.updated_at),
             item.ordinal, item.turn_item_id
