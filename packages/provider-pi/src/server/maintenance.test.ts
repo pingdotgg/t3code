@@ -44,7 +44,7 @@ const resolveStandalone = Effect.fn(function* (
 
 it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "offers a wrapper's self-update unless it launches a project's Pi",
+    "offers a wrapper's self-update unless it only launches a project's Pi",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -74,6 +74,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         assert.deepEqual(configured.update?.args, selfUpdate);
         for (const command of [
           `echo "Ignoring /work/app/${cli}" >&2\nexec node /opt/node/lib/${cli}`,
+          `export PI_SELF_UPDATE_COMMAND=my-updater\nexec node "/work/my app/${cli}"`,
           `exec bun "$HOME/.bun/install/global/${cli}"`,
           `exec node "$PI_ROOT/${cli}"`,
         ]) {

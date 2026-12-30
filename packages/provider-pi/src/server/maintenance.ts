@@ -52,15 +52,14 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
 );
 
 /**
- * Whether a wrapper script's only `exec` runs a Pi in a project's node_modules, which
- * `pi update --self` refuses. Pi does update global installs behind a wrapper: npm keeps them in
- * `lib/node_modules`, and pnpm, bun and Yarn under a `global` folder. A folder the script computes
- * could be either.
+ * Whether a wrapper script does nothing but `exec` a Pi in a project's node_modules, which
+ * `pi update --self` refuses. Any other command could configure Pi's updater or pick another Pi.
+ * Pi does update global installs behind a wrapper: npm keeps them in `lib/node_modules`, and pnpm,
+ * bun and Yarn under a `global` folder. A folder the script computes could be either.
  */
 const launchesProjectInstall = (script: string) => {
-  if (script.match(/\bexec\b/g)?.length !== 1) return false;
   const launch =
-    /^[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))/m.exec(
+    /^#!.*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))/.exec(
       script,
     );
   const target = launch?.[1] ?? launch?.[2] ?? launch?.[3] ?? "";
