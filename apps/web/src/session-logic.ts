@@ -24,8 +24,8 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { nodesKeepAttempts } from "@t3tools/client-runtime/work-log/attempt-nodes";
 import {
-  affectsStoppedEdits,
-  editsStoppedBeforeApproval,
+  createStoppedEditLookup,
+  stoppedEditsBeforeApproval,
 } from "@t3tools/client-runtime/work-log/stopped-edits";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -572,6 +572,7 @@ export interface TimelineEntriesProjection {
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
   reusableWorkEntries?: ReadonlyMap<OrchestrationV2ProjectedTurnItem, WorkLogEntry>,
+  isStoppedBeforeApproval = createStoppedEditLookup(input.visibleTurnItems),
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
@@ -606,8 +607,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
-  let stoppedEditIds: ReadonlySet<TurnItemId> | undefined;
-  for (const row of input.visibleTurnItems) {
+  for (const [index, row] of input.visibleTurnItems.entries()) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
@@ -775,13 +775,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
-    let stoppedBeforeApproval = false;
-    if (item.type === "file_change" && affectsStoppedEdits(item)) {
-      stoppedEditIds ??= editsStoppedBeforeApproval(
-        input.visibleTurnItems.map((visible) => visible.item),
-      );
-      stoppedBeforeApproval = stoppedEditIds.has(item.id);
-    }
+    const stoppedBeforeApproval = isStoppedBeforeApproval(index);
     const reusable = reusableWorkEntries?.get(row);
     entries.push({
       id: item.id,
@@ -995,9 +989,6 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
-    // Whether a stopped edit ran depends on its approval, which is another row.
-    !affectsStoppedEdits(previousItem.item) &&
-    !affectsStoppedEdits(item.item) &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
       mcpAppFromToolItem(previousItem.item) === undefined) &&
@@ -1051,7 +1042,6 @@ function reuseTimelineEntries(
       .slice(before.visibleTurnItems.length)
       .some(
         ({ item }) =>
-          affectsStoppedEdits(item) ||
           (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
           (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
       )
@@ -1061,7 +1051,7 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem
   >();
-  const changedItems: OrchestrationV2ProjectedTurnItem[] = [];
+  const changedIndexes = new Set<number>();
   for (let index = 0; index < before.visibleTurnItems.length; index += 1) {
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
@@ -1075,18 +1065,34 @@ function reuseTimelineEntries(
       continue;
     }
     if (!canRederiveInPlace(input, previousItem, item)) return null;
-    changedItems.push(item);
+    changedIndexes.add(index);
+    for (const edit of stoppedEditsBeforeApproval(input.visibleTurnItems, index)) {
+      changedIndexes.add(edit);
+    }
   }
+  const appendedAt = before.visibleTurnItems.length;
+  for (let index = appendedAt; index < input.visibleTurnItems.length; index += 1) {
+    for (const edit of stoppedEditsBeforeApproval(input.visibleTurnItems, index)) {
+      if (edit < appendedAt) changedIndexes.add(edit);
+    }
+  }
+  const isStoppedBeforeApproval = createStoppedEditLookup(input.visibleTurnItems);
+  const rederivedIndexes = [...changedIndexes];
+  const changedItems = rederivedIndexes.map((index) => input.visibleTurnItems[index]!);
   // One batch keeps the attempt/node/plan lookups to a single build.
   const rederived =
     changedItems.length === 0
       ? []
-      : deriveTimelineEntriesFromVisibleTurnItems({
-          ...input,
-          visibleTurnItems: changedItems,
-          optimisticMessages: [],
-          anchoredMessages: [],
-        });
+      : deriveTimelineEntriesFromVisibleTurnItems(
+          {
+            ...input,
+            visibleTurnItems: changedItems,
+            optimisticMessages: [],
+            anchoredMessages: [],
+          },
+          undefined,
+          (index) => isStoppedBeforeApproval(rederivedIndexes[index]!),
+        );
   if (
     rederived.length !== changedItems.length ||
     rederived.some((entry, index) => entry.id !== changedItems[index]!.item.id)
@@ -1122,10 +1128,11 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
+      ...deriveTimelineEntriesFromVisibleTurnItems(
+        { ...input, visibleTurnItems: input.visibleTurnItems.slice(appendedAt) },
+        undefined,
+        (index) => isStoppedBeforeApproval(appendedAt + index),
+      ),
     );
   }
   return entries;

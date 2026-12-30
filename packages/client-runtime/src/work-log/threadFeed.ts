@@ -56,7 +56,7 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
 } from "./presentation.ts";
-import { affectsStoppedEdits, editsStoppedBeforeApproval } from "./stoppedEdits.ts";
+import { createStoppedEditLookup, stoppedEditsBeforeApproval } from "./stoppedEdits.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpToolDefinition,
@@ -3534,7 +3534,6 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
-  readonly stoppedEditIds: ReadonlySet<TurnItemId>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3662,7 +3661,6 @@ export function buildThreadFeed(
   // before its provider started has no such row, so it keeps the interrupted one.
   const compactPromptRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
-  const stoppedEditItems: OrchestrationV2TurnItem[] = [];
   for (let i = 0; i < visibleTurnItems.length; i += 1) {
     const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
@@ -3680,11 +3678,8 @@ export function buildThreadFeed(
       compactPromptRunIds.add(item.runId);
     } else if (item.type === "compaction" && item.runId !== null) {
       compactedRunIds.add(item.runId);
-    } else if (affectsStoppedEdits(item)) {
-      stoppedEditItems.push(item);
     }
   }
-  const stoppedEditIds = editsStoppedBeforeApproval(stoppedEditItems);
 
   let restartIndex = -1;
   if (
@@ -3694,12 +3689,18 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     nodesKeepAttempts(previous.nodes, options?.nodes, previous.rows) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
-    setsEqual(previous.stoppedEditIds, stoppedEditIds)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
-    const firstChanged =
+    let firstChanged =
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
       firstChangedIndex(previous.rows, visibleTurnItems);
+    // A cancelled approval changes what an earlier edit in its turn says.
+    for (let row = firstChanged; row < visibleTurnItems.length; row += 1) {
+      if (visibleTurnItems[row]!.item.type === "user_message") break;
+      if (visibleTurnItems[row] === previous.rows[row]) continue;
+      const earliest = stoppedEditsBeforeApproval(visibleTurnItems, row).at(-1);
+      if (earliest !== undefined) firstChanged = Math.min(firstChanged, earliest);
+    }
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3716,6 +3717,7 @@ export function buildThreadFeed(
 
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
+  const isStoppedBeforeApproval = createStoppedEditLookup(visibleTurnItems);
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
@@ -3744,7 +3746,7 @@ export function buildThreadFeed(
     }
     const attemptId = resolveAttemptId(item);
     const cached = projectedEntriesCache.get(row);
-    const stoppedBeforeApproval = stoppedEditIds.has(item.id);
+    const stoppedBeforeApproval = isStoppedBeforeApproval(index);
     if (
       cached?.attemptId === attemptId &&
       cached.locale === locale &&
@@ -3948,7 +3950,6 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
-            stoppedEditIds,
             feed,
             restarts,
           };

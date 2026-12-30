@@ -1,5 +1,8 @@
 import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 
 type FileChange = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
 
@@ -9,9 +12,22 @@ function isStoppedEdit(item: OrchestrationV2TurnItem): item is FileChange {
   );
 }
 
-/** Whether `item` can change what {@link editsStoppedBeforeApproval} returns. */
-export function affectsStoppedEdits(item: OrchestrationV2TurnItem): boolean {
-  return isStoppedEdit(item) || (item.type === "approval_request" && item.status === "cancelled");
+function isCancelledApproval(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "approval_request" && item.status === "cancelled";
+}
+
+/** The paths an approval prompt names: one per line, or the `path` of a tool input shown as JSON. */
+function promptPaths(prompt: string): ReadonlyArray<string> {
+  if (!prompt.startsWith("{")) return prompt.split("\n");
+  // Long inputs are cut, so the prompt as a whole may not parse.
+  const literal = /^ {2}"(?:path|file_path)": (".*"),?$/m.exec(prompt)?.[1];
+  if (literal === undefined) return [];
+  try {
+    // Pi drops a leading @ before it opens the file.
+    return [String(JSON.parse(literal)).replace(/^@/, "")];
+  } catch {
+    return [];
+  }
 }
 
 /** `asked` is a path, or `folder/*` when the approval is for a folder outside the project. */
@@ -32,7 +48,7 @@ function namesNoFile(edit: FileChange): boolean {
 }
 
 /** Edits that never ran, because the turn stopped while their approval was still waiting. */
-export function editsStoppedBeforeApproval(
+function editsStoppedBeforeApproval(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): ReadonlySet<TurnItemId> {
   const stopped = new Set<TurnItemId>();
@@ -53,14 +69,56 @@ export function editsStoppedBeforeApproval(
         : candidates.find((candidate) => candidate.nativeItemRef?.nativeId === nativeId);
     // Some providers give the approval an id of its own; its prompt then lists the paths.
     if (edit === undefined && approval.requestKind === "file-change") {
-      const asked = approval.prompt?.split("\n") ?? [];
+      const asked = promptPaths(approval.prompt ?? "{");
       const earlier = candidates.filter((candidate) => candidate.ordinal < approval.ordinal);
       edit =
         earlier.findLast((candidate) =>
           asked.some((path) => approvalCoversFile(path, candidate.fileName)),
-        ) ?? (earlier.length === 1 ? earlier.find(namesNoFile) : undefined);
+        ) ??
+        (earlier.length === 1
+          ? earlier.find((candidate) => asked.length === 0 || namesNoFile(candidate))
+          : undefined);
     }
     if (edit) stopped.add(edit.id);
   }
   return stopped;
+}
+
+type Rows = ReadonlyArray<Pick<OrchestrationV2ProjectedTurnItem, "item">>;
+
+/** The rows around `index` up to the user messages on either side; `end` is exclusive. */
+function turnBounds(rows: Rows, index: number): { readonly start: number; readonly end: number } {
+  let start = index;
+  while (start > 0 && rows[start - 1]!.item.type !== "user_message") start -= 1;
+  let end = index + 1;
+  while (end < rows.length && rows[end]!.item.type !== "user_message") end += 1;
+  return { start, end };
+}
+
+/**
+ * Whether the row at an index is an edit that never ran. Only a stopped edit reads other rows, and
+ * only those of its own turn, once per turn.
+ */
+export function createStoppedEditLookup(rows: Rows): (index: number) => boolean {
+  let turn = { start: 0, end: 0 };
+  let stopped: ReadonlySet<TurnItemId> = new Set();
+  return (index) => {
+    const { item } = rows[index]!;
+    if (!isStoppedEdit(item)) return false;
+    if (index < turn.start || index >= turn.end) {
+      turn = turnBounds(rows, index);
+      stopped = editsStoppedBeforeApproval(rows.slice(turn.start, turn.end).map((row) => row.item));
+    }
+    return stopped.has(item.id);
+  };
+}
+
+/** Stopped edits that the row at `index` can settle: none unless it is a cancelled approval. */
+export function stoppedEditsBeforeApproval(rows: Rows, index: number): ReadonlyArray<number> {
+  const edits: number[] = [];
+  if (!isCancelledApproval(rows[index]!.item)) return edits;
+  for (let row = index - 1; row >= 0 && rows[row]!.item.type !== "user_message"; row -= 1) {
+    if (isStoppedEdit(rows[row]!.item)) edits.push(row);
+  }
+  return edits;
 }

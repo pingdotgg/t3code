@@ -1105,6 +1105,49 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Tried to change 1 file");
   });
 
+  it("matches Pi's JSON approval prompt after the approval settles behind a cached prefix", () => {
+    const at = "2026-06-20T00:00:04.000Z";
+    const ref = (nativeId: string) => ({
+      driver: ProviderDriverKind.make("pi"),
+      nativeId,
+      strength: "strong" as const,
+    });
+    const edit: OrchestrationV2TurnItem = {
+      ...base("pi-edit", at, 3),
+      type: "file_change",
+      status: "interrupted",
+      nativeItemRef: ref("call-1"),
+      fileName: "notes.txt",
+    };
+    const reply: OrchestrationV2TurnItem = {
+      ...base("pi-reply", at, 4),
+      type: "assistant_message",
+      messageId: MessageId.make("pi-reply"),
+      text: "Writing it now.",
+      streaming: false,
+    };
+    const approval: OrchestrationV2TurnItem = {
+      ...base("pi-approval", at, 5),
+      type: "approval_request",
+      status: "waiting",
+      nativeItemRef: ref("ui-2"),
+      requestId: RuntimeRequestId.make("pi-approval"),
+      requestKind: "file-change",
+      prompt: JSON.stringify({ path: "notes.txt", content: "goodbye" }, null, 2),
+    };
+    const settled = [projected(edit, 0), projected(reply, 1)];
+    const cache = createThreadFeedCache();
+    const summary = (status: "waiting" | "cancelled") => {
+      const feed = buildThreadFeed([...settled, projected({ ...approval, status }, 2)], { cache });
+      const activity = feed
+        .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+        .find((candidate) => candidate.projectedItem.item.id === edit.id)!;
+      return summarizeToolGroup([activity.workEntry]).summary;
+    };
+    expect(summary("waiting")).toBe("Changed 1 file");
+    expect(summary("cancelled")).toBe("Tried to change 1 file");
+  });
+
   it("labels a running command without command text by its status", () => {
     const item: OrchestrationV2TurnItem = {
       ...base("commandless", "2026-06-20T00:00:02.000Z", 1),

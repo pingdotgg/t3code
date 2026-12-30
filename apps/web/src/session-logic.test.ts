@@ -1118,11 +1118,16 @@ describe("native provider presentation in the v2 timeline", () => {
     const input = { visibleTurnItems: [editRow, visible(approval)], optimisticMessages: [] };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
     expect(previous.entries[0]).not.toHaveProperty("entry.stoppedBeforeApproval");
-    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-      { ...input, visibleTurnItems: [editRow, visible({ ...approval, status: "cancelled" })] },
-      previous,
-    );
+    const cancelled = visible({ ...approval, status: "cancelled" });
+    const settled = { ...input, visibleTurnItems: [editRow, cancelled] };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(settled, previous);
     expect(next.entries[0]).toHaveProperty("entry.stoppedBeforeApproval", true);
+    const editOnly = { ...input, visibleTurnItems: [editRow] };
+    const appended = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      settled,
+      deriveTimelineEntriesFromVisibleTurnItemsWithState(editOnly),
+    );
+    expect(appended.entries).toEqual(next.entries);
   });
 
   it("excludes checkpoint-only work from the timeline", () => {
