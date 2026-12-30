@@ -37,6 +37,34 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
     ]);
   });
 
+  it("keeps code spans in a list below a line of inline HTML", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      "<b>Fixes</b>\n\n- Keep `<style>` and `Promise<void>`",
+      "1.2.3",
+      "latest",
+    );
+    expect(result.releaseNotes[0]?.items).toEqual(["Keep `<style>` and `Promise<void>`", "Fixes"]);
+  });
+
+  it("reads backticks in a rendered generated summary as text", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "<p><strong>v1.2.4</strong> · 2 changes from 1 contributor</p>",
+        "<ul>",
+        '<li><strong>Terminal shortcut.</strong> Press <code class="notranslate">`</code> to open the terminal and <code class="notranslate">`</code> again to close it.</li>',
+        "</ul>",
+        "<details>",
+        "<summary>Full changelog</summary>",
+        "</details>",
+      ].join("\n"),
+      "1.2.4",
+      "latest",
+    );
+    expect(result.releaseNotes[0]?.items).toEqual([
+      "**Terminal shortcut.** Press ` to open the terminal and ` again to close it.",
+    ]);
+  });
+
   it.each([
     ["Press ` to open.<br>Press ` to close.", ["Press ` to close.", "Press ` to open."]],
     ["Press ` to <b>open</b> and ` to close.", ["Press ` to open and ` to close."]],

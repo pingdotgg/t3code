@@ -57,18 +57,20 @@ function decodeHtmlEntities(input: string): string {
 // The update feed sends rendered HTML, where a backtick is plain text. Release bodies are Markdown.
 const MARKDOWN_LINE = /^[ \t]*(?:[-*+]|#{1,6}|\d+[.)])[ \t]/m;
 const CODE_SPAN_BEFORE_TAG = /`[^`\n]*</;
+const TEXT_LINE_WITH_CODE_SPAN_BEFORE_TAG = /^(?![ \t]*<).*`[^`\n]*<.*$/gm;
 const CODE_SPAN = /(?<![`\\])(`+)[^`\n]+\1(?!`)/g;
 
 /** Escapes tag-like text in Markdown code spans, so that only decodeHtmlEntities touches it. */
-function protectCodeSpans(input: string, markdown: boolean): string {
-  if (!CODE_SPAN_BEFORE_TAG.test(input)) return input;
-  if (!markdown && (/^\s*<(?!!--)/.test(input) || !MARKDOWN_LINE.test(input))) return input;
-  return input.replace(CODE_SPAN, (span) => span.replaceAll("<", "&lt;"));
+function protectCodeSpans(input: string): string {
+  if (!CODE_SPAN_BEFORE_TAG.test(input) || !MARKDOWN_LINE.test(input)) return input;
+  return input.replace(TEXT_LINE_WITH_CODE_SPAN_BEFORE_TAG, (line) =>
+    line.replace(CODE_SPAN, (span) => span.replaceAll("<", "&lt;")),
+  );
 }
 
-function stripMarkup(input: string, generatedSummary = false): string {
+function stripMarkup(input: string, keepBold = false): string {
   const markdown = decodeHtmlEntities(
-    protectCodeSpans(input, generatedSummary)
+    protectCodeSpans(input)
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "\n- ")
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
@@ -77,7 +79,7 @@ function stripMarkup(input: string, generatedSummary = false): string {
       .replace(/<(?=[a-z!/])[^>]*>/gi, "")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
   );
-  return generatedSummary ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
+  return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
 function truncateReleaseNoteItem(item: string): string {
