@@ -137,7 +137,6 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
 const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
-/** The level for a draft that already had text when dictation began, floated above the composer. */
 export function ComposerDictationLevelPill(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
 }) {
@@ -165,6 +164,7 @@ function VoiceActionButton(props: {
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
+  readonly variant?: "ghost" | "secondary";
   readonly loading?: boolean;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
@@ -173,7 +173,11 @@ function VoiceActionButton(props: {
   const gt = useGT();
   const loading = props.loading === true;
   const touchIcon = useRef<AppSymbolName | null>(null);
-  const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
+  const secondary = props.variant === "secondary";
+  const iconSize = Math.round(
+    (props.size === "large" ? (secondary ? 20 : 24) : secondary ? 16 : 20) * scale,
+  );
+  const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
 
   return (
     <Pressable
@@ -206,12 +210,20 @@ function VoiceActionButton(props: {
       {props.loading ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
-        <SymbolView
-          name={props.icon}
-          size={iconSize}
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
+        <View
+          style={{ width: circleSize, height: circleSize }}
+          className={cn(
+            "items-center justify-center rounded-full",
+            secondary && "border border-secondary-border bg-secondary",
+          )}
+        >
+          <SymbolView
+            name={props.icon}
+            size={iconSize}
+            tintColorClassName={secondary ? "accent-secondary-foreground" : "accent-icon"}
+            type="monochrome"
+          />
+        </View>
       )}
     </Pressable>
   );
@@ -283,6 +295,7 @@ export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
+  readonly rawAudio?: boolean;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
@@ -320,10 +333,13 @@ export function ComposerDictationButton(props: {
             ? gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-              : gt`Start dictation`
+              : props.rawAudio
+                ? gt`Raw audio`
+                : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
+      variant={recording ? "secondary" : "ghost"}
       loading={busy}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={

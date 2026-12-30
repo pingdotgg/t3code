@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ChatAttachmentId } from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { formatThreadTitleContext } from "./threadTitleContext.ts";
+import { formatThreadTitleContext, VOICE_MESSAGE } from "./threadTitleContext.ts";
 
 describe("thread title context", () => {
   it.each([""])("keeps attachments without bootstrap text (%j)", (prefix) => {
@@ -23,6 +23,20 @@ describe("thread title context", () => {
       message: "",
       attachments: [],
     });
+  });
+
+  it("names a recorded voice message instead of its file", () => {
+    const file = (name: string) => ({
+      type: "file" as const,
+      id: ChatAttachmentId.make(name.replace(".wav", "")),
+      name,
+      mimeType: "audio/wav",
+      sizeBytes: 155_528,
+    });
+    const attachments = [file("recording-1734300000000.wav"), file("interview.wav")];
+    expect(formatThreadTitleContext([{ role: "user", text: "", attachments }]).message).toBe(
+      `USER:\n[Attachments: ${VOICE_MESSAGE}, interview.wav]`,
+    );
   });
 
   it("keeps a user's scope change despite long assistant output", () => {

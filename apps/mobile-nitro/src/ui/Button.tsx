@@ -38,9 +38,8 @@ export function Button(props: {
   const foreground = disabled ? theme.muted : colors.foreground;
   return (
     <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -51,7 +50,10 @@ export function Button(props: {
         paddingRight: props.compact ? 20 : 24,
         alignSelf: props.fullWidth ? "stretch" : "flex-start",
       }}
-      style={background === undefined ? {} : { background, cornerRadius: 22 }}
+      style={{
+        ...(background === undefined ? {} : { background, cornerRadius: 22 }),
+        ...(disabled ? { opacity: 0.5 } : {}),
+      }}
     >
       {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
       <Text
@@ -60,6 +62,34 @@ export function Button(props: {
         color={foreground}
         textAlign="center"
         layout={{ flexShrink: 1 }}
+      >
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The action at the end of a row: plain text, so the row stays the thing you read. */
+export function RowButton(props: {
+  readonly label: string;
+  /** The one thing to do next, such as Sign in; the rest stays quiet. */
+  readonly primary?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={disabled}
+      layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 12 }}
+      style={{ opacity: disabled ? 0.45 : 1 }}
+    >
+      <Text
+        fontSize={15}
+        color={props.primary === true ? theme.primaryText : theme.secondary}
+        numberOfLines={1}
       >
         {props.label}
       </Text>

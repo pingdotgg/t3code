@@ -1,10 +1,10 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
 import { PI_PROVIDER } from "./adapter.ts";
-import { type FakePiOptions, makeFakePi, makePiAdapter, pi } from "./fakePi.testkit.ts";
+import { type FakePiOptions, makeFakePi, makeFakePiAdapter, pi } from "./fakePi.testkit.ts";
 
 const CONTRACT_INSTANCE_ID = ProviderInstanceId.make("pi-contract");
 const CONTRACT_SESSION_FILE = "/fake/.pi/agent/sessions/--workspace--/contract.jsonl";
@@ -21,11 +21,11 @@ const makePiContractFake = Effect.fn("PiContract.makeFake")(function* (
     killExitsProcess: true,
     initialSessionFile: CONTRACT_SESSION_FILE,
   });
-  const adapter = yield* makePiAdapter(fake, { instanceId: CONTRACT_INSTANCE_ID });
+  const adapter = yield* makeFakePiAdapter(fake, { instanceId: CONTRACT_INSTANCE_ID });
   return { adapter, fake };
 });
 
-AdapterContract.suite("PiAdapterV2", {
+AdapterContract.suite("PiAdapter", {
   driver: PI_PROVIDER,
   defaultModel: "default",
   idle: () => makePiContractFake(),
@@ -84,7 +84,7 @@ AdapterContract.suite("PiAdapterV2", {
         }),
     }),
   usageLimitFailure: {
-    unsupported: "PiAdapterV2 classifies provider errors as provider_error rather than usage_limit",
+    unsupported: "PiAdapter classifies provider errors as provider_error rather than usage_limit",
   },
   transportCrashMidTurn: () =>
     Effect.gen(function* () {
@@ -107,7 +107,7 @@ AdapterContract.suite("PiAdapterV2", {
         adapter,
         phase: "ensureThread" as const,
         awaitHanging: Deferred.await(hanging),
-        timeoutAdvance: "16 seconds",
+        timeoutAdvance: "61 seconds",
       };
     }),
   steerTurn: () =>

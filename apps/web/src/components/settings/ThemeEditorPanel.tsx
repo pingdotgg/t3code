@@ -51,8 +51,8 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
@@ -259,7 +259,7 @@ function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
 }
 
-function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = m): string {
+function themeEditorRoleLabel(role: ThemeColorRole, resolve: MessageResolver = mSource): string {
   const family = getThemeEditorColorFamily(role);
   return family ? resolve(family.label) : getThemeRoleLabel(role, resolve);
 }
@@ -371,6 +371,10 @@ export function ThemeEditorPanel({
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
+  const [editedAppearances, setEditedAppearances] = useState<Record<ThemeAppearance, boolean>>({
+    light: false,
+    dark: false,
+  });
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
@@ -388,6 +392,7 @@ export function ThemeEditorPanel({
   const colorEditSnapshotRef = useRef<{
     colorsByAppearance: ThemeEditorColorsByAppearance;
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
+    editedAppearances: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
@@ -423,6 +428,7 @@ export function ThemeEditorPanel({
       // Open unmanaged themes in advanced mode to preserve imported or hand-tuned colors.
       setIsAdvanced(sourceTheme !== null && sourceTheme.managed !== true);
       setSimpleColorsDirtyByAppearance({ light: false, dark: false });
+      setEditedAppearances({ light: false, dark: false });
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
@@ -449,6 +455,18 @@ export function ThemeEditorPanel({
   // A merge keeps the target's CSS when this draft has none.
   const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
+  // A duplicate of the standard theme has a seed name but no definition; it has both palettes.
+  const sourceAppearances: ReadonlyArray<ThemeAppearance> = sourceTheme
+    ? getThemeModes(sourceTheme)
+    : seedName
+      ? ["light", "dark"]
+      : [];
+  const appearancesToSave = (["light", "dark"] as const).filter(
+    (appearance) =>
+      appearance === activeAppearance ||
+      sourceAppearances.includes(appearance) ||
+      editedAppearances[appearance],
+  );
 
   const appearanceLockReason = (appearance: ThemeAppearance): string | null => {
     if (editableAppearances && !editableAppearances.includes(appearance)) {
@@ -518,6 +536,7 @@ export function ThemeEditorPanel({
             : nextColors,
       };
     });
+    setEditedAppearances((current) => ({ ...current, [activeAppearance]: true }));
     if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
       setSimpleColorsDirtyByAppearance((current) => ({
         ...current,
@@ -533,6 +552,7 @@ export function ThemeEditorPanel({
     colorEditSnapshotRef.current = {
       colorsByAppearance,
       simpleColorsDirtyByAppearance,
+      editedAppearances,
       shouldRegenerateGuidedColors,
     };
   };
@@ -543,6 +563,7 @@ export function ThemeEditorPanel({
     if (!snapshot) return;
     setColorsByAppearance(snapshot.colorsByAppearance);
     setSimpleColorsDirtyByAppearance(snapshot.simpleColorsDirtyByAppearance);
+    setEditedAppearances(snapshot.editedAppearances);
     setShouldRegenerateGuidedColors(snapshot.shouldRegenerateGuidedColors);
   };
 
@@ -672,7 +693,7 @@ export function ThemeEditorPanel({
     };
     const showInspection = (inspection: ThemeElementInspection) => {
       hoverInspection = inspection;
-      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role));
+      showThemeInspectorHover(inspection, themeEditorRoleLabel(inspection.role, messages));
     };
     const handlePointerOver = (event: PointerEvent) => {
       const target = event.target;
@@ -740,7 +761,10 @@ export function ThemeEditorPanel({
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = null;
         if (hoverInspection) {
-          showThemeInspectorHover(hoverInspection, themeEditorRoleLabel(hoverInspection.role));
+          showThemeInspectorHover(
+            hoverInspection,
+            themeEditorRoleLabel(hoverInspection.role, messages),
+          );
         }
       });
     };
@@ -765,7 +789,7 @@ export function ThemeEditorPanel({
       if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
       clearThemeInspectorHover();
     };
-  }, [clearInspectorSelection, isInspecting, open, selectThemeRole]);
+  }, [clearInspectorSelection, isInspecting, open, selectThemeRole, messages]);
 
   const handleAdvancedChange = (checked: boolean) => {
     setIsAdvanced(checked);
@@ -775,18 +799,14 @@ export function ThemeEditorPanel({
     }
     if (!shouldRegenerateGuidedColors) return;
 
-    const managedAppearances: ReadonlyArray<ThemeAppearance> =
-      editingTheme && getThemeModes(editingTheme).length > 1
-        ? ["light", "dark"]
-        : [activeAppearance];
     setSimpleColorsDirtyByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) next[appearance] = true;
+      for (const appearance of appearancesToSave) next[appearance] = true;
       return next;
     });
     setColorsByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) {
+      for (const appearance of appearancesToSave) {
         next[appearance] = getManagedEditorColors(appearance, current[appearance]);
       }
       return next;
@@ -840,23 +860,28 @@ export function ThemeEditorPanel({
         }
         mergedAppearance = editedModes[0] ?? null;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                ...Object.fromEntries(editedModes.map((mode) => [mode, colorsForSave[mode]])),
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: {
+                ...mergeTarget.syntax,
+                ...Object.fromEntries(
+                  editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]]),
+                ),
+              },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: {
-              ...mergeTarget.syntax,
-              ...Object.fromEntries(editedModes.map((mode) => [mode, editingTheme.syntax?.[mode]])),
-            },
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
         retiredTheme = editingTheme;
@@ -865,19 +890,22 @@ export function ThemeEditorPanel({
         const baseAppearance = editingTheme.appearance;
         const variantAppearance = baseAppearance === "light" ? "dark" : "light";
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: editingTheme.id,
-            name,
-            appearance: baseAppearance,
-            colors: colorsForSave[baseAppearance],
-            ...(getThemeModes(editingTheme).length > 1
-              ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
-              : {}),
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: editingTheme.syntax,
-          }),
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: editingTheme.id,
+              name,
+              appearance: baseAppearance,
+              colors: colorsForSave[baseAppearance],
+              ...(getThemeModes(editingTheme).length > 1
+                ? { variants: { [variantAppearance]: colorsForSave[variantAppearance] } }
+                : {}),
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: editingTheme.syntax,
+            },
+            messages,
+          ),
           ...(editingTheme.collection ? { collection: editingTheme.collection } : {}),
         });
       } else if (mergeTarget) {
@@ -889,33 +917,43 @@ export function ThemeEditorPanel({
         }
         mergedAppearance = activeAppearance;
         savedTheme = updateCustomTheme({
-          ...parseThemeFile({
-            version: THEME_FILE_VERSION,
-            id: mergeTarget.id,
-            name: mergeTarget.label,
-            appearance: mergeTarget.appearance,
-            colors: mergeTarget.colors,
-            variants: {
-              ...mergeTarget.variants,
-              [activeAppearance]: colorsForSave[activeAppearance],
+          ...parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              id: mergeTarget.id,
+              name: mergeTarget.label,
+              appearance: mergeTarget.appearance,
+              colors: mergeTarget.colors,
+              variants: {
+                ...mergeTarget.variants,
+                [activeAppearance]: colorsForSave[activeAppearance],
+              },
+              ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: { ...mergeTarget.syntax, ...seedSyntax },
             },
-            ...(mergeTarget.managed === true && !isAdvanced ? { managed: true } : {}),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: { ...mergeTarget.syntax, ...seedSyntax },
-          }),
+            messages,
+          ),
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
+        const otherAppearance = activeAppearance === "light" ? "dark" : "light";
         savedTheme = installCustomTheme(
-          parseThemeFile({
-            version: THEME_FILE_VERSION,
-            name,
-            appearance: activeAppearance,
-            colors: colorsForSave[activeAppearance],
-            ...(isAdvanced ? {} : { managed: true }),
-            ...(cssForSave ? { css: cssForSave } : {}),
-            syntax: seedSyntax,
-          }),
+          parseThemeFile(
+            {
+              version: THEME_FILE_VERSION,
+              name,
+              appearance: activeAppearance,
+              colors: colorsForSave[activeAppearance],
+              ...(appearancesToSave.includes(otherAppearance)
+                ? { variants: { [otherAppearance]: colorsForSave[otherAppearance] } }
+                : {}),
+              ...(isAdvanced ? {} : { managed: true }),
+              ...(cssForSave ? { css: cssForSave } : {}),
+              syntax: sourceTheme?.syntax,
+            },
+            messages,
+          ),
         );
       }
       if (
@@ -941,7 +979,7 @@ export function ThemeEditorPanel({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : isEditing
             ? gt`Could not save the theme.`
             : gt`Could not create the theme.`,
@@ -957,7 +995,6 @@ export function ThemeEditorPanel({
       <Input
         autoFocus
         size="sm"
-        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);

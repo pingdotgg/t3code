@@ -1,13 +1,11 @@
+import type { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
 import {
-  type GitCommandError,
-  type ProjectId,
   WorktreeMcpFailure,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpStatusResult,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,6 +28,7 @@ export class WorktreeMcpService extends Context.Service<
     readonly handoff: (
       scope: McpInvocationScope,
       input: WorktreeMcpHandoffInput,
+      activeRunId: RunId | null,
     ) => Effect.Effect<WorktreeMcpHandoffResult, WorktreeMcpFailure>;
     readonly status: (
       scope: McpInvocationScope,
@@ -137,22 +136,23 @@ const make = Effect.gen(function* () {
     );
 
   const handoff: WorktreeMcpService["Service"]["handoff"] = Effect.fn("WorktreeMcpService.handoff")(
-    function* (callerScope, input) {
+    function* (callerScope, input, activeRunId) {
       yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope);
       const outcome = yield* worktreePromotion
         .promote({
           threadId: scope.thread.threadId,
-          caller: { kind: "agent", providerSessionId: scope.thread.providerSessionId },
+          caller: {
+            kind: "agent",
+            providerSessionId: scope.thread.providerSessionId,
+            resumeRunId: activeRunId,
+          },
           branch: input.branch,
           ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
           ...(input.startFromOrigin === undefined
             ? {}
             : { startFromOrigin: input.startFromOrigin }),
           ...(input.runSetupScript === undefined ? {} : { runSetupScript: input.runSetupScript }),
-          ...(input.continuationPrompt === undefined
-            ? {}
-            : { continuationPrompt: input.continuationPrompt }),
         })
         .pipe(Effect.mapError(mapPromotionError));
 
@@ -165,8 +165,8 @@ const make = Effect.gen(function* () {
         continuation: outcome.continuation,
         note: `${
           outcome.continuation.status === "scheduled"
-            ? "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the queued continuation prompt then starts the next turn inside the worktree with the conversation preserved. The worktree is not removed automatically when the thread is deleted."
-            : "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the conversation continues inside the worktree when the thread receives its next message. Pass continuationPrompt to resume automatically. The worktree is not removed automatically when the thread is deleted."
+            ? "Handoff recorded. Changing the workspace ends this provider turn. The follow-up runs in the worktree and picks up the conversation. The worktree stays after the thread is deleted."
+            : "Handoff recorded. The next message runs in the worktree. The worktree stays after the thread is deleted."
         }${
           outcome.setupBlockedByAccessMode
             ? " Project setup scripts do not run for a handoff from a thread below Full access."
@@ -214,12 +214,18 @@ const make = Effect.gen(function* () {
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread.
-    const cwd =
-      worktreePath !== null && (yield* fileSystem.exists(worktreePath))
-        ? worktreePath
-        : workspaceRoot;
-    return yield* gitWorkflow.listRefs({ ...refs, cwd });
+    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
+    if (
+      worktreePath !== null &&
+      worktreePath !== workspaceRoot &&
+      (yield* fileSystem.exists(worktreePath))
+    ) {
+      const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
+      if (worktreeRefs.isRepo) {
+        return worktreeRefs;
+      }
+    }
+    return yield* gitWorkflow.listRefs({ ...refs, cwd: workspaceRoot });
   });
 
   return WorktreeMcpService.of({ handoff, status, listRefs });

@@ -1,10 +1,10 @@
 import type { InteractionUpdate } from "@cursor/sdk";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
-import { makeCursorAdapterV2 } from "./adapter.ts";
+import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
   CURSOR_PLATFORM_LAYER,
@@ -16,14 +16,14 @@ import {
 const makeTestCursorAdapter = Effect.fn("CursorContract.makeAdapter")(function* (
   options: FakeCursorRunnerOptions = {},
 ) {
-  const adapter = yield* makeCursorAdapterV2({
+  const adapter = yield* makeCursorAdapter({
     instanceId: ProviderInstanceId.make("cursor-contract"),
     environment: { CURSOR_API_KEY: "test-key" },
   }).pipe(Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, makeCursorRunner(options)));
   return { adapter };
 });
 
-AdapterContract.suite("CursorAdapterV2", {
+AdapterContract.suite("CursorAdapter", {
   driver: CursorAgentSdk.CURSOR_PROVIDER,
   defaultModel: "default",
   layer: CURSOR_PLATFORM_LAYER,
@@ -50,7 +50,7 @@ AdapterContract.suite("CursorAdapterV2", {
     }),
   runtimeRequest: {
     unsupported:
-      "CursorAdapterV2 handles tool permissions via SDK workspace policy without interactive runtime requests",
+      "CursorAdapter handles tool permissions via SDK workspace policy without interactive runtime requests",
   },
   turnFailure: () =>
     makeTestCursorAdapter({

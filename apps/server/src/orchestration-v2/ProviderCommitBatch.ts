@@ -1,3 +1,4 @@
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -11,6 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { withoutParentSpan } from "../serverActivation.ts";
+import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
@@ -20,12 +22,18 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
-const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const enabled = Config.Boolean("T3CODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
   Effect.orDie,
 );
+
+type TurnReport = Extract<
+  ProviderAdapterEvent,
+  { readonly type: "turn.terminal" | "provider_turn.updated" }
+>;
+const isTurnReport = (event: { readonly type: string }): event is TurnReport =>
+  event.type === "turn.terminal" || event.type === "provider_turn.updated";
 
 type Snapshot =
   | {
@@ -449,6 +457,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       );
     });
   });
+  // Terminal reports bypass the snapshot batch. A stopped turn can still be settling
+  // after the writer has drained its snapshots.
+  const reporting = new Map<Deferred.Deferred<void>, string>();
+  const pendingTurnReports = (ids: ReadonlyArray<string>) =>
+    Array.from(reporting)
+      .filter(([, id]) => ids.includes(id))
+      .map(([done]) => Deferred.await(done));
+
   const consume = Effect.fnUntraced(function* <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
@@ -460,11 +476,37 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     priority?: StreamPriority,
   ) {
     const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
+    // A report can arrive while a preceding control still has the stream paused.
+    // Track it as soon as it reaches the consumer, and release it on stream cancellation too.
+    const reports = new Set<Deferred.Deferred<void>>();
+    const beginReport = (event: A) => {
+      if (!isTurnReport(event)) return;
+      const status = event.type === "turn.terminal" ? event.status : event.providerTurn.status;
+      if (status !== "completed" && status !== "failed") return;
+      const done = Deferred.makeUnsafe<void>();
+      reports.add(done);
+      reporting.set(
+        done,
+        event.type === "turn.terminal" ? event.providerTurnId : event.providerTurn.id,
+      );
+      return done;
+    };
+    const finish = (done: Deferred.Deferred<void>) => {
+      reports.delete(done);
+      reporting.delete(done);
+      Deferred.doneUnsafe(done, Exit.void);
+    };
+    const finishReports = Effect.sync(() => reports.forEach(finish));
+    const control = (event: A, done: Deferred.Deferred<void> | undefined) =>
+      done === undefined
+        ? process(event)
+        : process(event).pipe(Effect.ensuring(Effect.sync(() => finish(done))));
     if (!enabled)
       return yield* source.pipe(
-        Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
+        Stream.mapEffect((event) => control(event, beginReport(event)).pipe(Effect.andThen(after))),
         Stream.takeUntil(Boolean),
         Stream.runDrain,
+        Effect.ensuring(finishReports),
       );
     const stream: StreamState = {
       owner: { active: true },
@@ -486,6 +528,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     yield* signals.pipe(
       Stream.mapEffect((signal) =>
         Effect.gen(function* () {
+          const report = signal._tag === "Event" ? beginReport(signal.event) : undefined;
           yield* resume;
           const processed = yield* Deferred.make<void>();
           let reply: Effect.Effect<boolean, E | E2 | CommitBatchError, R2>;
@@ -495,7 +538,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
-            const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
+            const bytes = estimateSerializedBytes(snapshot);
             reply = yield* enqueue(
               process(snapshot).pipe(Effect.as(false)),
               stream,
@@ -511,7 +554,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               const event = signal.event;
               reply = Effect.sync(() => {
                 stream.finishing = false;
-              }).pipe(Effect.andThen(process(event)), Effect.as(false));
+              }).pipe(Effect.andThen(control(event, report)), Effect.as(false));
               check = true;
               resume = Deferred.await(processed);
             }
@@ -539,10 +582,11 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         Effect.gen(function* () {
           stream.owner.active = false;
           streams.delete(stream);
+          yield* finishReports;
           for (const job of stream.jobs.splice(0)) yield* job.cancel;
         }),
       ),
     );
   });
-  return { barrier, consume };
+  return { barrier, consume, pendingTurnReports };
 });

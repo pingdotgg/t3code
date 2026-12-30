@@ -5,8 +5,6 @@ import { useMemo } from "react";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 
 import { useBranches } from "./queries";
-import { useEnvironmentQuery } from "./query";
-import { sourceControlEnvironment } from "./sourceControl";
 import { useVcsActionState } from "./use-vcs-action-state";
 import { worktreePromotionActionId, type GitRepositoryTarget } from "./thread-git-target";
 import { useThreadSelection } from "./use-thread-selection";
@@ -32,14 +30,6 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
       ? rootTarget
       : { environmentId: selectedThread?.environmentId ?? null, cwd: selectedThreadCwd };
   const gitActionState = useVcsActionState(gitActionTarget);
-  const sourceControlDiscovery = useEnvironmentQuery(
-    selectedThread === null
-      ? null
-      : sourceControlEnvironment.discovery({
-          environmentId: selectedThread.environmentId,
-          input: {},
-        }),
-  );
 
   const selectedThreadBranchTarget = {
     environmentId: selectedThread?.environmentId ?? null,
@@ -58,7 +48,6 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
   return {
     gitActionTarget,
     gitOperationLabel: vcsActionLabelText(gitActionState, messages),
-    sourceControlDiscovery,
     selectedThreadBranches,
   };
 }

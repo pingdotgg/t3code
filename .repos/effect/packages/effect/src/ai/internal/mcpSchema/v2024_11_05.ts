@@ -290,7 +290,8 @@ export const PromptMessage = Schema.Struct({
 export const ToolInputSchema = Schema.Struct({
   type: Schema.Literal("object"),
   properties: optional(Schema.Record(Schema.String, UnknownObject)),
-  required: optional(Schema.Array(Schema.String))
+  required: optional(Schema.Array(Schema.String)),
+  $defs: optional(UnknownObject)
 })
 
 /**
@@ -408,7 +409,8 @@ export const GetPromptResult = Schema.Struct({
  */
 export const ListToolsResult = Schema.Struct({
   ...PaginatedResult.fields,
-  tools: Schema.Array(Tool)
+  // Already JSON-encoded by the protocol adapter.
+  tools: Schema.Any
 })
 
 /**
