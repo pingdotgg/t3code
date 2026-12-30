@@ -205,7 +205,7 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
   return (
     <CodeBlockFrame
       label="Mermaid"
-      textStyle={textStyle}
+      textStyle={{ ...textStyle, codeBlockBackgroundColor: background }}
       actions={
         <>
           {svg ? (

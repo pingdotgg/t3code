@@ -86,7 +86,6 @@ function proseDirectionStyle(text: string, setDirection: TextDirection | undefin
 }
 
 function QuestionText(props: {
-  readonly surface: "--color-card-alt" | "--color-grouped-card";
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -94,7 +93,7 @@ function QuestionText(props: {
   readonly setDirection: TextDirection | undefined;
   readonly preserveSoftBreaks?: boolean;
 }) {
-  const styles = useMarkdownPreviewStyles(props.surface);
+  const styles = useMarkdownPreviewStyles();
   const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
@@ -305,7 +304,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               hasNext={index < count - 1}
               text={
                 <QuestionText
-                  surface="--color-card-alt"
                   markdown={question.question}
                   environmentId={props.environmentId}
                   threadId={props.threadId}
@@ -392,7 +390,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                       {option.preview ? (
                         <View className="px-4 pb-3">
                           <QuestionText
-                            surface="--color-grouped-card"
                             markdown={option.preview}
                             environmentId={props.environmentId}
                             threadId={props.threadId}
