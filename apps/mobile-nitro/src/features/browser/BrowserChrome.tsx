@@ -16,12 +16,6 @@ import { useTheme } from "../../ui/theme.ts";
 const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
 const ROUND_BUTTON = 40;
-const RELOAD_BUTTON_LAYOUT = {
-  width: 36,
-  height: FIELD_HEIGHT,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
 
 export type BrowserBarProps = {
   readonly url: string;
@@ -148,14 +142,20 @@ function BrowserBar(
           <Pressable
             onPress={props.onReload}
             accessibilityTitle={m(msg("Reload page"))}
-            layout={RELOAD_BUTTON_LAYOUT}
+            layout={{
+              width: 36,
+              height: FIELD_HEIGHT,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
           >
             <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.85)} />
           </Pressable>
         ) : (
-          <View isUserInteractionEnabled={false} layout={RELOAD_BUTTON_LAYOUT}>
+          // Only as tall as the icon: VoiceOver would read a taller view before the address.
+          <View isUserInteractionEnabled={false} layout={{ width: 36, alignItems: "center" }}>
             <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.35)} />
-            <AccessibilityTitle title={m(msg("Reload page"))} />
+            <AccessibilityTitle title={m(msg("Reload page, unavailable"))} />
           </View>
         )}
       </LiquidGlassView>
@@ -173,7 +173,7 @@ type RoundButtonBaseProps = {
 
 type RoundButtonProps =
   | (RoundButtonBaseProps & {
-      /** Left out while the control is unavailable: it keeps its name but is no button. */
+      /** Left out while the control is unavailable: the title then has to say so. */
       readonly onPress?: () => void;
       readonly accessibilityTitle: string;
     })
