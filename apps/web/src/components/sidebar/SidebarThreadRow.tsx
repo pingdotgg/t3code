@@ -535,6 +535,9 @@ function SnoozeMenuButton(props: {
         // the native button through click, without opening on a scroll gesture.
         onPointerDown: (event: ReactPointerEvent) => {
           if (event.pointerType === "touch" || event.button !== 0 || !event.isPrimary) return;
+          // Replacing this button can retarget the compatibility mousedown to the
+          // row, which dismisses the menu we just opened.
+          event.preventDefault();
           event.stopPropagation();
           onOpenChange(true);
         },
