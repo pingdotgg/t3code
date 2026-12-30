@@ -503,6 +503,7 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<
       | { readonly valueJson: string; readonly sender: SignalSender | undefined }
       | "elsewhere"
+      | "expired"
       | undefined
     >;
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
@@ -1807,10 +1808,12 @@ export const make = Effect.gen(function* () {
         address: string;
         value_json: string;
         sender_json: string | null;
+        expires_at: string;
       }>`
-        SELECT address, value_json, sender_json FROM workflow_mail WHERE signal_id = ${signalId}
+        SELECT address, value_json, sender_json, expires_at FROM workflow_mail WHERE signal_id = ${signalId}
       `.pipe(Effect.orDie);
       if (mail === undefined) return undefined;
+      if (mail.expires_at <= (yield* now)) return "expired" as const;
       if (mail.address !== mailAddress(address)) return "elsewhere" as const;
       return {
         valueJson: mail.value_json,

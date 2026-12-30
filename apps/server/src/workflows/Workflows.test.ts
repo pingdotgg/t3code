@@ -1479,6 +1479,11 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
             const sql = yield* Effect.provide(SqlClient.SqlClient, database);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 's9'`, 1);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = 's9'`, 0);
+            // Retry by run instead of channel before the sweep removes the expired copy.
+            const expired = yield* workflows
+              .signal({ runId, wait: "verdict" }, { merge: true }, { id: "s9" })
+              .pipe(Effect.flip);
+            assert.include(expired.message, "expired");
             assert.equal(
               yield* workflows.signal(address, { merge: false }, { id: "replacement" }),
               "delivered",

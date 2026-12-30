@@ -1332,7 +1332,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // The first copy kept for an id determines where it can go and what it delivers.
     if (kept === "elsewhere") return "buffered" as const;
     // The wait may have opened and looked for mail between the look above and this write.
-    while (kept !== undefined) {
+    while (kept !== undefined && kept !== "expired") {
       const late = yield* store.waitAt(address);
       if (late === undefined) return "buffered" as const;
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
