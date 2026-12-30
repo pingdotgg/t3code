@@ -40,7 +40,7 @@ Type `/` for commands or `$` for [skills](./tools.md). Use `:skill-name` to inse
 - `/compact` reduces context where supported. `/clear` starts a new session with earlier messages still visible.
 - `/fork` starts another thread through the last completed reply. Use [side chats](./thread-sidebar.md#side-chats) for a quick question.
 - If a tool change hasn't applied, run **Restart agent session** from the command palette.
-- On web and desktop, enable **Settings → Appearance → Thread details → Context window**, then choose **Context compaction** from the **Context** menu on an idle thread.
+- On web and desktop, enable **Settings → Appearance → Thread details → Context window**. When usage data is available, choose **Context compaction** from the **Context** menu on an idle thread. If the row is absent, type `/compact` in the composer on an idle thread with a provider that supports it.
 
 ## Goals
 
