@@ -1,4 +1,4 @@
-import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@t3tools/contracts/threadSearch";
 
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;

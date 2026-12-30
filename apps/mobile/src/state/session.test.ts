@@ -1,10 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  type AuthSessionState,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({ lastAtom: null as Atom.Atom<unknown> | null }));

@@ -1,13 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-import {
-  AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
-  EditorId,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { buildRemoteOpenUrl, EditorId } from "@t3tools/contracts/editor";
 import { T, useGT, useMessages } from "gt-react";
-import { memo, use, useRef } from "react";
+import { memo, use, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
@@ -38,6 +35,7 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
+import { useShiftHeld } from "~/shortcutModifierState";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { shellEnvironment } from "~/state/shell";
@@ -60,13 +58,14 @@ const resolveOpenInOptions = (
   platform: string,
   availableEditors: ReadonlyArray<EditorId>,
   resolve: MessageResolver,
+  shiftHeld: boolean,
 ): ReadonlyArray<OpenInOption> => {
   const availableEditorSet = new Set(availableEditors);
   return editorIconOptions(platform)
     .filter((option) => availableEditorSet.has(option.value))
     .map((option) => ({
       ...option,
-      label: editorLabelForPlatform(option.value, platform, resolve),
+      label: editorLabelForPlatform(option.value, platform, resolve, shiftHeld),
     }));
 };
 
@@ -157,7 +156,12 @@ export const OpenInPicker = memo(function OpenInPicker({
   };
 
   const backgroundThread = use(BackgroundThreadContext);
-  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages);
+  const [hovered, setHovered] = useState(false);
+  const [keyboardFocused, setKeyboardFocused] = useState(false);
+  const shiftHeld = useShiftHeld(
+    (hovered || keyboardFocused || menuOpen) && effectiveEditors.includes("cursor"),
+  );
+  const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages, shiftHeld);
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
@@ -241,10 +245,9 @@ export const OpenInPicker = memo(function OpenInPicker({
       }
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
-        if (!preferredEditor) return;
-        const label = editorLabelForPlatform(preferredEditor, navigator.platform, messages);
-        void openInEditor(preferredEditor).then((opened) => {
-          if (opened) announce(gt`Opened in ${{ editor: label }}`);
+        if (!primaryOption) return;
+        void openInEditor(primaryOption.value).then((opened) => {
+          if (opened) announce(gt`Opened in ${{ editor: primaryOption.label }}`);
         });
       }}
     >
@@ -279,6 +282,12 @@ export const OpenInPicker = memo(function OpenInPicker({
     <ActionGroup
       aria-label={gt`Open in editor`}
       role="group"
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "touch") setHovered(true);
+      }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={(event) => setKeyboardFocused(event.target.matches(":focus-visible"))}
+      onBlur={() => setKeyboardFocused(false)}
       {...(isPanel
         ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
         : {})}

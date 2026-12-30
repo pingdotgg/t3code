@@ -1,27 +1,29 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
-  ModelSelection,
   NonBlankString,
   NonNegativeInt,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
-  ProjectId,
-  ProjectTrackedFolders,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
-  type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -36,9 +38,11 @@ import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
@@ -284,12 +288,16 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+  );
+  if (Option.isNone(runtimeState)) {
+    return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+  }
+  const origin = runtimeState.value.origin;
+  // Loads the database code, which help and a stopped server never need.
+  const EnvironmentAuth = yield* Effect.promise(() => import("../auth/EnvironmentAuth.ts"));
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
@@ -344,7 +352,7 @@ const ThreadPullRequestPage = Schema.Struct({
 
 /** Thread results preview at most 5 open pull requests; --json prints every linked one. */
 const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function* <
-  T extends Pick<OrchestratorMcpThreadListItem, "threadId" | "pullRequests" | "pullRequestCount">,
+  T extends Pick<OrchestratorMcpThreadListRow, "threadId" | "pullRequests" | "pullRequestCount">,
 >(tools: ThreadTools, thread: T) {
   const preview = thread.pullRequests ?? [];
   if ((thread.pullRequestCount ?? 0) <= preview.length) return thread;
@@ -420,8 +428,8 @@ const PROJECT_ID_PATTERN =
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts. An explicitly tracked folder resolves to its project when
- * neither a registered root nor a linked checkout already matches.
+ * other checkouts. When no registered root matches either way, an explicitly
+ * tracked folder resolves to its project by the same rules.
  */
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
@@ -447,9 +455,13 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
-  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
-  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
-    return yield* new ThreadProjectNotFoundError({ identifier });
+  // A shell can leave a trailing CR on an id read from a CRLF file. Respect literal
+  // paths first, but never treat a padded id as a new file in the cwd's project.
+  const trimmedId = identifier.trim();
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(trimmedId)) {
+    const project = projects.find((project) => project.id === trimmedId);
+    if (project !== undefined) return project;
+    return yield* new ThreadProjectNotFoundError({ identifier: trimmedId });
   }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
@@ -542,26 +554,32 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   }
   if (containingMatch?.absent) return containingMatch.project;
 
-  const resolveTrackedFolder = Effect.fnUntraced(function* () {
-    const depths = yield* Effect.forEach(projects, (project) =>
+  const resolveTrackedFolder = Effect.fnUntraced(function* (linkedTargets: readonly string[] = []) {
+    const tracked = yield* Effect.forEach(projects, (project) =>
       Effect.gen(function* () {
         const trackedRoots = yield* Effect.forEach(
           (project.trackedFolders ?? []).filter((folder) => folder.discovered !== true),
           (folder) => realPath(folder.path),
         );
-        const depth = trackedRoots.reduce(
-          (longest, root) =>
-            contains(root, checkoutTarget) ? Math.max(longest, root.length) : longest,
-          0,
-        );
-        return { project, depth };
+        return { project, trackedRoots };
       }),
     );
-    const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
-    if (deepest === 0) return yield* projectNotFound();
-    const [match, ...others] = depths
-      .filter(({ depth }) => depth === deepest)
-      .map(({ project }) => project);
+    const matches = new Map<ProjectId, (typeof projects)[number]>();
+    for (const candidate of [checkoutTarget, ...linkedTargets]) {
+      let deepest = 0;
+      const closest = [];
+      for (const { project, trackedRoots } of tracked) {
+        for (const root of trackedRoots) {
+          if (root.length < deepest || !contains(root, candidate)) continue;
+          if (root.length > deepest) closest.length = 0;
+          deepest = root.length;
+          closest.push(project);
+        }
+      }
+      for (const project of closest) matches.set(project.id, project);
+      if (candidate === checkoutTarget && matches.size > 0) break;
+    }
+    const [match, ...others] = matches.values();
     if (match === undefined) return yield* projectNotFound();
     if (others.length > 0) {
       const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
@@ -582,9 +600,11 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   if (ownCheckout === undefined) return yield* resolveTrackedFolder();
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
-  for (const checkout of listed) {
-    if (checkout === ownCheckout) continue;
-    const checkoutMatches = containingRoots(path.join(checkout, relative));
+  const linkedTargets = listed
+    .filter((checkout) => checkout !== ownCheckout)
+    .map((checkout) => path.join(checkout, relative));
+  for (const candidate of linkedTargets) {
+    const checkoutMatches = containingRoots(candidate);
     const deepestLength = checkoutMatches[0]?.root.length;
     for (const { project, root } of checkoutMatches) {
       if (root.length !== deepestLength) break;
@@ -592,7 +612,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   const [match, ...others] = matches.values();
-  if (match === undefined) return yield* resolveTrackedFolder();
+  if (match === undefined) return yield* resolveTrackedFolder(linkedTargets);
   if (others.length > 0) {
     const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
     return yield* new ThreadUsageError({
@@ -972,22 +992,32 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     }),
   });
 
-const launchWorkspaceStrategy = (input: {
+const launchWorkspaceStrategy = Effect.fnUntraced(function* (input: {
+  readonly local: boolean;
   readonly worktree: Option.Option<string>;
   readonly branch: Option.Option<string>;
-}) =>
-  Option.match(input.worktree, {
-    onNone: () =>
-      Option.isSome(input.branch)
-        ? Effect.fail(new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." }))
-        : Effect.void,
-    onSome: (baseRef) =>
-      Effect.succeed({
-        type: "worktree" as const,
-        baseRef,
-        ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
-      }),
-  });
+}) {
+  if (input.local) {
+    if (Option.isSome(input.worktree) || Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({
+        detail: "--local can't be combined with --worktree or --branch.",
+      });
+    }
+    return { type: "root" as const };
+  }
+  if (Option.isNone(input.worktree)) {
+    if (Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." });
+    }
+    // The server applies the project's default for new threads.
+    return undefined;
+  }
+  return {
+    type: "worktree" as const,
+    baseRef: input.worktree.value,
+    ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+  };
+});
 
 /**
  * Options are model specific, so they need an explicit model. `true` and
@@ -1084,6 +1114,10 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
+// Older servers refuse arguments they do not know, naming them in quotes.
+const refusesExcludeLocalSubagents = (error: { readonly _tag: string; readonly message: string }) =>
+  error._tag === "ThreadToolFailedError" && error.message.includes('"excludeLocalSubagents"');
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
@@ -1099,14 +1133,33 @@ const threadListCommand = Command.make("list", {
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
-        const threads: Array<OrchestratorMcpThreadListItem> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
+        const threads: Array<OrchestratorMcpThreadListRow> = [];
+        const listPage = (cursor: number, excludeLocalSubagents: boolean) =>
+          tools.call(
             "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            {
+              projectId: project.id,
+              includeSubagents: true,
+              ...(excludeLocalSubagents ? { excludeLocalSubagents } : {}),
+              limit: 100,
+              cursor,
+            },
             OrchestratorMcpThreadListResult,
           );
+        let excludeLocalSubagents = true;
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const pageCursor: number = cursor;
+          const page: OrchestratorMcpThreadListResult = yield* listPage(
+            pageCursor,
+            excludeLocalSubagents,
+          ).pipe(
+            Effect.catchIf(refusesExcludeLocalSubagents, () => {
+              excludeLocalSubagents = false;
+              return listPage(pageCursor, false);
+            }),
+          );
+          // Servers without excludeLocalSubagents still return local subagents.
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
@@ -1158,6 +1211,10 @@ const threadStartCommand = Command.make("start", {
   branch: Flag.String("branch").pipe(
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
+  ),
+  local: Flag.Boolean("local").pipe(
+    Flag.withDescription("Run in the project folder, even when new threads default to a worktree."),
+    Flag.withDefault(false),
   ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
@@ -1225,8 +1282,8 @@ const PendingQuestions = Schema.Struct({
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
 /**
- * A fixed choice or checkbox named by the message, or the original text when custom answers
- * are allowed. A checkbox must be sent as a list so ACP forms don't treat it as "Other".
+ * Resolve a named option before falling back to custom text. A checkbox must be sent
+ * as a list so ACP forms don't treat it as "Other".
  */
 function messageAnswer(
   question: (typeof PendingQuestions.Type)["questions"][number],
@@ -1234,7 +1291,7 @@ function messageAnswer(
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
   const allowsCustomAnswer = question.allowCustomAnswer !== false;
-  if (allowsCustomAnswer && question.multiSelect !== true) return message;
+  if (question.options.length === 0) return allowsCustomAnswer ? message : null;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);
@@ -1408,6 +1465,9 @@ const threadShowCommand = Command.make("show", {
                       ? "system"
                       : "user",
                 runId: item.runId,
+                createdBy: item.createdBy,
+                creationSource: item.creationSource,
+                senderThreadId: item.senderThreadId ?? null,
                 text,
               })),
             ),
@@ -1496,6 +1556,38 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+const ThreadOrganized = Schema.Union([
+  Schema.Struct({ sequence: NonNegativeInt }),
+  Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+]);
+
+const makeSettlementCommand = (action: "settle" | "unsettle") =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    thread: threadArgument,
+    json: jsonFlag,
+  }).pipe(
+    Command.withDescription(
+      action === "settle"
+        ? "Settle a thread so it leaves the active list. A new message brings it back."
+        : "Bring a settled thread back to the active list.",
+    ),
+    Command.withHandler((flags) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        yield* withThreadTools(
+          flags,
+          Effect.fn("cli.thread.organize")(function* (tools) {
+            yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
+            yield* flags.json
+              ? printJson({ threadId, settled: action === "settle" })
+              : Console.log(action === "settle" ? "Settled." : "Unsettled.");
+          }),
+        );
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1504,5 +1596,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    makeSettlementCommand("settle"),
+    makeSettlementCommand("unsettle"),
   ]),
 );

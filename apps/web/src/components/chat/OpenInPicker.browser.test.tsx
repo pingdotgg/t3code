@@ -1,6 +1,8 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -230,17 +232,6 @@ describe("previewed file targets", () => {
   });
 });
 
-describe("no detected editor", () => {
-  it("keeps an icon on the compact open button", async () => {
-    await using fixture = await setup();
-    const { renderPicker, primaryButton } = fixture;
-    state.allowed.add(selected);
-
-    await renderPicker([]);
-    expect(primaryButton().querySelector("svg")).not.toBeNull();
-  });
-});
-
 describe("thread pop-out windows", () => {
   it("opens the pop-out previewed file in capture phase without touching the main window", async () => {
     const popoutWindow = window.open("about:blank", "", "popup");
@@ -348,7 +339,7 @@ it("offers remote browser editors without changing the default or forgetting a s
     "vscode://vscode-remote/ssh-remote+test.local/work/project?windowId=_blank",
   );
   await fixture.click(fixture.byLabel("Choose editor"));
-  await expect.element(page.getByRole("menuitem", { name: /^Cursor/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: /^Grok Build/ })).toBeVisible();
   await page.getByRole("menuitem", { name: "JetBrains", exact: true }).click();
   await expect.element(page.getByRole("menuitem", { name: "WebStorm", exact: true })).toBeVisible();
   await expect

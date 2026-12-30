@@ -12,15 +12,14 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
@@ -46,7 +45,7 @@ function handoffEndpointsAtom(
   const ref = scopeThreadRef(environmentId, sourceThreadId);
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
+    const projection = get(environmentThreadDetails.threadOutlineAtom(ref))?.projection;
     const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
     // Run activity changes frequently; only endpoint changes affect this row.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;

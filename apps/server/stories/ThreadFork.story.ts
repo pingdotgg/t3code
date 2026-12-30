@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -197,14 +197,16 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
 
         // Archiving parent interrupts, cancels queued work, detaches sessions, and archives its active side chat.
         Story.when(Thread.archive(parent)),
-        Story.call(Provider.interruptTurn, { threadId: side }),
+        Story.call(Provider.interruptTurn, { threadId: side, requestRuntimeRestart: true }),
         Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(side)),
         Story.call(Provider.unloadThread, { threadId: parent }),
         Story.succeed(Provider.unloadThread),
         Story.call(Provider.unloadThread, { threadId: side }),
         Story.succeed(Provider.unloadThread),
         Story.projection(side, (p) => {
           assert.isNotNull(p.thread.archivedAt);
+          assert.equal(p.runs[0]?.status, "interrupted");
           assert.equal(p.runs[1]?.status, "cancelled");
           assert.isEmpty(p.providerSessions);
         }),

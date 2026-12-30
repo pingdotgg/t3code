@@ -9,16 +9,17 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ThreadHistoryPage,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -1122,50 +1123,46 @@ describe("V2 history materialization", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each([false])(
-    "bounds detached payload reads even if the page anchor rolled back (%s)",
-    (rollback) =>
-      Effect.gen(function* () {
-        const projection = yield* setup;
-        const cutoffRun = RunId.make("run:detached-cutoffs");
-        const text = "漢".repeat(200_000);
-        const items = Array.from({ length: 1_500 }, (_, ordinal) => {
-          const entry = item(`jump:${ordinal}`, ordinal, ordinal < 4 ? text : `Answer ${ordinal}`);
-          return ordinal === 35 || ordinal === 355 ? { ...entry, runId: cutoffRun } : entry;
-        });
-        yield* commit([run(threadId, cutoffRun, 2)]);
-        yield* putItems(items);
-        if (rollback)
-          yield* commit([{ ...run(threadId, cutoffRun, 2, "rolled_back"), type: "run.updated" }]);
+  it.effect("bounds detached payload reads when the page anchor is present", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const cutoffRun = RunId.make("run:detached-cutoffs");
+      const text = "漢".repeat(200_000);
+      const items = Array.from({ length: 1_500 }, (_, ordinal) => {
+        const entry = item(`jump:${ordinal}`, ordinal, ordinal < 4 ? text : `Answer ${ordinal}`);
+        return ordinal === 35 || ordinal === 355 ? { ...entry, runId: cutoffRun } : entry;
+      });
+      yield* commit([run(threadId, cutoffRun, 2)]);
+      yield* putItems(items);
 
-        const cursor = encodeThreadHistoryCursor({
-          snapshotSequence: 0,
-          sourceThreadId: threadId,
-          sourceItemId: "jump:1499",
-          position: 1499,
-        });
-        const payloadIds = new Set<string>();
-        const page = yield* projection
-          .getThreadHistoryPage(threadId, cursor, "jump:4", false, "detached")
-          .pipe(
-            Effect.provideService(Statement.CurrentTransformer, (statement) => {
-              const [query, params] = statement.compile();
-              if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
-                for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
-                  payloadIds.add(source.id);
-              }
-              return Effect.succeed(statement);
-            }),
-          );
-        assert.isTrue(page.detached);
-        assert.isTrue(page.items.some((row) => row.sourceItemId === "jump:4"));
-        assert.isTrue(payloadIds.has("jump:3"));
-        assert.isFalse(payloadIds.has("jump:0"));
-        assert.isAtMost(
-          Buffer.byteLength(JSON.stringify(page.items)),
-          THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+      const cursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: threadId,
+        sourceItemId: "jump:1499",
+        position: 1499,
+      });
+      const payloadIds = new Set<string>();
+      const page = yield* projection
+        .getThreadHistoryPage(threadId, cursor, "jump:4", false, "detached")
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [query, params] = statement.compile();
+            if (query.includes("SELECT item.thread_id, item.turn_item_id, item.payload_json")) {
+              for (const source of JSON.parse(String(params[0])) as Array<{ id: string }>)
+                payloadIds.add(source.id);
+            }
+            return Effect.succeed(statement);
+          }),
         );
-      }).pipe(Effect.provide(layerTest)),
+      assert.isTrue(page.detached);
+      assert.isTrue(page.items.some((row) => row.sourceItemId === "jump:4"));
+      assert.isTrue(payloadIds.has("jump:3"));
+      assert.isFalse(payloadIds.has("jump:0"));
+      assert.isAtMost(
+        Buffer.byteLength(JSON.stringify(page.items)),
+        THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("pages long turns without duplicating or skipping messages", () =>
