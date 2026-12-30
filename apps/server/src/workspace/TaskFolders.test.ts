@@ -1463,6 +1463,13 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
         repositories: [{ path: folders[8]! }, { path: `${folders[8]!}${path.sep}` }],
       });
       assert.deepEqual(chosen?.repositories, [{ name: "r8", path: folders[8]! }]);
+      if (process.platform === "win32") {
+        const caseVariant = yield* taskFolders.plan({
+          projectId,
+          repositories: [{ path: path.join(path.dirname(folders[8]!), "R8") }],
+        });
+        assert.deepEqual(caseVariant?.repositories, [{ name: "r8", path: folders[8]! }]);
+      }
       assert.isFalse(chosen?.projectIsRepository);
 
       for (const [requested, detail] of [
