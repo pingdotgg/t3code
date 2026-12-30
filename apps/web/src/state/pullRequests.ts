@@ -28,6 +28,7 @@ import {
   PullRequestListResult,
   PullRequestOperationError,
   PullRequestUnavailableError,
+  type PullRequestCheck,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
@@ -72,6 +73,7 @@ export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
   /** Client arrival time, the only ordering older servers leave us for same-dated snapshots. */
   readonly observedAt: number;
+  readonly rows?: ObservedPullRequestChecks["rows"];
 }
 
 /** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
@@ -210,6 +212,8 @@ export interface ObservedPullRequestChecks {
   readonly readAt: number | undefined;
   /** Client arrival time. */
   readonly observedAt: number;
+  /** Shows which required checks are unreported; absent when the read cannot tell. */
+  readonly rows?: ReadonlyArray<PullRequestCheck> | undefined;
 }
 
 /**
@@ -220,6 +224,8 @@ export interface ObservedPullRequestChecks {
 export interface PullRequestObservations {
   readonly metadata: ObservedPullRequestSummary | null;
   readonly checks: ObservedPullRequestChecks | null;
+  /** The newest read with rows. A list can be newer than it and still know less. */
+  readonly checkRows?: ObservedPullRequestChecks | null;
 }
 
 const noObservations: PullRequestObservations = { metadata: null, checks: null };
@@ -269,17 +275,39 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
   return row;
 }
 
+function isNewerChecksRead(
+  previous: ObservedPullRequestChecks | null | undefined,
+  incoming: ObservedPullRequestChecks,
+): boolean {
+  return (
+    previous == null ||
+    (previous.readAt !== undefined && incoming.readAt !== undefined
+      ? incoming.readAt >= previous.readAt
+      : incoming.observedAt >= previous.observedAt)
+  );
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
 ): PullRequestObservations {
-  const previous = current.checks;
-  const newer =
-    previous === null ||
-    (previous.readAt !== undefined && incoming.readAt !== undefined
-      ? incoming.readAt >= previous.readAt
-      : incoming.observedAt >= previous.observedAt);
-  return newer ? { ...current, checks: incoming } : current;
+  const newer = isNewerChecksRead(current.checks, incoming);
+  const newerRows = incoming.rows !== undefined && isNewerChecksRead(current.checkRows, incoming);
+  if (!newer && !newerRows) return current;
+  return {
+    ...current,
+    ...(newer ? { checks: incoming } : {}),
+    ...(newerRows ? { checkRows: incoming } : {}),
+  };
+}
+
+// The host's rollup passes while a required check has yet to report.
+function observedChecksState({ checks, checkRows }: PullRequestObservations) {
+  return checks?.checksState === "passing" &&
+    checkRows?.checksState !== "passing" &&
+    checkRows?.rows?.some((check) => check.unreported)
+    ? "pending"
+    : checks?.checksState;
 }
 
 export function observePullRequestMetadata(
@@ -295,6 +323,7 @@ export function observePullRequestMetadata(
         checksState,
         readAt: incoming.summary.observedAt,
         observedAt: incoming.observedAt,
+        rows: incoming.rows,
       });
 }
 
@@ -307,12 +336,13 @@ const summariesWithChecks = new WeakMap<PullRequestSummary, PullRequestSummary>(
 export function observedPullRequestSummary(
   observations: PullRequestObservations,
 ): PullRequestSummary | null {
-  const { metadata, checks } = observations;
+  const { metadata } = observations;
   if (metadata === null) return null;
-  if (checks === null) return metadata.summary;
+  const checksState = observedChecksState(observations);
+  if (checksState === undefined) return metadata.summary;
   const cached = summariesWithChecks.get(metadata.summary);
-  if (cached?.checksState === checks.checksState) return cached;
-  const summary = { ...metadata.summary, checksState: checks.checksState };
+  if (cached?.checksState === checksState) return cached;
+  const summary = { ...metadata.summary, checksState };
   summariesWithChecks.set(metadata.summary, summary);
   return summary;
 }
@@ -333,9 +363,10 @@ function observePullRequestSummary(
   key: string,
   summary: PullRequestSummary,
   observedAt: number,
+  rows: ObservedPullRequestChecks["rows"],
 ): void {
   recordObservation(registry, key, (current) =>
-    observePullRequestMetadata(current, { summary, observedAt }),
+    observePullRequestMetadata(current, { summary, observedAt, rows }),
   );
 }
 
@@ -552,6 +583,8 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
           checkoutObservationKey(registry, environmentId, entry),
           pullRequestListEntryToSummary(entry),
           observedAt,
+          // Nothing is awaited once a pull request is closed.
+          entry.state === "open" ? undefined : [],
         );
       }
     }),
@@ -566,6 +599,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         checkoutObservationKey(registry, environmentId, input),
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
+        detail.checks,
       );
     }),
   checks: ({ environmentId, input }, checks, registry) =>
@@ -579,6 +613,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
             checksState: pullRequestChecksState(checks.checks),
             readAt: checks.observedAt,
             observedAt,
+            rows: checks.checks,
           }),
       );
     }),
@@ -608,6 +643,8 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
         checkoutObservationKey(registry, environmentId, input),
         summary,
         observedAt,
+        // Linked summaries count required checks, so passing means every one reported.
+        summary.checksState === "passing" ? [] : undefined,
       ),
     ),
 );
