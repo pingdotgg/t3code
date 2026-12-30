@@ -713,7 +713,7 @@ describe("Regressions: Steering & Stop Safety", () => {
     const keys: Array<string | undefined> = [];
     const delivered = {
       threadId: t,
-      text: /^\[T3 Code: [^\n]*worker[^\n]*\n\nThe full message is attached above as t3_message_\w+\. Read the message with t3_thread_read .* only if the attachment is missing\.$/,
+      text: /^\[T3 Code: [^\n]*worker[^\n]*\n\nThe full message is attached above as t3_message_\w+\. If the attachment is missing, read the message with t3_thread_read /,
       raw: { message: { attachedTexts: [{ text: body }] } },
     };
     return Story.make({

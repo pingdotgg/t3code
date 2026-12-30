@@ -699,7 +699,7 @@ describe("Regressions: Provider turn startup", () => {
     const thread = Thread.ref("stopped-agent-message");
     const attached = {
       threadId: thread,
-      text: /attached above as t3_message_\w+\. Read the message with t3_thread_read .* only if the attachment is missing\.$/,
+      text: /attached above as t3_message_\w+\. If the attachment is missing, read the message with t3_thread_read /,
     };
     return Story.make({
       name: "stopped-agent-message",

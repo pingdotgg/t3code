@@ -15,17 +15,21 @@ import type {
   ProviderAdapterTurnMessage,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 
-export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
+function delegatedResultLookup(taskIds: ReadonlyArray<string>, fallback: boolean) {
   return taskIds.length === 1
-    ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
-    : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
+    ? `${fallback ? "read" : "Read"} the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
+    : `${fallback ? "call" : "Call"} task_status once per taskId in ${JSON.stringify(taskIds)}`;
+}
+
+export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
+  return `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. ${delegatedResultLookup(taskIds, false)}`;
 }
 
 type PromptMessage =
   | OrchestrationV2ConversationMessage
   | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
-function threadMessageReference(message: PromptMessage): string {
+function threadMessageReference(message: PromptMessage, fallback = false): string {
   const read = {
     threadId: message.threadId,
     itemId:
@@ -34,7 +38,7 @@ function threadMessageReference(message: PromptMessage): string {
         : IdAllocator.derive.userTurnItem({ messageId: message.id }),
     maxCharsPerItem: 20_000,
   };
-  return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
+  return `${fallback ? "read" : "Read"} the message with t3_thread_read ${JSON.stringify(read)}`;
 }
 
 /**
@@ -96,11 +100,15 @@ export function withMessageReferences<Message extends PromptMessage>(
       .update(JSON.stringify([deliveryId, message.id]))
       .digest("hex")
       .slice(0, 12)}`;
+    const lookup =
+      taskIds === undefined
+        ? threadMessageReference(message, true)
+        : delegatedResultLookup(taskIds, true);
     const text = `${
       taskIds === undefined
         ? "The full message is"
         : `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
-    } attached above as ${key}. ${reference} only if the attachment is missing.`;
+    } attached above as ${key}. If the attachment is missing, ${lookup}`;
     return withText(text, [{ key, text: message.text }]);
   }
   return withText(reference);
