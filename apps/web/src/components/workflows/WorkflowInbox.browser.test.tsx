@@ -264,6 +264,37 @@ describe("WorkflowInbox", () => {
     ]);
   });
 
+  it("answers only the clicked question on a double click", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+
+    await userEvent.dblClick(screen.getByRole("button", { name: /Bug/ }), { delay: 100 });
+
+    expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+  });
+
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();
     await using _ = await desktop();
