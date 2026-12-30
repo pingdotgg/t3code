@@ -359,13 +359,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               catalog,
               scopedLimitNames,
               // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
+              // An OAuth token is another account than that sign-in.
               (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-                      : Effect.undefined,
-                  ),
+                Effect.gen(function* () {
+                  if (!(yield* usageAccess) || (yield* Ref.get(oauthTokenHash))) return undefined;
+                  return yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version);
+                }).pipe(
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),

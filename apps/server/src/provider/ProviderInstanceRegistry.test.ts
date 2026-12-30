@@ -938,6 +938,19 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(after.auth.workspaceId).toBe("fake-org");
+
+        // A token is another account, so the saved login's resets are not its own.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { homePath } = entry.config as ClaudeSettings;
+        yield* fs.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "fake-token" } }),
+        );
+        yield* instance!.invalidateCaches ?? Effect.void;
+        const withToken = yield* instance!.snapshot.refresh;
+        expect(withToken.usageLimits?.windows).not.toHaveLength(0);
+        expect(withToken.usageLimits?.resetCredits).toBeUndefined();
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
