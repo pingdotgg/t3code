@@ -44,6 +44,9 @@ export const TeamRelayPhotosContext = createContext<
 /** URLs that failed once; every later avatar for them shows initials without asking again. */
 const failedPictures = new Set<string>();
 
+export const rememberFailedPicture = (url: string) => failedPictures.add(url);
+export const isFailedPicture = (url: string) => failedPictures.has(url);
+
 /**
  * A person or bot in Messaging: their profile picture, or initials on their own calm tint.
  * Picture and colour come from the person, not the key, so every device of theirs looks the same.
