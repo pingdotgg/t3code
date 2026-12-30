@@ -324,6 +324,7 @@ export function queuedRunMoves(
 /** Whether two adjacent queued runs can be merged into one prompt. */
 export function canMergeQueuedRuns(
   target: {
+    readonly run?: { readonly outputSchema?: unknown } | undefined;
     readonly context?: { readonly guest?: unknown } | undefined;
     readonly message?:
       | {
@@ -333,6 +334,7 @@ export function canMergeQueuedRuns(
       | undefined;
   },
   source: {
+    readonly run?: { readonly outputSchema?: unknown } | undefined;
     readonly context?: { readonly guest?: unknown } | undefined;
     readonly message?:
       | {
@@ -343,6 +345,8 @@ export function canMergeQueuedRuns(
   },
 ): boolean {
   return (
+    target.run?.outputSchema === undefined &&
+    source.run?.outputSchema === undefined &&
     target.context?.guest === undefined &&
     source.context?.guest === undefined &&
     target.message?.delegatedCompletion === undefined &&

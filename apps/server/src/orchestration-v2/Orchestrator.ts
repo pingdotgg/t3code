@@ -15533,6 +15533,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Automatic completion deliveries cannot be merged.",
       });
     }
+    // Merging cancels the source run, so its request for a structured result would be dropped.
+    if (targetRun.outputSchema !== undefined || sourceRun.outputSchema !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A message that asks for a result can't be merged.",
+      });
+    }
     if (targetMessage.context?.guest !== undefined || sourceMessage.context?.guest !== undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15575,6 +15583,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const targetRecords = targetMessage.context?.records ?? [];
     const sourceRecords = sourceMessage.context?.records ?? [];
+    // Both prompts refer to their records by id, so one id with two different snapshots can't merge.
+    const targetRecordsById = new Map(targetRecords.map((record) => [record.contextId, record]));
+    if (
+      sourceRecords.some((record) => {
+        const existing = targetRecordsById.get(record.contextId);
+        return existing !== undefined && JSON.stringify(existing) !== JSON.stringify(record);
+      })
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "These messages attach different content under the same reference, so they can't be merged.",
+      });
+    }
     const mergedRecords = [
       ...new Map(
         [...targetRecords, ...sourceRecords].map((record) => [record.contextId, record] as const),
