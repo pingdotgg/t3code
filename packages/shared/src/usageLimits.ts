@@ -1212,7 +1212,12 @@ export function poolUsageLimitSources(
     if (ownerId === environmentId) continue;
     const offline = !isConnected(ownerId);
     for (const source of sources) {
-      if (source.accounts.length === 0) continue;
+      // A hub that was read in full and has no accounts withdraws those of older copies.
+      if (
+        source.accounts.length === 0 &&
+        (source.kind !== "cliproxy" || source.error !== undefined || source.unreadProviders)
+      )
+        continue;
       const identity = hubIdentity(ownerId, source);
       const { origin, ...hub } = source;
       const next = {
@@ -1253,7 +1258,7 @@ export function poolUsageLimitSources(
   });
   // Connected first: of two hubs with the same account, the one listed first gives the row its bars.
   const foreign = [...others]
-    .flatMap(([key, source]) => (shared.has(key) ? [] : [source]))
+    .flatMap(([key, source]) => (shared.has(key) || source.accounts.length === 0 ? [] : [source]))
     .sort((a, b) => Number(a.offline) - Number(b.offline));
   return [...pooled, ...foreign];
 }
