@@ -502,6 +502,7 @@ function ThreadTerminal(props: {
       },
       gridSize: initialAttachGridSize,
       initialInput: pendingLaunch?.initialInput,
+      initialScript: pendingLaunch?.initialScript,
       canOperate: () =>
         readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope),
       onExit: exitNavigation.exited,

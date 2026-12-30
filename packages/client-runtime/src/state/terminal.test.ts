@@ -25,7 +25,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -44,6 +44,11 @@ import {
   type TerminalLifecycleEvent,
   type TerminalSessionMode,
 } from "./terminal.ts";
+import {
+  claimProjectScriptLaunch,
+  isProjectScriptLaunching,
+  type ProjectScriptLaunch,
+} from "./projectScriptLaunch.ts";
 import { runAtomCommand } from "./runtime.ts";
 import {
   EMPTY_TERMINAL_BUFFER_STATE,
@@ -93,6 +98,7 @@ type CommandInput =
 function setup(
   options: {
     readonly initialInput?: string;
+    readonly initialScript?: ProjectScriptLaunch["script"];
     readonly beforeCommand?: (name: string, input: CommandInput) => Promise<void>;
     readonly resizeFailure?: () => boolean;
   } = {},
@@ -158,6 +164,7 @@ function setup(
       target: { environmentId, threadId, terminalId: "term-1" },
       gridSize: { cols: 120, rows: 40 },
       initialInput: options.initialInput,
+      initialScript: options.initialScript,
       canOperate: () => access.canOperate,
       onExit: () => exits.push(true),
       onLiveChange: (value) => live.push(value),
@@ -322,6 +329,61 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
     ]);
   },
 );
+
+it("lets a project script launch again once its launch settles, however that ends", async () => {
+  vi.useFakeTimers();
+  using _timers = { [Symbol.dispose]: () => void vi.useRealTimers() };
+  const script = { id: "dev", command: "pnpm dev" };
+  const launch = { environmentId, threadId, script };
+
+  // A fast launch still absorbs a slow double click; a slow one adds nothing after it settles.
+  const release = claimProjectScriptLaunch(launch);
+  release?.();
+  expect(claimProjectScriptLaunch(launch)).toBeNull();
+  vi.advanceTimersByTime(500);
+  const releaseSlow = claimProjectScriptLaunch(launch);
+  vi.advanceTimersByTime(2_000);
+  expect(claimProjectScriptLaunch(launch)).toBeNull();
+  releaseSlow?.();
+  expect(isProjectScriptLaunching(launch)).toBe(false);
+
+  const acknowledged = Promise.withResolvers<void>();
+  const writing = Promise.withResolvers<void>();
+  const written = setup({
+    initialInput: "pnpm dev\r",
+    initialScript: script,
+    beforeCommand: async (name, input) => {
+      if (name !== "write" || !("data" in input) || input.data === "typed") return;
+      writing.resolve();
+      await acknowledged.promise;
+    },
+  });
+  written.session.reportGridSize({ cols: 120, rows: 40 });
+  const leave = written.mount(written.attached);
+  written.emit({ status: "running", version: 1 });
+  await writing.promise;
+  leave();
+  written.flush();
+  vi.advanceTimersByTime(500);
+  expect(isProjectScriptLaunching(launch)).toBe(true);
+  acknowledged.resolve();
+  await written.completeCommands();
+  expect(isProjectScriptLaunching(launch)).toBe(false);
+
+  const abandon = (end: (session: ReturnType<typeof setup>, leave: () => void) => void) => {
+    const session = setup({ initialInput: "pnpm dev\r", initialScript: script });
+    const leaveSession = session.mount(session.attached);
+    vi.advanceTimersByTime(500);
+    expect(isProjectScriptLaunching(launch)).toBe(true);
+    end(session, leaveSession);
+    expect(isProjectScriptLaunching(launch)).toBe(false);
+  };
+  abandon((session, leaveSession) => {
+    leaveSession();
+    session.flush();
+  });
+  abandon((session) => session.emit({ status: "error", version: 1 }));
+});
 
 it("closes and reports a shell that exits while attached", () => {
   const { attached, emit, mount, of, exits, live } = setup();

@@ -127,6 +127,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
+import { isProjectScriptLaunching } from "@t3tools/client-runtime/state/project-script-launch";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   type EnvironmentProject,
@@ -1230,6 +1231,16 @@ function ThreadRouteContent(
       return;
     }
 
+    if (
+      isProjectScriptLaunching({
+        environmentId: selectedThread.environmentId,
+        threadId: selectedThread.id,
+        script,
+      })
+    ) {
+      return;
+    }
+
     const targetTerminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
       ...(knownTerminalSessions === null ||
@@ -1263,6 +1274,7 @@ function ThreadRouteContent(
         worktreePath: preferredWorktreePath,
         env,
         initialInput: projectScriptTerminalInput(script.command),
+        initialScript: script,
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });

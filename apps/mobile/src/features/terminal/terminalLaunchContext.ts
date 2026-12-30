@@ -1,3 +1,4 @@
+import type { ProjectScriptLaunch } from "@t3tools/client-runtime/state/project-script-launch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
@@ -17,6 +18,7 @@ export interface PendingTerminalLaunch {
   readonly worktreePath: string | null;
   readonly env?: Record<string, string>;
   readonly initialInput?: string;
+  readonly initialScript?: ProjectScriptLaunch["script"];
   readonly stopOnSettle?: boolean;
 }
 
@@ -35,6 +37,7 @@ export function stagePendingTerminalLaunch(input: {
     worktreePath: input.launch.worktreePath,
     env: input.launch.env ? { ...input.launch.env } : undefined,
     initialInput: input.launch.initialInput,
+    initialScript: input.launch.initialScript,
     stopOnSettle: input.launch.stopOnSettle,
   });
 }

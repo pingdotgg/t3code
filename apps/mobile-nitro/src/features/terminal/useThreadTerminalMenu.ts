@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isProjectScriptLaunching } from "@t3tools/client-runtime/state/project-script-launch";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -149,6 +150,7 @@ export function useThreadTerminalMenu(input: {
 
   const runScript = (script: ProjectScript) => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+    if (isProjectScriptLaunching({ environmentId, threadId, script })) return;
     const terminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: listedIds,
       ...uniqueSuffix(),
@@ -167,6 +169,7 @@ export function useThreadTerminalMenu(input: {
         worktreePath,
         env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath }),
         initialInput: projectScriptTerminalInput(script.command),
+        initialScript: script,
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });

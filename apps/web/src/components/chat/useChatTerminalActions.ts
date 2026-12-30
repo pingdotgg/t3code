@@ -16,7 +16,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { type SetStateAction, useRef } from "react";
+import { type SetStateAction } from "react";
+import { claimProjectScriptLaunch } from "@t3tools/client-runtime/state/project-script-launch";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -59,7 +60,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
-const DOUBLE_CLICK_MS = 500;
 
 export interface TerminalLaunchContext {
   threadId: ThreadId;
@@ -342,17 +342,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       }
     }
   };
-  const launchingScripts = useRef(new Set<string>());
   const launchScriptOnce = async (...args: Parameters<typeof runProjectScript>) => {
+    if (!activeThreadId) return;
     const [script] = args;
-    // Chat code blocks share one script id, so only the command tells them apart.
-    const key = JSON.stringify([environmentId, activeThreadId, script.id, script.command]);
-    if (launchingScripts.current.has(key)) return;
-    launchingScripts.current.add(key);
-    // A local launch can settle between the two clicks of a double click.
-    await runProjectScript(...args).finally(() =>
-      setTimeout(() => launchingScripts.current.delete(key), DOUBLE_CLICK_MS),
-    );
+    const release = claimProjectScriptLaunch({ environmentId, threadId: activeThreadId, script });
+    if (release) await runProjectScript(...args).finally(release);
   };
   const runProjectScriptStable = useStableCallback(launchScriptOnce);
 

@@ -28,6 +28,7 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "./runtime.ts";
+import { claimProjectScriptLaunch, type ProjectScriptLaunch } from "./projectScriptLaunch.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
@@ -427,6 +428,8 @@ export interface TerminalSessionOptions {
   readonly gridSize: TerminalGridSize;
   /** Written once, after the first attachment snapshot lands and the shell has the measured grid. */
   readonly initialInput?: string | undefined;
+  /** The project script behind `initialInput`, kept from launching again until that is written. */
+  readonly initialScript?: ProjectScriptLaunch["script"] | undefined;
   /** Read right before every command, so revoking operate stops them at once. */
   readonly canOperate: () => boolean;
   /** The shell ended while attached; the store has already closed it. */
@@ -470,6 +473,11 @@ export function createTerminalSession(
   let commandRegistry: AtomRegistry.AtomRegistry | null = null;
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
+  let releaseLaunch: (() => void) | null = null;
+  const endLaunch = () => {
+    releaseLaunch?.();
+    releaseLaunch = null;
+  };
 
   const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
     const chunks = chunkTerminalWrite(data);
@@ -511,6 +519,7 @@ export function createTerminalSession(
         sendResize(true);
         return;
       }
+      if (result._tag === "Failure" && resized === shellResized && initialInputPending) endLaunch();
       const data = options.initialInput;
       if (
         result._tag !== "Success" ||
@@ -523,7 +532,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void writeInitialInput(registry, data);
+      void writeInitialInput(registry, data).finally(endLaunch);
     });
   };
 
@@ -571,8 +580,9 @@ export function createTerminalSession(
       return result._tag === "Success";
     };
     void reopen().then((succeeded) => {
-      if (!succeeded)
-        lifecycle = transitionTerminalLifecycle(lifecycle, { type: "reopen-failed" }).state;
+      if (succeeded) return;
+      lifecycle = transitionTerminalLifecycle(lifecycle, { type: "reopen-failed" }).state;
+      if (initialInputPending) endLaunch();
     });
   };
 
@@ -584,6 +594,7 @@ export function createTerminalSession(
     commandRegistry = registry;
     const buffer = AsyncResult.getOrElse(result, () => EMPTY_TERMINAL_BUFFER_STATE);
     const status = result._tag === "Failure" ? "error" : buffer.status;
+    if (status === "error" && initialInputPending) endLaunch();
     if (status !== lastStatus) {
       lastStatus = status;
       options.debugLog?.("session:status", {
@@ -639,7 +650,15 @@ export function createTerminalSession(
   const makeAttached = (input: TerminalAttachInput) =>
     Atom.make((get) => {
       const registry = get.registry;
+      if (initialInputPending && options.initialScript) {
+        releaseLaunch = claimProjectScriptLaunch({
+          environmentId,
+          threadId,
+          script: options.initialScript,
+        });
+      }
       get.addFinalizer(() => {
+        if (initialInputPending) endLaunch();
         generation = null;
         shellResized = null;
         lastStatus = null;

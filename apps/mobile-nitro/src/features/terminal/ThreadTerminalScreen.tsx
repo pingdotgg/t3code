@@ -295,6 +295,7 @@ function ThreadTerminal(props: {
       target: { environmentId, threadId, terminalId },
       gridSize: initialAttachGridSize,
       initialInput: pendingLaunch?.initialInput,
+      initialScript: pendingLaunch?.initialScript,
       canOperate: () => readEnvironmentScope(environmentId, AuthTerminalOperateScope),
       onExit: exitNavigation.exited,
       onLiveChange: (live) => {
