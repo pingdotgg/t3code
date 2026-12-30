@@ -86,8 +86,7 @@ jobs:
     # Zig 0.17 crashes on Blacksmith's runners.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Keep Android's patched source separate from the WebAssembly checkout.
-    # Build one ABI per runner so a second compile never waits on the first.
+    # Each compile takes minutes, so none waits for another.
     strategy:
       fail-fast: false
       matrix:

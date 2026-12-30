@@ -15,11 +15,8 @@ differs() {
   failed=1
 }
 
+# "web-ios" or one Android ABI. The Android build script rejects anything else.
 target="${1-all}"
-case "$target" in
-  all | web-ios | arm64-v8a | armeabi-v7a | x86 | x86_64) ;;
-  *) echo "Unknown Ghostty target: $target" >&2; exit 2 ;;
-esac
 
 if [[ "$target" == web-ios || "$target" == all ]]; then
   ios="$module/scripts/vendor-libghostty-vt-ios.sh"
