@@ -34,6 +34,7 @@ import { AppText as Text } from "./ui/AppText";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
+import { SelectionScrollGuard } from "../native/SelectionScrollGuard";
 
 function ContextField(props: {
   label: string;
@@ -216,7 +217,6 @@ export function ComposerContextSheet(props: {
   return (
     <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
       <ScrollView
-        scrollsChildToFocus={false}
         nestedScrollEnabled
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -292,14 +292,16 @@ export function ComposerContextSheet(props: {
                 ) : null}
                 {!record.sectionId.startsWith("pull-request:") ? (
                   <>
-                    <ReviewCommentCard
-                      comment={{
-                        ...record,
-                        id: record.contextId,
-                        rangeLabel: reviewCommentRangeText(record.rangeLabel, messages),
-                      }}
-                      colors={reviewColors}
-                    />
+                    <SelectionScrollGuard>
+                      <ReviewCommentCard
+                        comment={{
+                          ...record,
+                          id: record.contextId,
+                          rangeLabel: reviewCommentRangeText(record.rangeLabel, messages),
+                        }}
+                        colors={reviewColors}
+                      />
+                    </SelectionScrollGuard>
                   </>
                 ) : null}
               </>

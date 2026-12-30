@@ -2082,7 +2082,6 @@ function ThreadDetailBody(
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
-                    scrollsChildToFocus={false}
                   >
                     {props.queuedRunEdit !== null ? (
                       <Animated.View

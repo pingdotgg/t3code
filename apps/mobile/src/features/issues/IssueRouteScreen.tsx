@@ -670,7 +670,6 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
           ) : null}
           {/* Not a bare marker: Android wraps a refreshable scroll view, which the marker rejects. */}
           <NativeScrollView
-            scrollsChildToFocus={false}
             className="flex-1"
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"

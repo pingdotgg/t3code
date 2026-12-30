@@ -45,6 +45,7 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
+import { SelectionScrollGuard } from "../../native/SelectionScrollGuard";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -119,17 +120,19 @@ function QuestionText(props: {
     });
   };
   return (
-    <SelectableMarkdownText
-      markdown={markdown}
-      textStyle={styles.nativeTextStyle}
-      writingDirection={markdownProseDirection(markdown)}
-      // Android's renderer aligns relative to each paragraph's direction.
-      textAlign={
-        Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
-      }
-      onLinkPress={openLink}
-      preserveSoftBreaks={props.preserveSoftBreaks}
-    />
+    <SelectionScrollGuard>
+      <SelectableMarkdownText
+        markdown={markdown}
+        textStyle={styles.nativeTextStyle}
+        writingDirection={markdownProseDirection(markdown)}
+        // Android's renderer aligns relative to each paragraph's direction.
+        textAlign={
+          Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
+        }
+        onLinkPress={openLink}
+        preserveSoftBreaks={props.preserveSoftBreaks}
+      />
+    </SelectionScrollGuard>
   );
 }
 
@@ -153,7 +156,6 @@ function QuestionLayout(props: {
   return (
     <View className="gap-2 pt-1">
       <Animated.ScrollView
-        scrollsChildToFocus={false}
         bounces={false}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
@@ -279,7 +281,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       style={cardAnimatedStyle}
     >
       <ScrollView
-        scrollsChildToFocus={false}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-2.5 pb-1"

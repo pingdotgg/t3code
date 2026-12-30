@@ -22,10 +22,6 @@ export type {
   SelectableMarkdownSkill,
 } from "./SelectableMarkdownText.types";
 
-/**
- * Give the enclosing scroll view `scrollsChildToFocus={false}`: on Android a long press focuses the
- * text, and scrolling it into view under a still finger extends the selection over other lines.
- */
 export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
   const [citation, setCitation] = useState<AssistantCitation | null>(null);
   const gt = useGT();

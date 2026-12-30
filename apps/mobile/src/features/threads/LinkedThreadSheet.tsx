@@ -50,6 +50,7 @@ import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { SelectionScrollGuard } from "../../native/SelectionScrollGuard";
 
 function ActivityRow(props: {
   readonly activity: ThreadFeedActivity;
@@ -178,10 +179,12 @@ function LinkedThreadEntry(props: {
   // A message the agent sent with a tool reads as its own words, as on the thread screen.
   if (entry.type === "sent-message") {
     return (
-      <SelectableMarkdownText
-        markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
-        textStyle={styles.nativeTextStyle}
-      />
+      <SelectionScrollGuard>
+        <SelectableMarkdownText
+          markdown={markdownWithCodexArtifactTemplateNames(entry.text, m)}
+          textStyle={styles.nativeTextStyle}
+        />
+      </SelectionScrollGuard>
     );
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
@@ -192,10 +195,12 @@ function LinkedThreadEntry(props: {
       </Text>
     </View>
   ) : (
-    <SelectableMarkdownText
-      markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
-      textStyle={styles.nativeTextStyle}
-    />
+    <SelectionScrollGuard>
+      <SelectableMarkdownText
+        markdown={markdownWithCodexArtifactTemplateNames(entry.message.text, m)}
+        textStyle={styles.nativeTextStyle}
+      />
+    </SelectionScrollGuard>
   );
 }
 
@@ -460,7 +465,6 @@ export function LinkedThreadView(props: {
       />
       <ScreenContent>
         <ScrollView
-          scrollsChildToFocus={false}
           ref={scroll}
           nestedScrollEnabled
           className="flex-1"
