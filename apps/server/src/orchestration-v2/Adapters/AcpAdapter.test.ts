@@ -5055,7 +5055,7 @@ describe("AcpAdapter", () => {
   );
 
   it.effect.each(["during", "before"] as const)(
-    "settles a carried-over subagent that finishes %s the next turn",
+    "settles a carried-over subagent that finishes %s the restarted turn",
     (finishes) =>
       Effect.gen(function* () {
         const prompt1Started = yield* Deferred.make<void>();
@@ -5107,7 +5107,7 @@ describe("AcpAdapter", () => {
         if (finishes === "before") yield* acp.controller().emitSessionUpdate(finish);
 
         const beforeTurn2 = acp.harness.events().length;
-        const t2 = yield* acp.thread.turn("turn 2");
+        const t2 = yield* acp.thread.turn("turn 2", { runId: t1.runId });
         assert.equal(t2.terminal.status, "completed");
         assert.isEmpty(acp.items().filter((item) => item.type === "dynamic_tool"));
         assert.equal(acp.items().findLast((item) => item.type === "subagent")?.status, "completed");

@@ -13225,10 +13225,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               threadId: turnInput.threadId,
               providerTurn: runningTurn,
             });
-            // The run that announced these children stopped reading. The new run drops their runless
-            // output until it sees the coordinator that owns them.
+            // A restarted run's new attempt drops these children's runless output until it sees the
+            // coordinator that owns them. Another run rejects the coordinator, and an attempt that
+            // still ingests the children must stay the only one.
             if (carryover?.projectsLateUpdates === false) {
               for (const subagent of rehydratedCarryoverSubagents) {
+                if (subagent.task.runId !== turnInput.runId) continue;
                 yield* emitProviderEvent({
                   type: "subagent.updated",
                   driver,

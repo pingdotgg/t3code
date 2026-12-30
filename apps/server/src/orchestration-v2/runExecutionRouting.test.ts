@@ -649,36 +649,16 @@ describe("RunExecutionService provider event routing", () => {
     const otherRun = RunId.make("run:inherited:other");
     assert.isFalse(accepts(nodeCompleted(`node:${itemId}`, otherRun), identity, afterRunning));
 
-    const child = ThreadId.make("thread:inherited:child");
-    const coordinator = (runId: RunId) =>
-      subagentUpdated({
-        ...subagent({ threadId: identity.threadId, runId, childThreadId: child }),
-        id: NodeId.make(`node:${itemId}`),
-        status: "completed",
-      });
-    assert.isFalse(accepts(coordinator(otherRun), identity, afterNode));
-    const [coordinatorAccepted, afterCoordinator] = route(coordinator(prior), identity, afterNode);
-    assert.isTrue(coordinatorAccepted);
-    assert.isTrue(accepts(childRootCompleted(child), identity, afterCoordinator));
-    const forward = makeProviderSnapshotFilter(identity);
-    assert.isTrue(forward(coordinator(prior)));
-    assert.isTrue(forward(childRootCompleted(child)));
-
     const [terminalAccepted, afterTerminal] = route(
       itemUpdated(subagentItem({ ...inherited, status: "completed" })),
       identity,
-      afterCoordinator,
+      afterNode,
     );
     assert.isTrue(terminalAccepted);
     assert.isFalse(
       accepts(running, identity, afterTerminal),
       "a nonterminal replay must not resurrect an inherited terminal",
     );
-    const [lateAccepted, afterLate] = route(coordinator(prior), identity, afterTerminal);
-    assert.isTrue(lateAccepted, "a late result can follow the settled turn item");
-    assert.isTrue(accepts(childRootCompleted(child), identity, afterLate));
-    const [, afterMove] = route(coordinator(otherRun), identity, afterLate);
-    assert.isFalse(accepts(childRootCompleted(child), identity, afterMove));
   });
 
   it("routes an earlier run's plan rows to this thread's active root turn only", () => {
