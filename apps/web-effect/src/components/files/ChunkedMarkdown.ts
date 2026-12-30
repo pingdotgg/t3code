@@ -87,7 +87,7 @@ function findRowsOf(
       if (byBase === undefined) findTextByPiece.set(piece, (byBase = new Map()));
       let shown = byBase.get(base);
       if (shown === undefined) {
-        shown = markdownFindText(piece.html, cwd, windowsDrivePaths);
+        shown = markdownFindText(piece.html, piece.source, cwd, windowsDrivePaths);
         byBase.set(base, shown);
       }
       return shown;

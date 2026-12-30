@@ -43,7 +43,7 @@ import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { tagFindMath } from "./markdown/findMath.ts";
+import { resolveFindMath, tagFindMath } from "./markdown/findMath.ts";
 import { resolveOpenInDiff } from "./markdown/openInDiff.ts";
 import { mSource, msg } from "gt-i18n";
 import {
@@ -822,17 +822,21 @@ function renderedText(node: Node): string {
 /**
  * The text find reads from a piece of a Markdown file once drawn, from its sanitized `html`,
  * outside the DOM. Blocks are joined by "\0", not whitespace, so query spaces never match across
- * blocks. File chips are included; other labels drawing adds are missing, and a mounted piece's
- * own count wins.
+ * blocks. File chips and formulas are included, each formula as its `source` reads; other labels
+ * drawing adds are missing, and a mounted piece's own count wins.
  */
 export function markdownFindText(
   html: string,
+  source: string,
   cwd: string | undefined,
   windowsDrivePaths?: boolean,
 ): string {
   if (typeof document === "undefined") return html;
   const root = document.createElement("div");
   root.innerHTML = html;
+  drawMath(root);
+  tagFindMath(root, source, { breaks: false, render: mathOffHtml(true) });
+  resolveFindMath(root);
   fileLinkImages(root, cwd);
   // As the preview draws it: a prose path is a chip where the host can open it.
   autolink(root, absoluteFilePathLinks(windowsDrivePaths));
@@ -843,7 +847,7 @@ export function markdownFindText(
     mSource,
     windowsDrivePaths === undefined ? {} : { windowsDrivePaths },
   );
-  return collectFindRuns(root, true)
+  return collectFindRuns(root, true, true)
     .map((run) => run.text)
     .join("\0");
 }

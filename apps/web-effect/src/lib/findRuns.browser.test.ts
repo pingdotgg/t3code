@@ -11,7 +11,7 @@ import {
   findRunRange,
   splitMathRange,
 } from "./findRuns.ts";
-import { markdownFindText, renderWordsHtml } from "./wordsMarkdown.ts";
+import { markdownFileHtml, markdownFindText, renderWordsHtml } from "./wordsMarkdown.ts";
 
 const scope = (html: string) => {
   const element = document.createElement("div");
@@ -54,16 +54,24 @@ it("finds a search snippet's phrase across a message's repeated spaces, as apps/
 
 it("counts an off-screen piece's phrase across repeated spaces, but not across two blocks, as apps/web (#51477)", () => {
   const count = (markdown: string, query: string) =>
-    countThreadSearchOccurrences(markdownFindText(renderWordsHtml(markdown), undefined), query);
+    countThreadSearchOccurrences(
+      markdownFindText(renderWordsHtml(markdown), markdown, undefined),
+      query,
+    );
   expect(count("Please deploy  Café today", "deploy Café")).toBe(1);
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
 });
 
+it("counts an off-screen piece's typeset formulas as their source, as apps/web (#68720)", () => {
+  const markdown = "Energy $E = mc^2$ holds.\n\n$$\n\\alpha\n$$";
+  const text = markdownFindText(markdownFileHtml(markdown), markdown, undefined);
+  expect(countThreadSearchOccurrences(text, "Energy $E = mc^2$ holds")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "holds. $$")).toBe(0);
+});
+
 it("counts an off-screen piece's code and image file chips by their labels, as apps/web (#51470)", () => {
-  const text = markdownFindText(
-    renderWordsHtml("Read `src/main.ts` and ![notes](docs/report.pdf)."),
-    "/repo",
-  );
+  const markdown = "Read `src/main.ts` and ![notes](docs/report.pdf).";
+  const text = markdownFindText(renderWordsHtml(markdown), markdown, "/repo");
   expect(countThreadSearchOccurrences(text, "main.ts")).toBe(1);
   expect(countThreadSearchOccurrences(text, "report.pdf")).toBe(1);
 });
@@ -80,10 +88,8 @@ it("reads collapsed spaces as shown for file find and highlights the original te
 });
 
 it("finds a descriptive file link by its label, not its hidden filename, as apps/web (#53085)", () => {
-  const text = markdownFindText(
-    renderWordsHtml("[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)"),
-    "/repo",
-  );
+  const markdown = "[Get the `notes.ts` packet](/repo/cases.zip) and [notes.ts](/repo/notes.ts)";
+  const text = markdownFindText(renderWordsHtml(markdown), markdown, "/repo");
   expect(countThreadSearchOccurrences(text, "packet")).toBe(1);
   expect(countThreadSearchOccurrences(text, "cases.zip")).toBe(0);
   expect(countThreadSearchOccurrences(text, "notes.ts")).toBe(2);
