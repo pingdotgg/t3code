@@ -20,7 +20,10 @@ import type { PreviewableServer } from "./useDiscoveredLocalServers";
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
+  openExternal: vi.fn(async (_url: string): Promise<void> => undefined),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
+  sessionUrl: "http://example.com/",
+  download: null as { id: string; fileName: string } | null,
   readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
   setAnnotationSendEnabled: vi.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
   cancelPickElement: vi.fn(async (_tabId: string) => undefined),
@@ -93,6 +96,21 @@ vi.mock(import("~/browserHistoryStore"), async (original) => ({
   ...(await original()),
   recordVisitForThread: mocks.recordVisitForThread,
 }));
+vi.mock(import("~/localApi"), async (original) => {
+  const actual = await original();
+  const api = () => {
+    const real = actual.createLocalApi();
+    return {
+      ...real,
+      shell: { ...real.shell, openExternal: mocks.openExternal },
+    };
+  };
+  return {
+    ...actual,
+    readLocalApi: api,
+    ensureLocalApi: api,
+  };
+});
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readPreparedConnection: mocks.readPreparedConnection as never,
@@ -123,7 +141,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
                 code: -2,
                 description: "ERR_FAILED",
               }
-            : { _tag: "Success", url: "http://example.com/", title: "Example" },
+            : { _tag: "Success", url: mocks.sessionUrl, title: "Example" },
         canGoBack: false,
         canGoForward: false,
         loading: mocks.loading,
@@ -155,7 +173,16 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
               threadId: "thread-1",
               tabId: "tab-1",
               runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
-              navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+              navStatus: mocks.download
+                ? {
+                    _tag: "LoadFailed",
+                    url: mocks.sessionUrl,
+                    title: "",
+                    code: -3,
+                    description: "ERR_ABORTED",
+                    download: mocks.download,
+                  }
+                : { _tag: "Success", url: mocks.sessionUrl, title: "Example" },
               canGoBack: false,
               canGoForward: false,
               updatedAt: "2026-07-13T00:00:00.000Z",
@@ -252,6 +279,12 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
 function setup() {
   vi.clearAllMocks();
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
+  mocks.openExternal.mockReset().mockResolvedValue(undefined);
+  mocks.readPreparedConnection
+    .mockReset()
+    .mockReturnValue({ httpBaseUrl: "http://172.25.85.75:3773" });
+  mocks.sessionUrl = "http://example.com/";
+  mocks.download = null;
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
   mocks.pictureInPicture = false;
@@ -354,4 +387,63 @@ describe("PreviewView", () => {
 
     await expect.element(page.getByRole("button", { name: "Stop recording" })).toBeEnabled();
   });
+
+  const renderPreview = () =>
+    render(
+      <div className="flex h-[600px] w-[800px] flex-col">
+        <ToastProvider timeout={0}>{view()}</ToastProvider>
+      </div>,
+    );
+
+  it("resolves a remote server tab's localhost URL when opening in the system browser", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    mocks.sessionUrl = "http://localhost:3000/docs?x=1#top";
+    await using _screen = await renderPreview();
+
+    await userEvent.hover(page.getByRole("textbox", { name: "Search or enter URL" }));
+    await userEvent.click(page.getByRole("button", { name: "Open in system browser" }));
+
+    await vi.waitFor(() => expect(mocks.openExternal).toHaveBeenCalledOnce());
+    expect(mocks.openExternal).toHaveBeenCalledWith("http://172.25.85.75:3000/docs?x=1#top");
+  });
+
+  it.each([
+    { label: "toolbar", download: null, button: "Open in system browser", hoverAddress: true },
+    {
+      label: "file-not-shown screen",
+      download: { id: "dl-1", fileName: "report.zip" },
+      button: "Open in browser",
+      hoverAddress: false,
+    },
+  ])(
+    "shows an error toast instead of opening unreachable remote localhost from the $label",
+    async ({ download, button, hoverAddress }) => {
+      setup();
+      mocks.streamedServerTab = download !== null;
+      mocks.sessionUrl = download
+        ? "http://localhost:3000/report.zip"
+        : "http://localhost:3000/docs?x=1#top";
+      mocks.download = download;
+      mocks.readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "https://remote.connect.t3.codes",
+      });
+      await using _screen = await renderPreview();
+
+      if (hoverAddress) {
+        await userEvent.hover(page.getByRole("textbox", { name: "Search or enter URL" }));
+      }
+      await userEvent.click(page.getByRole("button", { name: button }));
+
+      await expect.element(page.getByText("Unable to open in browser")).toBeVisible();
+      await expect
+        .element(
+          page.getByText(
+            "localhost:3000 runs on another machine, and port forwarding isn't available for it right now.",
+          ),
+        )
+        .toBeVisible();
+      expect(mocks.openExternal).not.toHaveBeenCalled();
+    },
+  );
 });
