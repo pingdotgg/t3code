@@ -193,7 +193,9 @@ cursor) and puts it back where the person left it when the agent's turn ends.
   `CGCursorIsVisible`), draws a parked copy of the user's cursor scaled to their Accessibility
   pointer size, warps only on acquire and restore (glides post pure HID events with delta fields
   4/5 and 170/171 and await session-tap delivery), and hands control back immediately on physical
-  user mouse movement > 1 pt or at turn end. Clicked windows come to the front.
+  user mouse movement > 1 pt or at turn end — warping back to the parked position (+ user delta)
+  before showing the cursor, with all hide/show/keepHidden transitions serialized under one lock
+  (`PointerLease.swift`) so the 60 Hz timer can never leave the cursor hidden. Clicked windows come to the front.
 - **The cursor's look is Settings', its motion is the engine's.** `tandemCursorStyle` and
   `tandemCursorColor` reach the helper through the `cursor` op, sent with `voice` whenever the
   helper starts or either setting changes, so a restart or an edit applies without restarting

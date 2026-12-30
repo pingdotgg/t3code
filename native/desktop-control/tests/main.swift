@@ -910,6 +910,7 @@ do {
 checkTandemCall()
 checkTandemDrops()
 checkScreenLock()
+checkPointerLease()
 checkSpeechParts()
 try await checkSpeechRelay()
 if failures > 0 {

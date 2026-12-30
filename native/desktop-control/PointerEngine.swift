@@ -303,15 +303,20 @@ let parkedCursor = ParkedCursorPanel()
 // MARK: - Pointer borrowing (per-turn hold, 60 Hz keep-hidden, dead-man watchdog, user takeover)
 
 final class Pointer {
-  private let lock = NSLock()
-  private var held = false
-  private var hidden = false
-  private var parked = CGPoint.zero
-  private var userMoved = false
-  private var userFinalPoint: CGPoint?
-  private var heartbeat = Date()
-  private var _agentLocation: CGPoint?
+  private let timerLock = NSLock()
   private var keepHiddenTimer: DispatchSourceTimer?
+
+  private lazy var lease = PointerLease(
+    driver: PointerLeaseDriver(
+      acquireBackground: { backgroundCursorAccess.acquire() },
+      releaseBackground: { backgroundCursorAccess.release() },
+      hideCursor: { CGDisplayHideCursor(CGMainDisplayID()) == .success },
+      showCursor: { CGDisplayShowCursor(CGMainDisplayID()) },
+      isCursorVisible: { PrivateAPI.shared.isSystemCursorVisible() },
+      warp: { [weak self] point in self?.warp(point) },
+      clamp: { [weak self] point in self?.clampToDisplays(point) ?? point },
+      now: { Date() }
+    ))
 
   private lazy var watchdog: DispatchSourceTimer = {
     let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "t3.desktop.watchdog"))
@@ -321,75 +326,48 @@ final class Pointer {
     return timer
   }()
 
-  var isHeld: Bool { lock.withLock { held } }
+  var isHeld: Bool { lease.isHeld }
 
   /// Where the user's own mouse is: parked while the agent borrows the pointer.
-  var userLocation: CGPoint { lock.withLock { held ? parked : nil } ?? pointerLocation() }
+  var userLocation: CGPoint { lease.parkedLocation ?? pointerLocation() }
 
   /// Persistent agent cursor position across steps and turns, so glides never teleport back to the user's mouse.
   var agentLocation: CGPoint {
-    get { lock.withLock { _agentLocation } ?? pointerLocation() }
-    set { lock.withLock { _agentLocation = newValue } }
+    get { lease.agentLocation(fallback: pointerLocation) }
+    set { lease.setAgentLocation(newValue) }
   }
 
-  var hasAgentLocation: Bool { lock.withLock { _agentLocation != nil } }
+  var hasAgentLocation: Bool { lease.hasAgentLocation }
 
-  func resetAgentLocation() { lock.withLock { _agentLocation = nil } }
+  func resetAgentLocation() { lease.resetAgentLocation() }
 
-  func renew() { lock.withLock { heartbeat = Date() } }
+  func renew() { lease.renew() }
 
   /// Acquires pointer control for the turn/reply (no-op if already held).
   func take(initialTarget: CGPoint? = nil) {
     _ = watchdog
-    let (didAcquire, parkedPos, warpTarget): (Bool, CGPoint, CGPoint?) = lock.withLock {
-      heartbeat = Date()
-      if held { return (false, parked, nil) }
-      held = true
-      parked = pointerLocation()
-      userMoved = false
-      userFinalPoint = nil
-      let target = _agentLocation ?? initialTarget ?? parked
-      _agentLocation = target
-      return (true, parked, target)
-    }
-    guard didAcquire else { return }
-    hide()
+    let acquired = lease.take(currentPointer: pointerLocation(), initialTarget: initialTarget)
+    guard acquired.acquired else { return }
     startKeepHiddenTimer()
-    DispatchQueue.main.async { parkedCursor.show(at: parkedPos) }
-    if let warpTarget, hypot(warpTarget.x - parkedPos.x, warpTarget.y - parkedPos.y) > 0.5 {
-      warp(clampToDisplays(warpTarget))
-    }
+    DispatchQueue.main.async { parkedCursor.show(at: acquired.parked) }
   }
 
-  /// Immediate hand-back when the user physically moves their mouse > 1 pt mid-action.
-  func userTookOver(at physicalPoint: CGPoint) {
-    let shouldNotify = lock.withLock { () -> Bool in
-      guard held else { return false }
-      held = false
-      userMoved = true
-      userFinalPoint = physicalPoint
-      return true
-    }
-    guard shouldNotify else { return }
+  /// Immediate hand-back when the user physically moves or clicks mid-action.
+  func userTookOver(delta: CGVector = .zero) {
+    guard lease.userTookOver(delta: delta) else { return }
+    // Stop synchronously so an in-flight glide/click cannot post another CGEvent at Tandem's spot.
+    stopSignal.set("user-input")
     stopKeepHiddenTimer()
-    show()
     DispatchQueue.main.async {
       parkedCursor.hide()
       cursorEngine.handBack()
-      stopSignal.set("user-input")
     }
   }
 
   /// Releases pointer control at the end of a turn/reply (warps back unless the user took over).
   func release() {
-    let restoreTo: CGPoint? = lock.withLock {
-      guard held else { return nil }
-      held = false
-      return userMoved ? nil : parked
-    }
     stopKeepHiddenTimer()
-    if let restoreTo { warp(clampToDisplays(restoreTo)) }
-    show()
+    _ = lease.release()
     DispatchQueue.main.async { parkedCursor.hide() }
   }
 
@@ -403,34 +381,9 @@ final class Pointer {
     pointerHover.notifyWarp()
   }
 
-  private func hide() {
-    let shouldHide = lock.withLock { () -> Bool in
-      guard !hidden else { return false }
-      hidden = true
-      return true
-    }
-    guard shouldHide else { return }
-    backgroundCursorAccess.acquire()
-    if CGDisplayHideCursor(CGMainDisplayID()) != .success {
-      backgroundCursorAccess.release()
-      lock.withLock { hidden = false }
-    }
-  }
-
-  private func show() {
-    let shouldShow = lock.withLock { () -> Bool in
-      guard hidden else { return false }
-      hidden = false
-      return true
-    }
-    guard shouldShow else { return }
-    CGDisplayShowCursor(CGMainDisplayID())
-    backgroundCursorAccess.release()
-  }
-
   /// 60 Hz keep-hidden check (matches Skydive's 0.016 s timer): re-hides if another app un-hid the cursor.
   private func startKeepHiddenTimer() {
-    lock.withLock {
+    timerLock.withLock {
       keepHiddenTimer?.cancel()
       let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "t3.desktop.keephidden"))
       timer.schedule(deadline: .now() + 0.016, repeating: 0.016)
@@ -441,29 +394,22 @@ final class Pointer {
   }
 
   private func stopKeepHiddenTimer() {
-    lock.withLock {
+    timerLock.withLock {
       keepHiddenTimer?.cancel()
       keepHiddenTimer = nil
     }
   }
 
   private func keepHiddenTick() {
-    let active = lock.withLock { held && hidden }
-    guard active else { return }
+    guard lease.isHeld else { return }
     // Keep the dead-man lease alive while the session/turn actively holds control.
     if onMain({ session.active }) { renew() }
-    if PrivateAPI.shared.isSystemCursorVisible() == true {
-      // macOS or an activated app un-hid the cursor; re-balance and hide again.
-      CGDisplayShowCursor(CGMainDisplayID())
-      _ = CGDisplayHideCursor(CGMainDisplayID())
-    }
+    lease.rehideIfNeeded()
   }
 
   private func expireLease() {
-    let expired = lock.withLock { hidden && Date().timeIntervalSince(heartbeat) > 1.0 }
-    if expired {
+    if lease.expireLease(timeout: 1.0) {
       stopKeepHiddenTimer()
-      show()
       DispatchQueue.main.async { parkedCursor.hide() }
     }
   }
@@ -683,7 +629,10 @@ final class UserInputMonitor {
       if pointer.isHeld {
         let expected = pointer.agentLocation
         if hypot(loc.x - expected.x, loc.y - expected.y) > 1.0 {
-          pointer.userTookOver(at: loc)
+          let delta = CGVector(
+            dx: Double(event.getIntegerValueField(.mouseEventDeltaX)),
+            dy: Double(event.getIntegerValueField(.mouseEventDeltaY)))
+          pointer.userTookOver(delta: delta)
         }
       } else {
         // Voice-mode lingering cursor: if user approaches within 64 pt, send it back to the Blossom.
@@ -696,7 +645,7 @@ final class UserInputMonitor {
         lastPhysical[.click] = now
         heldButtons.insert(btn)
       }
-      if pointer.isHeld { pointer.userTookOver(at: event.location) }
+      if pointer.isHeld { pointer.userTookOver(delta: .zero) }
 
     case .leftMouseUp, .rightMouseUp, .otherMouseUp:
       let btn = event.getIntegerValueField(.mouseEventButtonNumber)
@@ -1049,7 +998,7 @@ func glide(
   var previous = start
   var done = false
   while !done {
-    if stopRequested() { throw Stopped() }
+    if stopRequested() || !pointer.isHeld { throw Stopped() }
     let elapsed = Date().timeIntervalSince(begun)
     let t = duration <= 0 ? 1.0 : min(1.0, elapsed / duration)
     done = t >= 1.0
@@ -1063,6 +1012,7 @@ func glide(
     pointer.agentLocation = p
 
     // Pure HID event delivery — NO per-tick CGWarpMouseCursorPosition!
+    if stopRequested() || !pointer.isHeld { throw Stopped() }
     let event = CGEvent(
       mouseEventSource: eventSource, mouseType: type, mouseCursorPosition: p, mouseButton: button ?? .left)
     if held.flags != 0 { event?.flags = CGEventFlags(rawValue: held.flags) }
@@ -1092,7 +1042,7 @@ func click(at target: CGPoint?, button: CGMouseButton, count: Int) throws {
   let (down, up, _) = mouseTypes(button)
 
   for i in 1...count {
-    if stopRequested() { throw Stopped() }
+    if stopRequested() || !pointer.isHeld { throw Stopped() }
     let now = CACurrentMediaTime()
     let clickState: Int
     if i == 1, let prev = lastClickRecord,

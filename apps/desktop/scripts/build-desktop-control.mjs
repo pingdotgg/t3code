@@ -27,6 +27,7 @@ if (hostPlatform !== "darwin") {
     "DesktopControl.swift",
     "StopSignal.swift",
     "RequestLines.swift",
+    "PointerLease.swift",
     "PointerEngine.swift",
     "CaptureEngine.swift",
     "FrameTiling.swift",
