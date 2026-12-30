@@ -12,8 +12,8 @@ Offline holding is opt-in and ordered per link.
 - Bind [relay proofs](../../apps/server/src/cloud/CloudLink.ts) to the environment, linked user
   and operation. Check expiry and replay. Verify signed replies against nonce and client key.
   Only contact managed allocations, never follow redirects or accept caller-supplied origins.
-- Device approval limits trust in the relay. Pending grants are unusable until a holder of
-  `access:write` approves the key. Revoking it invalidates all its sessions and pending grants.
+- With `requireConnectDeviceApproval` enabled (off by default), new device keys need approval
+  from a holder of `access:write`. Revoking a key invalidates its sessions and pending grants.
 - [Outage renewal](../../apps/server/src/cloud/ConnectRenewal.ts) is allowed only within a day of
   relay approval. The host must independently confirm relay failure, a connected tunnel,
   the last unrevoked device session with its proof key and a live Clerk token from the same

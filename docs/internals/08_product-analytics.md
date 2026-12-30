@@ -11,8 +11,10 @@
   Effective status, primary-host locks and pauses cap collection without becoming saved choices.
   Check consent before and after reading IDs on web and desktop, including for remote connections.
 - Background sync only lowers. Skip offline, legacy, locked and read-only hosts. Never propagate
-  defaults or overwrite a newer choice. Ties favor privacy. Raises require explicit, still-eligible
-  targets. Review any raise from Off. Failed local saves can lower but never raise.
+  defaults or overwrite a newer choice. Ties favor privacy. Try each choice once per host
+  per connection. Retry failed writes after reconnect.
+- Raise only explicit, still-eligible targets. Review raises to Minimal. Full applies immediately
+  unless a target host is Off, which requires review. Failed local saves can lower but never raise.
 - Enforce the tier at collection and delivery. Never backfill past events on a raise.
   On reduction reproject queued batches or drop them, clear pending repeats and invalidate in-flight
   retries even if consent returns. Off neither flushes nor reports the change.
