@@ -252,12 +252,11 @@ function LinkRowImpl({
                   }),
                 )
         }
-        className="flex min-w-0 flex-1"
+        // Keeps both lines clear of the actions button's touch area, which spans the row's height.
+        className="flex min-w-0 flex-1 pointer-coarse:pr-9"
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >
         <PullRequestRowLines
-          // Keeps the date clear of the actions button that touch screens always show.
-          metaClassName="pointer-coarse:pr-9"
           number={
             <SharedTooltipTrigger
               // The number and the title beside it share a baseline; the row's glyphs stay centered.
@@ -416,7 +415,7 @@ function LinkRowImpl({
           // Hidden controls would intercept link taps, so touch screens always show them.
           "pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
           // The fade also cuts the button's touch area, and its padding would take taps meant for the
-          // link; the date is padded clear of the button.
+          // link; the link is padded clear of the button.
           "pointer-coarse:bg-transparent pointer-coarse:pl-0 pointer-coarse:[mask-image:none]",
           // Ends the button's 44px touch area with its own row; centered, it reached under the next one.
           "pointer-coarse:[&>button]:after:-bottom-[3px]",
