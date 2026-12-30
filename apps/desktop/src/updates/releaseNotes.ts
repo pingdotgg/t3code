@@ -54,6 +54,8 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
+const HTML_TAG = /<(?=[a-z!/])[^>]*>/gi;
+const HTML_BLOCK_TAG = /^<(?:p|div|li|h[1-6]|ul|ol|blockquote)\b/i;
 const CODE_SPAN_OR_HTML_TAG = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|<(?=[a-z!/])[^>]*>/gi;
 
 function replaceHtmlTag(tag: string): string {
@@ -67,6 +69,13 @@ function replaceHtmlTag(tag: string): string {
 }
 
 function stripHtmlOutsideCode(input: string): string {
+  // Backticks delimit code only in Markdown; in a rendered HTML note they are literal text.
+  const isMarkdownWithCode =
+    input.includes("`") &&
+    !Array.from(input.matchAll(CODE_SPAN_OR_HTML_TAG)).some(
+      ([match, backticks]) => !backticks && HTML_BLOCK_TAG.test(match),
+    );
+  if (!isMarkdownWithCode) return input.replace(HTML_TAG, replaceHtmlTag);
   return input.replace(CODE_SPAN_OR_HTML_TAG, (match, backticks: string | undefined) =>
     backticks ? match : replaceHtmlTag(match),
   );
