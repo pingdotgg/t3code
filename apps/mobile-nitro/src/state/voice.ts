@@ -1,5 +1,6 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   cancelEnvironmentSpeechModelDownload,
   getCloudSpeechKeys,
@@ -70,6 +71,14 @@ export const voiceGrantAtom = Atom.make((get) => {
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 }).pipe(Atom.withLabel("nitro:voice-grant"));
+
+/** The grant a recording belongs to: a reconnect keeps it, losing permission on its host ends it. */
+export const voiceRecordingGrantAtom = Atom.make((get) => {
+  const grant = get(voiceGrantAtom);
+  if (!grant) return null;
+  const session = get(environmentSession.sessionStateAtom(grant.destination.environmentId));
+  return sessionDeniesScope(session, AuthOrchestrationOperateScope) ? undefined : grant;
+}).pipe(Atom.withLabel("nitro:voice-recording-grant"));
 
 let choiceRevision = 0;
 
@@ -211,6 +220,7 @@ export function runSpeech<A, E>(
 
 function makeEnvironmentTranscriber(
   prepared: PreparedConnection,
+  currentConnection: () => PreparedConnection | null,
   canSend: () => boolean,
   cloud?: CloudVoiceDestination,
 ) {
@@ -218,14 +228,26 @@ function makeEnvironmentTranscriber(
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+  // Read per request: a reconnect replaces the connection, but not the chosen environment.
+  const connection = () => {
+    const current = currentConnection();
+    if (!current)
+      throw new VoiceTranscriptionError({
+        code: "transcription-failed",
+        ...translatableMessage(
+          msg("Connection lost. Your recording is saved; retry once reconnected."),
+        ),
+      });
+    return current;
+  };
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
       if (provider) {
-        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        await runSpeech(requireCloudSpeechKey(connection(), provider), signal, canSend);
         return "auto";
       }
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      const status = await runSpeech(getEnvironmentSpeechStatus(connection()), signal, canSend);
       if (!status.supported) {
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
       }
@@ -258,7 +280,7 @@ function makeEnvironmentTranscriber(
         await runSpeech(
           provider
             ? transcribeCloudPcm(
-                prepared,
+                connection(),
                 provider,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -266,7 +288,7 @@ function makeEnvironmentTranscriber(
                 model,
               )
             : transcribeEnvironmentPcm(
-                prepared,
+                connection(),
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
@@ -293,7 +315,8 @@ export const voiceRouteAtom = Atom.make((get) => {
       connection &&
       makeEnvironmentTranscriber(
         connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        () => registry.get(connectionAtom),
+        () => registry.get(voiceRecordingGrantAtom) === grant,
         cloud,
       ),
   };

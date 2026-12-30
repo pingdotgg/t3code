@@ -71,11 +71,14 @@ export function sessionDeniesScope(
   scope: AuthEnvironmentScope,
 ): boolean {
   if (result._tag === "Success") return !sessionGrantsScope(result.value, scope);
-  return result._tag === "Failure" && isSessionRejection(result.cause);
+  return (
+    result._tag === "Failure" &&
+    isHostRejection(Option.getOrNull(Cause.findErrorOption(result.cause)))
+  );
 }
 
-function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
-  const error = Option.getOrNull(Cause.findErrorOption(cause));
+/** The host answered a request by rejecting its credential or permission, not by failing to answer. */
+export function isHostRejection(error: unknown): boolean {
   if (isUndeclaredStatusError(error)) {
     return error.status === 401 || error.status === 403;
   }
