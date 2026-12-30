@@ -2,7 +2,7 @@
 
 Try an agent’s UI changes in your everyday Dum-E window, or use a build of your own fork. Switching frontends reloads the window. Your servers and running agents keep working, and the desktop app keeps its connections and preferences. Save any unsent work first.
 
-> **Only use code you trust.** A custom frontend runs with your desktop permissions. It can read conversations, access connected environments and run commands. That includes changes made later by agents and other contributors. Use custom frontends at your own risk. See the [limits on T3 Tools’ liability](https://dume.invalid/terms-of-service#liability).
+> **Only use code you trust.** A custom frontend runs with your desktop permissions. It can read conversations, access connected environments and run commands. That includes changes made later by agents and other contributors. Use custom frontends at your own risk. It comes with [no warranty](https://github.com/prnvtripathi/dum-e/blob/main/LICENSE).
 
 ## Watch your agent’s edits live
 
@@ -60,18 +60,12 @@ conflicts you resolved before I reload.
 
 **If you’re an agent following this guide**, work in the fork’s checkout.
 
-1. Add `https://github.com/pingdotgg/t3code.git` as the `upstream` remote if it’s missing, then run `git fetch upstream --tags`.
+1. Add `https://github.com/prnvtripathi/dum-e.git` as the `upstream` remote if it’s missing, then run `git fetch upstream --tags`.
 2. The release tag is `v` followed by the installed version, such as `v0.1.16-nightly.20261208.5905`. If no such tag exists, stop and tell the user. Their app may be a local or preview build.
 3. Commit or set aside uncommitted work, then rebase the fork’s branch onto the tag with `git rebase <tag>`. Resolve conflicts by keeping the fork’s intent while adopting upstream’s new APIs. Never push to `upstream`.
 4. Run `vp i`, then `vp run check`, and fix any errors the rebase introduced.
 5. Rebuild the way the user runs their fork. For a build folder, run `vp build` in `apps/web`, or restart `vp build --watch`. The window reloads when the new `index.html` lands. For `vp run dev:web`, restart Vite. The window reconnects on its own.
 6. Report the new tag, the conflicts you resolved and anything left for the user to check.
-
-## Use your existing T3 Connect sign-in
-
-The desktop app keeps your sign-in when you switch frontends. If your frontend has no T3 Connect settings, it uses the public settings bundled with the desktop app. This works with both `vp run dev:web` and a build folder. You can leave `.env` alone.
-
-If your fork configures its own deployment, supply the full set of Clerk and relay settings, and use a desktop build configured for that deployment too. The installed app only allows sign-in scripts from its own Clerk deployment. Dum-E keeps the two deployments separate. Older frontends need a rebuild from a version that supports desktop defaults.
 
 ## Connect over Tailscale or a LAN
 

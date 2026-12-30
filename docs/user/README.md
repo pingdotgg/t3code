@@ -1,5 +1,4 @@
 ---
-# Publishes this page at dume.invalid/docs.
 slug: index
 ---
 

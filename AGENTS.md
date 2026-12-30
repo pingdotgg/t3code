@@ -1,41 +1,33 @@
-# dume
+# Dum-E
 
-dume is a personal, slimmed-down fork of Dum-E: a GUI for coding agents, used by one person. A Node WebSocket server connects web and desktop clients to provider CLIs and SDKs.
+Dum-E is a personal, slimmed-down fork of [T3 Code](https://github.com/pingdotgg/t3code): a GUI for coding agents, used by one person. A Node WebSocket server connects web and desktop clients to provider CLIs and SDKs.
 
 ## Fork scope
 
-These override anything below that still describes upstream Dum-E.
+These override anything below that still describes upstream T3 Code.
 
 - Surfaces: web, and desktop on macOS, Windows and Linux. There are no mobile apps, marketing site, docs site or hosted relay.
 - Agents: Claude, Codex, OpenCode and Antigravity. The generic ACP registry stays because the free Replay (dev) agent runs through it.
-- Git hosting is GitHub. Remote machines connect over Tailscale (or SSH), never T3 Connect.
+- Git hosting is GitHub. Remote machines connect over Tailscale (or SSH), never a hosted relay.
 - Keep per-agent usage and limits.
 - This fork does not merge from upstream. Do not add upstream parity work or reintroduce removed surfaces.
-- A Rust rewrite is a later phase. Do not start it unasked.
+- Planned work, including the backend rewrite in Rust, is in [PLAN.md](PLAN.md). Do not start it unasked.
 
-You can think of Dum-E as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
+## What must not regress
 
-## What makes Dum-E special?
+### 1. Performance without compromise
 
-We have over 500,000 users who love Dum-E. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
+Performance regressions are often caused by sending too much data over websockets, css animations causing gpu spikes, lists being hard to render, and more. Make sure all changes are considerate of performance impact.
 
-### 1. Open at the core
+### 2. Remote ready
 
-Dum-E is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. A large number of our users run forks (our MIT license covers source code only, not Dum-E's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)). We work in the open, and should strive to stay that way.
+The architecture of Dum-E's websocket layer (`dume`) enables the remote features, which are core to the product. Whether connecting over the local network, Tailscale or SSH, we need to make sure new features are properly supported.
 
-### 2. Performance without compromise
-
-Lots of apps have gotten bogged down with bad tech decisions and "slop". We have not, and we're proud of the performance of Dum-E. We regularly audit for performance regressions, often caused by sending too much data over websockets, css animations causing gpu spikes, lists being hard to render, and more. Make sure all changes are considerate of performance impact.
-
-### 3. Remote ready
-
-The architecture of Dum-E's websocket layer (`dume`) enables a lot of awesome remote features. These have become core to the product. Whether connecting over the local network, Tailscale or SSH, we need to make sure new features are properly supported.
-
-### 4. Multi-surface
+### 3. Multi-surface
 
 There are 2 app surfaces: **web**, served locally by the `dume` command, and **desktop**, an Electron app that wraps the web app and bundles the server. Either can connect to a server on another machine, such as a VM.
 
-## A note from Theo
+## A note from Theo (T3 Code)
 
 I like ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
 
@@ -43,7 +35,7 @@ Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to ho
 
 The rest of this document is meant to help you navigate the codebase and make changes effectively. Think of these instructions less as "hard rules", more as "good defaults". The developer's preferences should be able to override anything here.
 
-Of note: Most Dum-E contributions will come from Dum-E itself, often controlled remotely. This means you should be careful about accessing data, killing dev servers, and other things that may damage the Dum-E instance that the contributor is using.
+Dum-E is often changed from inside a running Dum-E. Be careful about accessing data, killing dev servers, and other things that may damage the instance the developer is using.
 
 ## Protect the running app
 
@@ -100,4 +92,4 @@ Use the [internal docs index](docs/README.md#internals-in-reading-order) to find
 Correct outdated guidance in place. Most changes need no new docs.
 
 - Keep `docs/internals/` for durable decisions, cross-component constraints and traps the code can't explain. Link to source. Skip field lists, control flow, file catalogs and PR summaries. Comment only on a constraint the code cannot show (1–4 lines).
-- `docs/user/` helps users accomplish tasks. Maintainer runbooks belong in `docs/operations/`. Track work in issues or project items. Keep plans, research and scratch files outside the worktree.
+- `docs/user/` helps users accomplish tasks. Maintainer runbooks belong in `docs/operations/`. Track work in issues or project items. Keep plans, research and scratch files outside the worktree, except [PLAN.md](PLAN.md), the roadmap.
