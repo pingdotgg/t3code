@@ -82,7 +82,7 @@ const OrchestratorMcpSchedule = Schema.Union([
   ScheduledTaskUpsertSchedule,
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
-  description: "Times: local HH:MM. Window start < end; weekdays 0-6 (Sun=0), daily.",
+  description: "Times: local HH:MM. Window start<end; weekdays 0-6 (Sun=0), daily.",
 });
 
 const OrchestratorMcpTargetOptionsFromRecord = Schema.Record(
