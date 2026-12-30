@@ -505,6 +505,15 @@ it.each([
     expected: false,
   },
   {
+    name: "usable when another driver's model list is unreadable",
+    accounts: [
+      { driver: "codex", models: ["other-model"], windows: [spent("primary", 1)] },
+      { driver: "claudeAgent", windows: [] },
+    ],
+    incompleteListings: true,
+    expected: false,
+  },
+  {
     name: "usable once the reading is too old to trust",
     accounts: [{ windows: [spent("primary", 1)] }],
     afterMinutes: 21,
@@ -548,6 +557,7 @@ it.each([
     accounts,
     driver = "codex",
     newerReport,
+    incompleteListings,
     afterMinutes = 0,
     unreadProviders,
     nativeUsage,
@@ -581,7 +591,9 @@ it.each([
     const sources = [
       {
         ...hub(
-          accounts.map((account) => ({ driver: "codex", ...account, models: ["chat-model"] })),
+          incompleteListings
+            ? accounts
+            : accounts.map((account) => ({ driver: "codex", ...account, models: ["chat-model"] })),
         ),
         origin,
         endpoint: `${origin}${hubPath}`,

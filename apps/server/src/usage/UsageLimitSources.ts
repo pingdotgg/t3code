@@ -491,6 +491,8 @@ export function hubPoolExhausted(
   for (const hub of hubs) {
     const readAt = Date.parse(hub.checkedAt);
     for (const account of hub.accounts) {
+      // Without its listing, another driver could still serve the requested alias.
+      if (account.driver !== provider.driver && account.models === undefined) return false;
       if (!routes(account)) continue;
       matched = true;
       const { driver, usageLimits } = account;
