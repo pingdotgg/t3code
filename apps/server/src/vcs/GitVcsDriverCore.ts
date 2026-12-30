@@ -12049,6 +12049,103 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
+  // Status hides ignored files, and read-tree replaces one at a path the target starts to track.
+  // The checkout is clean, so whatever is there and not tracked now is ignored.
+  const wouldReplaceIgnoredFile = Effect.fn("GitVcsDriver.wouldReplaceIgnoredFile")(function* (
+    cwd: string,
+    from: string,
+    to: string,
+  ) {
+    const root = (yield* runGitStdout("GitVcsDriver.wouldReplaceIgnoredFile.root", cwd, [
+      "rev-parse",
+      "--show-toplevel",
+    ])).replace(/\n$/, "");
+    const diff = yield* executeGit(
+      "GitVcsDriver.wouldReplaceIgnoredFile.diff",
+      cwd,
+      ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--diff-filter=AD", from, to],
+      { maxOutputBytes: 16 * 1024 * 1024 },
+    );
+    // A name that is not UTF-8 cannot be looked up from here.
+    if (diff.stdoutTruncated || diff.stdout.includes("\uFFFD")) return true;
+    const fields = diff.stdout.split("\0");
+    const added: Array<{ readonly name: string; readonly isSubmodule: boolean }> = [];
+    const removed = new Map<string, string>();
+    for (let index = 0; index + 1 < fields.length; index += 2) {
+      const name = fields[index + 1]!;
+      const [, mode, , , status] = fields[index]!.split(" ");
+      if (status === "A") added.push({ name, isSubmodule: mode === "160000" });
+      else removed.set(name.toLowerCase(), name);
+    }
+    const lookUp = (name: string) =>
+      Effect.try({
+        try: () =>
+          NodeFS.lstatSync(path.join(root, name), { bigint: true, throwIfNoEntry: false }) ?? null,
+        catch: (cause) =>
+          new GitCommandError({
+            operation: "GitVcsDriver.wouldReplaceIgnoredFile.lookUp",
+            command: "lstat",
+            cwd,
+            detail: "Could not check for ignored files before moving the checkout.",
+            cause,
+          }),
+      });
+    // Compared by file, since a rename that only changes case finds the tracked file on some disks.
+    const isRemoved = Effect.fnUntraced(function* (name: string, info: NodeFS.BigIntStats) {
+      const tracked = removed.get(name.toLowerCase());
+      if (tracked === undefined) return false;
+      if (tracked === name) return true;
+      const other = yield* lookUp(tracked);
+      return other !== null && other.ino === info.ino && other.dev === info.dev;
+    });
+    const folders = new Map<string, "folder" | "free" | "ignored">([["", "folder"]]);
+    const folderState = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
+      let state: "folder" | "free" | "ignored" = "folder";
+      for (let depth = 1; depth <= names.length && state === "folder"; depth++) {
+        const name = names.slice(0, depth).join("/");
+        const known = folders.get(name);
+        if (known !== undefined) {
+          state = known;
+          continue;
+        }
+        const info = yield* lookUp(name);
+        if (info === null) state = "free";
+        else if (!info.isDirectory()) state = (yield* isRemoved(name, info)) ? "free" : "ignored";
+        folders.set(name, state);
+      }
+      return state;
+    });
+    for (const { name, isSubmodule } of added) {
+      const state = yield* folderState(name.split("/").slice(0, -1));
+      if (state === "ignored") return true;
+      if (state === "free") continue;
+      const info = yield* lookUp(name);
+      if (info === null) continue;
+      if (!info.isDirectory()) {
+        if (yield* isRemoved(name, info)) continue;
+        return true;
+      }
+      // Git leaves what is in the folder of a submodule it adds.
+      if (isSubmodule) continue;
+      const inside = yield* runGitStdoutWithOptions(
+        "GitVcsDriver.wouldReplaceIgnoredFile.folder",
+        root,
+        [
+          "--literal-pathspecs",
+          "ls-files",
+          "--others",
+          "--ignored",
+          "--exclude-standard",
+          "--",
+          name,
+        ],
+        { maxOutputBytes: 1, appendTruncationMarker: true },
+      );
+      if (inside !== "") return true;
+    }
+    return false;
+  });
+
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
     Effect.fn("refreshCheckedOutBranch")(function* (input) {
       const readHeadRef = executeGit(
@@ -12159,6 +12256,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           (input.branch !== undefined && headRef !== `refs/heads/${input.branch}`)
         ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
+        }
+        if (yield* wouldReplaceIgnoredFile(input.cwd, headCommit, input.targetCommit)) {
+          return { headCommit, moved: false, onTarget: false };
         }
 
         if (!isAncestor) {

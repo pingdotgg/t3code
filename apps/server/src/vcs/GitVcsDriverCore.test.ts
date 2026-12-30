@@ -2077,6 +2077,54 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { change: "adds an ignored file", local: "local.env", target: ["local.env"], moved: false },
+    { change: "needs a folder there", local: "local.env", target: ["local.env/a"], moved: false },
+    { change: "replaces its folder", local: "docs/local.env", target: ["docs"], moved: false },
+    { change: "leaves it alone", local: "docs/local.env", target: ["docs/new.md"], moved: true },
+    { change: "makes it a submodule", local: "dep/local.env", target: ["dep"], moved: true },
+    { change: "turns a file into a folder", local: null, target: ["docs/a.md/b"], moved: true },
+    { change: "only changes case", local: null, target: ["docs/A.md"], moved: true },
+  ])("branch refresh with an ignored local file when the target $change", (testCase) =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* writeTextFile(cwd, "docs/a.md", "tracked");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "Base"]);
+      const base = yield* git(cwd, ["rev-parse", "HEAD"]);
+      // Built in the index alone, so the disk never holds the target's files.
+      const blob = yield* git(cwd, ["rev-parse", "HEAD:docs/a.md"]);
+      if (!testCase.target.includes("docs/new.md")) {
+        yield* git(cwd, ["rm", "--cached", "--quiet", "docs/a.md"]);
+      }
+      for (const name of testCase.target) {
+        const entry = name === "dep" ? `160000,${base}` : `100644,${blob}`;
+        yield* git(cwd, ["update-index", "--add", "--cacheinfo", `${entry},${name}`]);
+      }
+      const tree = yield* git(cwd, ["write-tree"]);
+      const targetCommit = yield* git(cwd, ["commit-tree", tree, "-p", base, "-m", "Next"]);
+      yield* git(cwd, ["read-tree", base]);
+      yield* git(cwd, ["update-index", "-q", "--refresh"]);
+      if (testCase.local !== null) {
+        yield* writeTextFile(cwd, ".git/info/exclude", "local.env\n");
+        yield* writeTextFile(cwd, testCase.local, "MINE=1");
+      }
+
+      const result = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit });
+
+      assert.equal(result.moved, testCase.moved);
+      assert.equal(result.onTarget, testCase.moved);
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), testCase.moved ? targetCommit : base);
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      if (testCase.local !== null) {
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, testCase.local)), "MINE=1");
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
