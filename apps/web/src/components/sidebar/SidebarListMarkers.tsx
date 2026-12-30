@@ -32,7 +32,7 @@ function SortableSidebarMarker(props: {
     <li
       ref={setNodeRef}
       data-thread-selection-safe
-      // Electron's fallback edit menu offers document-wide Select All on section labels.
+      // Electron's fallback edit menu would offer a document-wide Select All here.
       onContextMenu={(event) => event.preventDefault()}
       data-testid={props["data-testid"]}
       className={cn("list-none", props.className)}
