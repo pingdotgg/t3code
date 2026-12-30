@@ -246,7 +246,19 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environments" },
     });
+    expect(parseAppLink("https://app.t3.codes/settings/keybindings")).toEqual({
+      kind: "settings",
+      screen: { name: "Keyboard" },
+    });
     expect(parseAppLink("https://app.t3.codes/settings/storage")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "maintenance" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/beta")).toEqual({
+      kind: "settings",
+      screen: { name: "Labs" },
+    });
+    expect(parseAppLink("t3code://settings/client-storage")).toEqual({
       kind: "settings",
       screen: { name: "ClientStorage" },
     });

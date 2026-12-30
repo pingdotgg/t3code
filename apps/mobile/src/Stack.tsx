@@ -401,7 +401,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsLabs: createNativeStackScreen({
     screen: SettingsLabsRouteScreen,
-    linking: "settings/labs",
+    linking: { path: "settings/labs", alias: ["settings/beta"] },
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
@@ -435,7 +435,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
     screen: SettingsEnvironmentMaintenanceRouteScreen,
-    linking: "settings/maintenance",
+    linking: { path: "settings/maintenance", alias: ["settings/storage"] },
     options: settingsPage(),
   }),
   SettingsNotifications: createNativeStackScreen({
@@ -500,7 +500,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsKeyboard: createNativeStackScreen({
     screen: SettingsKeyboardRouteScreen,
-    linking: "settings/keyboard",
+    linking: { path: "settings/keyboard", alias: ["settings/keybindings"] },
     options: settingsPage(),
   }),
   SettingsVoice: createNativeStackScreen({
@@ -574,7 +574,7 @@ const SETTINGS_SCREENS = {
   }),
   SettingsClientStorage: createNativeStackScreen({
     screen: SettingsClientStorageRouteScreen,
-    linking: { path: "settings/client-storage", alias: ["settings/storage"] },
+    linking: "settings/client-storage",
     options: settingsPage(),
   }),
   SettingsDiagnostics: createNativeStackScreen({
