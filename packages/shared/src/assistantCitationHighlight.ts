@@ -137,10 +137,10 @@ export function highlightAssistantCitation(
       edits.push({ start, end, content: `==${markdown.slice(start, end)}==` });
     } else if (piece.source?.kind === "escaped" && piece.text.includes("==")) {
       const { start, end } = piece.source;
-      // Escape each bare `=`, stepping over the escapes already there.
+      // Escape each bare `==`, stepping over the escapes already there.
       const content = markdown
         .slice(start, end)
-        .replace(/(\\.)|=/g, (_, escape) => escape ?? "\\=");
+        .replace(/(\\.)|={2,}/g, (run, escape) => escape ?? "\\=".repeat(run.length));
       edits.push({ start, end, content });
     } else if (piece.source?.kind === "text" && (marked || piece.text.includes("=="))) {
       // Literal `==` would also become a mark once highlighting is on, so it is escaped.
@@ -171,9 +171,15 @@ function markedRange(text: string, from: number, to: number) {
 }
 
 function rewriteText(text: string, marked: { start: number; end: number } | null) {
-  const escape = (value: string) => value.replaceAll("=", "\\=");
+  const escape = (value: string, equals = /={2,}/g) =>
+    value.replace(equals, (run) => "\\=".repeat(run.length));
   if (!marked) return escape(text);
   // One mark per line: Nitro's Android renderer parses each line of a paragraph on its own.
-  const lines = escape(text.slice(marked.start, marked.end)).replace(/[^\r\n]+/g, "==$&==");
-  return escape(text.slice(0, marked.start)) + lines + escape(text.slice(marked.end));
+  const lines = escape(text.slice(marked.start, marked.end), /=/g).replace(/[^\r\n]+/g, "==$&==");
+  // Elsewhere a lone `=` stays, as in a directive's attributes, unless it touches the mark.
+  return (
+    escape(text.slice(0, marked.start), /={2,}|=$/g) +
+    lines +
+    escape(text.slice(marked.end), /={2,}|^=/g)
+  );
 }

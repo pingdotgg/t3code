@@ -11,6 +11,9 @@ function cite(markdown: string, selected: string, occurrence = 0) {
   return selector;
 }
 
+const TEMPLATE =
+  '::artifact-template{skill_name="memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
+
 describe("highlightAssistantCitation", () => {
   it.each([
     ["plain text", "Reads the manifest first.", "manifest", "Reads the ==manifest== first."],
@@ -44,6 +47,13 @@ describe("highlightAssistantCitation", () => {
       "If a == b then mark it.",
       "mark it",
       "If a \\=\\= b then ==mark it==.",
+    ],
+    ["text touching an equals sign", "Set x=y=z here.", "y", "Set x\\===y==\\=z here."],
+    [
+      "text above a saved template, whose directive still parses",
+      `Saved the deck.\n${TEMPLATE}`,
+      "the deck",
+      `Saved ==the deck==.\n${TEMPLATE}`,
     ],
   ])("marks %s", (_, markdown, selected, expected) => {
     expect(highlightAssistantCitation(markdown, cite(markdown, selected))).toBe(expected);
