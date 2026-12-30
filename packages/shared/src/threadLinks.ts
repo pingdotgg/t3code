@@ -6,14 +6,27 @@ import * as Schema from "effect/Schema";
 import type { Nodes } from "mdast";
 import { parse, preprocess } from "micromark";
 import { subtokenize } from "micromark-util-subtokenize";
-import type { Event } from "micromark-util-types";
+import type {
+  Code,
+  Construct,
+  ConstructRecord,
+  Effects,
+  Event,
+  Extension,
+  State,
+  TokenizeContext,
+} from "micromark-util-types";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
-import { decodeMarkdownString, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
+import {
+  decodeMarkdownString,
+  SCRIPT_PUNCTUATION,
+  UNFINISHED_DRIVE_PATH,
+} from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
@@ -287,6 +300,110 @@ export function threadLinkRefs(
   return [...refs.values()];
 }
 
+const isScriptPunctuationCode = (code: Code) =>
+  code !== null && code >= 0x060c && SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
+
+// GFM runs bare URLs past CJK, fullwidth, and Arabic punctuation until ASCII whitespace.
+// End an all-ASCII URL at such a mark, matching `remarkEndAutolinksAtScriptPunctuation`,
+// so later URLs, links, emphasis, and code spans tokenize on their own.
+function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
+  return {
+    ...construct,
+    tokenize(effects, ok, nok) {
+      let allAscii = true;
+      let currentCode: Code = null;
+      const wrapped = new Set<State>();
+      const wrapConstruct = (sub: Construct, restoreOnOk: boolean): Construct => ({
+        ...sub,
+        tokenize(this: TokenizeContext, subEffects, subOk, subNok) {
+          const saved = allAscii;
+          let exited = false;
+          const finishOk: State = () => {
+            exited = true;
+            if (restoreOnOk) allAscii = saved;
+            return subOk(currentCode);
+          };
+          const finishNok: State = () => {
+            exited = true;
+            allAscii = saved;
+            return subNok(currentCode);
+          };
+          const cache = new Map<State, State>();
+          const wrap = (state: State | undefined): State | undefined => {
+            if (!state || wrapped.has(state)) return state;
+            let fn = cache.get(state);
+            if (!fn) {
+              fn = (code) => {
+                currentCode = code;
+                const next = state(allAscii && isScriptPunctuationCode(code) ? null : code);
+                return exited || !next ? next : wrap(next);
+              };
+              cache.set(state, fn);
+              wrapped.add(fn);
+            }
+            return fn;
+          };
+          const wrapTarget = (
+            child: Construct | Array<Construct> | ConstructRecord,
+            restore: boolean,
+          ): Construct | Array<Construct> | ConstructRecord =>
+            Array.isArray(child)
+              ? child.map((item) => wrapConstruct(item, restore))
+              : "tokenize" in child && typeof child.tokenize === "function"
+                ? wrapConstruct(child as Construct, restore)
+                : Object.fromEntries(
+                    Object.entries(child as ConstructRecord).map(([key, value]) => [
+                      key,
+                      Array.isArray(value)
+                        ? value.map((item) => wrapConstruct(item, restore))
+                        : value
+                          ? wrapConstruct(value, restore)
+                          : value,
+                    ]),
+                  );
+          const scopedEffects: Effects = {
+            ...subEffects,
+            consume(code) {
+              if (code === null || code < 0x21 || code > 0x7e) allAscii = false;
+              subEffects.consume(code);
+            },
+            attempt(child, onOk, onNok) {
+              const hook = subEffects.attempt(wrapTarget(child, false), wrap(onOk)!, wrap(onNok));
+              wrapped.add(hook);
+              return hook;
+            },
+            check(child, onOk, onNok) {
+              const hook = subEffects.check(wrapTarget(child, true), wrap(onOk)!, wrap(onNok));
+              wrapped.add(hook);
+              return hook;
+            },
+          };
+          return wrap(sub.tokenize.call(this, scopedEffects, finishOk, finishNok))!;
+        },
+      });
+      return wrapConstruct(construct, false).tokenize.call(this, effects, ok, nok);
+    },
+  };
+}
+
+function withScriptPunctuationAutolinks(
+  list: ReadonlyArray<Extension> | undefined,
+): Array<Extension> | undefined {
+  return list?.map((extension) => ({
+    ...extension,
+    text: Object.fromEntries(
+      Object.entries(extension.text ?? {}).map(([key, value]) => {
+        if (!value) return [key, value];
+        const mapRule = (rule: Construct) =>
+          rule.name === "protocolAutolink" || rule.name === "wwwAutolink"
+            ? endAutolinkAtScriptPunctuation(rule)
+            : rule;
+        return [key, Array.isArray(value) ? value.map(mapRule) : mapRule(value)];
+      }),
+    ),
+  }));
+}
+
 const extensions = unified().use(remarkGfm).use(remarkMath).freeze().data().micromarkExtensions;
 // GFM attempts an email autolink at every letter. Without an @ it can never succeed.
 const withoutEmail = extensions?.map((extension) => ({
@@ -301,6 +418,8 @@ const withoutEmail = extensions?.map((extension) => ({
     }),
   ),
 }));
+const scriptPunctuationExtensions = withScriptPunctuationAutolinks(extensions);
+const scriptPunctuationWithoutEmail = withScriptPunctuationAutolinks(withoutEmail);
 
 // For long unformatted paragraphs use the parser's own trigger characters. A GFM web
 // address starts with a scheme or www, so ordinary words starting in h or w are cheap.
@@ -338,7 +457,16 @@ const blocks = markdown.configure([
 
 function* threadLinkNodes(source: string) {
   const nodes: InlineNode[] = [];
-  const parser = parse({ extensions: source.includes("@") ? extensions : withoutEmail });
+  const hasScriptPunctuation = SCRIPT_PUNCTUATION.test(source);
+  const parser = parse({
+    extensions: source.includes("@")
+      ? hasScriptPunctuation
+        ? scriptPunctuationExtensions
+        : extensions
+      : hasScriptPunctuation
+        ? scriptPunctuationWithoutEmail
+        : withoutEmail,
+  });
   // Use the renderer's full document grammar for definitions and math blocks.
   if (
     source.includes("]:") ||

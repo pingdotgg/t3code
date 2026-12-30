@@ -492,4 +492,68 @@ describe("hosted thread links", () => {
       [],
     );
   });
+
+  it("resolves thread links after CJK, fullwidth, or Arabic punctuation following another URL", () => {
+    const title = titlesIn({
+      e1: {
+        t1: "One",
+        t2: "Two",
+        t3: "Three",
+        "task.foo": "Dotted",
+        "thread:_review_:0": "Review",
+      },
+    });
+    expect(
+      relabelThreadLinks(
+        [
+          "请看https://app.t3.codes/threads/e1/t1、https://app.t3.codes/threads/e1/t2。",
+          "请看https://example.com、https://app.t3.codes/threads/e1/t2。",
+          "见https://example.com（https://app.t3.codes/threads/e1/t2）",
+          "انظر https://example.com،https://app.t3.codes/threads/e1/t2؛https://app.t3.codes/threads/e1/t3؟",
+          "请看https://example.com/a.b、https://app.t3.codes/threads/e1/task.foo、https://app.t3.codes/threads/e1/t2。",
+          "See www.example.com/a.b、https://app.t3.codes/threads/e1/t2。",
+          "请看**https://example.com**、https://app.t3.codes/threads/e1/t2。",
+          "请看https://example.com、[old label](https://app.t3.codes/threads/e1/t2)。",
+          "请看https://example.com、t3-thread://v2/e1/t2。",
+          "请看https://example.com、t3-thread://v2/e1/thread:_review_:0。",
+          "请看https://example.com、`https://app.t3.codes/threads/e1/t2`。",
+          "请看https://example.com、`code with space` and https://app.t3.codes/threads/e1/t2 and `other`",
+          '请看https://example.com、<a href="https://other.com">https://app.t3.codes/threads/e1/t2</a>',
+          "请看https://example.com、<!-- https://app.t3.codes/threads/e1/t2 -->、https://app.t3.codes/threads/e1/t3",
+          "请看https://example.com/?next=https://app.t3.codes/threads/e1/t1、https://app.t3.codes/threads/e1/t2。",
+          "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
+          "请看https://app.t3.codes/threads/e1/t1?prompt=go、https://app.t3.codes/threads/e1/t2。",
+        ].join("\n"),
+        local,
+        title,
+      ),
+    ).toBe(
+      [
+        "请看[One](t3-thread://v2/e1/t1)、[Two](t3-thread://v2/e1/t2)。",
+        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
+        "见https://example.com（[Two](t3-thread://v2/e1/t2)）",
+        "انظر https://example.com،[Two](t3-thread://v2/e1/t2)؛[Three](t3-thread://v2/e1/t3)؟",
+        "请看https://example.com/a.b、[Dotted](t3-thread://v2/e1/task.foo)、[Two](t3-thread://v2/e1/t2)。",
+        "See www.example.com/a.b、[Two](t3-thread://v2/e1/t2)。",
+        "请看**https://example.com**、[Two](t3-thread://v2/e1/t2)。",
+        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
+        "请看https://example.com、[Two](t3-thread://v2/e1/t2)。",
+        "请看https://example.com、[Review](t3-thread://v2/e1/thread:_review_:0)。",
+        "请看https://example.com、`https://app.t3.codes/threads/e1/t2`。",
+        "请看https://example.com、`code with space` and [Two](t3-thread://v2/e1/t2) and `other`",
+        '请看https://example.com、<a href="https://other.com">https://app.t3.codes/threads/e1/t2</a>',
+        "请看https://example.com、<!-- https://app.t3.codes/threads/e1/t2 -->、[Three](t3-thread://v2/e1/t3)",
+        "请看https://example.com/?next=https://app.t3.codes/threads/e1/t1、[Two](t3-thread://v2/e1/t2)。",
+        "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
+        "请看https://app.t3.codes/threads/e1/t1?prompt=go、[Two](t3-thread://v2/e1/t2)。",
+      ].join("\n"),
+    );
+    // Document-grammar path (definitions, math, tables) and BOM/CRLF keep the same boundary.
+    const withDefinition =
+      "\uFEFF> 请看https://example.com、https://app.t3.codes/threads/e1/t2。\r\n\r\n[ref]: https://example.org";
+    expect(threadLinkRefs(withDefinition, local)).toEqual([ref("e1", "t2")]);
+    expect(relabelThreadLinks(withDefinition, local, title)).toBe(
+      "\uFEFF> 请看https://example.com、[Two](t3-thread://v2/e1/t2)。\r\n\r\n[ref]: https://example.org",
+    );
+  });
 });
