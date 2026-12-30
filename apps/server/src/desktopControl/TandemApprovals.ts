@@ -34,11 +34,12 @@ const IRREVERSIBLE_TOOLS: Readonly<Record<string, TandemIrreversibleAction>> = {
   t3_mcp_server_update: "change-access",
 };
 
-/** Settings for the servers agents can call, and for whether bubbles are checked at all. */
+/** Settings for the servers agents can call, and the two that switch these checks off. */
 const ACCESS_SETTINGS = [
   "mcpServers",
   "setProjectMcpServer",
   "removeProjectMcpServer",
+  "enableDesktopControl",
   "tandemLiveSession",
 ];
 const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));

@@ -139,6 +139,7 @@ it.effect("checks a send to a linked machine, and only the settings that change 
       assert.isTrue(yield* settings({ mcpServers: server1 }));
       assert.isTrue(yield* settings({ projectSettingsOverrides: { p: { mcpServers: server1 } } }));
       assert.isTrue(yield* settings({ tandemLiveSession: false }));
+      assert.isTrue(yield* settings({ enableDesktopControl: false }));
       assert.isFalse(yield* settings({ tandemAnswerOnScreen: true }));
       assert.isFalse(
         yield* settings({ projectSettingsOverrides: { p: { responseStreamingMode: "off" } } }),
@@ -161,6 +162,7 @@ it.effect("checks a send to a linked machine, and only the settings that change 
     );
     assert.deepStrictEqual(yield* Ref.get(checked), [
       "t3_thread_send: send",
+      "t3_settings_update: change-access",
       "t3_settings_update: change-access",
       "t3_settings_update: change-access",
       "t3_settings_update: change-access",
