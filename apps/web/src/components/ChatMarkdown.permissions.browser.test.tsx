@@ -370,6 +370,36 @@ it("falls back to a remote private address on desktop when port forwarding is no
 });
 
 it.each([
+  { label: "without forwarding", terminalOperate: false },
+  { label: "with forwarding available", terminalOperate: true },
+])(
+  "opens an SSH environment's own loopback asset URL directly on desktop $label",
+  async ({ terminalOperate }) => {
+    using _setup = setup();
+    state.terminalOperate = terminalOperate;
+    state.preparedConnection = {
+      httpBaseUrl: "http://127.0.0.1:43123/",
+      target: { _tag: "SshConnectionTarget" },
+    };
+    await using screen = await renderMarkdown(
+      "[Report](http://127.0.0.1:43123/api/assets/report.html)",
+    );
+    const stopNavigation = (event: Event) => event.preventDefault();
+    window.addEventListener("click", stopNavigation);
+    try {
+      await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+    } finally {
+      window.removeEventListener("click", stopNavigation);
+    }
+    await vi.waitFor(() =>
+      expect(state.openExternal).toHaveBeenCalledWith(
+        "http://127.0.0.1:43123/api/assets/report.html",
+      ),
+    );
+  },
+);
+
+it.each([
   {
     label: "SSH loopback tunnel",
     connection: {

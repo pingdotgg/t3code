@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isMachineLocalUrlHost, isWildcardHost } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isMachineLocalUrlHost,
+  isWildcardHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg, useMessages } from "gt-react";
 
@@ -15,12 +20,14 @@ import {
   forwardPort,
   useForwardLocality,
 } from "~/state/portForwards";
-import { useEnvironmentScope } from "~/state/session";
+import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 
 import {
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
+
+const urlPort = (url: URL): number => Number(url.port || (url.protocol === "https:" ? 443 : 80));
 
 /** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
@@ -28,9 +35,35 @@ export function loopbackWebPort(url: string): number | null {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return null;
-    return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+    return urlPort(parsed);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Over an SSH forward the environment's own origin is a loopback port on this machine, and
+ * signed asset URLs point at it. That port is the environment itself, not one of its loopback
+ * servers, so the system browser can reach it directly.
+ */
+function isEnvironmentLoopbackEndpoint(environmentId: EnvironmentId, url: string): boolean {
+  const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+  if (!httpBaseUrl) return false;
+  try {
+    const parsed = new URL(url);
+    const base = new URL(httpBaseUrl);
+    if (parsed.protocol !== base.protocol) return false;
+    if (!isLocalLoopbackHost(parsed.hostname) || !isLocalLoopbackHost(base.hostname)) return false;
+    if (
+      parsed.hostname !== base.hostname &&
+      normalizeHostname(parsed.hostname) !== "localhost" &&
+      normalizeHostname(base.hostname) !== "localhost"
+    ) {
+      return false;
+    }
+    return urlPort(parsed) === urlPort(base);
+  } catch {
+    return false;
   }
 }
 
@@ -60,7 +93,11 @@ export function useOpenInSystemBrowser(
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
     const port = loopbackWebPort(url);
-    if (environmentId === null || port === null) {
+    if (
+      environmentId === null ||
+      port === null ||
+      isEnvironmentLoopbackEndpoint(environmentId, url)
+    ) {
       await api.shell.openExternal(url);
       return;
     }
