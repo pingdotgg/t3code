@@ -24,3 +24,15 @@ it("shows the checkboxes of an OpenDocument task list, as apps/web (#63058)", ()
 it("keeps a notebook's hidden HTML output hidden, as apps/web (#64670)", () => {
   expect(DOCUMENT_ATTRIBUTES).toContain("hidden");
 });
+
+it("shows OpenDocument all-caps text in capitals, as apps/web (#68345)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-odf-caps");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain("[data-rtf-caps],[data-odf-caps]{text-transform:uppercase}");
+});
+
+it("shows RTF small caps, as apps/web (#68837)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-rtf-small-caps");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain("[data-rtf-small-caps]{font-variant-caps:small-caps}");
+});

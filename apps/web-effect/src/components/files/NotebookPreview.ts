@@ -118,6 +118,9 @@ function notebookOutputText(
   const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
   const plainIsBlank = !plain.trim();
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    if (plain.trim() === "<IPython.display.GeoJSON object>") {
+      return notebookJsonText(data["application/geo+json"], MAX_FALLBACK_TEXT) || plain;
+    }
     // IPython's display objects save a label as their text and their source beside it.
     const label = /^<IPython\.core\.display\.(JSON|Markdown|Math|Latex) object>$/.exec(
       plain.trim(),

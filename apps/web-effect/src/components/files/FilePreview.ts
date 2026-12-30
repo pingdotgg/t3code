@@ -819,7 +819,7 @@ const fileCommentGroupView = (
                 ),
                 h.p
                   .attr("dir", markdownProseDirection(entry.comment.text))
-                  .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
+                  .class("min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap text-sm leading-5")
                   .children(entry.comment.text),
                 h.span
                   .class(

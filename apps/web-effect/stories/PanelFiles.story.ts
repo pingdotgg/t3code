@@ -90,6 +90,24 @@ it.effect(
 );
 
 it.effect(
+  "a cleared Files search doesn't bring its old matches back while the next one waits, as apps/web (#66977)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      const search = HtmlLocator.label("Search codething-mvp files");
+      yield* play.type(search, "usage");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("treeitem", { name: "UsageView.ts" })).toExist();
+      yield* play.type(search, "");
+      yield* play.type(search, "u");
+      // "u" still matches the old result's path, but that result was for another search.
+      yield* play.expect(HtmlLocator.role("treeitem", { name: "UsageView.ts" })).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
+    }).pipe(Effect.provide(panelApp)),
+);
+
+it.effect(
   "a folder picked from the Files search opens in the tree with its only-child folder, as apps/web (#67718)",
   () =>
     Effect.gen(function* () {

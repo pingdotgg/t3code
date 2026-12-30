@@ -58,7 +58,8 @@ const SavedSelection = Schema.Union([
     kind: Schema.Literal("turn"),
     turnId: Schema.String,
     filePath: Schema.optional(Schema.NullOr(Schema.String)),
-    revealRequestId: Schema.optional(Schema.Number),
+    // apps/web names each reveal with a UUID; selections saved by older versions hold a number.
+    revealRequestId: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
     repository: Schema.optional(Schema.String),
   }),
 ]);

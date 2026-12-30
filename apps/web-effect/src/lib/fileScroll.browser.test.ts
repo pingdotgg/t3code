@@ -12,9 +12,19 @@ const text = Array.from({ length: 2000 }, (_, index) => `const line${index} = ${
   "\n",
 );
 
+// Lines of different lengths, so wrapped rows are of heights a view must measure.
+const wrapped = Array.from(
+  { length: 600 },
+  (_, index) => `const line${index} = "${"word ".repeat((index % 7) * 40)}";`,
+).join("\n");
+
 const Host = Html.component({
   name: "FileScrollHost",
-  props: Schema.Struct({ positionKey: Schema.String, revealLine: Schema.Number }),
+  props: Schema.Struct({
+    positionKey: Schema.String,
+    revealLine: Schema.Number,
+    wrap: Schema.optional(Schema.Boolean),
+  }),
   model: Schema.Null,
   message: Schema.Never,
 }).make({
@@ -27,9 +37,9 @@ const Host = Html.component({
       .onMount(
         RenderPierreFile({
           fileName: "linked.ts",
-          contents: text,
+          contents: h.props.wrap === true ? wrapped : text,
           theme: "dark",
-          wrap: false,
+          wrap: h.props.wrap === true,
           positionKey: h.props.positionKey,
           revealLine: h.props.revealLine,
         }),
@@ -38,6 +48,16 @@ const Host = Html.component({
 
 const poll = <A>(read: () => A) => expectElement.poll(read, { timeout: 20_000 });
 const scroller = () => document.querySelector<HTMLElement>("[data-scroller]");
+/** The line at the top of the view. */
+const topLine = () => {
+  const list = scroller();
+  const rows = list
+    ?.querySelector("diffs-container")
+    ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-content] [data-line]");
+  const viewportTop = list?.getBoundingClientRect().top ?? 0;
+  const row = [...(rows ?? [])].find((row) => row.getBoundingClientRect().bottom > viewportTop);
+  return row === undefined ? null : Number(row.dataset["line"]);
+};
 
 const shown = (props: typeof Host.props.Type) =>
   Effect.acquireRelease(
@@ -91,4 +111,26 @@ it.live("a file opened from a line link comes back where it was read, as apps/we
       ),
     );
   }),
+);
+
+it.live(
+  "a wrapped file shown again goes back to the line it was read at, as apps/web (#68428)",
+  () =>
+    Effect.gen(function* () {
+      const props = { positionKey: "env:thread:/repo:wrapped.ts", revealLine: 0, wrap: true };
+      const read = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* shown(props);
+          yield* readTo(20_000);
+          return topLine();
+        }),
+      );
+      expect(read).toBeGreaterThan(20);
+      yield* Effect.scoped(
+        Effect.andThen(
+          shown(props),
+          Effect.promise(() => poll(topLine).toBe(read)),
+        ),
+      );
+    }),
 );

@@ -209,6 +209,39 @@ it("shows saved JSON instead of IPython's object label, as apps/web (#68140)", (
   ]);
 });
 
+it("shows saved GeoJSON instead of IPython's object label, as apps/web (#68857)", () => {
+  const label = "<IPython.display.GeoJSON object>";
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "display(GeoJSON(point))",
+          outputs: [
+            {
+              output_type: "display_data",
+              data: {
+                "text/plain": label,
+                "application/geo+json": { type: "Point", coordinates: [90.4, 23.8] },
+              },
+            },
+            {
+              output_type: "display_data",
+              data: { "text/plain": label, "application/geo+json": "a".repeat(256_001) },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs.map((output) => output.text)).toEqual([
+    '{"type":"Point","coordinates":[90.4,23.8]}',
+    label,
+  ]);
+});
+
 it("keeps the pictures pasted into a Markdown cell, as apps/web (#67053)", () => {
   const notebook = readNotebook(
     JSON.stringify({

@@ -172,6 +172,50 @@ it.effect("a timed-out first scan searches again after the wait, for as long as 
   }),
 );
 
+it.effect(
+  "a cleared content search doesn't show its old matches under the next query, as apps/web (#66977)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, props);
+      s.keepPending("theme")
+        .keepPending("configs")
+        .keepPending("favicons")
+        .keepPending("finalPullRequests");
+      const match = { path: "a.ts", line: 1, text: "const helper = 1;", ranges: [] };
+      s.send(CommandPaletteMessage.OpenedInMode({ mode: "contents" }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .send(CommandPaletteMessage.UpdatedQuery({ value: "helper" }))
+        .resolve(
+          SearchProjectFiles,
+          CommandPaletteMessage.FoundProjectMatches({
+            cwd: "/work/bench",
+            query: "helper",
+            results: [match],
+            truncated: false,
+            invalidRegex: false,
+          }),
+        );
+      assert.deepStrictEqual(s.model.searchResults, [match]);
+      s.keepPending("highlighted")
+        .send(CommandPaletteMessage.UpdatedQuery({ value: "" }))
+        .send(CommandPaletteMessage.UpdatedQuery({ value: "h" }));
+      // The search for "h" is still waiting; "helper"'s matches aren't its answer.
+      assert.deepStrictEqual(s.model.searchResults, []);
+      s.resolve(
+        SearchProjectFiles,
+        CommandPaletteMessage.FoundProjectMatches({
+          cwd: "/work/bench",
+          query: "h",
+          results: [match],
+          truncated: false,
+          invalidRegex: false,
+        }),
+      );
+      assert.deepStrictEqual(s.model.searchResults, [match]);
+      s.keepPending("highlighted");
+    }),
+);
+
 it.effect("the rows colour again when the applied syntax colours change", () =>
   Effect.gen(function* () {
     const answers = yield* Queue.unbounded<ReadonlyMap<string, ReadonlyArray<SearchLineToken>>>();

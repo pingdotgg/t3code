@@ -3719,7 +3719,7 @@ const commentAnnotationView = (
                 lucideIcon(h, MessageCircle, "size-3.5 h-5 shrink-0 text-primary/70"),
                 h.p
                   .attr("dir", markdownProseDirection(entry.comment.text))
-                  .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
+                  .class("min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap text-sm leading-5")
                   .children(entry.comment.text),
                 h.span
                   .class(
