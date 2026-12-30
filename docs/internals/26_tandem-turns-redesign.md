@@ -228,18 +228,31 @@ actions (question 9). What the check does today (`TandemApprovals.ts`, applied i
 before the handler):
 
 - **The class is a list of tool names, not the annotations.** `destructive` doesn't mean "can't be
-  undone" here: it is on for tools that change the theme and off for ones that send a message.
-- **It covers a bubble's own calls of The Hub's tools.** Not covered, so held back only by the
-  bubble's rules: the provider's shell and web tools, MCP servers and connectors set up in the
-  provider (most ways to reach Slack or email), extension tools, `desktop_act` and `desktop_step`,
-  and threads a bubble starts. A bubble that became a normal thread is no longer checked.
+  undone" here: it is on for tools that change the theme and off for ones that send a message. Two
+  calls depend on what is in them: `t3_settings_update` only when it touches MCP servers or the live
+  session's own switch, and `t3_thread_send` when it goes to another thread, here or on a linked
+  machine.
+- **It covers a bubble's own calls of the listed tools, while the live session is on.** Not covered,
+  so held back only by the bubble's rules: The Hub's tools that aren't on the list, such as merging a
+  pull request or closing an issue, the provider's shell and web tools, MCP servers and connectors
+  set up in the provider (most ways to reach Slack or email), extension tools, `desktop_act` and
+  `desktop_step`, and threads a bubble starts. A bubble that became a normal thread is no longer
+  checked.
 - **It compares the kind of action, not the words or the person.** The bubble is told exactly what
   was approved. One approval lets it send, then edit or follow up with a later change, until it has
-  finished and gets more work.
+  finished and gets more work, from whomever: words, a merge, another agent or a typed message.
+- **Another step is another question.** The same kind of action with the recipient or the content
+  changed is a new version of the one being asked about. Anything else is asked about after it, and a
+  yes never reaches past the step it was for.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
-  step stays undone and the bubble says what is ready.
-- **A yes on tentative words waits** until those words settle, and is dropped if they change.
+  step stays undone and the bubble says what is ready. A bubble from before the server restarted is
+  on no board: its step is refused, nobody is asked, and it is told so.
+- **A yes on tentative words waits** until those words settle, and is dropped if they change. An
+  instruction rests on everything the model had read, and while the user goes on it also waits for
+  the model to read on, so it is approved as it ended. Stop calls off whatever still waits. When
+  Tandem falls asleep or loses its model, no more words come, so what has settled counts then and the
+  rest never does.
 
 **Proposals, not decided:**
 
@@ -740,9 +753,11 @@ feature is "bubbles excluded until promoted".
   within each.
 - **The pointer.** Borrowed per lease and restored when no bubble is waiting, so the cursor does not
   fly home between interleaved slices.
-- **The user always comes first.** The queue holds bubbles, never the user. Moving the mouse or
-  typing hands control back at once, as today (`stopped: "user-input"`), and the queue resumes only
-  when the user is idle. Typing in the pill never queues.
+- **The user always comes first.** The queue holds bubbles, never the user. Moving the mouse hands
+  control back at once, as today (`stopped: "user-input"`). Typing ends no batch, but before each
+  slice, and before a window comes forward, a bubble waits until the mouse and keyboard have been
+  quiet for a second. Looking at the screen waits only after the user took the mouse back. Typing in
+  the pill never queues.
 
 **One constraint the queue rests on.** The helper answers one request at a time, and the server's
 `request` holds a one-permit lock for the whole exchange, so every server-to-helper op, `ack`
