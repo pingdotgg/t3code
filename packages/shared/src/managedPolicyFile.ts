@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Runtime from "effect/Runtime";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -325,6 +326,12 @@ export class WindowsRegistryError extends Schema.TaggedError<WindowsRegistryErro
   }
 }
 
+const isWindowsRegistryError = Schema.is(WindowsRegistryError);
+
+/** Whether the policy is unknown because this install cannot read the registry at all. */
+export const isRegistryReaderUnavailable = (error: ManagedPolicyFileError) =>
+  isWindowsRegistryError(error.cause) && error.cause.code === undefined;
+
 /** A registry value; REG_EXPAND_SZ and every other type read as `other`. */
 export type RegistryValue =
   | { readonly name: string; readonly type: "REG_SZ"; readonly data: string }
@@ -372,22 +379,27 @@ class Win32Failure extends Schema.TaggedError<Win32Failure>()("Win32Failure", {
 
 const isWin32Failure = Schema.is(Win32Failure);
 
+// An app started during an update can run before the installer has written the native file.
+const FFI_LOAD_RETRY = Schedule.spaced("250 millis").pipe(
+  Schedule.upTo({ duration: "10 seconds" }),
+);
+
 /**
  * Each app passes how it loads ffi-rs: a server single-executable resolves packages on disk only
- * through `require`, and the desktop's CommonJS bundle loads them with `import()`.
+ * through `require`, and the desktop's CommonJS bundle loads them with `import()`. A failed load is
+ * retried, so `loadFfi` must not repeat an `import()` of one specifier: Node remembers its failure.
  */
 export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-rs")>) =>
   Layer.effect(
     WindowsRegistry,
     Effect.gen(function* () {
       const architecture = yield* HostProcess.Architecture;
+      // HKEY_LOCAL_MACHINE, key handles, and the null pointers below are 64-bit.
+      const supported = architecture === "x64" || architecture === "arm64";
       const loadApi = yield* Effect.cached(
         Effect.tryPromise({
           try: async () => {
-            // HKEY_LOCAL_MACHINE, key handles, and the null pointers below are 64-bit.
-            if (architecture !== "x64" && architecture !== "arm64") {
-              throw new Error(`no registry access on ${architecture}`);
-            }
+            if (!supported) throw new Error(`no registry access on ${architecture}`);
             const { DataType, load, open } = await loadFfi();
             open({ library: "t3-advapi32", path: "advapi32.dll" });
             const call = (
@@ -434,7 +446,7 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
             };
           },
           catch: (cause) => new WindowsRegistryError({ cause }),
-        }),
+        }).pipe(Effect.retry({ schedule: FFI_LOAD_RETRY, while: () => supported })),
       );
 
       const readKey = (api: Effect.Success<typeof loadApi>, subkey: string) => {

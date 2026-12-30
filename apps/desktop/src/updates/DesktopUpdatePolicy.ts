@@ -10,6 +10,7 @@ import {
   type ManagedPolicyDocument,
   type ManagedUpdatesMode,
 } from "@t3tools/contracts/managedPolicy";
+import { isRegistryReaderUnavailable } from "@t3tools/shared/managedPolicyFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,7 +77,9 @@ const make = Effect.gen(function* () {
             mode: "off",
             feedUrl: undefined,
             allowNightly: false,
-            message: `Updates are off because T3 Code cannot use the managed policy at ${error.path}. Contact your administrator.`,
+            message: isRegistryReaderUnavailable(error)
+              ? "Updates are off because T3 Code cannot check this machine for a managed policy. Quit and reopen T3 Code. If this message stays, reinstall it."
+              : `Updates are off because T3 Code cannot use the managed policy at ${error.path}. Contact your administrator.`,
           }),
         ),
     }),

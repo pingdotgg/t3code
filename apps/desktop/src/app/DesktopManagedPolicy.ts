@@ -4,6 +4,9 @@
  *
  * @module DesktopManagedPolicy
  */
+import * as NodeModule from "node:module";
+import * as NodeURL from "node:url";
+
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   layerWindowsRegistry,
@@ -41,6 +44,15 @@ const layerSystemHttpClient = FetchHttpClient.layer.pipe(
   ),
 );
 
+// Node remembers a failed import() per URL, so each attempt gets its own; repeating `ffi-rs` would
+// never succeed, and would fail that import for the rest of the app too.
+let ffiAttempt = 0;
+const loadFfi = async () => {
+  const url = NodeURL.pathToFileURL(NodeModule.createRequire(import.meta.url).resolve("ffi-rs"));
+  url.searchParams.set("attempt", String(++ffiAttempt));
+  return (await import(url.href)) as typeof import("ffi-rs");
+};
+
 export const layer = Layer.effect(
   DesktopManagedPolicy,
   Effect.gen(function* () {
@@ -54,7 +66,7 @@ export const layer = Layer.effect(
     );
     return DesktopManagedPolicy.of({ read });
   }),
-).pipe(Layer.provide([layerWindowsRegistry(() => import("ffi-rs")), layerSystemHttpClient]));
+).pipe(Layer.provide([layerWindowsRegistry(loadFfi), layerSystemHttpClient]));
 
 /** A machine with `policy` deployed, one whose policy cannot be used, or none. */
 export const layerTest = (policy?: ManagedPolicyDocument | ManagedPolicyFileError) =>
