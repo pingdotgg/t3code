@@ -40,7 +40,7 @@ import {
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useLiveThreadLinkLabels } from "../../state/entities";
+import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { serverEnvironment } from "../../state/server";
 import { readUserInputCustomAnswer } from "../../state/use-selected-thread-requests";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
