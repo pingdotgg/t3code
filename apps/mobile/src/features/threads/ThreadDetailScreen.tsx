@@ -1334,11 +1334,6 @@ function ThreadDetailBody(
   // The screen safe area already includes the iOS bar before the native header measurement arrives.
   const draftHeaderInset = useContentTopInset();
   const draftViewportHeight = screenAreaHeight - draftHeaderInset - liveKeyboardHeight;
-  const draftContent = props.draftMode?.content(
-    draftHeaderInset,
-    liveKeyboardHeight + (draftComposerInFlow ? 0 : estimatedOverlayHeight) + 24,
-    draftViewportHeight,
-  );
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1920,11 +1915,13 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        draftComposerInFlow ? (
-          <View className="flex-1">{draftContent}</View>
-        ) : (
-          draftContent
-        )
+        <View className="flex-1">
+          {props.draftMode.content(
+            draftHeaderInset,
+            liveKeyboardHeight + (draftComposerInFlow ? 0 : estimatedOverlayHeight) + 24,
+            draftViewportHeight,
+          )}
+        </View>
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
