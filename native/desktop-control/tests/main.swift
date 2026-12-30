@@ -822,6 +822,8 @@ do {
 }
 checkTandemCall()
 checkTandemDrops()
+checkSpeechParts()
+try await checkSpeechRelay()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)
