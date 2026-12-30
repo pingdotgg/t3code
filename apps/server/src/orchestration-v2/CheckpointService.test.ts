@@ -676,6 +676,7 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
     });
     const captures = yield* Ref.make(0);
     let canStage = false;
+    let tooLarge: VcsCheckpointSizeLimitError | undefined;
     let cleanHead: string | null = null;
     const layerTest = CheckpointService.layer.pipe(
       Layer.provide(
@@ -697,10 +698,14 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
             captureHeadCheckpoint: () => Effect.void,
             hasCheckpointRef: () => Effect.succeed(false),
             copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
-            captureCheckpoint: () =>
+            captureCheckpoint: ({ onStagingTimeout }) =>
               Ref.update(captures, (count) => count + 1).pipe(
                 Effect.andThen(
-                  Effect.suspend(() => (canStage ? Effect.succeed(null) : Effect.fail(timeout))),
+                  Effect.suspend(() => {
+                    if (canStage) return Effect.succeed(null);
+                    if (tooLarge) onStagingTimeout?.(Effect.fail(tooLarge));
+                    return Effect.fail(timeout);
+                  }),
                 ),
               ),
           }),
@@ -715,18 +720,20 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
       assert.isDefined(repository);
       const start = (ordinalWithinScope: number) =>
         checkpoints.captureBaseline({ scope: root, ordinalWithinScope, thread });
+      const capture = (ordinalWithinScope: number) =>
+        checkpoints.captureRepository({
+          scope: repository!,
+          runId: root.runId!,
+          nodeId: root.nodeId!,
+          ordinalWithinScope,
+          capturedAt: root.createdAt,
+          baselineCapturedAt: root.createdAt,
+          baselineRecorded: false,
+        });
       const end = (ordinalWithinScope: number) =>
-        checkpoints
-          .captureRepository({
-            scope: repository!,
-            runId: root.runId!,
-            nodeId: root.nodeId!,
-            ordinalWithinScope,
-            capturedAt: root.createdAt,
-            baselineCapturedAt: root.createdAt,
-            baselineRecorded: false,
-          })
-          .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
+        capture(ordinalWithinScope).pipe(
+          Effect.map(Option.map(({ checkpoint }) => checkpoint.status)),
+        );
       const read = Ref.getAndSet(captures, 0);
 
       assert.deepEqual(yield* end(1), Option.some("error"));
@@ -760,6 +767,26 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
       canStage = true;
       yield* end(8);
       assert.strictEqual(yield* read, 1);
+
+      // A paused turn keeps the reason the timed-out one before it gave.
+      canStage = false;
+      tooLarge = new VcsCheckpointSizeLimitError({
+        operation: "test.capture",
+        cwd,
+        limit: 1,
+        observed: 2,
+      });
+      yield* end(9);
+      yield* TestClock.adjust(0);
+      for (const [ordinal, reads] of [
+        [10, 2],
+        [11, 0],
+        [12, 0],
+      ] as const) {
+        const { checkpoint } = Option.getOrThrow(yield* capture(ordinal));
+        assert.isTrue(yield* checkpoints.hitSizeLimit(checkpoint));
+        assert.strictEqual(yield* read, reads);
+      }
     }).pipe(Effect.provide(layerTest));
   }),
 );

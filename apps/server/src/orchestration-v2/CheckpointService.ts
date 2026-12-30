@@ -837,7 +837,7 @@ export const layer: Layer.Layer<
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
         Effect.gen(function* () {
           // Only this capture's own outcome says whether the folder is over the limit now.
-          oversizedScopes.delete(input.scope.id);
+          const wasOversized = oversizedScopes.delete(input.scope.id);
           const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
@@ -883,14 +883,20 @@ export const layer: Layer.Layer<
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
           const lastCapture = lastCaptures.get(input.scope.cwd);
+          const paused =
+            input.isDiscoveredRepository === true && (yield* isRepositoryPaused(input.scope.cwd));
+          // A paused capture measures nothing, so what the last one found still explains the gap.
+          if (paused && wasOversized && input.cleanHead === undefined) {
+            oversizedScopes.add(input.scope.id);
+            sizeLimitHits.set(input.scope.id, checkpointId);
+          }
           const skipRepeatedCapture =
             input.cleanHead === undefined &&
             ((lastCapture !== undefined &&
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
               (yield* FiberMap.has(preparations, input.scope.cwd)) ||
-              (input.isDiscoveredRepository === true &&
-                (yield* isRepositoryPaused(input.scope.cwd))));
+              paused);
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
