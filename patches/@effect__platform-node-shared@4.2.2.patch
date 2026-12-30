@@ -95,6 +95,24 @@ index 61de16b..49d090f 100644
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
+diff --git a/dist/NodeFileSystem.js b/dist/NodeFileSystem.js
+index c419d1bcca690b9dbd75998bd9d6e27f31a50a73..e797d15c5076b72db203958ffc1af55455a013f4 100644
+--- a/dist/NodeFileSystem.js
++++ b/dist/NodeFileSystem.js
+@@ -405,8 +405,12 @@ const readLink = /*#__PURE__*/(() => {
+   return path => nodeReadLink(path);
+ })();
+ // == realPath
++// `NFS.realpath` waits for the event loop once per folder in the path. The native call walks the path
++// in one asynchronous call. It is stricter about a few paths, so a failure is left to
++// `NFS.realpath`, which also keeps its errors.
++const realPathOnce = (path, callback) => NFS.realpath.native(path, (err, resolved) => err ? NFS.realpath(path, callback) : callback(null, resolved));
+ const realPath = /*#__PURE__*/(() => {
+-  const nodeRealPath = /*#__PURE__*/effectify(process.platform === "win32" ? NFS.realpath.native : NFS.realpath, /*#__PURE__*/handleErrnoException("FileSystem", "realPath"), /*#__PURE__*/handleBadArgument("realPath"));
++  const nodeRealPath = /*#__PURE__*/effectify(process.platform === "win32" ? NFS.realpath.native : process.platform === "linux" ? realPathOnce : NFS.realpath, /*#__PURE__*/handleErrnoException("FileSystem", "realPath"), /*#__PURE__*/handleBadArgument("realPath"));
+   return path => nodeRealPath(path);
+ })();
+ // == rename
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
 index aa481514522573c3d707c362e8bce49ac43af1fa..646c98263471d1d64c4b60f59ca386eab9fe94ed 100644
 --- a/dist/internal/proxyProcess.js
