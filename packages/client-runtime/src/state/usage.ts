@@ -1,10 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageProviderKind,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { claudeScopedWindowId, type LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -60,6 +62,36 @@ export function toggleUsageProvider(
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
   return next;
+}
+
+// Servers that predate `windowIds` tell Claude's resets apart only by these labels.
+const LEGACY_RESET_WINDOWS = new Map<string, readonly string[]>([
+  ["5-hour reset", ["five_hour"]],
+  ["Weekly reset", ["seven_day"]],
+  ["Fable reset", ["five_hour", claudeScopedWindowId("Fable")]],
+]);
+
+/** The banked resets that refill one usage window. */
+export function resetCreditsForWindow(
+  { driver, limits }: Pick<LimitAccount, "driver" | "limits">,
+  windowId: string,
+): ServerProviderResetCredits | undefined {
+  const credits = limits.resetCredits;
+  if (!credits?.options) {
+    // An older Claude server's bare total may be all Fable resets, so no window can claim it.
+    return driver === "claudeAgent" && credits?.availableCount
+      ? { availableCount: 0, options: [] }
+      : credits;
+  }
+  const options = credits.options.filter((option) => {
+    const windowIds = option.windowIds ?? LEGACY_RESET_WINDOWS.get(option.label);
+    return windowIds === undefined || windowIds.includes(windowId);
+  });
+  if (options.length === credits.options.length) return credits;
+  return {
+    options,
+    availableCount: options.reduce((total, option) => total + option.availableCount, 0),
+  };
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
