@@ -86,6 +86,7 @@ import {
   CopilotSdkError,
   errorText,
   isCopilotSdkError,
+  isCopilotUsageLimit,
   needsExperimentalMode,
   type CopilotElicitation,
   type CopilotElicitationResult,
@@ -319,7 +320,6 @@ const protocolError = (
 const COPILOT_REQUEST_ERROR_CLASS: Partial<
   Record<string, OrchestrationV2ProviderFailure["class"]>
 > = {
-  quota: "usage_limit",
   authentication: "permission_error",
   authorization: "permission_error",
   policy: "permission_error",
@@ -425,11 +425,9 @@ function turnFailure(
   return makeProviderFailure({
     message: withGuidance(data),
     code: data.errorCode ?? data.errorType,
-    class:
-      // Copilot names the allowance that ran out; a bare rate limit is a busy moment that passes.
-      data.errorType === "rate_limit" && data.errorCode?.startsWith("user_") === true
-        ? "usage_limit"
-        : (COPILOT_REQUEST_ERROR_CLASS[data.errorType] ?? "provider_error"),
+    class: isCopilotUsageLimit(data)
+      ? "usage_limit"
+      : (COPILOT_REQUEST_ERROR_CLASS[data.errorType] ?? "provider_error"),
     resetAt:
       data.retryAfterSeconds === undefined
         ? null

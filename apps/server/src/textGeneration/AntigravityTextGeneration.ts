@@ -18,6 +18,7 @@ import {
   applyAntigravityThinkingLevel,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import { antigravitySessionQuotaExhausted } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -110,6 +111,11 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
       const { operation } = input;
+      const quotaExhausted = new TextGenerationError({
+        operation,
+        usageLimit: true,
+        detail: "You have reached your Antigravity quota for this period.",
+      });
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
@@ -265,6 +271,8 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 detail: "Antigravity text generation was cancelled.",
               });
             }
+            // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
+            if (result.stopReason === "refusal") return yield* quotaExhausted;
             return (yield* Ref.get(output)).trim();
           }).pipe(Effect.raceFirst(Deferred.await(rejected)));
         }).pipe(Effect.scoped);
@@ -275,13 +283,25 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             detail: "Antigravity wrote files during text generation.",
           });
         }
-        if (!rawResult) {
-          return yield* new TextGenerationError({
-            operation,
-            detail: "Antigravity returned empty text generation output.",
-          });
-        }
-        return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
+        const reply = rawResult
+          ? TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult)
+          : Effect.fail(
+              new TextGenerationError({
+                operation,
+                detail: "Antigravity returned empty text generation output.",
+              }),
+            );
+        // Spent quota can also end the turn normally, with the API error as the reply.
+        return yield* reply.pipe(
+          Effect.catch((failure) =>
+            (sessionId === undefined
+              ? Effect.succeed(false)
+              : antigravitySessionQuotaExhausted(options.profileDirectory, sessionId)
+            ).pipe(
+              Effect.flatMap((exhausted) => Effect.fail(exhausted ? quotaExhausted : failure)),
+            ),
+          ),
+        );
       }).pipe(
         Effect.scoped,
         Effect.timeoutOption(ANTIGRAVITY_TIMEOUT_MS),

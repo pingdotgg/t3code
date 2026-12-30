@@ -63,6 +63,14 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
   );
 }
 
+/** An allowance is spent. A rate limit or a bare 429 can be a throttle that passes. */
+export function isCursorUsageExhausted(cause: unknown): boolean {
+  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  if (typeof error !== "object" || error === null) return false;
+  const code = Reflect.get(error, "code");
+  return typeof code === "string" && /^(?:\w*_)?usage_limit$/i.test(code);
+}
+
 // Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
 export function cursorSandboxUnsupported(cause: unknown): boolean {
   const seen = new Set<object>();

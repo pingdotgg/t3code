@@ -16,6 +16,7 @@ import {
   makeAcpRegistryManagementRuntime,
   type AcpRegistryConfigurationProbeInput,
 } from "./probe.ts";
+import { isAcpQuotaExceeded } from "./quotaError.ts";
 
 const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -127,6 +128,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             : new TextGenerationError({
                 operation: request.operation,
                 detail: "The ACP text generation request failed.",
+                usageLimit: isAcpQuotaExceeded(cause),
                 cause,
               }),
         ),

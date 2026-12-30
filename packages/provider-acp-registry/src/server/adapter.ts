@@ -69,6 +69,8 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
+import { isAcpQuotaExceeded } from "./quotaError.ts";
+
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
 
@@ -91,8 +93,6 @@ export interface AcpRegistryAdapterOptions {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-// ACP added this error in schema-v1.36.0 (unstable), after the pinned schema.
-const ACP_QUOTA_EXCEEDED = -32003;
 // Without an offset the time would be read in the server's zone, and Date rolls February 30 into March.
 const hasQuotaReset = Schema.is(
   Schema.Struct({
@@ -140,7 +140,7 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
 
-  const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
+  const quotaExceeded = isAcpQuotaExceeded(cause);
   return makeProviderFailure({
     cause,
     message: cause.errorMessage,

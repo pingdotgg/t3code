@@ -581,6 +581,26 @@ export function antigravitySteerWasRead(check: PromptOutcomeCheck, text: string)
   );
 }
 
+/** Whether a session that ran a single prompt ended it on spent quota, not on a plain rate limit. */
+export const antigravitySessionQuotaExhausted = Effect.fn(
+  "AntigravityTurnOutcome.sessionQuotaExhausted",
+)(function* (profileDirectory: string, sessionId: string) {
+  const root = yield* Effect.tryPromise({
+    try: () => antigravityProfileRoot(profileDirectory),
+    catch: sessionLogError,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (root === undefined) return false;
+  const log = yield* sameSessionLog({ root, sessionId, identity: undefined });
+  if (log === undefined) return false;
+  const step = yield* readSteps(log.path, lastStepAfter(-1, -1, false)).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  return (
+    step?.type === ERROR_STEP_TYPE &&
+    QUOTA_EXHAUSTED.test(new TextDecoder().decode(step.payload ?? new Uint8Array()))
+  );
+});
+
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the

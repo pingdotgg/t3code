@@ -217,7 +217,12 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
 
       const apiKey = yield* resolveCursorApiKey(operation);
       const sdkFailure = (detail: string) => (cause: unknown) =>
-        new TextGenerationError({ operation, detail, cause });
+        new TextGenerationError({
+          operation,
+          detail,
+          cause,
+          usageLimit: CursorAgentSdk.isCursorUsageExhausted(cause),
+        });
       // sandbox.json expands writable paths independently of settingSources; the public API cannot override it.
       if (yield* fs.exists(`${yield* HostProcess.HomeDirectory}/.cursor/sandbox.json`)) {
         return yield* new TextGenerationError({
@@ -286,6 +291,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           return yield* new TextGenerationError({
             operation,
             detail: cursorSdkResultDetail(promptResult),
+            usageLimit: CursorAgentSdk.isCursorUsageExhausted(promptResult.error),
             ...(promptResult.error ? { cause: promptResult.error } : {}),
           });
         }

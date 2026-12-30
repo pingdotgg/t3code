@@ -129,8 +129,9 @@ function claudeErrorResult(stdout: string): string | undefined {
     .findLast((result) => result.length > 0);
 }
 
+// The CLI names the spent allowance, such as "Opus limit", "Fable 5 limit" or "monthly spend limit".
 const CLAUDE_USAGE_LIMIT =
-  /^(?:you[’']ve hit your (?:(?:5-hour|session|weekly|usage) )?limit|you[’']re out of extra usage|Claude AI usage limit reached)(?: · resets .+)?\.?$/i;
+  /^(?:you[’']ve hit your (?!rate )(?:\S+ ){0,4}limit|you[’']re out of (?:extra usage|usage credits)|Claude AI usage limit reached)\b/i;
 const CLAUDE_POOL_COOLDOWN =
   /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down\b/;
 

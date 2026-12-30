@@ -11,11 +11,27 @@ import * as Schema from "effect/Schema";
 import type { CopilotSettings } from "../settings.ts";
 import { copilotImages } from "./images.ts";
 import { copilotAutoTier, copilotInference, copilotModel } from "./models.ts";
-import { copilotCall, copilotFailureMessage, COPILOT_ISOLATED_SESSION, CopilotSdk } from "./sdk.ts";
+import {
+  copilotCall,
+  copilotFailureMessage,
+  COPILOT_ISOLATED_SESSION,
+  CopilotSdk,
+  isCopilotUsageLimit,
+} from "./sdk.ts";
 
 const TIMEOUT = "3 minutes";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
+
+// The SDK rejects a completion with the session error's fields under `data`.
+const hasSessionError = Schema.is(
+  Schema.Struct({
+    data: Schema.Struct({
+      errorType: Schema.String,
+      errorCode: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  }),
+);
 
 export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(function* (
   settings: CopilotSettings,
@@ -87,6 +103,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
             : new TextGenerationError({
                 operation,
                 detail: copilotFailureMessage(cause),
+                usageLimit: hasSessionError(cause.cause) && isCopilotUsageLimit(cause.cause.data),
                 cause,
               }),
         ),

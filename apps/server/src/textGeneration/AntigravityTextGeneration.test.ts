@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -56,6 +58,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
     readonly catalogLevel?: string | undefined;
+    readonly emptySessionLog?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -116,8 +119,13 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               }
             }
             yield* fs.makeDirectory(brainDirectory, { recursive: true });
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
-            yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
+            yield* fs.writeFileString(
+              `${sessionBase}.db`,
+              options.emptySessionLog ? "" : "helper session",
+            );
+            if (!options.emptySessionLog) {
+              yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
+            }
             const metadata = yield* encodeMetadata({ cwd });
             yield* fs.writeFileString(`${sessionBase}.meta`, metadata);
             yield* fs.writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact");
@@ -505,6 +513,54 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         .pipe(Effect.exit);
       expect(Exit.isSuccess(result)).toBe(available);
       expect(fixture.state.workspaces.length).toBe(available ? 1 : 0);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    { name: "a refusal", stopReason: "refusal", reason: undefined, usageLimit: true },
+    { name: "a logged quota", stopReason: "end_turn", reason: "QUOTA_EXHAUSTED", usageLimit: true },
+    {
+      name: "a logged rate limit",
+      stopReason: "end_turn",
+      reason: "RATE_LIMIT_EXCEEDED",
+      usageLimit: undefined,
+    },
+  ] as const)("reports $name with usageLimit=$usageLimit", ({ stopReason, reason, usageLimit }) =>
+    Effect.gen(function* () {
+      let database = "";
+      const fixture = yield* makeFixture({
+        prompt: ({ emit }) =>
+          Effect.gen(function* () {
+            if (reason !== undefined) {
+              yield* Effect.sync(() => {
+                const log = new NodeSqlite.DatabaseSync(database);
+                log.exec(
+                  "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+                );
+                log
+                  .prepare("INSERT INTO steps VALUES (0, 17, ?)")
+                  .run(
+                    Buffer.from(
+                      `Error 429, Message: Too many requests., Status: RESOURCE_EXHAUSTED, Details: [map[reason:${reason}]]`,
+                    ),
+                  );
+                log.close();
+              });
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Agent execution terminated due to error." },
+              });
+            }
+            return { stopReason };
+          }),
+        emptySessionLog: true,
+      });
+      database = `${fixture.sessionBase}.db`;
+      const failure = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.flip);
+      expect(failure.usageLimit).toBe(usageLimit);
       yield* fixture.assertCleaned;
     }),
   );

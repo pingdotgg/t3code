@@ -79,6 +79,7 @@ export class OpenCodeTextGenerationPromptResponseError extends Schema.TaggedErro
     providerErrorName: Schema.optional(Schema.String),
     statusCode: Schema.optional(Schema.Int),
     serverFault: Schema.optional(Schema.Boolean),
+    usageLimit: Schema.Boolean,
     cause: Schema.Defect(),
   },
 ) {
@@ -117,7 +118,12 @@ export class OpenCodeTextGenerationEmptyOutputError extends Schema.TaggedError<O
   }
 }
 
+// Rate limits and "quota" also name throttles, and HTTP 402 is missing credit.
+const OPENCODE_USAGE_LIMIT =
+  /^You've hit your (?!rate )[^\n·]*\blimit\b|usage[ _-]?limit|\busage exceeded\b/i;
+
 interface OpenCodePromptFailure {
+  readonly usageLimit: boolean;
   readonly name?: string;
   readonly statusCode?: number;
   readonly serverFault: boolean;
@@ -156,6 +162,12 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
     ...(name ? { name } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
     serverFault,
+    usageLimit:
+      statusCode !== 402 &&
+      ["message", "responseBody"].some((key) => {
+        const text: unknown = Reflect.get(data, key);
+        return typeof text === "string" && OPENCODE_USAGE_LIMIT.test(text);
+      }),
   };
 }
 
@@ -314,6 +326,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               ? { statusCode: promptFailure.statusCode }
               : {}),
             serverFault: promptFailure.serverFault,
+            usageLimit: promptFailure.usageLimit,
             cause: promptError,
           });
         }
@@ -359,6 +372,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             new TextGenerationError({
               operation: cause.operation,
               detail: openCodePromptResponseErrorDetail(cause),
+              usageLimit: cause.usageLimit,
               cause,
             }),
           ),

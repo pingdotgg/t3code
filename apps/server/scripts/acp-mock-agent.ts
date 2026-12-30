@@ -16,6 +16,7 @@ import type * as AcpSchema from "effect-acp/schema";
 import type * as AcpCompat from "effect-acp/compat";
 
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
+const promptErrorCode = process.env.T3_ACP_PROMPT_ERROR_CODE;
 const retainModel = process.env.T3_ACP_RETAIN_MODEL === "1";
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
@@ -570,6 +571,12 @@ const program = Effect.gen(function* () {
         });
       }
       promptCount += 1;
+      if (promptErrorCode !== undefined) {
+        return yield* new AcpError.AcpRequestError({
+          code: Number(promptErrorCode),
+          errorMessage: "Mock prompt failure",
+        });
+      }
 
       if (completeFirstPromptOnCancel && promptCount === 1) {
         yield* send({

@@ -370,6 +370,24 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
     ),
   );
 
+  it.effect.each([
+    [429, "Monthly usage limit reached. Resets in 3 days.", true],
+    [429, "Too Many Requests", false],
+    [402, "Usage limit reached: add credits", false],
+  ] as const)("flags HTTP %s only for a spent allowance: %s", ([statusCode, message, usageLimit]) =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        runtimeMock.state.promptResult = {
+          data: { info: { error: { name: "APIError", data: { statusCode, message } } } },
+        };
+        const error = yield* textGeneration
+          .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
+          .pipe(Effect.flip);
+        expect(error.usageLimit).toBe(usageLimit);
+      }),
+    ),
+  );
+
   it.effect("parses JSON returned as plain text output", () =>
     withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
       Effect.gen(function* () {

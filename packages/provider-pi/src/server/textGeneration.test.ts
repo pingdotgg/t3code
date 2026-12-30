@@ -148,6 +148,18 @@ it.effect("keeps Pi's raw error text out of the error", () =>
   }),
 );
 
+it.effect.each([
+  ["You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.", true],
+  ['429: {"error":{"type":"GoUsageLimitError","message":"Weekly limit"}}', true],
+  ["You have hit your ChatGPT usage limit.", false],
+  ["429: Too Many Requests", false],
+] as const)("tells a spent allowance from a throttle: %s", ([message, usageLimit]) =>
+  Effect.gen(function* () {
+    const error = yield* generateCommitMessage([failedTurnWith(message)]).pipe(Effect.flip);
+    assert.equal(error.usageLimit, usageLimit);
+  }),
+);
+
 it.effect("keeps the reply when Pi answers after a failed attempt", () =>
   Effect.gen(function* () {
     const result = yield* generateCommitMessage(

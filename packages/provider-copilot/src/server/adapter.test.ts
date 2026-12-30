@@ -22,6 +22,7 @@ import {
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
+import { makeCopilotTextGeneration } from "./textGeneration.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -1242,4 +1243,24 @@ describe("CopilotAdapter", () => {
       ),
     );
   });
+
+  it.effect.each([
+    ["rate_limit", "user_weekly_rate_limited", true],
+    ["rate_limit", undefined, false],
+  ] as const)("flags a failed completion by its %s code %s", ([errorType, errorCode, usageLimit]) =>
+    Effect.gen(function* () {
+      const { client } = new FakeCopilotRuntime();
+      vi.spyOn(client, "complete").mockRejectedValue(
+        Object.assign(new Error("Limited"), { data: { errorType, errorCode } }),
+      );
+      const textGeneration = yield* makeCopilotTextGeneration(
+        { enabled: true, binaryPath: "copilot", customModels: [] },
+        {},
+      ).pipe(Effect.provideService(CopilotSdk, { open: () => Effect.succeed(client) }));
+      const failure = yield* textGeneration
+        .generateThreadTitle({ cwd: CWD, message: "Name this", modelSelection: MODEL })
+        .pipe(Effect.flip);
+      assert.equal(failure.usageLimit, usageLimit);
+    }).pipe(Effect.provide(COPILOT_TEST_LAYER)),
+  );
 });

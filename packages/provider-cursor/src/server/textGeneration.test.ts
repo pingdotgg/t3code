@@ -238,17 +238,36 @@ describe("CursorTextGeneration", () => {
       error: { message: "Raw Cursor usage text", code: "PRO_USER_USAGE_LIMIT" },
       detail:
         "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
+      usageLimit: true,
+    },
+    {
+      status: "error",
+      error: { message: "Raw Cursor throttle text", status: 429 },
+      detail:
+        "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
+      usageLimit: false,
     },
     {
       status: "error",
       error: { message: "Raw Cursor backend text", code: "internal" },
       detail: "Cursor SDK request finished with an error.",
+      usageLimit: false,
     },
-    { status: "cancelled", error: undefined, detail: "Cursor SDK request was cancelled." },
-    { status: "finished", error: undefined, detail: "Cursor SDK returned empty output." },
+    {
+      status: "cancelled",
+      error: undefined,
+      detail: "Cursor SDK request was cancelled.",
+      usageLimit: false,
+    },
+    {
+      status: "finished",
+      error: undefined,
+      detail: "Cursor SDK returned empty output.",
+      usageLimit: false,
+    },
   ] as const)(
     "does not retry an unsuccessful or empty $status Cursor SDK run ($error.code)",
-    ({ status, error, detail }) =>
+    ({ status, error, detail, usageLimit }) =>
       Effect.gen(function* () {
         const promptResult = {
           id: "run-cursor-partial-title-test",
@@ -273,6 +292,7 @@ describe("CursorTextGeneration", () => {
         expect(failure).toBeInstanceOf(TextGenerationError);
         expect(failure.operation).toBe("generateThreadTitle");
         expect(failure.detail).toBe(detail);
+        expect(failure.usageLimit).toBe(usageLimit);
         expect(failure.message).not.toContain("Raw Cursor");
         expect(failure.cause).toBe(error);
         expect(cursorSdkMock.close).toHaveBeenCalledOnce();

@@ -431,6 +431,16 @@ export const isCopilotSdkError = Schema.is(CopilotSdkError);
 export const errorText = (cause: unknown): string =>
   cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
 
+/** Copilot names the allowance that ran out; a bare rate limit is a busy moment that passes. */
+export const isCopilotUsageLimit = (data: {
+  readonly errorType?: unknown;
+  readonly errorCode?: unknown;
+}) =>
+  data.errorType === "quota" ||
+  (data.errorType === "rate_limit" &&
+    typeof data.errorCode === "string" &&
+    data.errorCode.startsWith("user_"));
+
 // The SDK rejects with plain errors, so only their text tells these cases apart.
 function failureReason(cause: unknown): CopilotSdkError["reason"] {
   const text = errorText(cause);
