@@ -476,7 +476,16 @@ export const make = Effect.gen(function* () {
       now: yield* nowIso,
       rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
       ground: (quote, uses) =>
-        TandemTranscript.groundOf(approving, quote, read.words, stoppedAt, uses, nowMs, lostAt),
+        TandemTranscript.groundOf(
+          approving,
+          quote,
+          read.words,
+          stoppedAt,
+          uses,
+          nowMs,
+          lostAt,
+          from !== undefined,
+        ),
       yes: ({ words: end, at }) => {
         // The call says where in its audio the yes ended. Its words reach the session a little later.
         const latest = from === undefined ? at : Math.min(at, startedAt + read.heard.audioMs);

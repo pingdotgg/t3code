@@ -156,14 +156,20 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
   };
 };
 
-const bareOf = ({ text }: Word) => bare(text);
+/** A word as quotes are compared: a dash is none, and quotation marks don't matter. */
+const quotable = (word: string) => bare(word).replace(/^'+|'+$/g, "");
+const quotableIn = (text: string) => split(text).map(quotable).filter(Boolean);
 const sourceOf = ({ source }: Word) => source;
 
 const lastOf = (words: ReadonlyArray<Word>, said: string) => {
-  const wanted = split(said).map(bare).filter(Boolean);
-  for (let from = words.length - wanted.length; from >= 0; from--) {
-    if (wanted.every((word, index) => bare(words[from + index]?.text ?? "") === word)) {
-      return { from, end: from + wanted.length };
+  const wanted = quotableIn(said);
+  const spoken = words.flatMap(({ text }, index) => {
+    const word = quotable(text);
+    return word === "" ? [] : [{ word, index }];
+  });
+  for (let from = spoken.length - wanted.length; from >= 0; from--) {
+    if (wanted.every((word, index) => spoken[from + index]?.word === word)) {
+      return { from: spoken[from]!.index, end: spoken[from + wanted.length - 1]!.index + 1 };
     }
   }
   return undefined;
@@ -209,10 +215,9 @@ export interface Ground {
 }
 
 /**
- * What an approval rests on: `quote`, as said last among the first `within` words, or else all of
- * them, if nothing older is there that could be meant. A quote that isn't found can be of older
- * words that are gone. Older: from before Stop, before `lostAt`, or before a use of the step, which
- * a quote only is if the same words were used.
+ * What an approval rests on: `quote`, as said last among the first `within` words. Unless it
+ * `mustQuote`, all of them do too, if none is older than Stop, `lostAt` or a use of the step. For a
+ * quote, only a use on the same words counts; one that isn't found can be of older words, now gone.
  */
 export const groundOf = (
   transcript: Transcript,
@@ -222,22 +227,24 @@ export const groundOf = (
   uses: ReadonlyArray<Use>,
   now: number,
   lostAt = -Infinity,
+  mustQuote = false,
 ): Ground | undefined => {
   const since = Math.max(stoppedAt, spentAt(uses));
   const after = Math.max(since, lostAt);
   const read = transcript.words.slice(0, Math.max(0, within - transcript.dropped));
-  const quotes = quote !== undefined && split(quote).some((word) => bare(word) !== "");
+  const quotes = quote !== undefined && quotableIn(quote).length > 0;
   const found = quotes ? lastOf(read, quote) : undefined;
   const said = found && read[found.from]?.at;
   if (found !== undefined && said !== undefined) {
     const quoted = read.slice(found.from, found.end);
-    const by = [...new Set(quoted.map(({ source }) => source)), quoted.map(bareOf).join(" ")];
+    const same = quotableIn(quoted.map(({ text }) => text).join(" ")).join(" ");
+    const by = [...new Set(quoted.map(sourceOf)), same];
     if (said > Math.max(stoppedAt, lostAt, spentAt(uses, by))) {
       const words = transcript.dropped + found.end;
       return { words, said, at: quoted.at(-1)?.at ?? said, by };
     }
   }
-  if (quotes && found === undefined && since > -Infinity) return undefined;
+  if (found === undefined && (mustQuote || (quotes && since > -Infinity))) return undefined;
   if (read.some(({ at }) => at <= after)) return undefined;
   const last = read.at(-1)?.at ?? now;
   return { words: within, said: last, at: last };

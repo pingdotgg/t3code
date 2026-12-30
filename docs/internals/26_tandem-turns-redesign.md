@@ -282,7 +282,9 @@ before the handler):
   the decision read is newer than that moment, there is no old yes to mistake for this one, so it
   counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
   question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
-  be of older words that are gone; before either, a first request may be misquoted. What a step
+  be of older words that are gone; before either, a first request may be misquoted. That
+  leniency, and the one for no quote, are the fallback's: from the call only words that are found
+  approve, whatever their case and punctuation. What a step
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
   both sent without a question. A spoken yes answers what was asked for before it, so it uses up
