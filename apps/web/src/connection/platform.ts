@@ -463,6 +463,9 @@ const layerCapabilities = Layer.effectContext(
       identity: Effect.sync(() =>
         Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
       ),
+      signIn: Effect.suspend(
+        () => appAtomRegistry.get(managedRelaySessionAtom)?.signIn ?? Effect.succeedNone,
+      ),
       clerkToken: Effect.gen(function* () {
         const m = yield* Effect.promise(() => getMessages());
         const session = appAtomRegistry.get(managedRelaySessionAtom);
