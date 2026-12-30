@@ -27,19 +27,26 @@ export function redactHeaders(headers: Readonly<Record<string, string>>): Record
   );
 }
 
+// The string constructor drops one leading "?", which in bare query or form text is data.
+const parseParams = (text: string) => new URLSearchParams(`?${text}`);
+
+function isCredentialQueryName(decoded: string): boolean {
+  return (
+    CREDENTIAL_NAME.test(decoded) ||
+    decoded.split("&").some((entry) => CREDENTIAL_NAME.test(entry.split("=", 1)[0]!))
+  );
+}
+
 export function redactQuery(query: string): string {
   if (query === "") return query;
   return query
     .split("&")
     .map((part) => {
       const separator = part.indexOf("=");
-      if (separator === -1) return part;
-      const name = part.slice(0, separator);
-      let decoded = name;
-      try {
-        decoded = decodeURIComponent(name.replaceAll("+", " "));
-      } catch {}
-      return CREDENTIAL_NAME.test(decoded) ? `${name}=${REDACTED}` : part;
+      const name = separator === -1 ? part : part.slice(0, separator);
+      const decoded = parseParams(name).keys().next().value ?? name;
+      if (!isCredentialQueryName(decoded)) return part;
+      return separator === -1 || decoded.includes("=") ? REDACTED : `${name}=${REDACTED}`;
     })
     .join("&");
 }
@@ -50,9 +57,6 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 // Break mentions before provider CLI parsing, including currency signs, embedded @, commands, context links and frame tags.
 // Checked with Claude Code 2.1.296, Codex 0.162.1, Pi 1.2.0 and dsh 0.2.0-rc.2; others may parse more.
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
-
-// The string constructor drops one leading "?", which in bare query or form text is data.
-const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
 // Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
 function paramsObject(params: URLSearchParams): Record<string, string> {

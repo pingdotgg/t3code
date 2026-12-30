@@ -215,7 +215,8 @@ describe("renderWebhookPrompt", () => {
   it("redacts credentials in whole-request placeholders but not named ones", () => {
     const request: WebhookRequest = {
       ...githubPullRequest,
-      query: "source=github&access_token=q-secret",
+      query:
+        "source=github&debug&access_token=q-secret&api_key%3Dsupersecret&cookie%3Dsid123&%61%70%69_%6b%65%79%3Dencodedsecret%ZZ&api_key%3Dtrailingsecret=1",
       headers: {
         ...githubPullRequest.headers,
         authorization: "Bearer h-secret",
@@ -228,6 +229,10 @@ describe("renderWebhookPrompt", () => {
     const whole = renderWebhookPrompt("{{request}}|{{headers}}|{{query}}", request, "id").prompt;
     for (const secret of [
       "q-secret",
+      "supersecret",
+      "sid123",
+      "encodedsecret",
+      "trailingsecret",
       "h-secret",
       "sha256=abc",
       "shop-hmac",
@@ -236,7 +241,10 @@ describe("renderWebhookPrompt", () => {
     ]) {
       assert.notInclude(whole, secret);
     }
-    assert.include(whole, "?source=github&access_token=[redacted]\n");
+    assert.include(
+      whole,
+      "?source=github&debug&access_token=[redacted]&[redacted]&[redacted]&[redacted]&[redacted]\n",
+    );
     assert.include(whole, "authorization: [redacted]");
     assert.include(whole, "x-github-event: pull_request");
 

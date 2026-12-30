@@ -376,12 +376,12 @@ it.effect("logs but does not run deliveries to a disabled task, and refuses run 
 );
 
 it.effect("keeps credential headers and query values out of the delivery log", () =>
-  withService(({ service }) =>
+  withService(({ service, launches }) =>
     Effect.gen(function* () {
-      const { task } = yield* service.upsert(yield* webhookTaskInput({ enabled: false }));
+      const { task } = yield* service.upsert(yield* webhookTaskInput({ prompt: "{{request}}" }));
       yield* service.triggerWebhook(
         requestFor(task, {
-          query: "page=2&api_key=k",
+          query: "page=2&debug&api_key=k&api_key%3Dsupersecret",
           headers: {
             "content-type": "application/json",
             authorization: "Bearer sender-token",
@@ -390,6 +390,7 @@ it.effect("keeps credential headers and query values out of the delivery log", (
           },
         }),
       );
+      const launched = yield* Queue.take(launches);
       const [summary] = (yield* service.listWebhookDeliveries({
         id: task.id,
         acceptAnyOutcome: true,
@@ -398,7 +399,13 @@ it.effect("keeps credential headers and query values out of the delivery log", (
         id: task.id,
         deliveryId: summary!.id,
       });
-      assert.equal(delivery.query, "page=2&api_key=[redacted]");
+      assert.equal(delivery.query, "page=2&debug&api_key=[redacted]&[redacted]");
+      assert.notInclude(launched.initialMessage?.text ?? "", "supersecret");
+      assert.include(
+        launched.initialMessage?.text ?? "",
+        "?page=2&debug&api_key=[redacted]&[redacted]\n",
+      );
+      assert.equal(delivery.renderedPrompt, launched.initialMessage?.text);
       assert.equal(delivery.headers.authorization, "[redacted]");
       assert.equal(delivery.headers["x-webhook-key"], "[redacted]");
       assert.equal(delivery.headers["x-github-event"], "push");
