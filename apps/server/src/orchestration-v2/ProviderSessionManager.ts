@@ -417,11 +417,6 @@ interface LiveSessionEntry {
   /** Native ids of prepared copies not yet applied or discarded. */
   readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
   readonly requestEventPermit: Semaphore.Semaphore;
-  /** Newest `storeLater` update of each item that is not stored yet. */
-  readonly lateItems: Map<
-    string,
-    Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }>
-  >;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
@@ -1983,47 +1978,6 @@ export const layerWithOptions = (
             ),
           );
 
-      // Callers hold `requestEventPermit`, so a removed session has nothing left to store.
-      const storeLateItems = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        const { providerSessionId, instanceId: providerInstanceId } = entry.runtime;
-        const events = [...entry.lateItems.values()];
-        entry.lateItems.clear();
-        const live = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-        if (live?.runtime !== entry.runtime) return;
-        for (const event of events) {
-          const { id: itemId, threadId } = event.turnItem;
-          if (!live.attachedThreadIds.has(threadId)) continue;
-          if (
-            event.turnItem.type === "command_execution" &&
-            isOrchestrationV2WorkActive(event.turnItem.status)
-          ) {
-            const chunk = event.turnItem.output ?? "";
-            yield* commandOutput.append({ threadId, itemId, chunk, replace: true });
-          }
-          yield* providerEventIngestor
-            .ingestNormalized({ providerSessionId, providerInstanceId, threadId, event })
-            .pipe(Effect.ignoreCause({ log: "Warn" }));
-        }
-      });
-
-      // The run stores its own rows through a queue; its turn ends there after the last of them.
-      const storeLateItemsAfterTurn = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        yield* Effect.sleep("3 seconds");
-        for (const { turnItem } of entry.lateItems.values()) {
-          const { threadId, runId, nodeId, providerTurnId } = turnItem;
-          if (runId === null || nodeId === null) continue;
-          yield* projectionStore.getRunProviderRecords(threadId, runId, nodeId).pipe(
-            Effect.repeat({
-              schedule: Schedule.spaced("1 second"),
-              while: ({ providerTurns }) =>
-                providerTurns.some((t) => t.id === providerTurnId && t.status === "running"),
-            }),
-            Effect.ignore,
-          );
-        }
-        yield* storeLateItems(entry).pipe(entry.requestEventPermit.withPermits(1));
-      });
-
       // A request the event pump is persisting for this runtime lands before
       // the cutoff, and once the entry is gone the pump persists no more for
       // it.
@@ -2076,8 +2030,7 @@ export const layerWithOptions = (
               }),
               DateTime.now,
             );
-          const [outcome, releasedAt] = yield* storeLateItems(candidate).pipe(
-            Effect.andThen(input.keepIf ?? Effect.succeed(false)),
+          const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
             Effect.flatMap(remove),
             candidate.requestEventPermit.withPermits(1),
           );
@@ -3961,19 +3914,6 @@ export const layerWithOptions = (
                   }
                   // Requests and recovered background commands can arrive before a run subscribes.
                   const threadId = sessionScopedArtifactThreadId(event);
-                  if (event.type === "turn_item.updated" && event.storeLater === true) {
-                    if (entry.lateItems.size === 0) {
-                      yield* storeLateItemsAfterTurn(entry).pipe(Effect.forkIn(entry.scope));
-                    }
-                    entry.lateItems.set(event.turnItem.id, event);
-                    return yield* releaseLiveOutput;
-                  }
-                  if (
-                    event.type === "turn_item.updated" &&
-                    entry.lateItems.has(event.turnItem.id)
-                  ) {
-                    yield* storeLateItems(entry).pipe(entry.requestEventPermit.withPermits(1));
-                  }
                   if (threadId !== undefined) {
                     yield* Effect.gen(function* () {
                       const current = (yield* Ref.get(sessions)).get(
@@ -4427,7 +4367,6 @@ export const layerWithOptions = (
                 preparingCompactions,
                 readyCompactions,
                 requestEventPermit: yield* Semaphore.make(1),
-                lateItems: new Map(),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,

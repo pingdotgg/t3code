@@ -3071,8 +3071,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
         const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
-        // Exit can precede the last output chunk, even across turns.
-        const agentTerminalOwners = new Map<string, ActiveAcpTurn>();
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
           readonly toolCallId: string;
@@ -7042,8 +7040,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           incoming: AcpToolCallState,
           projectedStatus?: ProjectedToolStatus,
           rawPayload?: unknown,
-          /** The turn's run already settled its rows, so it no longer reads their updates. */
-          sessionScoped = false,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
           const next = mergeToolCallState(previous, incoming);
@@ -7181,12 +7177,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             completedAt,
             updatedAt: now,
           } as const;
-          const itemUpdate = (turnItem: OrchestrationV2TurnItem) => ({
-            type: "turn_item.updated" as const,
-            driver,
-            turnItem,
-            ...(sessionScoped ? { sessionScoped, storeLater: true } : {}),
-          });
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
           const rawOutputRecord = unknownRecord(rawOutput);
@@ -7380,7 +7370,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               input,
               ...(output === undefined ? {} : { output }),
             };
-            yield* emitProviderEvent(itemUpdate(turnItem));
+            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -7393,13 +7383,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
-          yield* emitProviderEvent(itemUpdate(turnItem));
+          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
             turnItem.type === "command_execution" &&
             (turnItem.status === "running" || turnItem.status === "pending")
           ) {
             if (
-              !sessionScoped &&
               context.liveCommandRows.has(toolCall.toolCallId) &&
               (previous?.data.rawOutput !== toolCall.data.rawOutput ||
                 previous?.data.content !== toolCall.data.content)
@@ -8093,12 +8082,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
-          const terminalOwner = agentTerminalOwners.get(terminalKey);
-          if (
-            context === null
-              ? terminalOwner === undefined
-              : notification.sessionId !== context.nativeThreadId
-          ) {
+          if (context === null || notification.sessionId !== context.nativeThreadId) {
             if (next.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
             return true;
           }
@@ -8117,34 +8101,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
               ? decodeAcpAgentTerminalChunk(before, update)
               : undefined;
-          // An earlier turn's ended terminal no longer holds its output; late output extends the row's.
-          const released = before?.exitStatus !== undefined && before.outputBytes === 0;
           for (const toolCallId of projectedToolCallIds) {
-            const owner = terminalOwner?.tools.has(toolCallId) ? terminalOwner : context;
-            if (owner === null) continue;
-            const existing = owner.tools.get(toolCallId);
+            const existing = context.tools.get(toolCallId);
             // It ended in an earlier turn, which has its row; its output is no longer held.
             if (existing === undefined && before?.exitStatus !== undefined) continue;
             if (
-              !owner.finalized &&
+              !context.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
-              (yield* streamCommandOutput(owner, setToolOutputText(existing, next.output), chunk))
+              (yield* streamCommandOutput(context, setToolOutputText(existing, next.output), chunk))
             ) {
               continue;
             }
             // A tool can end while the terminal it started keeps printing.
             if (
-              !owner.finalized &&
+              !context.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
-              holdsOutput(owner, toolCallId, chunk.length, next.output.length)
+              holdsOutput(context, toolCallId, chunk.length, next.output.length)
             ) {
-              owner.tools.set(
+              context.tools.set(
                 toolCallId,
                 setToolOutputText(existing, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)),
               );
-              yield* rearmDeferredFinalize(owner);
+              yield* rearmDeferredFinalize(context);
               continue;
             }
             const seeded: AcpToolCallState =
@@ -8157,15 +8137,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ...(next.command === undefined ? {} : { command: next.command }),
                 data: { toolCallId },
               } satisfies AcpToolCallState);
-            const output =
-              existing !== undefined &&
-              owner !== context &&
-              released &&
-              (update.sessionUpdate === "terminal_output_chunk" || update.output === undefined)
-                ? `${toolOutputText(existing)}${next.output}`
-                : next.output;
             yield* emitTool(
-              owner,
+              context,
               setToolOutputText(
                 {
                   ...seeded,
@@ -8173,29 +8146,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: (linked ? existing?.status : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
-                output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
               ),
               // A deferred finalize can have closed the row while the terminal still prints.
-              owner.finalized &&
+              context.finalized &&
                 (linked || next.exitStatus === undefined) &&
                 existing !== undefined &&
-                !owner.liveCommandRows.has(toolCallId) &&
+                !context.liveCommandRows.has(toolCallId) &&
                 acpCompletedTurnShouldTerminalizeTool(existing, { extractSubagentUpdate })
-                ? owner.finalizedStatus === "completed"
+                ? context.finalizedStatus === "completed"
                   ? "completed"
-                  : owner.finalizedStatus === "failed"
+                  : context.finalizedStatus === "failed"
                     ? "failed"
                     : "interrupted"
                 : undefined,
-              undefined,
-              owner !== context,
             );
-          }
-          if (
-            next.exitStatus !== undefined &&
-            (context === null || (released && terminalOwner !== context))
-          ) {
-            releaseAgentTerminalOutput(terminalKey);
           }
           return true;
         });
@@ -8750,10 +8715,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const chunkPaths = acpChangedPathsOfToolCall({ content: [update.content] });
               const namesPaths = chunkPaths === "unknown" || chunkPaths.length > 0;
               if (text !== undefined || namesPaths) {
-                const owner = context.tools.has(update.toolCallId)
-                  ? context
-                  : ((yield* Ref.get(detachedUnawaitedTools)).get(update.toolCallId) ?? context);
-                const stored: AcpToolCallState = owner.tools.get(update.toolCallId) ?? {
+                const stored: AcpToolCallState = context.tools.get(update.toolCallId) ?? {
                   toolCallId: update.toolCallId,
                   status: "inProgress" as const,
                   data: { toolCallId: update.toolCallId },
@@ -8783,24 +8745,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           )
                         : appendToolOutputText(previous, text);
                 if (text === undefined || namesPaths) {
-                  yield* emitTool(owner, next, undefined, undefined, owner !== context);
-                } else if (!owner.finalized && owner.liveCommandRows.has(next.toolCallId)) {
+                  yield* emitTool(context, next);
+                } else if (context.liveCommandRows.has(next.toolCallId)) {
                   // Unlike terminal chunks, content chunks have no upstream buffer limit.
                   // Leave space between trims to avoid copying the tail on every append.
                   yield* streamCommandOutput(
-                    owner,
+                    context,
                     boundStreamedOutput(next, 2 * MAX_AGENT_TERMINAL_OUTPUT_CHARS),
                     text,
                   );
                 } else {
-                  if (
-                    owner === context &&
-                    holdsOutput(context, next.toolCallId, text.length, toolOutputLength(next))
-                  ) {
+                  if (holdsOutput(context, next.toolCallId, text.length, toolOutputLength(next))) {
                     context.tools.set(next.toolCallId, next);
                     yield* rearmDeferredFinalize(context);
                   } else {
-                    yield* emitTool(owner, next, undefined, undefined, owner !== context);
+                    yield* emitTool(context, next);
                   }
                 }
               }
@@ -9637,27 +9596,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   sessionId: rawNotification.sessionId,
                 });
               }
-              const { update, sessionId } = rawNotification;
-              const terminalIds =
-                embedded?.terminalIds ??
-                (update.sessionUpdate === "terminal_update" ||
-                update.sessionUpdate === "terminal_output_chunk"
-                  ? [update.terminalId]
-                  : undefined);
-              if (terminalIds !== undefined) {
-                const context = yield* Ref.get(activeTurn);
-                if (context?.nativeThreadId === sessionId) {
-                  for (const terminalId of terminalIds) {
-                    const key = sessionScopedId(sessionId, terminalId);
-                    if (!agentTerminalOwners.has(key)) agentTerminalOwners.set(key, context);
-                  }
-                  while (agentTerminalOwners.size > 256) {
-                    const keys = [...agentTerminalOwners.keys()];
-                    const ended = keys.find((key) => agentTerminalsById.get(key)?.exitStatus);
-                    agentTerminalOwners.delete(ended ?? keys[0]!);
-                  }
-                }
-              }
               const notification =
                 clientTerminals === undefined
                   ? rawNotification
@@ -10239,7 +10177,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (runtimeScope !== undefined) {
             yield* Scope.close(runtimeScope, Exit.void);
           }
-          agentTerminalOwners.clear();
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
@@ -10451,7 +10388,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(completedCompactionIds, new Set());
           yield* Ref.set(snapshot, emptySnapshotState());
           yield* endReleasedTools("failed");
-          agentTerminalOwners.clear();
           yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
