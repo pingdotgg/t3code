@@ -79,7 +79,7 @@ export function ConnectOnboardingScreen() {
             </Text>
           </View>
         ) : (
-          <CloudEnvironmentRows key="environments" connected={cloud} showHeader={false} />
+          <CloudEnvironmentRows key="environments" connected={cloud} />
         )}
         {account === null ? null : (
           <View key="opt-out" layout={{ alignItems: "center" }}>

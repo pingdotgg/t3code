@@ -3899,6 +3899,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
 
+        // So does a prompt the model refused.
+        const refused = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "refused" },
+        );
+        yield* agents.started(refused.runId, "first/0");
+        yield* agents.end(refused.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: The model refused this message.",
+          refused: true,
+        });
+        yield* agents.started(refused.runId, "second/0");
+        yield* agents.end(refused.runId, "second/0", { output: { head: "uvw" } });
+        const refusal = yield* workflows.waitFor(refused.runId, status("completed", "paused"));
+        assert.equal(
+          refusal.result,
+          "uvw after: the agent's turn was cut short: failed: The model refused this message.",
+        );
+
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(
           "fallback",
@@ -4379,6 +4399,43 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 300`);
         }
       }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a start that loses the key executes the input that won it", () =>
+  Effect.gen(function* () {
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          // Another start saved its input after the lookup and stopped before dispatch.
+          runStarted: (run) =>
+            run.input === "second"
+              ? Effect.andThen(real.runStarted({ ...run, input: "first" }), real.runStarted(run))
+              : real.runStarted(run),
+        }),
+      ),
+    );
+    const echo = workflow(
+      "echo",
+      { version: 1, payload: Schema.String, returns: Schema.String },
+      (input) => Effect.succeed(input),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("echo", "second", {
+          idempotencyKey: "one",
+          subject: { kind: "thread", key: "t2", address: { threadId: "t2" }, title: "" },
+        });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "first");
+        assert.equal(done.subject, undefined);
+      }),
+      [echo],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
