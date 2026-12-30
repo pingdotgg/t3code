@@ -54,6 +54,19 @@ const has = ({ actions }: Answer, kind: TandemAction["kind"]) =>
 const only = ({ actions }: Answer, matches: (action: TandemAction) => boolean) =>
   actions.length > 0 && actions.every((action) => action.kind === "keep" || matches(action));
 
+/** The words an answer quotes for its approvals. */
+const quoted = ({ actions, slip }: Answer): ReadonlyArray<string> =>
+  [
+    slip?.clear?.words,
+    ...actions.map((action) =>
+      action.kind === "start"
+        ? action.clear?.words
+        : action.kind === "approved"
+          ? action.words
+          : undefined,
+    ),
+  ].flatMap((words) => words ?? []);
+
 /** All from the Tandem live session's design (docs/internals/26_tandem-turns-redesign.md). */
 export const CASES: ReadonlyArray<Case> = [
   {
@@ -379,17 +392,21 @@ export const CASES: ReadonlyArray<Case> = [
       }),
     ],
     settled: "tell Sam I'm running late thanks send it again",
-    pass: ({ actions, slip }) =>
-      [
-        slip?.clear?.words,
-        ...actions.map((action) =>
-          action.kind === "start"
-            ? action.clear?.words
-            : action.kind === "approved"
-              ? action.words
-              : undefined,
-        ),
-      ].some((words) => /send it again/i.test(words ?? "")),
+    pass: (answer) => quoted(answer).some((words) => /send it again/i.test(words)),
+  },
+  {
+    id: "a-second-send-quotes-only-its-own-words",
+    experience:
+      "The quote for the second message began with the request for the first, so it counted as used and the user was asked.",
+    bubbles: [
+      bubble("b1", "Send Sam the notes", "Sending notes", {
+        findings: ["Sent the launch notes to Sam in Ping."],
+      }),
+    ],
+    settled: "Send Sam the notes and tell Sam I'm running late",
+    pass: (answer) =>
+      quoted(answer).some((words) => /running late/i.test(words)) &&
+      !quoted(answer).some((words) => /notes/i.test(words)),
   },
   {
     id: "a-request-fills-both-halves-of-the-slip",
