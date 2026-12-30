@@ -562,7 +562,13 @@ it.effect.each(["xai", "openrouter"] as const)(
             stream_format: "sse",
             timestamp_granularities: ["word"],
           });
-          expect(parts.some((part) => "pcm" in part)).toBe(false);
+          const pcm = parts.filter((part) => "pcm" in part);
+          expect(
+            pcm.map((part) => [part.providerTimed, part.startSeconds, part.pcm.length]),
+          ).toEqual([
+            [true, 0, 4000],
+            [true, 4000 / 24000, 4000],
+          ]);
           expect(parts.some((part) => part instanceof Uint8Array && part.length > 0)).toBe(true);
           const delay = MP3_ENCODER_DELAY_SAMPLES / 24000;
           expect(parts.flatMap((part) => ("words" in part ? part.words : []))).toEqual([

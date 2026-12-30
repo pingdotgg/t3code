@@ -266,7 +266,7 @@ const make = Effect.gen(function* () {
     // Audio that comes without word timings is timed from its PCM, off the audio's own path.
     const pcm = yield* Queue.unbounded<SpeechAligner.AlignmentAudio, Cause.Done>();
     job.alignment = yield* Effect.gen(function* () {
-      // Opened on the first PCM, so providers with their own timings never load a model.
+      // Only PCM that needs word timings enters this queue.
       const opened: { session?: SpeechAligner.AlignmentSession | undefined } = {};
       yield* Stream.fromQueue(pcm).pipe(
         Stream.runForEach((part) =>
@@ -290,7 +290,10 @@ const make = Effect.gen(function* () {
     );
     job.fiber = yield* source.pipe(
       Stream.runForEach((part) => {
-        if ("pcm" in part) return addLevels(part).pipe(Effect.andThen(Queue.offer(pcm, part)));
+        if ("pcm" in part) {
+          const levels = addLevels(part);
+          return part.providerTimed ? levels : levels.pipe(Effect.andThen(Queue.offer(pcm, part)));
+        }
         if (!(part instanceof Uint8Array)) return addWords(part.words);
         return addChunk(part);
       }),

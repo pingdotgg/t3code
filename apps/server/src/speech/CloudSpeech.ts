@@ -208,7 +208,7 @@ type SynthesisBackend = {
 
 /**
  * MP3 audio, the words of the request text that the audio so far speaks, or the mono PCM that
- * MP3 was encoded from, starting `startSeconds` into the stream, for timing words it lacks.
+ * MP3 was encoded from, starting `startSeconds` into the stream, for measuring loudness and timing words it lacks.
  */
 export type SpeechSynthesisPart =
   | Uint8Array
@@ -217,6 +217,8 @@ export type SpeechSynthesisPart =
       readonly pcm: Int16Array;
       readonly rate: number;
       readonly startSeconds: number;
+      /** Measure loudness but skip local alignment when the provider supplies word times. */
+      readonly providerTimed?: true;
       /** The request text this audio speaks, which word timing aligns it to. */
       readonly span: { readonly start: number; readonly end: number };
     };
@@ -749,9 +751,10 @@ export const layer = Layer.effect(
               if (!(chunk instanceof Uint8Array)) return Stream.succeed<SpeechSynthesisPart>(chunk);
               const { pcm, mp3 } = encoder.push(chunk);
               const parts: SpeechSynthesisPart[] = [];
-              if (!timed && pcm.length) {
+              if (pcm.length) {
                 parts.push({
                   pcm,
+                  ...(timed ? { providerTimed: true } : {}),
                   rate: format.rate,
                   startSeconds: seconds,
                   span: { start: 0, end: input.text.length },
