@@ -190,6 +190,12 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
   const details = "MCP private-name initialize failed: HTTP 401: private details";
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(sessionOpenFailure(-32603, details.replace("401", "429"))),
+    }).message,
+    makeProviderFailure({ cause: Cause.fail(sessionOpenFailure(-32603, details)) }).message,
+  );
   for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
     assert.equal(
       makeProviderFailure({

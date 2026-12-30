@@ -2351,6 +2351,17 @@ const make = Effect.gen(function* () {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+    const inheritedSelection = input.parent.thread.modelSelection;
+    const requestedModel = input.target?.model;
+    const resolveModel = Effect.fnUntraced(function* (provider: ServerProvider) {
+      if (requestedModel !== undefined) {
+        return antigravitySuffixedModel(provider, requestedModel)?.model ?? requestedModel;
+      }
+      if (provider.instanceId === inheritedSelection.instanceId) return inheritedSelection.model;
+      return input.skipProjectEnablementFilter === true
+        ? provider.models[0]?.slug
+        : yield* instanceDefaultModel(provider);
+    });
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -2375,6 +2386,7 @@ const make = Effect.gen(function* () {
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
       ];
+      let exhaustedInstance: ServerProvider["instanceId"] | undefined;
       for (const candidate of orderedCandidates) {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
@@ -2382,11 +2394,28 @@ const make = Effect.gen(function* () {
             projectId: input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
-        if (enabledForProject) {
-          instanceId = candidate.instanceId;
-          break;
+        if (!enabledForProject) continue;
+        if (input.checkDelegateQuota === true) {
+          const model = yield* resolveModel(candidate);
+          if (
+            exhaustedInstance !== undefined &&
+            (model === undefined ||
+              (requestedModel !== undefined &&
+                candidate.models.length > 0 &&
+                advertisedModel(candidate, model) === undefined &&
+                modelCatalogSwitchedByOptions(candidate, model, input.target?.options) ===
+                  undefined))
+          )
+            continue;
+          if (model !== undefined && (yield* activeQuotaLimit(candidate, model)) !== undefined) {
+            exhaustedInstance ??= candidate.instanceId;
+            continue;
+          }
         }
+        instanceId = candidate.instanceId;
+        break;
       }
+      instanceId ??= exhaustedInstance;
       if (instanceId === undefined) {
         return yield* failure(
           "provider_unavailable",
@@ -2422,19 +2451,9 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
-    const requestedModel = input.target?.model;
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
-    const model =
-      antigravityTarget?.model ??
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+    const model = yield* resolveModel(provider);
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",

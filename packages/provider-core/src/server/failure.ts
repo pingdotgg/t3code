@@ -287,8 +287,6 @@ function curatedCauseMessages(cause: unknown): {
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError": {
-          const quota = protocolQuotaFailure(cause);
-          if (quota !== undefined) return { ...quota, category: categoryMessage() };
           const request = cause as Record<string, unknown>;
           if (
             (request.code === -32602 || request.code === -32603) &&
@@ -319,12 +317,16 @@ function curatedCauseMessages(cause: unknown): {
               };
             }
           }
-          if (request.code !== -32000) break;
-          return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
-            category: categoryMessage(),
-          };
+          if (request.code === -32000) {
+            return {
+              known:
+                "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          const quota = protocolQuotaFailure(cause);
+          if (quota !== undefined) return { ...quota, category: categoryMessage() };
+          break;
         }
         case "ContextHandoffDeliveryUncertainError":
           return {

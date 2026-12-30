@@ -3709,6 +3709,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             candidateDriver: driver,
           },
           {
+            name: "exhausted-inherited",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+          },
+          {
             name: "unavailable-inherited-falls-back-to-healthy-peer",
             inheritedEnabled: false,
             peerEnabled: true,
@@ -3782,7 +3790,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                           ? codexInstanceId
                           : testCase.selectedInstanceId,
                     } as const)
-                  : ({ driverKind: testCase.candidateDriver } as const);
+                  : {
+                      driverKind: testCase.candidateDriver,
+                      ...(testCase.name === "exhausted-inherited" ? { model: "gpt-5.4" } : {}),
+                    };
             if (testCase.selectedInstanceId === null) {
               const error = yield* service
                 .delegateTask(scope, {
@@ -3861,22 +3872,38 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             if (testCase.name === "healthy-inherited") {
               assert.deepEqual(request.modelSelection, parentModelSelection, testCase.name);
             } else {
-              assert.equal(request.modelSelection.model, "codex-alt-model", testCase.name);
+              assert.equal(
+                request.modelSelection.model,
+                testCase.name === "exhausted-inherited" ? "gpt-5.4" : "codex-alt-model",
+                testCase.name,
+              );
             }
           }).pipe(
             Effect.provide(
               layerOrchestratorMcp({
                 providers: [
-                  providerSnapshot({
-                    instanceId: codexInstanceId,
-                    driver,
-                    model: "gpt-5.4",
-                    enabled: testCase.inheritedEnabled,
-                  }),
+                  {
+                    ...providerSnapshot({
+                      instanceId: codexInstanceId,
+                      driver,
+                      model: "gpt-5.4",
+                      enabled: testCase.inheritedEnabled,
+                    }),
+                    ...(testCase.name === "exhausted-inherited"
+                      ? {
+                          usageLimits: {
+                            checkedAt: "2026-09-13T00:00:00.000Z",
+                            windows: [
+                              { id: "primary", kind: "weekly", label: "Weekly", usedPercent: 100 },
+                            ],
+                          },
+                        }
+                      : {}),
+                  },
                   providerSnapshot({
                     instanceId: codexAltInstanceId,
                     driver: testCase.candidateDriver,
-                    model: "codex-alt-model",
+                    model: testCase.name === "exhausted-inherited" ? "gpt-5.4" : "codex-alt-model",
                     enabled: testCase.peerEnabled,
                   }),
                 ],
@@ -6288,6 +6315,13 @@ describe("OrchestratorMcpService thread stop", () => {
             checkedAt,
             windows: [
               {
+                id: "secondary",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+              },
+              {
                 id: "primary",
                 kind: "weekly",
                 label: "Weekly",
@@ -6440,7 +6474,7 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 
-  it.effect.each(["quota", "open stalls", "no first turn", "cancel while opening"] as const)(
+  it.effect.each(["quota", "open stalls", "no turn", "send stalls", "cancel"] as const)(
     "settles a delegated start and its parent when %s",
     (scenario) =>
       Effect.gen(function* () {
@@ -6467,13 +6501,19 @@ describe("OrchestratorMcpService thread stop", () => {
         const parentContinuation =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
         let claudeOpenAttempts = 0;
+        const childTurns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        let interrupted: string | undefined;
         const scriptedClaude = McpToolkitSupport.makeScriptedProviderAdapter({
           instanceId: claudeInstanceId,
           driver: claudeDriver,
           model: "claude-opus-5-5",
           cwd,
           capabilities: ClaudeProviderCapabilities,
-          turns: [],
+          turns: childTurns,
+          onInterrupt: (input) =>
+            Effect.sync(() => {
+              interrupted = input.providerTurnId;
+            }),
         });
         const claudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
           ...scriptedClaude,
@@ -6491,7 +6531,20 @@ describe("OrchestratorMcpService thread stop", () => {
                 });
               }
               yield* Effect.addFinalizer(() => Deferred.succeed(childClosed, undefined));
-              if (scenario !== "no first turn") {
+              if (scenario === "send stalls") {
+                const runtime = yield* scriptedClaude.openSession(input);
+                return {
+                  ...runtime,
+                  startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+                    runtime
+                      .startTurn(turn)
+                      .pipe(
+                        Effect.andThen(Deferred.succeed(childStarting, undefined)),
+                        Effect.andThen(Effect.never),
+                      ),
+                };
+              }
+              if (scenario !== "no turn") {
                 yield* Deferred.succeed(childStarting, undefined);
                 return yield* Effect.never;
               }
@@ -6631,7 +6684,7 @@ describe("OrchestratorMcpService thread stop", () => {
           });
           const started = yield* worker.drain().pipe(Effect.forkScoped);
           if (scenario !== "quota") yield* Deferred.await(childStarting);
-          if (scenario === "cancel while opening") {
+          if (scenario === "cancel") {
             const cancelled = yield* service.cancelTask(scope, { taskId: delegated.taskId });
             assert.equal(cancelled.status, "cancel_requested");
             yield* Deferred.await(childClosed);
@@ -6652,6 +6705,9 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.equal(failedStatus.workState, "result_available");
           assert.equal(failedStatus.executedModel, null);
           if (scenario !== "quota") {
+            if (scenario === "send stalls") {
+              assert.equal(interrupted, `provider-turn:${childTurns[0]!.turn.attemptId}`);
+            }
             assert.equal(failedStatus.failure?.code, "provider_start_timeout");
             yield* worker.drain();
             yield* Deferred.await(childClosed);

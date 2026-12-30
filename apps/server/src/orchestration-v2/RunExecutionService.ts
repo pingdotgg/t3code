@@ -79,6 +79,8 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
+const isDelegatedTurnStartTimeout = Schema.is(DelegateLaunches.DelegatedTurnStartTimeout);
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
@@ -2616,6 +2618,9 @@ export const layer: Layer.Layer<
           yield* scheduleIdleFlush;
         });
         const delegated = isDelegatedAppThread(input.appThread);
+        const delegatedSendTimeout = delegated
+          ? yield* Deferred.make<never, DelegateLaunches.DelegatedTurnStartTimeout>()
+          : undefined;
         const firstTurnDeadline = DelegateLaunches.boundDelegatedTurnStart(Effect.never).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
@@ -2680,7 +2685,13 @@ export const layer: Layer.Layer<
             { threadId: input.run.threadId, delegated },
           )
           .pipe(
-            (ingestion) => (delegated ? Effect.raceFirst(ingestion, firstTurnDeadline) : ingestion),
+            (ingestion) =>
+              delegatedSendTimeout !== undefined
+                ? Effect.raceFirst(
+                    ingestion,
+                    Effect.raceFirst(firstTurnDeadline, Deferred.await(delegatedSendTimeout)),
+                  )
+                : ingestion,
             Effect.ensuring(closeIdleFlush),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
@@ -3136,8 +3147,15 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
+          Effect.catchCause((cause) => {
+            const error = Cause.squash(cause);
+            if (delegatedSendTimeout !== undefined && isDelegatedTurnStartTimeout(error)) {
+              return Deferred.fail(delegatedSendTimeout, error).pipe(
+                Effect.andThen(Fiber.await(providerEventFiber)),
+                Effect.asVoid,
+              );
+            }
+            return Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
               cause,
             }).pipe(
@@ -3197,8 +3215,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

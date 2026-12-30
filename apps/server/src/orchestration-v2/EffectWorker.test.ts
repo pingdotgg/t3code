@@ -214,7 +214,13 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       checkedAt: DateTime.formatIso(yield* DateTime.now),
       models: [
         { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
-        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+        {
+          slug: "claude-opus-5-5",
+          aliases: ["antigravity-default"],
+          name: "Claude Opus 5.5",
+          isCustom: false,
+          capabilities: null,
+        },
         {
           slug: "claude-sonnet-5-5",
           name: "Claude Sonnet 5.5",
@@ -238,6 +244,14 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
       const slot = { capacity: 2, release: Effect.void };
 
+      const pending = yield* launches.acquire(
+        antigravityId,
+        threadId,
+        RunAttemptId.make("agy-alias"),
+        slot,
+        "antigravity-default",
+      );
+      assert.equal(pending.outcome.kind, "granted");
       yield* launches.observe(
         antigravityId,
         {
@@ -258,6 +272,26 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
         { timedRetries: new Map(), model: "claude-opus-5-5" },
       );
 
+      assert.isFalse(yield* pending.valid);
+      assert.equal((yield* pending.retry).kind, "quota_exhausted");
+      assert.deepEqual(
+        yield* launches.activeQuotaLimit(antigravityId, "claude-opus-5-5", {
+          ...antigravityProvider,
+          usageLimits: {
+            checkedAt: DateTime.formatIso(now),
+            windows: [
+              {
+                id: "3p-5h",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+              },
+            ],
+          },
+        }),
+        { resetsAt: resetAt },
+      );
       assert.isUndefined(
         yield* launches.activeQuotaLimit(antigravityId, null, antigravityProvider),
       );
@@ -330,6 +364,7 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       });
       assert.isUndefined(yield* launches.activeQuotaLimit(codexId, null, codexProvider));
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         DelegateLaunches.layer.pipe(
           Layer.provide(

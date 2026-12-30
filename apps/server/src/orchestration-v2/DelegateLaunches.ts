@@ -173,6 +173,19 @@ export interface DelegateQuotaBlock {
   readonly resetsAt: string | null;
 }
 
+interface QuotaDeadline extends DelegateQuotaBlock {
+  readonly until: number;
+}
+
+function laterQuota(
+  first: QuotaDeadline | undefined,
+  second: QuotaDeadline | undefined,
+): QuotaDeadline | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  return first.until >= second.until ? first : second;
+}
+
 export type DelegateLaunchOutcome =
   | { readonly kind: "granted" }
   | { readonly kind: "quota_exhausted"; readonly quota: DelegateQuotaBlock };
@@ -181,7 +194,7 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
-  readonly provider: ServerProvider | undefined;
+  provider: ServerProvider | undefined;
   readonly quotaWaitUntil: number | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
@@ -518,6 +531,12 @@ const make = Effect.gen(function* () {
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
+  const cachedProvider = (id: ProviderInstanceId) =>
+    providers
+      ? Effect.map(providers.getProviders, (snapshots) =>
+          snapshots.find((p) => p.instanceId === id),
+        )
+      : Effect.undefined;
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
     id: ProviderInstanceId,
     cached?: ServerProvider,
@@ -903,76 +922,72 @@ const make = Effect.gen(function* () {
     providerSnapshot?: ServerProvider,
   ): Effect.fn.Return<DelegateQuotaBlock | undefined> {
     const now = yield* Clock.currentTimeMillis;
-    const cached =
-      providerSnapshot ??
-      (providers
-        ? (yield* providers.getProviders).find((candidate) => candidate.instanceId === instanceId)
-        : undefined);
+    const cached = providerSnapshot ?? (yield* cachedProvider(instanceId));
     const { key, provider } = yield* accountKey(instanceId, cached);
     const effectiveProvider = providerSnapshot ?? provider ?? cached;
-    const probed = exhaustedUsageWindow(effectiveProvider, now, model);
-    if (probed !== undefined) {
-      return { resetsAt: probed.resetsAt ?? null };
-    }
     const account = accounts.get(launchKey(key, model ?? undefined));
-    if (account === undefined) return undefined;
     const reports = effectiveProvider ? usageReports(effectiveProvider) : [];
-    const effectiveHold = (hold: QuotaHold | undefined): QuotaHold | undefined => {
-      if (hold === undefined) return undefined;
-      return reports.length > 0 ? reconcileQuota(hold, reports, now) : hold;
+    const probedDeadline = (model: string | null): QuotaDeadline | undefined => {
+      const window = exhaustedUsageWindow(effectiveProvider, now, model);
+      if (window === undefined) return undefined;
+      const reset = Date.parse(window.resetsAt ?? "");
+      return Number.isFinite(reset)
+        ? { resetsAt: window.resetsAt ?? null, until: reset }
+        : { resetsAt: null, until: Infinity };
     };
-    const accountHold = effectiveHold(account.quota);
-    if (accountHold !== undefined && accountHold.reset > now) {
-      return quotaBlockFromHold(accountHold, now);
-    }
+    const activeHold = (hold: QuotaHold | undefined) => {
+      if (hold === undefined) return undefined;
+      const current = reports.length > 0 ? reconcileQuota(hold, reports, now) : hold;
+      return current !== undefined && current.reset > now ? current : undefined;
+    };
+    const holdDeadline = (hold: QuotaHold): QuotaDeadline => ({
+      ...quotaBlockFromHold(hold, now),
+      until: hold.reset,
+    });
+    const accountHold = activeHold(account?.quota);
+    let blocked = laterQuota(
+      probedDeadline(model),
+      accountHold === undefined ? undefined : holdDeadline(accountHold),
+    );
     if (model !== null) {
-      let latest: QuotaHold | undefined;
-      for (const hold of account.modelResets.values()) {
-        const active = effectiveHold(hold);
-        if (active === undefined || active.reset <= now) continue;
-        if (!matchesHoldModel(active.model, model, effectiveProvider)) continue;
-        if (latest === undefined || active.reset > latest.reset) latest = active;
-      }
-      return latest === undefined ? undefined : quotaBlockFromHold(latest, now);
-    }
-    if (effectiveProvider?.driver === "antigravity") {
-      const poolBlock = (pool: "gemini" | "3p"): DelegateQuotaBlock | undefined => {
-        const probeModel = pool === "gemini" ? "gemini-probe" : "claude-probe";
-        const probedPool = exhaustedUsageWindow(effectiveProvider, now, probeModel);
-        if (probedPool !== undefined) {
-          return { resetsAt: probedPool.resetsAt ?? null };
+      for (const hold of account?.modelResets.values() ?? []) {
+        const active = activeHold(hold);
+        if (active && matchesHoldModel(active.model, model, effectiveProvider)) {
+          blocked = laterQuota(blocked, holdDeadline(active));
         }
-        const hold = effectiveHold(account.modelResets.get(`antigravity:${pool}`));
-        return hold !== undefined && hold.reset > now ? quotaBlockFromHold(hold, now) : undefined;
+      }
+    } else if (effectiveProvider?.driver === "antigravity" && account) {
+      const poolBlock = (pool: "gemini" | "3p"): QuotaDeadline | undefined => {
+        const probeModel = pool === "gemini" ? "gemini-probe" : "claude-probe";
+        const hold = activeHold(account.modelResets.get(`antigravity:${pool}`));
+        return laterQuota(
+          probedDeadline(probeModel),
+          hold === undefined ? undefined : holdDeadline(hold),
+        );
       };
-      const hasGemini =
+      const hasPool = (pool: "gemini" | "3p") =>
         effectiveProvider.models.length === 0 ||
         effectiveProvider.models.some(
-          (entry) => antigravityModelPool(effectiveProvider, entry.slug) === "gemini",
+          (entry) => antigravityModelPool(effectiveProvider, entry.slug) === pool,
         );
-      const has3p =
-        effectiveProvider.models.length === 0 ||
-        effectiveProvider.models.some(
-          (entry) => antigravityModelPool(effectiveProvider, entry.slug) === "3p",
-        );
+      const hasGemini = hasPool("gemini");
+      const has3p = hasPool("3p");
       const gemini = hasGemini ? poolBlock("gemini") : undefined;
       const thirdParty = has3p ? poolBlock("3p") : undefined;
-      if (hasGemini && has3p) {
-        if (gemini === undefined || thirdParty === undefined) return undefined;
-        const geminiMs = gemini.resetsAt ? Date.parse(gemini.resetsAt) : Infinity;
-        const thirdPartyMs = thirdParty.resetsAt ? Date.parse(thirdParty.resetsAt) : Infinity;
-        return geminiMs <= thirdPartyMs ? gemini : thirdParty;
-      }
-      return gemini ?? thirdParty;
+      const poolsBlocked =
+        hasGemini && has3p
+          ? gemini && thirdParty && (gemini.until <= thirdParty.until ? gemini : thirdParty)
+          : (gemini ?? thirdParty);
+      blocked = laterQuota(blocked, poolsBlocked);
     }
-    return undefined;
+    return blocked === undefined ? undefined : { resetsAt: blocked.resetsAt };
   });
 
   return DelegateLaunches.of({
     activeQuotaLimit: resolveActiveQuotaLimit,
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout, options) {
-        const { key, provider } = yield* accountKey(instanceId);
+        const { key, provider } = yield* accountKey(instanceId, yield* cachedProvider(instanceId));
         const quotaWaitUntil = options?.waitOnQuota
           ? (yield* Clock.currentTimeMillis) + AUTO_RESUME_QUEUE_WAIT_MS
           : undefined;
@@ -1046,7 +1061,10 @@ const make = Effect.gen(function* () {
         });
         const outcome = yield* wait;
         const retry = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* accountKey(
+            instanceId,
+            (yield* cachedProvider(instanceId)) ?? job.provider,
+          );
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           const blocked = yield* quotaBlock(current.key, current.provider);
@@ -1056,12 +1074,13 @@ const make = Effect.gen(function* () {
           }
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
+          job.provider = current.provider;
           job.ready = Deferred.makeUnsafe<DelegateLaunchOutcome>();
           job.account.pending.add(job);
           return yield* wait;
         });
         const valid = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* accountKey(instanceId, job.provider);
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);

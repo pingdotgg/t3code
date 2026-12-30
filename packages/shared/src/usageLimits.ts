@@ -94,12 +94,13 @@ export function exhaustedUsageWindow(
         Date.parse(window.resetsAt) > now),
   );
   if (model === undefined) return exhausted[0];
+  const resetOrder = (left: ServerProviderUsageWindow, right: ServerProviderUsageWindow) =>
+    (Date.parse(right.resetsAt ?? "") || 0) - (Date.parse(left.resetsAt ?? "") || 0);
+  exhausted.sort(resetOrder);
   // A null model asks when the first usable pool reopens for the account.
   // Within a pool, every exhausted window must reset before it is usable.
   if (model === null) {
-    const limits = exhausted
-      .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+    const limits = exhausted.filter((window) => !window.modelIds && !window.providerIds);
     switch (provider?.driver) {
       case "claudeAgent": {
         // Extra spend is a fallback when the subscription includes rolling allowances.
