@@ -846,8 +846,9 @@ export const AntigravityDriver: ProviderDriver<
           platform: hostPlatform,
           authMethod: auth.authMethod,
           version: executable.version,
+          environment: processEnvironment,
         })
-          ? splitSessionEnvironment(spawn.env ?? {})
+          ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
           : undefined;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,

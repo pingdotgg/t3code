@@ -264,20 +264,20 @@ function antigravityEnvironment(
   };
 }
 
-// Everything else in a thread's environment is the same for all threads of its workspace.
-const SESSION_VARIABLES = new Set([
-  "T3CODE_THREAD_ID",
-  "T3_ACP_MCP_ENDPOINT",
-  "T3_ACP_MCP_AUTHORIZATION",
-]);
-
-/** Separates what belongs to one thread, which a process that serves several must not carry. */
-export const splitSessionEnvironment = (environment: NodeJS.ProcessEnv) => {
+/**
+ * Separates what belongs to one thread, which a process that serves several must not carry. That is
+ * every T3 Code variable the thread adds: one left in would also keep each thread from sharing.
+ */
+export const splitSessionEnvironment = (
+  environment: NodeJS.ProcessEnv,
+  instanceEnvironment: NodeJS.ProcessEnv,
+) => {
   const session: Record<string, string> = {};
   const process: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
-    if (!SESSION_VARIABLES.has(name)) process[name] = value;
-    else if (value !== undefined) session[name] = value;
+    if (/^T3(?:CODE)?_/.test(name) && value !== instanceEnvironment[name]) {
+      if (value !== undefined) session[name] = value;
+    } else process[name] = value;
   }
   return { session, process };
 };

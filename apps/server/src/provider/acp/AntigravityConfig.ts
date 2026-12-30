@@ -36,15 +36,19 @@ export const antigravityServesT3Code = (version: string) => {
 // 1.5.26 keeps each session's MCP headers apart, and 1.6.1 runs a resumed session's commands in its
 // new directory.
 const SHARED_PROCESS_RELEASE = [1, 6, 1] as const;
+const SWITCHED_OFF = ["0", "false", "no", "off"];
 
 /** Whether threads can share one `agy acp`. Windows has no shell shim for their variables. */
 export const antigravitySharesProcess = (input: {
   readonly platform: NodeJS.Platform;
   readonly authMethod: AntigravityAuthMethod;
   readonly version: string | null;
+  readonly environment: NodeJS.ProcessEnv;
 }) => {
   const parsed = parseAntigravityVersion(input.version);
+  const setting = input.environment.T3CODE_ANTIGRAVITY_SHARED_PROCESS?.trim().toLowerCase();
   return (
+    !SWITCHED_OFF.includes(setting ?? "") &&
     input.platform !== "win32" &&
     // Its credentials once stopped working an hour after sign-in. Idle release hides that
     // in a process of one thread, but not in a shared one, and nobody has tried it there yet.
