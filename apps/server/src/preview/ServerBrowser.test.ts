@@ -34,6 +34,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
@@ -478,9 +479,9 @@ const dependencies = Layer.mergeAll(
               if (tabId === key.tabId) resume(Effect.succeed(true));
             };
             desktopDetaches.on("shown", onShown);
+            desktopDetaches.emit("awaitShown");
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
-    awaitRevealDeclined: () => Effect.never,
     loadFailure: () => undefined,
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
@@ -495,6 +496,7 @@ const dependencies = Layer.mergeAll(
     turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
+  ThreadViewers.layer,
   fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
@@ -4245,6 +4247,41 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
       expect(opened.visible).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "preview_open waits for the desktop to show a tab only while a client reads the thread",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const threadViewers = yield* ThreadViewers.ThreadViewers;
+        desktopRendersNext = true;
+        // The test clock never advances, so this returns only if nothing waits for the tab.
+        const unwatched = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: true },
+        });
+        expect(unwatched.visible).toBe(false);
+
+        yield* threadViewers.view(scope.thread.threadId);
+        const watched = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: PreviewTabId.make(unwatched.tabId!),
+            operation: "open",
+            input: { open: true },
+          })
+          .pipe(Effect.forkScoped);
+        const revealed = Promise.withResolvers<void>();
+        desktopDetaches.once("awaitShown", revealed.resolve);
+        yield* Effect.promise(() => revealed.promise);
+        expect(watched.pollUnsafe()).toBeUndefined();
+        shownDesktopTabs.add(unwatched.tabId!);
+        expect((yield* Fiber.join(watched)).visible).toBe(true);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("browser automation stays available without an open tab", () =>

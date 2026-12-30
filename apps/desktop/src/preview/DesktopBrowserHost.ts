@@ -245,8 +245,6 @@ export class DesktopBrowserHost extends Context.Service<
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
-    /** Reports that no window shows the tab for the server's reveal request `requestId`. */
-    readonly declineReveal: (key: DesktopBrowserTabKey, requestId: string) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
@@ -1089,11 +1087,6 @@ export const make = Effect.gen(function* () {
     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
   };
 
-  const declineReveal = (key: DesktopBrowserTabKey, requestId: string) => {
-    if (tabs.get(keyOf(key))?.stopWaiting === null)
-      emit({ type: "revealDeclined", ...key, requestId });
-  };
-
   const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {
     const id = keyOf(key);
     if (recordingTabs.has(id) === recording) return;
@@ -1205,7 +1198,6 @@ export const make = Effect.gen(function* () {
     loadFailed,
     isShown,
     setShown,
-    declineReveal,
     setRecording,
     setCaptureDrawn,
     placeDownload,

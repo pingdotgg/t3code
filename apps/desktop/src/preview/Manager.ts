@@ -2806,14 +2806,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
-  const declineReveal = Effect.fn("PreviewManager.declineReveal")(function* (
-    tabId: string,
-    requestId: string,
-  ) {
-    const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-    if (serverTab) browserHost.declineReveal(serverTab, requestId);
-  });
-
   const setCaptureDrawn = Effect.fn("PreviewManager.setCaptureDrawn")(function* (
     tabId: string,
     drawn: boolean,
@@ -3993,7 +3985,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     setAnnotationSendEnabled,
     setAudioMuted,
     setShown,
-    declineReveal,
     setCaptureDrawn,
     setColorScheme,
     setMainWindow,
@@ -4227,7 +4218,6 @@ export class PreviewManager extends Context.Service<
       audioMuted: boolean,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly setShown: (tabId: string, shown: boolean) => Effect.Effect<void>;
-    readonly declineReveal: (tabId: string, requestId: string) => Effect.Effect<void>;
     readonly setCaptureDrawn: (tabId: string, drawn: boolean) => Effect.Effect<void>;
     /** Closes DevTools when they are already open. */
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
@@ -4395,7 +4385,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setZoomFactor: operations.setZoomFactor,
     setAudioMuted: operations.setAudioMuted,
     setShown: operations.setShown,
-    declineReveal: operations.declineReveal,
     setCaptureDrawn: operations.setCaptureDrawn,
     openDevTools: operations.openDevTools,
     closeDevTools: operations.closeDevTools,

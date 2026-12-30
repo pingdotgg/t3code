@@ -94,6 +94,7 @@ import type {
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -649,6 +650,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -2134,6 +2136,14 @@ const make = Effect.gen(function* () {
 
   const hasActiveViewer = (tab: ServerTab) => tab.viewers.values().some((viewer) => !viewer.paused);
 
+  /**
+   * Whether a client reads the thread or streams one of its tabs. Only such a client puts a
+   * revealed tab on screen, so without one a reveal has nothing to wait for.
+   */
+  const hasWatcher = (threadId: string) =>
+    threadViewers.isViewed(threadId) ||
+    tabs.values().some((tab) => tab.threadId === threadId && tab.viewers.size > 0);
+
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
 
@@ -3240,7 +3250,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              const revealRequestId = await runPromise(
+              await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
@@ -3256,21 +3266,13 @@ const make = Effect.gen(function* () {
                   await runPromise(
                     Effect.timeoutOption(viewer, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
                   );
-                } else {
+                } else if (hasWatcher(tab.threadId)) {
                   await runPromise(
                     Effect.raceFirst(
                       viewer,
-                      Effect.raceFirst(
-                        desktopChannel.awaitShown(
-                          tab,
-                          Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
-                        ),
-                        // A client that never declines (a phone, a browser) may still attach a viewer.
-                        desktopChannel.awaitRevealDeclined(
-                          tab,
-                          revealRequestId,
-                          manager.clientCount,
-                        ),
+                      desktopChannel.awaitShown(
+                        tab,
+                        Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
                       ),
                     ),
                   );

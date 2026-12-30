@@ -51,15 +51,6 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly isRecording: (key: DesktopTabKey) => boolean;
     /** Resolves true once the tab is shown, or false on timeout. */
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
-    /**
-     * Resolves once `clients()` desktop windows reported that they will not show the tab for the
-     * reveal `requestId`: every client that could show it has answered no.
-     */
-    readonly awaitRevealDeclined: (
-      key: DesktopTabKey,
-      requestId: string,
-      clients: () => number,
-    ) => Effect.Effect<void>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
@@ -86,12 +77,6 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const shownTabs = new Map<string, boolean>();
   const recordingTabs = new Set<string>();
   const shownReports = yield* PubSub.unbounded<string>();
-  // Windows that declined each tab's latest reveal request, which replaces any earlier one.
-  const revealDeclines = new Map<
-    string,
-    { readonly requestId: string; readonly windows: number }
-  >();
-  const declineReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
@@ -134,7 +119,6 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
           shownTabs.delete(id);
           recordingTabs.delete(id);
           loadFailures.delete(id);
-          revealDeclines.delete(id);
           const queue = inbound.get(id);
           return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
             Effect.andThen(PubSub.publish(changes, { key, attached: false })),
@@ -143,14 +127,6 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         case "shown":
           shownTabs.set(id, event.shown);
           return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
-        case "revealDeclined": {
-          const declined = revealDeclines.get(id);
-          revealDeclines.set(id, {
-            requestId: event.requestId,
-            windows: declined?.requestId === event.requestId ? declined.windows + 1 : 1,
-          });
-          return PubSub.publish(declineReports, id);
-        }
         case "recording":
           if (event.recording) recordingTabs.add(id);
           else recordingTabs.delete(id);
@@ -163,7 +139,6 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         shownTabs.clear();
         recordingTabs.clear();
         loadFailures.clear();
-        revealDeclines.clear();
       }),
     ),
     Effect.forkScoped,
@@ -278,26 +253,6 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         }),
       );
     }),
-    awaitRevealDeclined: Effect.fn("DesktopBrowserChannel.awaitRevealDeclined")(
-      function (key, requestId, clients) {
-        const id = keyOf(key);
-        const declinedByAll = () => {
-          const declined = revealDeclines.get(id);
-          return declined?.requestId === requestId && declined.windows >= clients();
-        };
-        return Effect.scoped(
-          Effect.gen(function* () {
-            // Subscribe before checking so a concurrent report cannot be missed.
-            const subscription = yield* PubSub.subscribe(declineReports);
-            if (declinedByAll()) return;
-            yield* Stream.fromSubscription(subscription).pipe(
-              Stream.filter((reported) => reported === id && declinedByAll()),
-              Stream.runHead,
-            );
-          }),
-        );
-      },
-    ),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
@@ -344,9 +299,6 @@ const make = Effect.gen(function* () {
       isRecording: () => false,
       awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function () {
         return Effect.succeed(false);
-      }),
-      awaitRevealDeclined: Effect.fn("DesktopBrowserChannel.awaitRevealDeclined")(function () {
-        return Effect.never;
       }),
       loadFailure: () => undefined,
     });

@@ -12,9 +12,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { withDesktopTab } from "../../browser/desktopTabLifetime";
-import { rendersServerTabNatively } from "../../browser/previewRuntime";
-import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -41,10 +38,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
-import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { previewBridge } from "./previewBridge";
-import { isPreviewThreadPresented } from "./usePreviewSession";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
@@ -180,33 +174,6 @@ function freshlyRevealedServerTabs(
   });
 }
 
-/**
- * Tells the desktop's server which forced reveals this window shows nowhere, because no chat or
- * browser panel of the thread is mounted. The agent's call then stops waiting for the tab.
- */
-function declineUnshownReveals(
-  threadRef: ScopedThreadRef,
-  serverEpoch: string | null,
-  sessions: ReadonlyArray<PreviewSessionSnapshot>,
-): void {
-  const bridge = previewBridge;
-  if (!bridge) return;
-  if (isPreviewThreadPresented(threadRef) || isPreviewThreadPresented(rightPanelHostRef(threadRef)))
-    return;
-  const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
-  for (const session of sessions) {
-    const request = session.revealRequest;
-    if (
-      request?.force !== true ||
-      !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, session)
-    )
-      continue;
-    const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, session.tabId);
-    // Async, so a desktop shell older than this frontend rejects instead of throwing here.
-    withDesktopTab(runtimeTabId, async () => bridge.declineReveal(runtimeTabId, request.id));
-  }
-}
-
 function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
@@ -219,7 +186,6 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       revealServerTabs(threadRef, revealed, {
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
-      declineUnshownReveals(threadRef, next.serverEpoch, revealed);
     }
     if (
       before.sessions !== next.sessions ||
