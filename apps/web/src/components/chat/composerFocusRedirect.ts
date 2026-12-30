@@ -45,9 +45,29 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
  */
 export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"],[data-workspace-area="details"],[data-copy-reference-menu])`;
 
-/** Whether a modal dialog is open over `target`. A dialog that contains it does not cover it. */
-export function isBehindModalDialog(doc: Document, target: Node | null = null): boolean {
-  for (const modal of doc.querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR)) {
+// What a modal covers is inert, so a focused element behind one cannot take a key. Only a page
+// with nothing focused needs the document searched.
+function isPageUnfocused(event: Event): boolean {
+  const doc = eventDocument(event);
+  return event.target === doc.body || event.target === doc.documentElement;
+}
+
+/** Whether an open layer matching `selector` has the key: pressed inside it, or on an unfocused page under it. */
+export function isKeyHeldByLayer(event: KeyboardEvent, selector: string): boolean {
+  return (
+    eventPathContainsSelector(event, selector) ||
+    (isPageUnfocused(event) && eventDocument(event).querySelector(selector) !== null)
+  );
+}
+
+/** Whether a modal dialog has the key and `target` is not inside that dialog. */
+export function isKeyHeldByModalOver(event: KeyboardEvent, target: Node | null = null): boolean {
+  if (isElementOfAnyWindow(event.target)) {
+    const modal = event.target.closest(OPEN_MODAL_DIALOG_SELECTOR);
+    if (modal !== null) return !modal.contains(target);
+  }
+  if (!isPageUnfocused(event)) return false;
+  for (const modal of eventDocument(event).querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR)) {
     if (!modal.contains(target)) return true;
   }
   return false;

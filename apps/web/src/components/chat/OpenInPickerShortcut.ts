@@ -15,14 +15,14 @@ import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isBehindModalDialog } from "./composerFocusRedirect";
+import { isKeyHeldByModalOver } from "./composerFocusRedirect";
 
 /** Marks an OpenInPicker's primary button as the target of `editor.openFavorite`. */
 export const OPEN_FAVORITE_EDITOR_ATTRIBUTE = "data-open-favorite-editor";
 
 // A picker inside a dialog, such as a file preview's, still takes the chord there.
-const isBehindModal = (view: Window, button: Node | null = null) =>
-  isCommandPaletteOpen(view) || isBehindModalDialog(view.document, button);
+const isBehindModal = (view: Window, event: KeyboardEvent, button: Node | null = null) =>
+  isCommandPaletteOpen(view) || isKeyHeldByModalOver(event, button);
 
 /**
  * `editor.openFavorite` presses the marked OpenInPicker primary button, so the shortcut opens
@@ -39,7 +39,8 @@ export function registerOpenFavoriteEditorCommand(view: Window = window): () => 
             `[${OPEN_FAVORITE_EDITOR_ATTRIBUTE}]`,
           ),
         ].at(-1);
-        if (button === undefined || button.disabled || isBehindModal(view, button)) return false;
+        if (button === undefined || button.disabled || isBehindModal(view, event, button))
+          return false;
         event.preventDefault();
         button.click();
       },
@@ -80,7 +81,7 @@ export function useOpenFavoriteEditorShortcut({
         event.repeat ||
         event.defaultPrevented ||
         !isOpenFavoriteEditorShortcut(event, keybindings) ||
-        isBehindModal(view)
+        isBehindModal(view, event)
       )
         return;
       if (!openInCwd || !preferredEditor) return;

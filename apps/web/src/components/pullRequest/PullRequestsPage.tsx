@@ -150,6 +150,7 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import {
   COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
+  isKeyHeldByLayer,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "../chat/composerFocusRedirect";
 
@@ -1642,7 +1643,7 @@ export function PullRequestsPage() {
   };
 
   const copyPullRequestFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
+    if (isKeyHeldByLayer(event, COPY_REFERENCE_BLOCKING_LAYER_SELECTOR)) return;
     const target = readActiveCopyTarget();
     if (target === null) return;
     event.preventDefault();

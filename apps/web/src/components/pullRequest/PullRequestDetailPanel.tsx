@@ -118,7 +118,10 @@ import {
   pullRequestRefKey,
   usePullRequestDetail,
 } from "./usePullRequestDetail";
-import { COPY_REFERENCE_BLOCKING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
+  isKeyHeldByLayer,
+} from "../chat/composerFocusRedirect";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
 import {
   PullRequestApproveWorkflowsButton,
@@ -748,7 +751,7 @@ export function PullRequestDetailPanel({
       context: getShortcutContext(),
     });
     if (command !== "pullRequest.copyNumber") return;
-    if (view.document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
+    if (isKeyHeldByLayer(event, COPY_REFERENCE_BLOCKING_LAYER_SELECTOR)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat)

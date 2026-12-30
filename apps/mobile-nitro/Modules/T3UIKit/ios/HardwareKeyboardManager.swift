@@ -74,12 +74,16 @@ public final class T3HardwareKeyboardManager {
     return commands
   }
 
+  /// These act on the screen that a sheet, picker or alert covers.
+  private static let commandsForTheCoveredScreen: Set<String> = [
+    "copyThreadReference", "toggleInspector", "files", "terminal", "review",
+  ]
+
   public func canPerform(sender: Any?) -> Bool {
     guard listener != nil, let command = sender as? UIKeyCommand,
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
-    // Both act on the screen that a sheet, picker or alert covers.
-    if id == "copyThreadReference" || id == "toggleInspector", isScreenCoveredByPresentation() {
+    if Self.commandsForTheCoveredScreen.contains(id), isScreenCoveredByPresentation() {
       return false
     }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"

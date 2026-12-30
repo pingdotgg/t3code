@@ -27,6 +27,7 @@ import {
   ESCAPE_LAYER_SELECTOR,
   eventPathContainsSelector,
   isComposerBehindModal,
+  isKeyHeldByLayer,
   shouldTypeToFocusComposer,
   threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
@@ -61,7 +62,8 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
-function isBlockedByOpenLayer(command: KeybindingCommand | null, doc: Document): boolean {
+function isBlockedByOpenLayer(command: KeybindingCommand | null, event: KeyboardEvent): boolean {
+  const doc = eventDocument(event);
   switch (command) {
     case "rightPanel.close":
     case "rightPanel.toggle":
@@ -70,10 +72,11 @@ function isBlockedByOpenLayer(command: KeybindingCommand | null, doc: Document):
     case "diff.toggle":
       return doc.querySelector(OPEN_LAYER) !== null;
     case "threadPanel.toggle":
-    case "chat.find":
       return doc.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS) !== null;
+    case "chat.find":
+      return isKeyHeldByLayer(event, OPEN_LAYER_EXCEPT_THREAD_DETAILS);
     case "thread.copyReference":
-      return doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null;
+      return isKeyHeldByLayer(event, COPY_REFERENCE_BLOCKING_LAYER_SELECTOR);
     default:
       return false;
   }
@@ -311,7 +314,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       isComposerBehindModal(doc, { embedded: false })
     )
       return;
-    if (isBlockedByOpenLayer(command, doc)) return;
+    if (isBlockedByOpenLayer(command, event)) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -366,7 +369,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
-    if (isBlockedByOpenLayer(command, pane.ownerDocument)) return;
+    if (isBlockedByOpenLayer(command, event)) return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (

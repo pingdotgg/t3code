@@ -126,6 +126,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
   COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
+  isKeyHeldByLayer,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "~/components/chat/composerFocusRedirect";
 
@@ -591,7 +592,7 @@ export function IssuesPage() {
       context: getShortcutContext(),
     });
     if (command === "thread.copyReference") {
-      if (document.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null) return;
+      if (isKeyHeldByLayer(event, COPY_REFERENCE_BLOCKING_LAYER_SELECTOR)) return;
       const target = readActiveCopyTarget();
       if (target === null) return;
       event.preventDefault();

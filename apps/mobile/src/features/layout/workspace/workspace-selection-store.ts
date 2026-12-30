@@ -15,7 +15,7 @@ import {
 } from "../../../native/native-layout-metrics";
 import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
 import { rootStackState, type RootStackNavigation } from "../../../lib/root-stack-reset";
-import { workspaceRoutesOf } from "../workspace-overlay-routes";
+import { isWorkspaceOverlayRoute, workspaceRoutesOf } from "../workspace-overlay-routes";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -209,11 +209,11 @@ export async function launchWorkspaceURL(): Promise<string | null> {
   return `${Linking.createURL("/")}threads/${encodeURIComponent(thread.environmentId)}/${encodeURIComponent(thread.threadId)}`;
 }
 
-/** Whether a sheet or modal route is presented over the workspace. */
+/** Whether the top route is a sheet or modal. A page pushed over one is the visible screen again. */
 export function workspaceCoveredByRoute(navigation: RootStackNavigation) {
-  const state = rootStackState(navigation);
-  if (!state) return false;
-  return workspaceRoutesOf(state.routes.slice(0, state.index + 1)).overlays.length > 0;
+  const top = rootStackState(navigation);
+  const name = top?.routes[top.index]?.name;
+  return name !== undefined && isWorkspaceOverlayRoute(name);
 }
 
 /** Whether the workspace shows its first detail page, directly above its list. */

@@ -98,4 +98,8 @@ it("counts a sheet over the workspace as covering it, and a pushed page as not",
 
   expect(workspaceCoveredByRoute(navigation("Home", "Thread", "ThreadAgents"))).toBe(true);
   expect(workspaceCoveredByRoute(navigation("Home", "Thread", "ThreadFiles"))).toBe(false);
+  // A thread opened from a sheet is the screen on top, not a covered one.
+  expect(workspaceCoveredByRoute(navigation("Home", "Thread", "ThreadAgents", "Thread"))).toBe(
+    false,
+  );
 });

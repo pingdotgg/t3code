@@ -39,6 +39,8 @@ import {
 
 const NO_THREAD = Atom.make(null);
 
+const PANE_KEYS = ["agents", "files", "terminal", "review"] as const;
+
 /** A sheet or modal route covers the screen under it. */
 const routeCoversScreen = (name: string | null) => name !== null && isPresentedRoute(name);
 
@@ -85,7 +87,8 @@ export function HardwareKeyboardCommandProvider() {
 
   const enabledCommands = useMemo((): ReadonlyArray<HardwareKeyboardCommand> => {
     if (paletteOpen) return PALETTE_HARDWARE_COMMANDS;
-    const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
+    const registered = getRegisteredHardwareKeyboardCommands();
+    const commands = new Set<HardwareKeyboardCommand>(registered);
     commands.add("commandPalette");
     commands.add("newTask");
     commands.add("arrangeThreads");
@@ -104,10 +107,7 @@ export function HardwareKeyboardCommandProvider() {
     const covered = routeCoversScreen(activeRoute.name);
     if (canToggleActiveInspector() && !covered) commands.add("toggleInspector");
     if (activeThreadRef !== null) {
-      commands.add("agents");
-      commands.add("files");
-      commands.add("terminal");
-      commands.add("review");
+      for (const key of PANE_KEYS) commands.add(key);
       // LinkedThread is a sheet too, but the thread it shows is the one its route names.
       if (
         activeRoute.name !== "ThreadTerminal" &&
@@ -115,6 +115,8 @@ export function HardwareKeyboardCommandProvider() {
       )
         commands.add("copyThreadReference");
     }
+    // A screen that registered the pane keys toggles its inspector with them, behind the sheet.
+    if (covered) for (const key of PANE_KEYS) if (registered.has(key)) commands.delete(key);
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
   }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
