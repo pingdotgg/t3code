@@ -1,9 +1,4 @@
-import type {
-  CodeViewItemScrollTarget,
-  CodeViewLineScrollTarget,
-  CodeViewScrollTarget,
-  NumericScrollLineAnchor,
-} from "@pierre/diffs";
+import type { CodeViewScrollTarget, NumericScrollLineAnchor } from "@pierre/diffs";
 import { useEffect, useState } from "react";
 
 // StyledDiffCodeView's diffHeaderHeight.
@@ -14,12 +9,14 @@ interface Viewer {
   getScrollHeight(): number;
   getRenderedItems(): ReadonlyArray<{
     id: string;
+    element?: HTMLElement;
     instance: {
       getVirtualizedHeight(): number;
       getNumericScrollAnchor(localViewportTop: number): NumericScrollLineAnchor | undefined;
     };
   }>;
   getTopForItem(id: string): number | undefined;
+  getContainerElement(): HTMLElement | undefined;
 }
 
 interface ScrollRestoreHandle {
@@ -27,34 +24,107 @@ interface ScrollRestoreHandle {
   scrollTo(target: CodeViewScrollTarget): void;
 }
 
-type TopTarget = (CodeViewLineScrollTarget | CodeViewItemScrollTarget) & {
-  readonly offset: number;
-};
+interface TopLine {
+  readonly id: string;
+  readonly lineNumber: number;
+  readonly side: "additions" | "deletions";
+}
+
+interface TopTarget {
+  readonly id: string;
+  readonly scrollTo: CodeViewScrollTarget;
+  // How far below the file's top the content must be able to scroll before the target is reached.
+  readonly depth: number;
+}
 
 interface SavedPosition {
   readonly scrollTop: number;
   // Rows the viewer has not drawn since a remount, such as review threads, have estimated
-  // heights, so the same scrollTop can land lines away; the line or file at the top does not.
+  // heights, so the same scrollTop can land lines away; the file or line at the top does not.
   readonly target: TopTarget | null;
 }
 
 // Session-only, like the panel's folds.
 const positionByScopeKey = new Map<string, SavedPosition>();
 
-// The first line under the sticky file header, or the file itself when it shows no lines. Reads the
-// viewer's measurements, not the page: a closing sheet takes the rows out before the viewer detaches.
+// Looks under whatever covers the diff: the menu that switches it is still open when it detaches.
+function hitRow(root: ShadowRoot, bounds: DOMRect, y: number, selector: string) {
+  // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
+  for (const fraction of [0.5, 0.75, 0.25]) {
+    for (const hit of root.elementsFromPoint(bounds.left + bounds.width * fraction, y)) {
+      const row = hit.closest(selector);
+      if (row) return row;
+    }
+  }
+  return null;
+}
+
+// The first line under the sticky file header, by hit tests in the file's shadow root.
+function topLine(viewer: Viewer): TopLine | null {
+  const container = viewer.getContainerElement();
+  if (!container) return null;
+  const y = container.getBoundingClientRect().top + STICKY_HEADER_HEIGHT + 1;
+  for (const { id, element } of viewer.getRenderedItems()) {
+    const bounds = element?.getBoundingClientRect();
+    if (!bounds || bounds.top > y || bounds.bottom <= y) continue;
+    const root = element?.shadowRoot;
+    if (!root) return null;
+    let row = hitRow(root, bounds, y, "[data-line]");
+    if (!row) {
+      const separator = hitRow(root, bounds, y, "[data-separator]");
+      if (separator) {
+        row = hitRow(root, bounds, separator.getBoundingClientRect().bottom + 1, "[data-line]");
+      }
+    }
+    // A row cut by the header is not the first one the user could read.
+    const next = row?.nextElementSibling;
+    if (row && row.getBoundingClientRect().top < y - 1 && next?.hasAttribute("data-line")) {
+      row = next;
+    }
+    const lineNumber = Number(row?.getAttribute("data-line"));
+    if (!row || !Number.isInteger(lineNumber)) return null;
+    const side =
+      row.getAttribute("data-line-type") === "change-deletion" ||
+      row.closest("[data-deletions]") != null
+        ? "deletions"
+        : "additions";
+    return { id, lineNumber, side };
+  }
+  return null;
+}
+
+// The file whose header is below the top edge, else the first line under the sticky header.
 function topTarget(viewer: Viewer, scrollTop: number): TopTarget | null {
   const visibleTop = scrollTop + STICKY_HEADER_HEIGHT;
   for (const { id, instance } of viewer.getRenderedItems()) {
     const top = viewer.getTopForItem(id);
-    if (top === undefined || top + instance.getVirtualizedHeight() <= visibleTop) continue;
-    const line = instance.getNumericScrollAnchor(visibleTop - top);
-    if (line) {
-      const { lineNumber, side } = line;
-      const offset = top + line.top - visibleTop;
-      return { type: "line", id, lineNumber, ...(side && { side }), align: "start", offset };
+    if (top === undefined) continue;
+    const bottom = top + instance.getVirtualizedHeight();
+    if (bottom <= visibleTop) continue;
+    const depth = scrollTop - top;
+    if (depth < 0) {
+      return { id, scrollTo: { type: "item", id, align: "start", offset: -depth }, depth };
     }
-    if (top >= scrollTop) return { type: "item", id, align: "start", offset: top - scrollTop };
+    // A closing sheet takes its rows out of the page before the viewer detaches, so no hit test
+    // finds them; the viewer still has their measured heights.
+    const anchor = viewer.getContainerElement()?.isConnected
+      ? topLine(viewer)
+      : instance.getNumericScrollAnchor(visibleTop - top);
+    if (!anchor) continue;
+    const { lineNumber, side } = anchor;
+    return {
+      id,
+      scrollTo: {
+        type: "line",
+        id,
+        lineNumber,
+        align: "start",
+        ...(side && { side }),
+        ...("top" in anchor && { offset: top + anchor.top - visibleTop }),
+      },
+      // A file that filled the view has room below the line by itself.
+      depth: bottom >= scrollTop + viewer.getHeight() ? 0 : depth,
+    };
   }
   return null;
 }
@@ -82,16 +152,16 @@ export function createCodeViewScrollRestore() {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { target } = pending;
     const maxScrollTop = viewer.getScrollHeight() - viewer.getHeight();
-    const targetTop = target === null ? undefined : viewer.getTopForItem(target.id);
-    // A file near the end of a batch reaches its place once the files below it are listed.
-    const reachable =
-      settled || target?.type !== "item" || (targetTop ?? 0) - target.offset <= maxScrollTop;
-    if (target !== null && targetTop !== undefined && reachable) {
+    const fileTop = target === null ? undefined : viewer.getTopForItem(target.id);
+    if (target !== null && fileTop !== undefined) {
       // The viewer drops a scroll to a line it does not have yet.
-      if (!userScrolled && target.type === "line" && loadPlaceholder?.(target.id)) return;
-      pending = null;
-      if (!userScrolled) handle.scrollTo(target);
-      return;
+      if (!userScrolled && target.scrollTo.type === "line" && loadPlaceholder?.(target.id)) return;
+      // It also clamps a scroll past its end for good, even when more files load below.
+      if (settled || fileTop + target.depth <= maxScrollTop) {
+        pending = null;
+        if (!userScrolled) handle.scrollTo(target.scrollTo);
+        return;
+      }
     }
     if ((maxScrollTop < pending.scrollTop || target !== null) && !settled) {
       loadMore?.();
@@ -133,7 +203,7 @@ export function createCodeViewScrollRestore() {
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
       if (next === null) {
-        // React clears this ref before the viewer drops its measurements.
+        // React clears the viewer's ref before the viewer drops its rows and their heights.
         saveTopTarget();
         return;
       }
