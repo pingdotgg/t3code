@@ -120,9 +120,13 @@ The code runs in one window and the nodes live in another, so:
   methods, so nodes that React or a library makes stay instances of the main window's `Element`, and
   `instanceof` checks keep working. Markup parsed from `innerHTML` and events do not: a key pressed
   in a pop-out is a `KeyboardEvent` of that window. Key routing uses `isElementOfAnyWindow()`.
+  A shadow root can lose its class too: Chromium may collect its JavaScript object and recreate it
+  as the pop-out's `ShadowRoot`. Check roots with `isShadowRootOfAnyWindow()`.
 - The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
   selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
   A shortcut scope a pop-out registers passes its window as `view`.
+- A `ResizeObserver` made by the main window reports a pop-out's resize only when the main window
+  next draws, which an idle one never does. `observeResize()` uses the element's own window.
 - Two chats are mounted at once, each for a different checkout. A listener on the global `window`
   in code both can show makes a key in the main window act on the pop-out's thread. Listen on the
   owner window. A pop-out is not a background thread (`BackgroundThreadContext`): it is in the

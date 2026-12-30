@@ -11,6 +11,40 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
+it("keeps checkbox states as text in the rich copy", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `<ul><li><input type="checkbox" checked disabled> Ship</li><li><p><input type="checkbox"> Test</p></li></ul>
+    <table><tbody><tr><td><input type="checkbox"></td></tr></tbody></table>
+    <input type="checkbox" aria-hidden="true"><input type="text">`;
+  document.body.append(root);
+  try {
+    const selection = window.getSelection()!;
+    const copied = () => {
+      const payload = chatMarkdownClipboardPayload(selection)!;
+      const { body } = new DOMParser().parseFromString(payload.html, "text/html");
+      expect(body.querySelector("input")).toBeNull();
+      return {
+        text: payload.text,
+        items: [...body.querySelectorAll("li")].map((item) => item.textContent),
+        markers: body.textContent?.match(/\[[x ]\]/g),
+      };
+    };
+    selection.selectAllChildren(root);
+    const whole = copied();
+    expect(whole.items).toEqual(["[x] Ship", "[ ] Test"]);
+    expect(whole.markers).toEqual(["[x]", "[ ]", "[ ]"]);
+
+    // Starting after a checkbox restores it in front of the item's text.
+    const [ship, test] = root.querySelectorAll("li");
+    selection.setBaseAndExtent(ship!.lastChild!, 1, test!.querySelector("p")!.lastChild!, 5);
+    const partial = copied();
+    expect(partial.text).toBe("- [x] Ship\n- [ ] Test");
+    expect(partial.items).toEqual(["[x] Ship", "[ ] Test"]);
+  } finally {
+    root.remove();
+  }
+});
+
 describe("restoring pasted Markdown links", () => {
   it.each([
     {
@@ -63,6 +97,24 @@ describe("restoring pasted Markdown links", () => {
       plain: "• Docs\n• Site",
       html: '<ul><li><a href="https://example.com/docs">Docs</a></li><li><a href="https://example.com/site">Site</a></li></ul>',
       expected: "• [Docs](https://example.com/docs)\n• [Site](https://example.com/site)",
+    },
+    {
+      case: "links beside SVG metadata and icon-only anchors",
+      plain: "Read the docs",
+      html: '<p>Read the <a href="https://example.com/icon"><svg><title>Edit</title></svg></a><a href="https://example.com/docs">docs<svg><title>External link</title><desc>Opens in new tab</desc><metadata>rdf</metadata><path d="M0 0"/></svg></a></p>',
+      expected: "Read the [docs](https://example.com/docs)",
+    },
+    {
+      case: "links in full-document HTML with title and noscript",
+      plain: "See Docs",
+      html: '<html><head><title>Page Title</title></head><body>See <a href="https://example.com/docs">Docs</a><noscript><a href="https://example.com/js">Enable JS</a></noscript></body></html>',
+      expected: "See [Docs](https://example.com/docs)",
+    },
+    {
+      case: "links beside an HTML title the page displays",
+      plain: "See Docs",
+      html: '<style>title.shown{display:inline}</style><div><title class="shown">See</title> <a href="https://example.com/docs">Docs</a></div>',
+      expected: "See [Docs](https://example.com/docs)",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);

@@ -162,10 +162,29 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     if zoomScale <= 1.001 {
-      imageView.frame = bounds
-      contentSize = bounds.size
+      // Zoom the fitted picture, not the viewport: its blank margins would join the scroll range
+      // and let the picture be panned off screen.
+      let fitted = fittedImageSize()
+      imageView.frame = CGRect(origin: .zero, size: fitted)
+      contentSize = fitted
+      centerImage()
     }
     spinner.center = CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
+  private func fittedImageSize() -> CGSize {
+    guard let size = imageView.image?.size, size.width > 0, size.height > 0 else { return bounds.size }
+    let fit = min(bounds.width / size.width, bounds.height / size.height)
+    return CGSize(width: size.width * fit, height: size.height * fit)
+  }
+
+  private func centerImage() {
+    let offsetX = max((bounds.width - contentSize.width) * 0.5, 0)
+    let offsetY = max((bounds.height - contentSize.height) * 0.5, 0)
+    imageView.center = CGPoint(
+      x: contentSize.width * 0.5 + offsetX,
+      y: contentSize.height * 0.5 + offsetY
+    )
   }
 
   func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -173,12 +192,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
   }
 
   func scrollViewDidZoom(_ scrollView: UIScrollView) {
-    let offsetX = max((bounds.width - contentSize.width) * 0.5, 0)
-    let offsetY = max((bounds.height - contentSize.height) * 0.5, 0)
-    imageView.center = CGPoint(
-      x: contentSize.width * 0.5 + offsetX,
-      y: contentSize.height * 0.5 + offsetY
-    )
+    centerImage()
   }
 
   func resetZoom() {
@@ -218,6 +232,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
     currentURLString = urlString
     imageView.image = nil
     resetZoom()
+    setNeedsLayout()
 
     guard !urlString.isEmpty else {
       spinner.stopAnimating()
@@ -240,6 +255,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
           if let image {
             Self.cache.setObject(image, forKey: urlString as NSString)
             self.imageView.image = image
+            self.setNeedsLayout()
           }
         }
       }
@@ -255,6 +271,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
         if let image {
           Self.cache.setObject(image, forKey: urlString as NSString)
           self.imageView.image = image
+          self.setNeedsLayout()
         }
       }
     }
