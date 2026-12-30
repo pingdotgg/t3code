@@ -56,6 +56,16 @@ func checkTandemCall() {
   check(
     audio.hears(pcm(10, 7)) == .local(replay: pcm(10, 6)), "audio held for a call that never came is heard here")
 
+  var clock: TimeInterval = 100
+  let talked = TandemCallAudio(now: { clock })
+  talked.toCall(fresh: true) { _ in }
+  _ = talked.hears(pcm(500, 1))
+  let followed = talked.quietMs(after: 200)
+  clock += 0.8
+  check(
+    followed == 300 && talked.quietMs(after: 500) == 800,
+    "words that come after the key was let go are as old as the wait for them")
+
   // An endpoint that is no address ends the call at once, on its own queue.
   let call = TandemCall()
   var ended = false
