@@ -280,7 +280,11 @@ function safeDimensions(
 }
 
 function pngDimensions(buffer: Buffer): ImageDimensions | null {
-  if (!buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) || buffer.byteLength < 24) {
+  if (
+    buffer.byteLength < 24 ||
+    !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE) ||
+    buffer.subarray(12, 16).toString("ascii") !== "IHDR"
+  ) {
     return null;
   }
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
@@ -469,13 +473,14 @@ function jpegDimensions(buffer: Buffer): ImageDimensions | null {
 
 function webpDimensions(buffer: Buffer): ImageDimensions | null {
   if (
-    buffer.byteLength < 30 ||
+    buffer.byteLength < 25 ||
     buffer.subarray(0, 4).toString("ascii") !== "RIFF" ||
     buffer.subarray(8, 12).toString("ascii") !== "WEBP"
   ) {
     return null;
   }
   const kind = buffer.subarray(12, 16).toString("ascii");
+  if (kind !== "VP8L" && buffer.byteLength < 30) return null;
   if (kind === "VP8X") {
     return {
       width: 1 + buffer.readUIntLE(24, 3),
@@ -497,19 +502,20 @@ function webpDimensions(buffer: Buffer): ImageDimensions | null {
   return null;
 }
 
-function dibDimensions(buffer: Buffer): ImageDimensions | null {
+// An ICO stores the color bitmap and its mask in one DIB, so the header height covers both.
+function icoDibDimensions(buffer: Buffer): ImageDimensions | null {
   if (buffer.byteLength < 12) return null;
   const headerSize = buffer.readUInt32LE(0);
   if (headerSize === 12) {
     return {
       width: buffer.readUInt16LE(4),
-      height: buffer.readUInt16LE(6),
+      height: Math.floor(buffer.readUInt16LE(6) / 2),
     };
   }
-  if (headerSize < 40 || buffer.byteLength < 12) return null;
+  if (headerSize < 40 || buffer.byteLength < headerSize) return null;
   return {
-    width: Math.abs(buffer.readInt32LE(4)),
-    height: Math.abs(buffer.readInt32LE(8)),
+    width: buffer.readInt32LE(4),
+    height: Math.floor(Math.abs(buffer.readInt32LE(8)) / 2),
   };
 }
 
@@ -540,7 +546,7 @@ function icoDimensions(buffer: Buffer, maxPixels: number): ImageDimensions | nul
     )
       return null;
     const embedded = buffer.subarray(imageOffset, imageOffset + byteLength);
-    const embeddedDimensions = pngDimensions(embedded) ?? dibDimensions(embedded);
+    const embeddedDimensions = pngDimensions(embedded) ?? icoDibDimensions(embedded);
     if (!safeDimensions(embeddedDimensions, maxPixels)) return null;
   }
   return { width, height };

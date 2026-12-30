@@ -8,8 +8,8 @@ with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile chan
 
 Layout follows `apps/mobile`, and the colors come from its generated theme. `t3nitro://` links
 (`t3nitro-dev://` for Debug) open the RN app's paths that have a screen here. App preferences (theme,
-follow-up, project grouping) live in `preferences.json` in the cache directory, since the RN app keeps
-them outside client-runtime too.
+follow-up, project grouping) live in `preferences.json` in the documents directory, since the RN app
+keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 
@@ -108,8 +108,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
   measurement and cell portal updates. Native views whose height changes outside a React commit
   (such as the markdown view after an image loads) call `View.invalidateLayout()` /
-  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim`, whose generated bindings come
-  from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
+  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim` and `TextInputEdit.replacement`,
+  whose generated bindings come from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
   `reorderGroup` are dragged by `UICollectionView`'s interactive movement and Android's
   `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop.
 - Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
