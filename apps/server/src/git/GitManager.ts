@@ -4577,27 +4577,31 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
-      // Comparing against cwd would let the shared checkout pass as another worktree.
-      const rootWorktreePath = yield* gitCore
-        .execute({
-          operation: "GitManager.preparePullRequestThread.worktreeRoot",
-          cwd: input.cwd,
-          args: ["rev-parse", "--show-toplevel"],
-          timeoutMs: 5_000,
-        })
-        .pipe(
-          Effect.flatMap((result) => canonicalizeExistingPath(result.stdout.replace(/\n$/, ""))),
-        );
-
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
-      const localBranches = (yield* needsSeparatePullRequestBranch(
-        input.cwd,
-        pullRequestWithRemoteInfo,
-      ))
+      const [rootWorktreePath, needsSeparateBranch] = yield* Effect.all(
+        [
+          // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
+          // Comparing against cwd would let the shared checkout pass as another worktree.
+          gitCore
+            .execute({
+              operation: "GitManager.preparePullRequestThread.worktreeRoot",
+              cwd: input.cwd,
+              args: ["rev-parse", "--show-toplevel"],
+              timeoutMs: 5_000,
+            })
+            .pipe(
+              Effect.flatMap((result) =>
+                canonicalizeExistingPath(result.stdout.replace(/\n$/, "")),
+              ),
+            ),
+          needsSeparatePullRequestBranch(input.cwd, pullRequestWithRemoteInfo),
+        ],
+        { concurrency: 2 },
+      );
+      const localBranches = needsSeparateBranch
         ? new Set(
             (yield* gitCore.execute({
               operation: "GitManager.preparePullRequestThread.localBranches",
@@ -4611,7 +4615,9 @@ export const make = Effect.gen(function* () {
         : null;
       const occupied = new Set<string>();
       let previousBranch: string | undefined;
-      for (const branch of localBranches ?? []) {
+      // A fork PR's branch goes by name alone; its URL changes when the base repository is renamed.
+      const candidates = pullRequestWithRemoteInfo.isCrossRepository ? [] : (localBranches ?? []);
+      for (const branch of candidates) {
         if (
           !branch.startsWith(`t3code/pr-${pullRequest.number}/`) &&
           !branch.startsWith(`t3code-pr-${pullRequest.number}-`)
@@ -4625,8 +4631,7 @@ export const make = Effect.gen(function* () {
           previousBranch = branch;
           break;
         }
-        // Older fork worktrees predate the PR marker.
-        if (recorded !== null || !pullRequestWithRemoteInfo.isCrossRepository) occupied.add(branch);
+        occupied.add(branch);
       }
       const localPullRequestBranch =
         previousBranch ??
