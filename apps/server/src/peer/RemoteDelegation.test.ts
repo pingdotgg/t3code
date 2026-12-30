@@ -25,7 +25,10 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
+import {
+  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  type OrchestratorMcpThreadReadInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -1260,6 +1263,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         status: "running",
         childThreadId: null,
         remoteChild: { environmentId: box.environmentId, label: "Box" },
+        next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
       });
       // The box launched it in the project with the same repository.
       expect(yield* Ref.get(thread.launched)).toBe(delegated.remoteChild.threadId);
@@ -1284,6 +1288,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       expect(starting.structuredContent).toMatchObject({
         status: "starting",
         workState: "working",
+        next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
       });
       yield* Ref.set(thread.status, "running");
 
@@ -1319,6 +1324,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         summary: null,
         hasPendingQuestion: false,
         pendingApproval: null,
+        next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
       });
       // A running task there needs its local row, not the parent's run or transfer history.
       expect(historyReads).toEqual([]);
@@ -1367,6 +1373,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         latestTerminalStatus: "completed",
         latestTerminalSummary: null,
       });
+      expect(status.structuredContent).not.toHaveProperty("next");
       // Delivery validation still reads messages; choosing the observer does not need another read.
       expect(messageReads).toHaveLength(2);
       expect(messageReads.filter((query) => !/\bmessage_id\s+IN\b/i.test(query))).toHaveLength(1);

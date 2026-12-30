@@ -2913,6 +2913,9 @@ const make = Effect.gen(function* () {
       hasPendingQuestion: false,
       pendingApproval: null,
       waitTimedOut,
+      ...(terminal || task.completionDelivery?.state === "disposed"
+        ? {}
+        : { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT }),
     } satisfies OrchestratorMcpDelegateTaskResult;
   });
 
