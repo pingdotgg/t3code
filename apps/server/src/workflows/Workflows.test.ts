@@ -2461,7 +2461,9 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
 
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    const { boot, agents, database } = yield* harness();
+    let stoppedRunId = "";
+    let upgradedRunId = "";
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2479,13 +2481,52 @@ it.effect("cancelling a run stops its agent, and a turn a person stopped is not 
         ]);
 
         const stopped = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x2" });
+        stoppedRunId = stopped.runId;
         yield* agents.started(stopped.runId, "write/0");
         yield* agents.end(stopped.runId, "write/0", { ending: "stopped", detail: "interrupted" });
         const paused = yield* workflows.waitFor(stopped.runId, status("paused"));
         assert.include(paused.detail ?? "", "stopped");
-        // Resuming is the person saying go on: the next round starts.
+        // Resuming is the person saying go on: the resumed attempt keeps its own automatic retry.
         yield* workflows.resume(stopped.runId);
-        yield* agents.started(stopped.runId, "write/1");
+        yield* agents.started(stopped.runId, "write/2");
+        yield* agents.end(stopped.runId, "write/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(stopped.runId, "write/3");
+        yield* agents.end(stopped.runId, "write/3", { output: { branch: "fix/3" } });
+        yield* workflows.waitFor(stopped.runId, (run) => run.detail === "merge");
+
+        const upgraded = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x3" });
+        upgradedRunId = upgraded.runId;
+        yield* agents.started(upgraded.runId, "write/0");
+        yield* agents.end(upgraded.runId, "write/0", { ending: "stopped", detail: "interrupted" });
+        yield* workflows.waitFor(upgraded.runId, status("paused"));
+        yield* workflows.resume(upgraded.runId);
+        yield* agents.started(upgraded.runId, "write/2");
+      }),
+    );
+
+    // A server from before resumes recorded "even" left nothing there, and went on to round 1.
+    yield* Effect.provide(
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`
+          UPDATE cluster_replies SET payload = replace(payload, '"even"', 'null')
+          WHERE request_id IN (SELECT id FROM cluster_messages WHERE entity_id = ${upgradedRunId})
+        `,
+      ),
+      database,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* agents.started(upgradedRunId, "write/1");
+        // The run resumed above replays to where it was, without running `write` again.
+        yield* workflows.signal(
+          { runId: stoppedRunId, wait: "merge" },
+          { choice: "Leave" },
+          { id: "x2-leave" },
+        );
+        const ended = yield* workflows.waitFor(stoppedRunId, status("stopped"));
+        assert.equal(ended.detail, "left");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
