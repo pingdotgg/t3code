@@ -1,9 +1,9 @@
 import { msg } from "gt-i18n";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
-import { LiquidGlassView } from "nitro-ui-glass";
+import { isLiquidGlassSupported, LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
+import { usesIOSGlassFallback } from "../../ui/GlassSurface.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -208,15 +208,15 @@ export function CommentComposer(props: {
       <LiquidGlassView
         style={{
           cornerRadius: COMPOSER_MIN_HEIGHT / 2,
-          ...(Platform.OS === "android"
+          ...(!isLiquidGlassSupported
             ? {
-                background: theme.composerSurface,
-                borderWidth: 1,
+                background: usesIOSGlassFallback ? theme.groupedCard : theme.composerSurface,
                 borderColor: theme.composerBorder,
               }
             : {}),
         }}
         layout={{
+          borderWidth: usesIOSGlassFallback ? 1 : 0,
           flexDirection: "row",
           alignItems: "flex-end",
           minHeight: COMPOSER_MIN_HEIGHT,

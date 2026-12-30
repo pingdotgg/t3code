@@ -76,8 +76,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { createContext, memo, use, useEffect, useLayoutEffect, useState } from "react";
-import { Platform } from "nitro-ui-core";
-import { LiquidGlassView } from "nitro-ui-glass";
+import { isLiquidGlassSupported, LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
   List,
@@ -89,6 +88,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { usesIOSGlassFallback } from "../../ui/GlassSurface.tsx";
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -1085,13 +1085,16 @@ function MenuPopover(props: {
     <View
       style={{
         cornerRadius: 16,
-        ...(Platform.OS === "android"
-          ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
-          : {}),
+        background: isLiquidGlassSupported
+          ? undefined
+          : usesIOSGlassFallback
+            ? theme.groupedCard
+            : theme.glassFallback,
+        borderColor: isLiquidGlassSupported ? undefined : theme.border,
       }}
-      layout={{ overflow: "hidden" }}
+      layout={{ overflow: "hidden", borderWidth: usesIOSGlassFallback ? 1 : 0 }}
     >
-      {Platform.OS === "android" ? null : (
+      {!isLiquidGlassSupported ? null : (
         <LiquidGlassView
           effect="clear"
           tintColor={theme.glassSurface}

@@ -42,6 +42,13 @@ final class AppDelegate: NitroUIAppDelegate {
     navigationBar.scrollEdgeAppearance = barAppearance
     navigationBar.compactAppearance = barAppearance
     navigationBar.compactScrollEdgeAppearance = barAppearance
+    if #unavailable(iOS 26.0) {
+      let edgeAppearance = UINavigationBarAppearance()
+      edgeAppearance.configureWithTransparentBackground()
+      edgeAppearance.titleTextAttributes = barAppearance.titleTextAttributes
+      navigationBar.scrollEdgeAppearance = edgeAppearance
+      navigationBar.compactScrollEdgeAppearance = edgeAppearance
+    }
     Self.markStartupPhase("Native runtime starting")
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }

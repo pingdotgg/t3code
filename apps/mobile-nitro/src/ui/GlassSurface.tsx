@@ -5,7 +5,7 @@ import { View, type ViewProps } from "nitro-ui-renderer";
 
 import { useTheme } from "./theme.ts";
 
-const glassSupported = Platform.OS === "ios" && isLiquidGlassSupported;
+export const usesIOSGlassFallback = Platform.OS === "ios" && !isLiquidGlassSupported;
 
 /**
  * apps/mobile's floating glass: Liquid Glass on iOS 26+, else the theme's glass fallback with a rim.
@@ -18,7 +18,7 @@ export function GlassSurface(props: {
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
-  if (glassSupported) {
+  if (isLiquidGlassSupported) {
     return (
       <LiquidGlassView
         interactive={props.interactive ?? false}

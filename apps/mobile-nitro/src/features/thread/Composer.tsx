@@ -95,10 +95,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Platform } from "nitro-ui-core";
-import { LiquidGlassView } from "nitro-ui-glass";
+import { isLiquidGlassSupported, LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
+import { usesIOSGlassFallback } from "../../ui/GlassSurface.tsx";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
@@ -396,28 +397,29 @@ function SendButton(props: {
   );
 }
 
-/** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
 function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
   const theme = useTheme();
   return (
     <View
+      layout={usesIOSGlassFallback ? { borderWidth: 1 } : undefined}
       style={{
         cornerRadius: props.radius,
-        ...(Platform.OS === "android"
-          ? {
-              background: theme.composerSurface,
-              borderWidth: 1,
-              borderColor: theme.composerBorder,
-            }
-          : {
-              boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
-            }),
+        background: isLiquidGlassSupported
+          ? undefined
+          : usesIOSGlassFallback
+            ? theme.groupedCard
+            : theme.composerSurface,
+        borderColor: isLiquidGlassSupported ? undefined : theme.composerBorder,
+        boxShadow:
+          Platform.OS === "ios"
+            ? [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }]
+            : undefined,
       }}
     >
       <View style={{ cornerRadius: props.radius }} layout={{ overflow: "hidden" }}>
         {/* Rounded itself so UIKit draws the glass rim along the pill; a square glass
             clipped by its parent loses the rim and reads as a flat fill. */}
-        {Platform.OS === "android" ? null : (
+        {!isLiquidGlassSupported ? null : (
           <LiquidGlassView
             interactive={false}
             isUserInteractionEnabled={false}

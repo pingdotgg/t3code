@@ -2,10 +2,10 @@ import { resolveBrowserAddressEdit } from "@t3tools/client-runtime/browser-addre
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
-import { Platform } from "nitro-ui-core";
-import { LiquidGlassView } from "nitro-ui-glass";
+import { isLiquidGlassSupported, LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { usesIOSGlassFallback } from "../../ui/GlassSurface.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -83,15 +83,15 @@ function BrowserBar(
         colorScheme={scheme}
         style={{
           cornerRadius: FIELD_HEIGHT / 2,
-          ...(Platform.OS === "android"
+          ...(!isLiquidGlassSupported
             ? {
                 background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
-                borderWidth: 1,
                 borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
               }
             : {}),
         }}
         layout={{
+          borderWidth: usesIOSGlassFallback ? 1 : 0,
           flex: 1,
           minWidth: 0,
           height: FIELD_HEIGHT,
@@ -163,15 +163,15 @@ export function RoundButton(props: {
       colorScheme={props.scheme}
       style={{
         cornerRadius: ROUND_BUTTON / 2,
-        ...(Platform.OS === "android"
+        ...(!isLiquidGlassSupported
           ? {
               background: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.1 : 0.06),
-              borderWidth: 1,
               borderColor: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.14 : 0.1),
             }
           : {}),
       }}
       layout={{
+        borderWidth: usesIOSGlassFallback ? 1 : 0,
         width: ROUND_BUTTON,
         height: ROUND_BUTTON,
         alignItems: "center",

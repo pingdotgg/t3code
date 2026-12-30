@@ -868,6 +868,8 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
       ...simulatorBuild,
       "-derivedDataPath",
       output,
+      // With explicit modules, Swift imports libc++ exception helpers missing on iOS 16.
+      "SWIFT_ENABLE_EXPLICIT_MODULES=NO",
       // Ad-hoc signing keeps the entitlements; without them Keychain reads fail with -34018.
       "CODE_SIGN_IDENTITY=-",
       "CODE_SIGNING_REQUIRED=NO",

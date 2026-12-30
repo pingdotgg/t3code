@@ -122,8 +122,11 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   nitro-ui prepare
   xcodebuild -project ios/ReactNitro.xcodeproj -scheme ReactNitro -configuration Debug \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath .nitro/build \
-    CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
+    SWIFT_ENABLE_EXPLICIT_MODULES=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
   ```
+
+  Pass `SWIFT_ENABLE_EXPLICIT_MODULES=NO` on device builds too. With explicit modules, Xcode 27
+  can link Swift packages against libc++ exception helpers missing on iOS 16.
 
 - Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
 

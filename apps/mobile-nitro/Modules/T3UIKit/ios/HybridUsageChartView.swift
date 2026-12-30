@@ -160,7 +160,7 @@ private struct UsageChartSwiftUIView: SwiftUI.View {
   let onSelect: (Int) -> Void
 
   var body: some SwiftUI.View {
-    Chart {
+    let chart = Chart {
       ForEach(model.marks) { mark in
         BarMark(
           x: .value("Period", mark.bucketIndex),
@@ -217,6 +217,10 @@ private struct UsageChartSwiftUIView: SwiftUI.View {
           )
       }
     }
-    .ignoresSafeArea()
+    if #available(iOS 16.4, *) {
+      chart
+    } else {
+      chart.ignoresSafeArea()
+    }
   }
 }

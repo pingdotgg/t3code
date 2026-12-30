@@ -13,6 +13,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
+import { usesIOSGlassFallback } from "./GlassSurface.tsx";
 import { Icon } from "./Icon.tsx";
 import { MenuOverlay } from "./MenuButton.tsx";
 import type { FilterGroup } from "./NavigationBar.tsx";
@@ -21,13 +22,24 @@ import { type Theme, useTheme } from "./theme.ts";
 
 // apps/mobile's Chip: a 32 pt pill, footnote medium in the muted foreground.
 const CHIP_HEIGHT = 32;
+// Use the space around the pill for taps under the classic search bar.
+const CHIP_TARGET = usesIOSGlassFallback ? 44 : CHIP_HEIGHT;
 const CHIP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 6,
+  height: CHIP_TARGET,
+  paddingLeft: usesIOSGlassFallback ? 13 : 12,
+  paddingRight: usesIOSGlassFallback ? 13 : 12,
+  borderWidth: usesIOSGlassFallback ? 0 : 1,
+};
+
+const CHIP_BACKGROUND = {
+  position: "absolute" as const,
+  left: 0,
+  right: 0,
+  top: (CHIP_TARGET - CHIP_HEIGHT) / 2,
   height: CHIP_HEIGHT,
-  paddingLeft: 12,
-  paddingRight: 12,
   borderWidth: 1,
 };
 
@@ -81,7 +93,14 @@ export function FilterMenuChip(props: {
   const icon = props.icon ? "line.3.horizontal.decrease" : props.selectionIcon;
   const { onSelect } = props;
   return (
-    <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
+    <View layout={CHIP_LAYOUT} style={usesIOSGlassFallback ? undefined : chipStyle(theme, active)}>
+      {usesIOSGlassFallback ? (
+        <View
+          layout={CHIP_BACKGROUND}
+          style={chipStyle(theme, active)}
+          isUserInteractionEnabled={false}
+        />
+      ) : null}
       {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
         fontSize={13}
@@ -138,7 +157,18 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
   const active = props.chip.active === true;
   const hasLeadingIcon = props.chip.icon !== undefined;
   return (
-    <Pressable onPress={props.chip.onPress} layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
+    <Pressable
+      onPress={props.chip.onPress}
+      layout={CHIP_LAYOUT}
+      style={usesIOSGlassFallback ? undefined : chipStyle(theme, active)}
+    >
+      {usesIOSGlassFallback ? (
+        <View
+          layout={CHIP_BACKGROUND}
+          style={chipStyle(theme, active)}
+          isUserInteractionEnabled={false}
+        />
+      ) : null}
       {props.chip.icon ? (
         <Icon
           name={props.chip.icon}
@@ -170,9 +200,9 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
 // starts right at the row, so it gets the same room above as below.
 const CHIP_ROW_LAYOUT = {
   flex: undefined,
-  height: CHIP_HEIGHT,
-  marginTop: Platform.OS === "android" ? 12 : 2,
-  marginBottom: 10,
+  height: CHIP_TARGET,
+  marginTop: usesIOSGlassFallback ? 0 : Platform.OS === "android" ? 12 : 2,
+  marginBottom: usesIOSGlassFallback ? 0 : 10,
 };
 
 type ChipRows = {

@@ -247,6 +247,7 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/ReactNitro.xcarchive" \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
             -clonedSourcePackagesDirPath "$PWD/apps/mobile-nitro/.nitro/ios/SourcePackages" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="-" \

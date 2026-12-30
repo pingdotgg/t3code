@@ -1045,6 +1045,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
       tabBarTrailing,
       tabBar.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
+    if #unavailable(iOS 26.0) {
+      // A classic tab bar spans the bottom safe area, including the new chat action.
+      tabBar.topAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -49).isActive = true
+      tabBar.scrollEdgeAppearance = tabBar.standardAppearance
+    }
     tabBar.onContentLayout = { [weak self] frame in
       guard let self else { return }
       self.lastTabRowFrameInBar = frame
@@ -1106,12 +1111,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   private func configureCompose() {
-    var configuration: UIButton.Configuration
-    if #available(iOS 26.0, *) {
-      configuration = .glass()
-    } else {
-      configuration = .gray()
-    }
+    guard #available(iOS 26.0, *) else { return }
+    var configuration = UIButton.Configuration.glass()
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     configuration.image = Self.tabIcon(UIImage(systemName: systemImage))
@@ -1358,8 +1359,10 @@ final class ComposeTab: UIView, UITabBarDelegate {
     appliedSidebarWidth = sidebarWidth
     appliedShowsCompose = showsCompose
 
-    composeButton.isHidden = !showsCompose
-    tabBarTrailing.constant = showsCompose ? (isCompact ? -64 : -74) : 0
+    if #available(iOS 26.0, *) {
+      composeButton.isHidden = !showsCompose
+      tabBarTrailing.constant = showsCompose ? (isCompact ? -64 : -74) : 0
+    }
 
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
       if let sidebarPlacement {
@@ -1373,10 +1376,15 @@ final class ComposeTab: UIView, UITabBarDelegate {
         if !widthConstraint.isActive { widthConstraint.isActive = true }
       } else {
         if widthConstraint.isActive { widthConstraint.isActive = false }
-        if leadingConstraint.constant != 8 { leadingConstraint.constant = 8 }
-        // Reserve compose's 64 pt slot when hidden so the floating UITabBar holds still across tabs.
-        let trailingOffset: CGFloat = -(12 + (showsCompose ? 0 : 64))
-        if trailingConstraint.constant != trailingOffset { trailingConstraint.constant = trailingOffset }
+        if #available(iOS 26.0, *) {
+          if leadingConstraint.constant != 8 { leadingConstraint.constant = 8 }
+          // Reserve compose's 64 pt slot when hidden so the floating UITabBar holds still across tabs.
+          let trailingOffset: CGFloat = -(12 + (showsCompose ? 0 : 64))
+          if trailingConstraint.constant != trailingOffset { trailingConstraint.constant = trailingOffset }
+        } else {
+          leadingConstraint.constant = 0
+          trailingConstraint.constant = 0
+        }
         if !trailingConstraint.isActive { trailingConstraint.isActive = true }
       }
     }
@@ -1467,7 +1475,17 @@ final class ComposeTab: UIView, UITabBarDelegate {
       }
       return item
     }
-    tabBar.items = tabItems
+    if #available(iOS 26.0, *) {
+      tabBar.items = tabItems
+    } else {
+      let compose = UITabBarItem(title: nil, image: Self.tabIcon(UIImage(systemName: systemImage)), tag: -1)
+      compose.accessibilityLabel = title
+      compose.accessibilityIdentifier = "workspace-tab-compose"
+      let items = tabItems + [compose]
+      // UIKit reserves a title line even for icon-only tabs.
+      for item in items { item.imageInsets = UIEdgeInsets(top: 5, left: 0, bottom: -5, right: 0) }
+      tabBar.items = items
+    }
     updateSelection()
   }
 
@@ -1504,6 +1522,11 @@ final class ComposeTab: UIView, UITabBarDelegate {
   }
 
   func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    if item.tag == -1 {
+      updateSelection()
+      onPress.callAndForget(())
+      return
+    }
     guard let controller, let children = controller.viewControllers,
       children.indices.contains(item.tag)
     else { return }

@@ -521,9 +521,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     let usesBottomSearchToolbar =
       searchPlaceholder != nil
       && (duoSidebarBottomSearch || duoInspectorBottomSearch || compactBottomSearch)
-    let filterInBottomToolbar =
-      (compactBottomSearch || duoInspectorBottomSearch) && searchPlaceholder != nil
-      && !filters.isEmpty
+    let filterInBottomToolbar: Bool
+    if #available(iOS 26.0, *) {
+      filterInBottomToolbar =
+        (compactBottomSearch || duoInspectorBottomSearch) && searchPlaceholder != nil
+        && !filters.isEmpty
+    } else {
+      filterInBottomToolbar = false
+    }
 
     if !filters.isEmpty, filterButton == nil {
       let button = UIBarButtonItem(
