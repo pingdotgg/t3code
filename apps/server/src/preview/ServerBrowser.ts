@@ -2980,12 +2980,12 @@ const make = Effect.gen(function* () {
     ]);
   };
 
-  let pointerSequence = 0;
   const showsPointer = (tab: ServerTab) =>
     hasActiveViewer(tab) ||
-    Boolean(tab.recording) ||
-    (Boolean(tab.desktop) && (desktopChannel.isShown(tab) || desktopChannel.isRecording(tab)));
+    tab.recording !== null ||
+    (tab.desktop !== null && (desktopChannel.isShown(tab) || desktopChannel.isRecording(tab)));
 
+  let pointerSequence = 0;
   const pointerFor = (tab: ServerTab): ServerBrowserPage.PointerReporter | undefined => {
     if (!showsPointer(tab)) return undefined;
     return async ({ x, y }, phase) => {
