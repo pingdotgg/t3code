@@ -5044,6 +5044,114 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("[#69369] stops resuming a limited thread whose resume keeps crashing the server", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("crashing-resume");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const claim = outbox.claimNext({ workerId: "worker", lane: "turns" });
+      const first = Option.getOrThrow(yield* claim);
+      yield* outbox.succeed({ effectId: first.id, workerId: "worker" });
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("crashing-resume:run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("crashing-resume:error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("crashing-resume:error"),
+              type: "error",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt,
+              },
+            },
+          },
+        ],
+      });
+      const nextCommand = Effect.gen(function* () {
+        const at = yield* DateTime.now;
+        const candidates = yield* projections.getLimitRecoveryCandidates({
+          now: at,
+          autoResume: true,
+          snooze: false,
+        });
+        const candidate = candidates.find((row) => row.id === threadId);
+        return candidate === undefined
+          ? null
+          : limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(at));
+      });
+      const arm = yield* nextCommand;
+      assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+      yield* orchestrator.autoArmLimitRecovery({
+        commandId: arm.commandId,
+        threadId,
+        limitRecovery: arm.limitRecovery,
+      });
+      yield* TestClock.adjust("1 minute");
+      const sendResume = Effect.gen(function* () {
+        const resume = yield* nextCommand;
+        if (resume === null) return false;
+        assert.equal(resume.type, "message.dispatch");
+        yield* orchestrator.dispatch(resume);
+        const start = Option.getOrThrow(yield* claim);
+        assert.equal(start.request.type, "provider-turn.start");
+        return true;
+      });
+      for (let restarts = 0; restarts < 4; restarts++) {
+        assert.isTrue(yield* sendResume, "planned restarts used up the crash limit");
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("8 seconds");
+        yield* recovery.recover;
+      }
+      let crashes = 0;
+      for (; crashes < 10; crashes++) {
+        if (!(yield* sendResume)) break;
+        // The process dies here: no shutdown pass runs before the next startup.
+        yield* TestClock.adjust("8 seconds");
+        yield* recovery.recover;
+      }
+      assert.isBelow(crashes, 10, "every restart sent the crashing resume again");
+      const { visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        visibleTurnItems.flatMap(({ item }) => (item.type === "system_notice" ? [item.title] : [])),
+        ["Auto-resume stopped"],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect.each(["startup"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>

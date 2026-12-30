@@ -10,11 +10,14 @@ export function useComposerFocus(composerRef: ComposerHandleRef) {
   const focusComposer = useStableCallback(() => {
     composerRef.current?.focusAtEnd();
   });
+  const restoreComposerFocus = useStableCallback(() => {
+    composerRef.current?.focusWhereLeft();
+  });
   const scheduleComposerFocus = useStableCallback(() => {
     view.requestAnimationFrame(() => {
       // The model picker stays open through its own changes, so it keeps focus.
       if (!isModelPickerOpen(view.document)) focusComposer();
     });
   });
-  return { focusComposer, scheduleComposerFocus };
+  return { focusComposer, restoreComposerFocus, scheduleComposerFocus };
 }

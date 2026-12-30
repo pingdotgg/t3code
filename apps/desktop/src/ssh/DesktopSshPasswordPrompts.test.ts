@@ -22,16 +22,13 @@ interface SentMessage {
 function makeTestWindow(
   options: {
     readonly isDestroyedError?: unknown;
-    readonly isMinimizedError?: unknown;
     readonly sendError?: unknown;
   } = {},
 ) {
   const listeners = new Map<string, Set<() => void>>();
   const sentMessages: SentMessage[] = [];
   let destroyed = false;
-  let minimized = true;
-  let restored = false;
-  let focused = false;
+  let revealed = false;
 
   const window = {
     isDestroyed: () => {
@@ -39,19 +36,6 @@ function makeTestWindow(
         throw options.isDestroyedError;
       }
       return destroyed;
-    },
-    isMinimized: () => {
-      if (options.isMinimizedError !== undefined) {
-        throw options.isMinimizedError;
-      }
-      return minimized;
-    },
-    restore: () => {
-      restored = true;
-      minimized = false;
-    },
-    focus: () => {
-      focused = true;
     },
     once: (eventName: string, listener: () => void) => {
       const eventListeners = listeners.get(eventName) ?? new Set<() => void>();
@@ -75,8 +59,10 @@ function makeTestWindow(
   return {
     window,
     sentMessages,
-    isRestored: () => restored,
-    isFocused: () => focused,
+    isRevealed: () => revealed,
+    reveal: () => {
+      revealed = true;
+    },
     closedListenerCount: () => listeners.get("closed")?.size ?? 0,
     close: () => {
       destroyed = true;
@@ -89,18 +75,19 @@ function makeTestWindow(
   };
 }
 
-function layerElectronWindow(window: ReturnType<typeof makeTestWindow>["window"]) {
+function layerElectronWindow(testWindow: ReturnType<typeof makeTestWindow>) {
+  const window = testWindow.window as unknown as Electron.BrowserWindow;
   return Layer.succeed(
     ElectronWindow.ElectronWindow,
     ElectronWindow.ElectronWindow.of({
       create: () => Effect.die("unexpected BrowserWindow creation"),
-      main: Effect.succeedSome(window as Electron.BrowserWindow),
-      currentMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
-      focusedMainOrFirst: Effect.succeedSome(window as Electron.BrowserWindow),
+      main: Effect.succeedSome(window),
+      currentMainOrFirst: Effect.succeedSome(window),
+      focusedMainOrFirst: Effect.succeedSome(window),
       setMain: () => Effect.void,
       clearMain: () => Effect.void,
       prepareReveal: () => Effect.succeed(false),
-      reveal: () => Effect.void,
+      reveal: () => Effect.sync(testWindow.reveal),
       sendAll: () => Effect.void,
       destroyAll: Effect.void,
       syncAllAppearance: () => Effect.void,
@@ -108,9 +95,9 @@ function layerElectronWindow(window: ReturnType<typeof makeTestWindow>["window"]
   );
 }
 
-function layer(window: ReturnType<typeof makeTestWindow>["window"]) {
+function layer(testWindow: ReturnType<typeof makeTestWindow>) {
   return DesktopSshPasswordPrompts.layer({ passwordPromptTimeoutMs: 1_000 }).pipe(
-    Layer.provide(layerElectronWindow(window)),
+    Layer.provide(layerElectronWindow(testWindow)),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(TestClock.layer()),
   );
@@ -139,12 +126,11 @@ describe("DesktopSshPasswordPrompts", () => {
       assert.equal(sent.channel, SSH_PASSWORD_PROMPT_CHANNEL);
       const request = sent.args[0] as { readonly requestId: string; readonly destination: string };
       assert.equal(request.destination, "devbox");
-      assert.equal(testWindow.isRestored(), true);
-      assert.equal(testWindow.isFocused(), true);
+      assert.equal(testWindow.isRevealed(), true);
 
       yield* prompts.resolve({ requestId: request.requestId, password: "secret" });
       assert.equal(yield* Fiber.join(fiber), "secret");
-    }).pipe(Effect.provide(layer(testWindow.window)));
+    }).pipe(Effect.provide(layer(testWindow)));
   });
 
   it.effect.each(["answered", "cancelled", "timed out", "interrupted"] as const)(
@@ -189,7 +175,7 @@ describe("DesktopSshPasswordPrompts", () => {
             .map((message) => message.args),
           [[request.requestId]],
         );
-      }).pipe(Effect.provide(layer(testWindow.window)));
+      }).pipe(Effect.provide(layer(testWindow)));
     },
   );
 });
