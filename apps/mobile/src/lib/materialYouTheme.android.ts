@@ -1,6 +1,10 @@
 import { Hct, argbFromHex, hexFromArgb } from "@material/material-color-utilities";
 
-import type { MobileThemeAppearance, MobileThemeVariables } from "./mobileTheme";
+import {
+  iconTileColor,
+  type MobileThemeAppearance,
+  type MobileThemeVariables,
+} from "./mobileTheme";
 import type { MaterialYouPalette } from "./materialYouPalette";
 
 function withAlpha(color: string, alpha: number): string {
@@ -58,6 +62,7 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-separator": withAlpha(palette.outlineVariant, dark ? 0.24 : 0.34),
     "--color-subtle": withAlpha(palette.onSurface, 0.05),
     "--color-subtle-strong": withAlpha(palette.onSurface, 0.1),
+    "--color-icon-tile": iconTileColor(palette.surfaceContainer, withAlpha(palette.onSurface, 0.1)),
     "--color-inline-skill-background": withAlpha(palette.tertiaryContainer, 0.52),
     "--color-inline-skill-border": withAlpha(palette.tertiary, 0.38),
     "--color-inline-skill-foreground": palette.onTertiaryContainer,
