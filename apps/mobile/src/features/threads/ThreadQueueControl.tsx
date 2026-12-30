@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -48,6 +49,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useInPickedMode } from "../../state/use-picked-mode";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -167,10 +169,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-  const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+  const resumeQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
     reportFailure: false,
   });
+  const inPickedMode = useInPickedMode(target);
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
@@ -233,6 +236,22 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
+    const activeRun = workflow?.canPromoteToSteer ? workflow.activeRun : null;
+    const sendNow = workflow?.canSendNow
+      ? (runtimeMode?: RuntimeMode) =>
+          resume({ ...target, input: { threadId: target.threadId, runId, runtimeMode } })
+      : activeRun
+        ? (runtimeMode?: RuntimeMode) =>
+            promote({
+              ...target,
+              input: {
+                threadId: target.threadId,
+                queuedRunId: runId,
+                targetRunId: activeRun.id,
+                runtimeMode,
+              },
+            })
+        : null;
     const result =
       beforeRunId !== undefined
         ? await reorder({
@@ -241,18 +260,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           })
         : action === "remove"
           ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-          : workflow?.canSendNow
-            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-            : workflow?.activeRun && workflow.canPromoteToSteer
-              ? await promote({
-                  ...target,
-                  input: {
-                    threadId: target.threadId,
-                    queuedRunId: runId,
-                    targetRunId: workflow.activeRun.id,
-                  },
-                })
-              : null;
+          : sendNow && (await inPickedMode(sendNow));
     busyRef.current = false;
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -287,10 +295,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
-              const result = await resumeHeldQueue({
-                ...target,
-                input: { threadId: target.threadId },
-              });
+              const result = await inPickedMode((runtimeMode) =>
+                resumeQueue({ ...target, input: { threadId: target.threadId, runtimeMode } }),
+              );
               busyRef.current = false;
               setResuming(false);
               // A usage limit holds the queue until the composer's Resume thread continues the run.

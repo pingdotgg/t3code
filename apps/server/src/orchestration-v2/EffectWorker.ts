@@ -454,6 +454,9 @@ export const layerExecutor: Layer.Layer<
                                 effect.request.steerFollowUpAfterRunOrdinal,
                             }
                           : {}),
+                        ...(effect.request.runtimeMode === undefined
+                          ? {}
+                          : { runtimeMode: effect.request.runtimeMode }),
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,

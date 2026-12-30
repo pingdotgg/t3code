@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -19,7 +20,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads.ts";
+import { environmentThreadDetails, inPickedMode, threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -165,20 +166,23 @@ export function ThreadGuestPendingMessage(props: {
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.resolveGuestMessage,
-      {
-        environmentId: threadRef.environmentId,
-        input: {
-          threadId: threadRef.threadId,
-          guestMessageId: message.id,
-          decision,
-          creationSource: "mobile",
+    const settle = (runtimeMode?: RuntimeMode) =>
+      runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.resolveGuestMessage,
+        {
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            guestMessageId: message.id,
+            decision,
+            runtimeMode,
+            creationSource: "mobile",
+          },
         },
-      },
-      { reportFailure: false },
-    );
+        { reportFailure: false },
+      );
+    const result = await (decision === "send" ? inPickedMode(threadRef, settle) : settle());
     setBusy(false);
     alertOnFailure(
       decision === "send"

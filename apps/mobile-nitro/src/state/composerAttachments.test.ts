@@ -437,6 +437,8 @@ it("attaches a document pasted on iOS under its original name, within the server
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
+  composerSettingsAtom: () => Atom.make({}),
+  environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
     editQueuedRun: {

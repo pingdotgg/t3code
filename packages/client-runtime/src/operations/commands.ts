@@ -169,6 +169,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
+  /** For a change made ahead of a turn sent with `waitForSession`. */
+  readonly waitForSession?: boolean;
 }
 
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
@@ -262,6 +264,8 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly requestId: RuntimeRequestId;
   readonly answers: ProviderUserInputAnswers;
   readonly modelSelection?: ModelSelection;
@@ -301,10 +305,14 @@ export interface MergeThreadBackInput extends CommandMetadata {
 }
 
 export interface ResumeThreadQueueInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly runId?: RunId;
 }
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
 }
@@ -319,10 +327,14 @@ export interface ReorderQueuedRunInput extends ThreadCommandInput {
 }
 
 export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly runId: RunId;
 }
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
@@ -686,6 +698,8 @@ export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(
 });
 
 export interface ResolveGuestMessageInput extends ThreadCommandInput {
+  /** The mode the picker shows; the server only lowers the message with it. */
+  readonly runtimeMode?: RuntimeMode | undefined;
   readonly guestMessageId: GuestMessageId;
   readonly decision: "send" | "dismiss";
   readonly creationSource?: "web" | "mobile";
@@ -709,6 +723,7 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
     threadId: input.threadId,
     messageId: MessageId.make(commandId),
     guestMessageId: input.guestMessageId,
+    ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     text: "",
     attachments: [],
     dispatchMode: { type: "queue_after_active" },
@@ -891,6 +906,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
 
 export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRuntimeMode")(
   function* (input: SetThreadRuntimeModeInput) {
+    if (input.waitForSession) yield* awaitSession();
     return yield* dispatch({
       type: "thread.runtime-mode.set",
       commandId: yield* allocateCommandId(input),
@@ -1043,6 +1059,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        runtimeMode: input.runtimeMode,
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1073,6 +1090,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      runtimeMode: input.runtimeMode,
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1205,6 +1223,7 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
       threadId: input.threadId,
       requestId: input.requestId,
       answers: input.answers,
+      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.attachmentsByQuestionId === undefined
         ? {}
@@ -1347,6 +1366,7 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
       ...(input.runId === undefined
         ? { type: "queue.resume" as const }
         : { type: "queued-run.start" as const, runId: input.runId }),
+      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
     }),
@@ -1363,6 +1383,7 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       threadId: input.threadId,
       queuedRunId: input.queuedRunId,
       targetRunId: input.targetRunId,
+      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     }),
   );
 });
@@ -1397,6 +1418,7 @@ export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWor
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       runId: input.runId,
+      ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     });
   },
 );
@@ -1414,6 +1436,7 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     threadId: input.threadId,
     runId: input.runId,
     text: input.text,
+    ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     ...(attachments === undefined ? {} : { attachments }),
     ...(input.edit?.context && attachments

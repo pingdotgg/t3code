@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   buildPendingUserInputAnswers,
   type PendingUserInputDraftAnswer,
@@ -29,6 +30,7 @@ import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts
 import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
+  inPickedMode,
   environmentThreadDetails,
   reconcileAnswerModel,
   threadEnvironment,
@@ -192,13 +194,14 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
   const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
-  return whileResponding(request.requestId, async () => {
+  const respond = async (runtimeMode?: RuntimeMode) => {
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
       input: {
         threadId: ref.threadId,
         requestId: request.requestId,
         answers,
+        runtimeMode,
         ...selection,
       },
     });
@@ -206,7 +209,11 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
       reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
     }
     return result;
-  });
+  };
+  // A live answer continues the turn that asked; one sent as a message can start a turn.
+  return whileResponding(request.requestId, () =>
+    request.responseCapability === "message" ? inPickedMode(ref, respond) : respond(),
+  );
 }
 
 export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {

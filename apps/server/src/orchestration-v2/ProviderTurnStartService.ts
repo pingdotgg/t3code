@@ -74,7 +74,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isAutomaticWake, withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -1235,8 +1235,28 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const providerThread = projection.providerThreads.find(
+        (candidate) => candidate.id === run.providerThreadId,
+      );
+      // A wake belongs to work in the live process, which can still be in a queued message's mode.
+      const sessionModes =
+        attempt?.requestedModes === undefined &&
+        message !== undefined &&
+        isAutomaticWake(message) &&
+        providerThread?.providerSessionId
+          ? yield* providerSessions.fixedModes(providerThread.providerSessionId, threadId)
+          : undefined;
+      const startedModes = RuntimePolicy.attemptModes(
+        projection.thread,
+        sessionModes === undefined ? attempt : { requestedModes: sessionModes },
+      );
       const resolvePolicy = runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .resolve({
+          thread: { ...projection.thread, ...startedModes },
+          modelSelection: run.modelSelection,
+        })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
@@ -1251,11 +1271,6 @@ export const layer: Layer.Layer<
       }
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-      const providerThread = projection.providerThreads.find(
-        (candidate) => candidate.id === run.providerThreadId,
-      );
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -2200,6 +2215,7 @@ export const layer: Layer.Layer<
         providerMessage: promptMessage,
         manualResume,
         session,
+        runtimeMode: startedModes.runtimeMode,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
@@ -3522,10 +3538,7 @@ export const layer: Layer.Layer<
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
         status: "running",
         startedAt: now,
-        startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
-          interactionMode: projection.thread.interactionMode,
-        },
+        startedModes,
       };
       const runningRootNode: OrchestrationV2ExecutionNode = {
         ...rootNode,
@@ -4096,6 +4109,7 @@ export const layer: Layer.Layer<
               promptText: userText,
               attachments: promptAttachments,
               session,
+              runtimeMode: startedModes.runtimeMode,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               // The run is already running; left queued, they are steered in once its turn starts.

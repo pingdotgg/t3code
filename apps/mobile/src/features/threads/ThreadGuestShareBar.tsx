@@ -1,3 +1,5 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { useInPickedMode } from "../../state/use-picked-mode";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -149,18 +151,23 @@ export function ThreadGuestPendingMessage(props: {
   // One request at a time: a second tap while the first is in flight would double-send.
   const [busy, setBusy] = useState(false);
 
+  const inPickedMode = useInPickedMode(threadRef);
+
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
-    const result = await resolveGuestMessage({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        guestMessageId: message.id,
-        decision,
-        creationSource: "mobile",
-      },
-    });
+    const settle = (runtimeMode?: RuntimeMode) =>
+      resolveGuestMessage({
+        environmentId: threadRef.environmentId,
+        input: {
+          threadId: threadRef.threadId,
+          guestMessageId: message.id,
+          decision,
+          runtimeMode,
+          creationSource: "mobile",
+        },
+      });
+    const result = await (decision === "send" ? inPickedMode(settle) : settle());
     setBusy(false);
     alertOnFailure(
       decision === "send" ? gt`Could not send guest message` : gt`Could not dismiss guest message`,

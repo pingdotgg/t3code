@@ -92,6 +92,102 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
     }),
   );
 
+  it.effect("refuses to rewrite a message queued in a broader mode than the thread's", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:limit-queued-edit");
+      yield* createThread(threadId);
+      const setMode = (runtimeMode: "full-access" | "approval-required") =>
+        orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`queued-edit:${runtimeMode}`),
+          threadId,
+          runtimeMode,
+        });
+      const send = (text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`queued-edit:${text}`),
+          threadId,
+          messageId: MessageId.make(`message:queued-edit:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* setMode("full-access");
+      yield* send("active");
+      yield* send("queued");
+      yield* setMode("approval-required");
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const queued = runs.find((run) => run.status === "queued");
+      assert.isDefined(queued);
+
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("queued-edit:rewrite"),
+          threadId,
+          runId: queued.id,
+          text: "rewritten",
+        })
+        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+      assert.equal(refused._tag, "OrchestratorThreadAboveModeLimitError");
+    }),
+  );
+
+  it.effect("lets only a full-access caller rewrite a queued provider wake", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:limit-wake-edit");
+      yield* createThread(threadId);
+      const message = (text: string) =>
+        ({
+          type: "message.dispatch",
+          commandId: CommandId.make(`wake-edit:${text}`),
+          threadId,
+          messageId: MessageId.make(`message:wake-edit:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        }) as const;
+      yield* orchestrator.dispatch({
+        ...message("active"),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        ...message("wake"),
+        createdBy: "agent",
+        creationSource: "provider",
+      });
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const queued = runs.find((run) => run.status === "queued");
+      assert.isDefined(queued);
+      const rewrite = {
+        type: "queued-run.edit",
+        commandId: CommandId.make("wake-edit:rewrite"),
+        threadId,
+        runId: queued.id,
+        text: "rewritten",
+      } as const;
+
+      const refused = yield* orchestrator
+        .dispatch(rewrite)
+        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+      assert.equal(refused._tag, "OrchestratorThreadAboveModeLimitError");
+      yield* orchestrator.dispatch(rewrite).pipe(
+        Effect.provideService(DispatchModeLimit, {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+    }),
+  );
+
   it.effect("refuses to fork a source thread its user raised", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

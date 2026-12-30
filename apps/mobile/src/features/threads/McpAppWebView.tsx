@@ -1,3 +1,5 @@
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -419,9 +421,12 @@ export function ThreadMcpApp(props: {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
+        const { environmentId, conversationThreadId: threadId } = latest.current.props;
+        const { runtimeMode } = getComposerDraftSnapshot(scopedThreadKey(environmentId, threadId));
         await enqueueThreadOutboxMessage({
-          environmentId: latest.current.props.environmentId,
-          threadId: latest.current.props.conversationThreadId,
+          environmentId,
+          threadId,
+          ...(runtimeMode ? { runtimeMode } : {}),
           messageId: MessageId.make(uuidv4()),
           commandId: CommandId.make(uuidv4()),
           text,

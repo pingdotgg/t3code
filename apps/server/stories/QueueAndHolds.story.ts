@@ -353,6 +353,304 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("[#31290] starts each queued message in the permission mode it was sent with", () => {
+    const story = Story.make({ name: "queue-send-time-modes" });
+    const t1 = Thread.ref("queue-send-time-modes");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(Thread.queue(t1, "supervised")),
+      Story.when(Thread.setRuntimeMode(t1, "full-access")),
+      Story.when(Thread.queue(t1, "unsupervised")),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, {
+        threadId: t1,
+        text: "supervised",
+        runtimeMode: "approval-required",
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, {
+        threadId: t1,
+        text: "unsupervised",
+        runtimeMode: "full-access",
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("[#31290] Resume runs a stopped turn in the thread's current permission mode", () => {
+    const story = Story.make({ name: "queue-manual-resume-mode" });
+    const t1 = Thread.ref("manual-resume-mode");
+    const resumesIn = (runtimeMode: "full-access" | "approval-required") => [
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.when(Thread.setRuntimeMode(t1, runtimeMode)),
+      Story.when(Thread.continue(t1, { runtimeMode })),
+      Story.turnStarts(t1, undefined, { runtimeMode }),
+    ];
+    return story(
+      Story.when(Thread.create(t1, { runtimeMode: "approval-required" })),
+      Story.when(Thread.send(t1, "active")),
+      Story.turnStarts(t1, "active", { runtimeMode: "approval-required" }),
+      ...resumesIn("full-access").flat(),
+      ...resumesIn("approval-required").flat(),
+    );
+  });
+
+  describe("[#31290] a message never runs above the permission mode it was sent with", () => {
+    const supervised = { runtimeMode: "approval-required" } as const;
+    const story = Story.make({ name: "queue-mode-routes", continueThreadsAfterServerUpdate: true });
+
+    it.effect("when another client raises the thread while its attachments upload", () => {
+      const t1 = Thread.ref("mode-upload-race");
+      return story(
+        Story.runningTurn(t1, "active"),
+        // A saves Supervised and uploads; meanwhile another client saves Full access and sends B.
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.when(Thread.queue(t1, "B", { runtimeMode: "full-access" })),
+        Story.when(Thread.queue(t1, "A", supervised)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "B", { runtimeMode: "full-access" }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "A", supervised),
+        // The same race on an idle thread.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "idle", supervised)),
+        Story.turnStarts(t1, "idle", supervised),
+      );
+    });
+
+    it.effect("through an edit, Stop and resume, nor above a mode lowered since", () => {
+      const t1 = Thread.ref("mode-stop-resume");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "unsupervised")),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.queue(t1, "draft")),
+        Story.when(Thread.editQueued(t1, 1, { text: "edited" })),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "unsupervised", supervised),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "edited", supervised),
+      );
+    });
+
+    // Another client can raise the thread between a client's save and its command, so the command
+    // carries the picked mode too.
+    it.effect("when an edit picks a stricter mode, which a later edit cannot raise", () => {
+      const t1 = Thread.ref("mode-edit");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "draft")),
+        Story.when(Thread.editQueued(t1, 0, { text: "stricter", ...supervised })),
+        Story.when(Thread.editQueued(t1, 0, { text: "final", runtimeMode: "full-access" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "final", supervised),
+      );
+    });
+
+    it.effect("when Send now picks a stricter mode", () => {
+      const t1 = Thread.ref("mode-send-now");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "first"), Thread.queue(t1, "second")),
+        // It cannot steer the Full access turn, so it moves first instead.
+        Story.when(Thread.promoteQueued(t1, 1, supervised)),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.startQueued(t1, 1, supervised)),
+        Story.turnStarts(t1, "first", supervised),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "second", supervised),
+      );
+    });
+
+    it.effect("when an answer that starts a turn picks a stricter mode", () => {
+      const t1 = Thread.ref("mode-answer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.emit(
+          Provider.userInputRequest(t1, {
+            id: "question",
+            responseMode: "message",
+            questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.respond(t1, "question", { answers: { q: "Yes" }, ...supervised })),
+        Story.turnStarts(t1, /Yes/, supervised),
+      );
+    });
+
+    it.effect("when Resume was pressed in a stricter mode than the thread has now", () => {
+      const t1 = Thread.ref("mode-resume-raised");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "waiting")),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.resumeQueue(t1, supervised)),
+        Story.rejected("OrchestratorDispatchError", /permission mode was raised/),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+      );
+    });
+
+    it.effect("by steering a turn that runs above it", () => {
+      const t1 = Thread.ref("mode-steer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.steer(t1, "steer", supervised)),
+        Story.when(Thread.queue(t1, "send now", supervised)),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        // Send now moves it first instead.
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "send now", supervised),
+        // A turn in its own mode takes it.
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+        Story.succeed(Provider.steerTurn),
+      );
+    });
+
+    it.effect("by steering a turn that runs above the thread's lowered mode", () => {
+      const t1 = Thread.ref("mode-steer-lowered");
+      const unsupervised = { runtimeMode: "full-access" } as const;
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.steer(t1, "steer", unsupervised)),
+        Story.when(Thread.queue(t1, "send now", unsupervised)),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.runs(t1, ["running", "queued", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "send now", supervised),
+      );
+    });
+
+    it.effect("by joining the first prompt of a turn that starts above it", () => {
+      const starting = Story.make({
+        name: "queue-mode-starting",
+        providers: { codex: { driver: "codex", scriptOpenSession: true } },
+      });
+      const t1 = Thread.ref("mode-steer-starting");
+      return starting(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.openSession, { threadId: t1 }),
+        // The start already took Full access, so lowering the thread now does not lower it.
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.steer(t1, "early steer", { runtimeMode: "full-access" })),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(t1, "first", { runtimeMode: "full-access" }),
+        Story.runs(t1, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "early steer", supervised),
+      );
+    });
+
+    it.effect("when its steer misses the turn after the thread is raised", () => {
+      const t1 = Thread.ref("mode-steer-missed");
+      return story(
+        Story.when(Thread.create(t1, supervised)),
+        Story.when(Thread.send(t1, "active")),
+        Story.turnStarts(t1, "active", supervised),
+        Story.when(Thread.steer(t1, "late", supervised)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "late" }),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.turnStarts(t1, "late", supervised),
+      );
+    });
+
+    it.effect("by riding into a restarted turn that runs above it", () => {
+      const receipts = Story.make({
+        name: "queue-mode-carried-steer",
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+      });
+      const t1 = Thread.ref("mode-carried-steer");
+      return receipts(
+        Story.when(Thread.create(t1, supervised)),
+        Story.when(Thread.send(t1, "active")),
+        Story.turnStarts(t1, "active", supervised),
+        Story.when(Thread.steer(t1, "unread", supervised)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "unread" }),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.when(Thread.restart(t1, "replacement", { runtimeMode: "full-access" })),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "replacement", { runtimeMode: "full-access" }),
+        Story.when(Thread.restart(t1, "again", { runtimeMode: "full-access" })),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "again", { runtimeMode: "full-access" }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "unread", supervised),
+      );
+    });
+
+    it.effect.each(["declined", "restart"] as const)(
+      "nor outside plan mode when its promotion ends in a %s",
+      (outcome) => {
+        const plan = { interactionMode: "plan" } as const;
+        const planStory = Story.make({
+          name: `queue-mode-plan-${outcome}`,
+          providers: {
+            codex: {
+              driver: "codex",
+              capabilities: {
+                turns: {
+                  supportsActiveSteering: outcome === "declined",
+                  supportsSteeringByInterruptRestart: true,
+                },
+              },
+            },
+          },
+        });
+        const t1 = Thread.ref(`mode-plan-${outcome}`);
+        return planStory(
+          Story.when(Thread.create(t1, plan)),
+          Story.when(Thread.send(t1, "active")),
+          Story.turnStarts(t1, "active", plan),
+          Story.when(Thread.queue(t1, "promoted"), Thread.queue(t1, "newer")),
+          Story.when(Thread.setInteractionMode(t1, "default")),
+          Story.when(Thread.promoteQueued(t1, 0)),
+          ...(outcome === "declined"
+            ? [
+                Story.call(Provider.steerTurn, { threadId: t1, text: "promoted" }),
+                Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+                Story.emit(Provider.turnCompleted(t1)),
+              ]
+            : Story.turnInterrupts(t1)),
+          Story.turnStarts(t1, "promoted", plan),
+        );
+      },
+    );
+
+    it.effect("when a restart continues its turn after the thread is raised", () => {
+      const t1 = Thread.ref("mode-restart");
+      return story(
+        Story.when(Thread.create(t1, supervised)),
+        Story.when(Thread.send(t1, "active")),
+        Story.turnStarts(t1, "active", supervised),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1, undefined, supervised),
+      );
+    });
+  });
+
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({
       name: "queue-edit-remove",

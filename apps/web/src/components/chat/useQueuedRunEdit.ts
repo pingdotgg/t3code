@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -151,6 +152,7 @@ async function submitQueuedRunEdit(input: {
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly runtimeMode: RuntimeMode | undefined;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -230,6 +232,7 @@ async function submitQueuedRunEdit(input: {
         threadId: editing.threadId,
         runId: editing.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
+        runtimeMode: input.runtimeMode,
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
           messageId: editing.messageId,
@@ -684,6 +687,8 @@ export function useQueuedRunEdit(input: {
       );
     const error = await submitQueuedRunEdit({
       environmentId,
+      // What the picker showed on submit; another client can change the thread during the uploads.
+      runtimeMode: draftBeforeSave?.runtimeMode ?? serverProjection?.thread.runtimeMode,
       draftTarget,
       editing,
       content,

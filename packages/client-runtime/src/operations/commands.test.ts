@@ -4,12 +4,14 @@ import {
   CheckpointScopeId,
   CommandId,
   EnvironmentId,
+  GuestMessageId,
   MessageId,
   NodeId,
   ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -66,9 +68,13 @@ import {
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
   confirmSideChatTurn,
+  editQueuedRun,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
+  resolveGuestMessage,
+  respondToThreadUserInput,
+  retryWorkspacePreparation,
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
@@ -320,7 +326,57 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("sends title seed and delivery intent without fetching the full projection", () =>
+  // Another client can change the thread's saved mode before any of these arrives.
+  it.effect(
+    "sends the picked permission mode with every command that starts a waiting message",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [] });
+        const run = { threadId: v2ThreadId, runId: RunId.make("run") };
+        const picked = { runtimeMode: "approval-required" } as const;
+        yield* Effect.all([
+          editQueuedRun({ ...run, ...picked, text: "Edited" }),
+          resumeThreadQueue({ ...run, ...picked }),
+          resumeThreadQueue({ threadId: v2ThreadId, ...picked }),
+          promoteQueuedRun({
+            threadId: v2ThreadId,
+            queuedRunId: run.runId,
+            targetRunId: RunId.make("active"),
+            ...picked,
+          }),
+          retryWorkspacePreparation({ ...run, ...picked }),
+          respondToThreadUserInput({
+            threadId: v2ThreadId,
+            requestId: RuntimeRequestId.make("question"),
+            answers: { q: "Yes" },
+            ...picked,
+          }),
+          resolveGuestMessage({
+            threadId: v2ThreadId,
+            guestMessageId: GuestMessageId.make("guest"),
+            decision: "send",
+            ...picked,
+          }),
+        ]).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        expect(
+          commands.map((command) => [command.type, (command as typeof picked).runtimeMode]),
+        ).toEqual(
+          [
+            "queued-run.edit",
+            "queued-run.start",
+            "queue.resume",
+            "queued-message.promote-to-steer",
+            "prepared-run.retry",
+            "runtime-request.respond",
+            "message.dispatch",
+          ].map((type) => [type, "approval-required"]),
+        );
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("sends title seed, mode and delivery intent without fetching the full projection", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const projectionRequests: ThreadId[] = [];
@@ -342,7 +398,7 @@ describe("V2 environment commands", () => {
             text: mode,
             attachments: [],
           },
-          runtimeMode: "full-access",
+          runtimeMode: "approval-required",
           interactionMode: "default",
           titleSeed: mode,
           dispatchMode: mode,
@@ -351,6 +407,7 @@ describe("V2 environment commands", () => {
         expect(commands.at(-1)).toMatchObject({
           type: "message.dispatch",
           titleSeed: mode,
+          runtimeMode: "approval-required",
           dispatchMode: { type: expectedType },
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
         });

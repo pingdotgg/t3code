@@ -666,6 +666,8 @@ export function useThreadComposerState(input: {
         threadId: thread.id,
         runId: edit.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
+        // From the render the user submitted in, before the uploads.
+        runtimeMode: runtimeMode ?? undefined,
         ...(!edit.followsThreadSelection || draft.modelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
           : {}),
@@ -1083,7 +1085,7 @@ export function useThreadComposerState(input: {
       return null;
     }
     const thread = selectedThreadShell;
-    // Goal commands belong to the thread itself, not the model or modes picked in the draft.
+    // Goal commands belong to the thread itself, not the model picked in the draft.
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection = resolveThreadModelSelection(serverConfig, thread);
     if (
@@ -1110,7 +1112,7 @@ export function useThreadComposerState(input: {
       restoreToDraft: false,
       attachments: [],
       modelSelection,
-      runtimeMode: thread.runtimeMode,
+      runtimeMode: threadDraftSettings.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
     });

@@ -1821,6 +1821,7 @@ const make = Effect.gen(function* () {
               commandId: messageCommandId,
               threadId,
               modelSelection: input.modelSelection,
+              runtimeMode: input.runtimeMode,
               dispatchMode: { type: "defer_start", workspaceStrategy },
               createdBy: input.createdBy,
               creationSource: input.creationSource,

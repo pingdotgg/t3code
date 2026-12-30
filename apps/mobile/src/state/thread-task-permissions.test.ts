@@ -588,7 +588,7 @@ describe("mobile task permissions", () => {
     );
   });
 
-  it("queues a goal command with the thread's settings and leaves the draft alone", async () => {
+  it("queues a goal command with the thread's model and the picked permission mode, and leaves the draft alone", async () => {
     state.grantedEnvironments.add("secondary");
     state.draft.modelSelection = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -605,7 +605,7 @@ describe("mobile task permissions", () => {
         restoreToDraft: false,
         attachments: [],
         modelSelection: state.thread.modelSelection,
-        runtimeMode: state.thread.runtimeMode,
+        runtimeMode: "approval-required",
       }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();

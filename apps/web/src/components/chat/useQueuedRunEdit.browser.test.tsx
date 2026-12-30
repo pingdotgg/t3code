@@ -146,6 +146,7 @@ function projection(runs: ReadonlyArray<RunStatus>, messages: ReadonlyArray<unkn
     turnItems: [],
     thread: {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
+      runtimeMode: "full-access",
     },
   } as unknown as ThreadStructure;
 }
@@ -306,6 +307,25 @@ describe("useQueuedRunEdit", () => {
     expect(setThreadError).toHaveBeenCalledExactlyOnceWith(THREAD_A.threadId, null);
     expect(resetCursorState).toHaveBeenCalledOnce();
     expect(composer.promptRef.current).toBe("");
+  });
+
+  it("sends the permission mode the picker showed while editing", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    await act(() =>
+      useComposerDraftStore
+        .getState()
+        .setRuntimeMode(requireHook(hook).draftTarget, "approval-required"),
+    );
+    await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}));
+
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
   });
 
   it("saves an edited code fragment with its first line's indentation", async () => {

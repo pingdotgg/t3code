@@ -123,6 +123,7 @@ interface SendOptions {
   readonly explicitQueue?: true;
   readonly idleCompaction?: "onReturn";
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
+  readonly runtimeMode?: RuntimeMode;
 }
 
 const dispatchMessage = (
@@ -152,6 +153,7 @@ const dispatchMessage = (
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   ...(options.idleCompaction === undefined ? {} : { idleCompaction: options.idleCompaction }),
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
+  ...(options.runtimeMode === undefined ? {} : { runtimeMode: options.runtimeMode }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -211,7 +213,7 @@ export const Thread = {
       ),
   }),
 
-  continue: (threadId: ThreadId): CommandBuilder => ({
+  continue: (threadId: ThreadId, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "resume last interrupted or failed run",
     threadId,
@@ -222,7 +224,7 @@ export const Thread = {
         `Thread.continue: ${tid} has no interrupted or failed run`,
       );
       return {
-        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, {}),
+        ...dispatchMessage(ctx, tid, "continue", "", { type: "start_immediately" }, options),
         manualContinuationOfRunId: source.id,
       };
     }),
@@ -333,7 +335,11 @@ export const Thread = {
     }),
   }),
 
-  startQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  startQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    options: { readonly runtimeMode?: RuntimeMode } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.start (${String(indexOrRunId)})`,
     threadId,
@@ -347,6 +353,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("start-queued"),
         threadId: tid,
         runId,
+        ...options,
       };
     }),
   }),
@@ -354,7 +361,7 @@ export const Thread = {
   promoteQueued: (
     threadId: ThreadId,
     indexOrRunId: number | RunId = 0,
-    options: { readonly unattended?: boolean } = {},
+    options: { readonly unattended?: boolean; readonly runtimeMode?: RuntimeMode } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-message.promote-to-steer (${String(indexOrRunId)})`,
@@ -375,12 +382,15 @@ export const Thread = {
         threadId: tid,
         queuedRunId: queued,
         targetRunId,
-        ...(options.unattended === undefined ? {} : { unattended: options.unattended }),
+        ...options,
       };
     }),
   }),
 
-  resumeQueue: (threadId: ThreadId): CommandBuilder => ({
+  resumeQueue: (
+    threadId: ThreadId,
+    options: { readonly runtimeMode?: RuntimeMode } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "queue.resume",
     threadId,
@@ -389,6 +399,7 @@ export const Thread = {
         type: "queue.resume",
         commandId: ctx.nextCommandId("resume-queue"),
         threadId: tid,
+        ...options,
       }),
   }),
 
@@ -399,6 +410,7 @@ export const Thread = {
       readonly text: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly runtimeMode?: RuntimeMode;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -417,6 +429,7 @@ export const Thread = {
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+        ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
       };
     }),
   }),
@@ -631,6 +644,7 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      readonly runtimeMode?: RuntimeMode;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -669,6 +683,22 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-runtime-mode"),
         threadId: tid,
         runtimeMode,
+      }),
+  }),
+
+  setInteractionMode: (
+    threadId: ThreadId,
+    interactionMode: ProviderInteractionMode,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setInteractionMode (${interactionMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.interaction-mode.set",
+        commandId: ctx.nextCommandId("set-interaction-mode"),
+        threadId: tid,
+        interactionMode,
       }),
   }),
 

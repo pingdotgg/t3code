@@ -1073,7 +1073,11 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
-  /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
+  /** The modes its message was sent in. The turn never starts above this permission mode. */
+  requestedModes: Schema.optional(
+    Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+  ),
+  /** The modes this attempt's turn started in. A later change reaches only the next turn. */
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
   ),
@@ -4057,6 +4061,8 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** The permission mode the message was sent in; without one, the thread's when it arrives. */
+    runtimeMode: Schema.optional(RuntimeMode),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -4115,6 +4121,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The mode the picker showed. It can only lower the message's own mode. */
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
   Schema.Struct({
     type: Schema.Literal("subagent.stop"),
@@ -4140,17 +4148,23 @@ export const OrchestrationV2Command = Schema.Union([
     targetRunId: RunId,
     /** A scheduled task's own promotion: refused unless it steers the turn as is. */
     unattended: Schema.optional(Schema.Boolean),
+    /** The mode the picker showed. It can only lower the message's own mode. */
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** The mode the picker showed. Refused if the thread was raised above it since. */
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.start"),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The mode the picker showed. It can only lower the message's own mode. */
+    runtimeMode: Schema.optional(RuntimeMode),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4167,6 +4181,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
+    /** The mode the picker showed. It can only lower the message's own mode. */
+    runtimeMode: Schema.optional(RuntimeMode),
     modelSelection: Schema.optional(ModelSelection),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
@@ -4186,6 +4202,8 @@ export const OrchestrationV2Command = Schema.Union([
     answers: Schema.optional(ProviderUserInputAnswers),
     /** Applies only when a message-mode answer starts a turn on an idle thread. */
     modelSelection: Schema.optional(ModelSelection),
+    /** The mode the picker showed, for a message-mode answer that gets its own turn. */
+    runtimeMode: Schema.optional(RuntimeMode),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),

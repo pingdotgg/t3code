@@ -11,6 +11,12 @@ Configure the default for new threads in **Settings → Threads → New threads 
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about risky ones. |
 | **Full access**       | Runs commands and edits without approval prompts.                                         |
 
+A message never runs with broader permissions than the mode it was sent in. If you queue a message in **Supervised** and then switch the thread to **Full access**, that message still runs in **Supervised**. Switching to a stricter mode also applies to messages already waiting. To run a waiting message with broader permissions, remove it and send it again.
+
+Pressing **Resume** on a stopped turn runs it in the thread's current mode, even if that is broader than before. When T3 Code continues a turn by itself, such as after a restart or a usage limit, the turn keeps its original mode or a stricter one.
+
+Older versions of T3 Code don't send a mode with each message, so those messages use the thread's mode when they arrive. Keep all your devices up to date.
+
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
 ## Remembering T3 Code tool approvals

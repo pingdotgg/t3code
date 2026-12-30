@@ -1,3 +1,5 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { InPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
@@ -273,10 +275,12 @@ export function GuestPendingMessages({
   threadRef,
   onImageExpand,
   onFileOpen,
+  inPickedMode,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
+  readonly inPickedMode: InPickedMode;
 }) {
   const gt = useGT();
   const share = useThreadGuestShare(threadRef);
@@ -310,10 +314,12 @@ export function GuestPendingMessages({
 
   const resolve = async (guestMessageId: GuestMessageId, decision: "send" | "dismiss") => {
     setBusyIds((ids) => new Set(ids).add(guestMessageId));
-    await resolveGuestMessage({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, guestMessageId, decision },
-    });
+    const settle = (runtimeMode?: RuntimeMode) =>
+      resolveGuestMessage({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, guestMessageId, decision, runtimeMode },
+      });
+    await (decision === "send" ? inPickedMode(settle) : settle());
     setBusyIds((ids) => {
       const next = new Set(ids);
       next.delete(guestMessageId);
