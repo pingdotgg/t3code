@@ -823,20 +823,46 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, null);
       yield* startLinked(threads, "old-peer", () => Effect.fail("unsupported"));
       assert.equal(yield* groupOf(parent), null);
-      // Losing the launch reply leaves the first legacy join outstanding, only for
-      // the original group. The worker receipt still protects later manual removal.
-      let joinedLegacy = 0;
-      const retryLegacy = (id: string) =>
-        startLinked(threads, id, () => Effect.sync(() => joinedLegacy++), id);
-      yield* lostReply("missed");
-      yield* retryLegacy("missed");
-      yield* retryLegacy("missed");
-      assert.equal(joinedLegacy, 1);
+      // A legacy join must use edits to the original group made during the launch.
+      for (const lost of [true, false]) {
+        const id = `edit-${lost}`;
+        const edited: ThreadGroup = {
+          ...moved,
+          name: "Renamed",
+          icon: { kind: "lucide", name: "rocket", color: "violet" },
+        };
+        yield* setGroup(parent, moved);
+        const joined: ThreadGroup[] = [];
+        const join = (group: ThreadGroup) => Effect.sync(() => joined.push(group));
+        const attempt = SpawnGroup.launchLinked(
+          agent(true),
+          threads,
+          parent,
+          laptopId,
+          () =>
+            Effect.gen(function* () {
+              yield* setGroup(parent, edited);
+              if (lost)
+                return yield* PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" });
+              return { threadId: ThreadId.make(id) };
+            }),
+          (_, group) => join(group),
+          id,
+        );
+        if (lost) yield* Effect.flip(attempt);
+        else yield* attempt;
+        assert.deepEqual(joined, lost ? [] : [edited]);
+        yield* startLinked(threads, id, join, id);
+        yield* startLinked(threads, id, join, id);
+        assert.deepEqual(joined, [edited]);
+        assert.deepEqual(yield* groupOf(parent), edited);
+      }
+      yield* setGroup(parent, null);
+      // Never finish a missed legacy join in a different group.
       yield* lostReply("moved-away");
       yield* setGroup(parent, null);
       yield* setGroup(parent, moved);
-      yield* retryLegacy("moved-away");
-      assert.equal(joinedLegacy, 1);
+      yield* startLinked(threads, "moved-away", noFallback, "moved-away");
       yield* setGroup(parent, null);
 
       // The retry can be the first request that actually reaches the peer. Its worker

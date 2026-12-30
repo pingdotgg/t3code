@@ -147,9 +147,8 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
     (batch) =>
       Effect.gen(function* () {
         if (batch.undoing) yield* Deferred.await(batch.undoing);
-        const parent = yield* threads
-          .getThreadShell(parentId)
-          .pipe(Effect.orElseSucceed(() => null));
+        const readParent = threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
+        const parent = yield* readParent;
         if (!parent || !canShareGroup(parent)) return yield* forward();
         const replay = once !== undefined && (yield* threads.hasReceipt(once));
         if (replay && !parent.group) return yield* forward();
@@ -160,6 +159,10 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           (yield* claimGroup(threads, parentId, batch, newGroupFor(parent)));
         if (!group) return yield* forward();
         if (once && !replay) batch.pending.set(once, group);
+        // A legacy join should follow a rename or icon edit, never a move.
+        const legacyGroup = readParent.pipe(
+          Effect.map((shell) => (shell?.group?.id === group.id ? shell.group : group)),
+        );
         const missed = once && CommandId.make(`${once}:missed:${group.id}`);
         let membership: boolean | "unknown" | undefined;
         const result = yield* forward(group, (joined) => {
@@ -183,7 +186,7 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
                 // A lost reply can precede the first legacy join. Resume it only in the
                 // original group, never one the parent joined after a manual removal.
                 if (missed && Exit.isFailure(exit) && typeof membership !== "boolean")
-                  yield* remember(threads, parentId, group, missed);
+                  yield* remember(threads, parentId, yield* legacyGroup, missed);
               }
             }),
           ),
@@ -192,8 +195,9 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           if (replay && (!missed || !(yield* threads.hasAcceptedReceipt(missed)))) return result;
           // Legacy senders recorded this key even on launches with a client request id.
           const key = CommandId.make(`spawn-group:launch:${environmentId}:${result.threadId}`);
-          if (yield* remember(threads, parentId, group, key)) {
-            yield* legacyJoin(result.threadId, group).pipe(
+          const current = yield* legacyGroup;
+          if (yield* remember(threads, parentId, current, key)) {
+            yield* legacyJoin(result.threadId, current).pipe(
               Effect.timeoutOption("3 seconds"),
               Effect.onExit((exit) =>
                 Effect.sync(() => {
