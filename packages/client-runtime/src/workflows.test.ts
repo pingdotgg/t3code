@@ -488,9 +488,12 @@ describe("workflowOneLine", () => {
 });
 
 describe("createWorkflowPressGuard", () => {
+  // Two choices side by side, 8px apart, standing in the same place for every question.
+  const bug = { x: 300, y: 280, width: 200, height: 40 };
+  const intended = { x: 508, y: 280, width: 200, height: 40 };
   const press = (name: string, x: number, atMs: number, pointerType = "mouse") => ({
     question: { runId: "r1", name, askedAt: at(0) },
-    area: workflowPointerArea(x, 300, pointerType),
+    area: workflowPointerArea(x, 300, pointerType, x < intended.x ? bug : intended),
     atMs,
   });
 
@@ -512,10 +515,12 @@ describe("createWorkflowPressGuard", () => {
     expect(accepts(press("d", 518, 1_450))).toBe(true);
   });
 
-  it("gives a finger more room than a mouse", () => {
+  it.each(["touch", "pen"])("gives a %s more room than a mouse, inside the choice", (pointer) => {
     const accepts = createWorkflowPressGuard();
-    expect(accepts(press("a", 490, 1_000, "touch"))).toBe(true);
-    expect(accepts(press("b", 518, 1_350, "touch"))).toBe(false);
+    expect(accepts(press("a", 470, 1_000, pointer))).toBe(true);
+    expect(accepts(press("b", 490, 1_100, pointer))).toBe(false);
+    // 28px on, across the gap: the choice beside it is another target, so its tap answers.
+    expect(accepts(press("b", 518, 1_350, pointer))).toBe(true);
   });
 });
 

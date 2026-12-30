@@ -64,14 +64,25 @@ const DOUBLE_PRESS_MS = 500;
 const MOUSE_REACH = 8;
 const TOUCH_REACH = 40;
 
-/** The place of a press at a point: two of them overlap when one pointer made both in place. */
+/**
+ * The place of a press at a point, kept inside the `target` it pressed: two overlap when one
+ * pointer made both in place, and never across the gap between two targets side by side.
+ */
 export function workflowPointerArea(
   x: number,
   y: number,
   pointerType: string | undefined,
+  target: WorkflowPressArea,
 ): WorkflowPressArea {
   const reach = pointerType === "touch" || pointerType === "pen" ? TOUCH_REACH : MOUSE_REACH;
-  return { x: x - reach / 2, y: y - reach / 2, width: reach, height: reach };
+  const left = Math.max(x - reach / 2, target.x);
+  const top = Math.max(y - reach / 2, target.y);
+  return {
+    x: left,
+    y: top,
+    width: Math.min(x + reach / 2, target.x + target.width) - left,
+    height: Math.min(y + reach / 2, target.y + target.height) - top,
+  };
 }
 
 const overlaps = (a: WorkflowPressArea, b: WorkflowPressArea) =>

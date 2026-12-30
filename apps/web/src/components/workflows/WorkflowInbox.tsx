@@ -684,7 +684,7 @@ export function WorkflowInbox({
   const submit = async (
     row: WorkflowInboxRow,
     choice: WorkflowQuestionChoice,
-    click: MouseEvent | null,
+    click: React.MouseEvent | null,
   ) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
@@ -1653,7 +1653,7 @@ function InboxPreview({
   readonly onBack: () => void;
   readonly onReason: (value: string) => void;
   readonly onArm: (choice: string | null) => void;
-  readonly onSubmit: (choice: WorkflowQuestionChoice, click: MouseEvent) => void;
+  readonly onSubmit: (choice: WorkflowQuestionChoice, click: React.MouseEvent) => void;
   readonly onOpenRun: (opener: HTMLButtonElement) => void;
   readonly runOpen: boolean;
   /** The question's run, shown in place of the question, under any linked item. */
@@ -1791,7 +1791,7 @@ function InboxPreview({
                     type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
-                    onClick={(event) => onSubmit(choice, event.nativeEvent)}
+                    onClick={(event) => onSubmit(choice, event)}
                     className={cn(
                       "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed

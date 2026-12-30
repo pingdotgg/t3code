@@ -240,14 +240,25 @@ const acceptsPress = createWorkflowPressGuard();
  */
 export function acceptsWorkflowAnswerClick(
   question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">,
-  click: Pick<MouseEvent, "detail" | "clientX" | "clientY"> & { readonly pointerType?: string },
+  click: {
+    readonly currentTarget: Pick<Element, "getBoundingClientRect">;
+    readonly nativeEvent: Pick<MouseEvent, "detail" | "clientX" | "clientY"> & {
+      readonly pointerType?: string;
+    };
+  },
 ): boolean {
+  const { detail, clientX, clientY, pointerType } = click.nativeEvent;
   return acceptsPress({
     question,
     area:
-      click.detail === 0
+      detail === 0
         ? null
-        : workflowPointerArea(click.clientX, click.clientY, click.pointerType),
+        : workflowPointerArea(
+            clientX,
+            clientY,
+            pointerType,
+            click.currentTarget.getBoundingClientRect(),
+          ),
     atMs: Date.now(),
   });
 }

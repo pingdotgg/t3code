@@ -267,59 +267,66 @@ describe("WorkflowInbox", () => {
     ]);
   });
 
-  it("a double click on a choice does not answer the question that comes up under it", async () => {
-    setup();
-    // Frozen, so every click below is inside the double-click time of the one before.
-    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
-    await using _ = await desktop();
-    state.snapshot = {
-      workflows: [],
-      runs: [run("a", "#1 Crash"), run("b", "#2 Slow"), run("c", "#3 Typo")],
-      questions: [question("a", 1), question("b", 2), question("c", 3)],
-    };
-    await using screen = await render(
-      <WorkflowInbox
-        environmentId={environmentId}
-        scope="needs-you"
-        selectedRunId={null}
-        runOpen={false}
-        onOpenRunDetail={vi.fn()}
-        onCloseRunDetail={vi.fn()}
-        onOpenRun={vi.fn()}
-        shownTab={null}
-        onOpenReference={vi.fn()}
-        onCloseLinked={vi.fn()}
-        onOpenThread={vi.fn()}
-        onOpenDefinitions={vi.fn()}
-      />,
-    );
-    const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
-    const bug = screen.getByRole("button", { name: /Bug/ });
-    const box = bug.element().getBoundingClientRect();
+  it.each(["mouse", "touch", "pen"])(
+    "a double press by %s on a choice does not answer the question that comes up under it",
+    async (pointerType) => {
+      setup();
+      // Frozen, so every press below is inside the double-press time of the one before.
+      using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+      await using _ = await desktop();
+      state.snapshot = {
+        workflows: [],
+        runs: [run("a", "#1 Crash"), run("b", "#2 Slow"), run("c", "#3 Typo")],
+        questions: [question("a", 1), question("b", 2), question("c", 3)],
+      };
+      await using screen = await render(
+        <WorkflowInbox
+          environmentId={environmentId}
+          scope="needs-you"
+          selectedRunId={null}
+          runOpen={false}
+          onOpenRunDetail={vi.fn()}
+          onCloseRunDetail={vi.fn()}
+          onOpenRun={vi.fn()}
+          shownTab={null}
+          onOpenReference={vi.fn()}
+          onCloseLinked={vi.fn()}
+          onOpenThread={vi.fn()}
+          onOpenDefinitions={vi.fn()}
+        />,
+      );
+      const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
+      const bug = screen.getByRole("button", { name: /Bug/ });
+      const intended = screen.getByRole("button", { name: /Intended/ });
+      const box = bug.element().getBoundingClientRect();
+      // Sent by hand: a touch or a pen cannot be driven here, and the second press of a double
+      // press has to land once the next question is up.
+      const press = (choice: typeof bug, clientX: number) =>
+        choice.element().dispatchEvent(
+          new PointerEvent("click", {
+            bubbles: true,
+            detail: 1,
+            pointerType,
+            clientX,
+            clientY: box.y + box.height / 2,
+          }),
+        );
 
-    // Near the edge that faces Intended, where the two choices are closest.
-    await userEvent.click(bug, { position: { x: box.width - 10, y: box.height / 2 } });
-    await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
-    await expect.element(bug).toBeEnabled();
-    // The second click of the double click, sent by hand so it lands once the next question is up.
-    bug.element().dispatchEvent(
-      new PointerEvent("click", {
-        bubbles: true,
-        detail: 2,
-        pointerType: "mouse",
-        clientX: box.right - 9,
-        clientY: box.y + box.height / 2,
-      }),
-    );
-    expect(answered()).toEqual(["a"]);
+      // Near the edge that faces Intended, where the two choices are closest.
+      press(bug, box.right - 10);
+      await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
+      await expect.element(bug).toBeEnabled();
+      press(bug, box.right - 9);
+      expect(answered()).toEqual(["a"]);
 
-    // Moving the mouse to the choice beside it is a click of its own, however soon it comes.
-    await userEvent.click(screen.getByRole("button", { name: /Intended/ }), {
-      position: { x: 10, y: box.height / 2 },
-    });
-    await vi.waitFor(() => expect(selectedRow()).toContain("#3 Typo"));
-    expect(answered()).toEqual(["a", "b"]);
-  });
+      // The choice beside it is a press of its own, however near and however soon.
+      const gap = intended.element().getBoundingClientRect().left - box.right;
+      expect(gap).toBeLessThan(20);
+      press(intended, box.right + gap + 10);
+      await vi.waitFor(() => expect(selectedRow()).toContain("#3 Typo"));
+      expect(answered()).toEqual(["a", "b"]);
+    },
+  );
 
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();
