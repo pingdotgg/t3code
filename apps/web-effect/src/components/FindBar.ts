@@ -8,6 +8,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, ChevronUp, X } from "lucide";
 
+import { findStepFromShortcut } from "../lib/keybindings.ts";
 import { Button, LucideIcon, type LucideIconNode } from "../ui/index.ts";
 
 /** Focuses and selects the query when the bar opens, and again for each find shortcut. */
@@ -45,9 +46,15 @@ export const FindBar = <Msg>(
   },
 ) => {
   const m = input.m;
-  // Escape closes from the input or from a button the bar's last click left focused.
-  const closesOnEscape = (press: { readonly key: string; readonly composing: boolean }) =>
-    !press.composing && press.key === "Escape" ? input.onClose : undefined;
+  // Escape closes from the input or from a button the bar's last click left focused. Mod+(Shift+)G
+  // steps from anywhere in the bar (apps/web's findBarStepFromKey); only the innermost handler
+  // hears a key, so each one in the bar takes both.
+  const barKey = (press: Html.KeyPayload) => {
+    if (press.composing) return undefined;
+    const step = findStepFromShortcut(press);
+    if (step !== null) return input.onStep(step === 1);
+    return press.key === "Escape" ? input.onClose : undefined;
+  };
   const step = (label: string, icon: LucideIconNode, forward: boolean) =>
     Button(h, {
       variant: "ghost",
@@ -56,12 +63,15 @@ export const FindBar = <Msg>(
       onPress: input.onStep(forward),
     })
       .attr("aria-label", label)
-      .on("keydown", closesOnEscape, { preventDefault: true })
+      .on("keydown", barKey, { preventDefault: true })
       .children(LucideIcon(h, icon, { size: 14 }));
   return h.div
     .key("find")
     .attr("role", "search")
     .attr("aria-label", input.label)
+    .on("keydown", (press) => (press.key === "Escape" ? undefined : barKey(press)), {
+      preventDefault: true,
+    })
     .class(
       "pointer-events-auto absolute z-40 flex h-9 w-[min(22rem,calc(100%-1.5rem))] items-center gap-1 rounded-lg border border-border bg-popover ps-3 pe-1 text-popover-foreground shadow-lg",
       input.className ?? "top-3 right-3",
@@ -81,9 +91,7 @@ export const FindBar = <Msg>(
         .on(
           "keydown",
           (press) =>
-            !press.composing && press.key === "Enter"
-              ? input.onStep(!press.shift)
-              : closesOnEscape(press),
+            !press.composing && press.key === "Enter" ? input.onStep(!press.shift) : barKey(press),
           { preventDefault: true },
         ),
       h.span
@@ -96,7 +104,7 @@ export const FindBar = <Msg>(
       step(m(msg("Next match")), ChevronDown, true),
       Button(h, { variant: "ghost", size: "icon-xs", onPress: input.onClose })
         .attr("aria-label", m(msg("Close find")))
-        .on("keydown", closesOnEscape, { preventDefault: true })
+        .on("keydown", barKey, { preventDefault: true })
         .children(LucideIcon(h, X, { size: 14 })),
     );
 };

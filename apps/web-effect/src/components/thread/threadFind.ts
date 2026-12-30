@@ -751,77 +751,90 @@ export const FindBar = <Msg>(
   },
 ) => {
   const { state, on } = options;
-  return h.div
-    .attr("data-thread-find-bar", "")
-    .class(
-      options.className,
-      "z-40 transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
-    )
-    .children(
-      InputGroup.Root(h, { size: "lg", variant: "find" })
-        .attr("role", "search")
-        .attr("aria-label", m(msg("Find in thread")))
-        .attr("aria-busy", state.busy ? "true" : "false")
-        .children(
-          h.input
-            .attr("type", "search")
-            .attr("data-slot", "input-group-control")
-            .attr("placeholder", m(msg("Find in thread")))
-            .attr("aria-label", m(msg("Find in thread")))
-            .attr("maxlength", "200")
-            .attr("spellcheck", "false")
-            .attr("autocomplete", "off")
-            .ref(options.input)
-            .class(InputGroup.CONTROL, "text-sm")
-            .value(options.query)
-            .on("input", ({ value }) => on.changed(value))
-            .on(
-              "keydown",
-              (press) => {
-                if (press.composing) return undefined;
-                const step =
-                  press.key === "Enter" ? (press.shift ? -1 : 1) : findStepFromShortcut(press);
-                if (step !== null) return step === -1 ? on.previous : on.next;
-                const { key } = press;
-                if (key === "Escape") return on.escape;
-                return undefined;
-              },
-              { preventDefault: true },
-            ),
-          InputGroup.Addon(h, { align: "end" }).children(
-            h.span.attr("aria-live", "polite").class("sr-only").children(options.announcement),
-            h.span
-              .attr("aria-hidden", "true")
-              .class(
-                "min-w-10 text-center text-xs tabular-nums",
-                state.noResults ? "text-destructive" : "text-muted-foreground",
-              )
-              .children(state.label),
-            state.failed &&
-              on.retry !== undefined &&
-              Button(h, { variant: "ghost", size: "xs", onPress: on.retry }).children(
-                m(msg("Retry")),
+  return (
+    h.div
+      .attr("data-thread-find-bar", "")
+      // apps/web's findBarStepFromKey: Mod+(Shift+)G steps from anywhere in the bar. Only the
+      // innermost handler hears a key, so the field steps on its own.
+      .on(
+        "keydown",
+        (press) => {
+          if (press.composing) return undefined;
+          const step = findStepFromShortcut(press);
+          return step === null ? undefined : step === -1 ? on.previous : on.next;
+        },
+        { preventDefault: true },
+      )
+      .class(
+        options.className,
+        "z-40 transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
+      )
+      .children(
+        InputGroup.Root(h, { size: "lg", variant: "find" })
+          .attr("role", "search")
+          .attr("aria-label", m(msg("Find in thread")))
+          .attr("aria-busy", state.busy ? "true" : "false")
+          .children(
+            h.input
+              .attr("type", "search")
+              .attr("data-slot", "input-group-control")
+              .attr("placeholder", m(msg("Find in thread")))
+              .attr("aria-label", m(msg("Find in thread")))
+              .attr("maxlength", "200")
+              .attr("spellcheck", "false")
+              .attr("autocomplete", "off")
+              .ref(options.input)
+              .class(InputGroup.CONTROL, "text-sm")
+              .value(options.query)
+              .on("input", ({ value }) => on.changed(value))
+              .on(
+                "keydown",
+                (press) => {
+                  if (press.composing) return undefined;
+                  const step =
+                    press.key === "Enter" ? (press.shift ? -1 : 1) : findStepFromShortcut(press);
+                  if (step !== null) return step === -1 ? on.previous : on.next;
+                  const { key } = press;
+                  if (key === "Escape") return on.escape;
+                  return undefined;
+                },
+                { preventDefault: true },
               ),
-            Button(h, {
-              variant: "ghost",
-              size: "icon-xs",
-              disabled: state.navigationDisabled,
-              onPress: on.previous,
-            })
-              .attr("aria-label", m(msg("Previous match")))
-              .children(LucideIcon(h, ChevronUp)),
-            Button(h, {
-              variant: "ghost",
-              size: "icon-xs",
-              disabled: state.navigationDisabled,
-              onPress: on.next,
-            })
-              .attr("aria-label", m(msg("Next match")))
-              .children(LucideIcon(h, ChevronDown)),
-            Button(h, { variant: "ghost", size: "icon-xs", onPress: on.close })
-              .attr("aria-label", m(msg("Close find")))
-              .children(LucideIcon(h, X)),
+            InputGroup.Addon(h, { align: "end" }).children(
+              h.span.attr("aria-live", "polite").class("sr-only").children(options.announcement),
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "min-w-10 text-center text-xs tabular-nums",
+                  state.noResults ? "text-destructive" : "text-muted-foreground",
+                )
+                .children(state.label),
+              state.failed &&
+                on.retry !== undefined &&
+                Button(h, { variant: "ghost", size: "xs", onPress: on.retry }).children(
+                  m(msg("Retry")),
+                ),
+              Button(h, {
+                variant: "ghost",
+                size: "icon-xs",
+                disabled: state.navigationDisabled,
+                onPress: on.previous,
+              })
+                .attr("aria-label", m(msg("Previous match")))
+                .children(LucideIcon(h, ChevronUp)),
+              Button(h, {
+                variant: "ghost",
+                size: "icon-xs",
+                disabled: state.navigationDisabled,
+                onPress: on.next,
+              })
+                .attr("aria-label", m(msg("Next match")))
+                .children(LucideIcon(h, ChevronDown)),
+              Button(h, { variant: "ghost", size: "icon-xs", onPress: on.close })
+                .attr("aria-label", m(msg("Close find")))
+                .children(LucideIcon(h, X)),
+            ),
           ),
-        ),
-    );
+      )
+  );
 };
