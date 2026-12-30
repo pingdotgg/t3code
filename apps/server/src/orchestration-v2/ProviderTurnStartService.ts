@@ -2052,13 +2052,30 @@ export const layer: Layer.Layer<
           0,
           sentRuns.findLastIndex((sent) => sent.status === "completed"),
         );
+        const items = yield* projectionStore
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: sentRuns.slice(lastCompleted).map((sent) => sent.id),
+            turnItemTypes: ["assistant_message", "reasoning", "compaction"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed(() => null),
+          );
+        // A compaction during the cut turn can leave its request only in a summary.
+        const unclear =
+          items?.some((item) => item.type === "compaction" && item.runId === cut.run.id) ?? true;
+        const replies = (type: "assistant_message" | "reasoning") =>
+          (items ?? [])
+            .flatMap((item) => (item.type === type && item.runId !== cut.run.id ? [item.text] : []))
+            .join("");
         // As when the turn ends: an unknown answer resends the request rather than losing it.
         return yield* session
           .nativeTurnKept({
             providerThread,
             nativeTurnId: cut.nativeTurnId,
             olderRequestTexts: texts.slice(0, lastCompleted),
-            requestTexts: texts.slice(lastCompleted),
+            requestTexts: unclear ? [] : texts.slice(lastCompleted),
+            replyTexts: [replies("assistant_message"), replies("reasoning")],
           })
           .pipe(Effect.orElseSucceed(() => false));
       });
