@@ -3740,9 +3740,13 @@ describe("PiAdapter", () => {
     }),
   );
 
-  piTest(
-    "does not retry an extension's model in a copy after the session respawns",
-    Effect.gen(function* () {
+  piEach(
+    [
+      { error: "Model not found: extension/model-x", scope: "instance", attempts: 1 },
+      { error: "Provider temporarily busy", scope: "session", attempts: 2 },
+    ],
+    "tries a model a copy cannot select once per $scope: $error",
+    Effect.fnUntraced(function* ({ error, attempts }) {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
       const sessionFile = `${dir}/live.jsonl`;
@@ -3754,11 +3758,7 @@ describe("PiAdapter", () => {
       const fake = yield* makeFakePi();
       const forkFake = yield* makeFakePi({
         override: (req, res) =>
-          Effect.succeed(
-            req["type"] === "set_model"
-              ? { ...res, success: false, error: "Model not found: extension/model-x" }
-              : res,
-          ),
+          Effect.succeed(req["type"] === "set_model" ? { ...res, success: false, error } : res),
       });
       const adapter = yield* makeFakePiAdapter(fake, { forkFake });
       const model = { provider: "extension", id: "model-x", contextWindow: 32_000 };
@@ -3772,18 +3772,18 @@ describe("PiAdapter", () => {
         });
         fake.queueState({ sessionFile, model });
         const thread = yield* harness.ensureThread();
-        fake.queueState({ sessionFile, model });
-        return yield* harness.session.prepareCompaction!({
-          providerThread: thread.currentProviderThread(),
-          modelSelection: sel("default"),
-        }).pipe(Effect.flip);
+        for (let run = 0; run < 2; run++) {
+          fake.queueState({ sessionFile, model });
+          yield* harness.session.prepareCompaction!({
+            providerThread: thread.currentProviderThread(),
+            modelSelection: sel("default"),
+          }).pipe(Effect.flip);
+        }
       }, Effect.scoped);
 
       yield* prepareInNewSession("provider-session-pi-first");
-      assert.deepInclude(yield* prepareInNewSession("provider-session-pi-respawned"), {
-        detail: "Pi cannot load extension/model-x without extensions",
-      });
-      assert.lengthOf(forkFake.requestsOf("set_model"), 1);
+      yield* prepareInNewSession("provider-session-pi-respawned");
+      assert.lengthOf(forkFake.requestsOf("set_model"), attempts);
     }),
   );
 

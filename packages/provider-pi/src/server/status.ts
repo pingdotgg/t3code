@@ -84,8 +84,6 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
   /** Pi without extensions can load no model, so text generation fails for every entry. */
   readonly textGenerationUnavailable: boolean;
-  /** Undefined when the probe without extensions gave no answer. */
-  readonly extensionFreeModelSlugs: ReadonlySet<string> | undefined;
 }
 
 function piModelsFromSettings(
@@ -230,6 +228,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
+  onExtensionFreeModels: (slugs: ReadonlySet<string>) => Effect.Effect<void> = () => Effect.void,
 ) {
   const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
   // This optional probe must finish before the normal discovery deadline so
@@ -240,6 +239,8 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     launchArgs,
     cwd,
   ).pipe(
+    // Before the fallback below: a probe that crashed says nothing about which models load.
+    Effect.tap(onExtensionFreeModels),
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
       (error) =>
@@ -302,7 +303,6 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
     textGenerationUnavailable: textGenerationModelSlugs?.size === 0,
-    extensionFreeModelSlugs: textGenerationModelSlugs ?? undefined,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
@@ -587,6 +587,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     probeEnvironment,
     resolvedLaunchArgs.args,
     cwd,
+    onExtensionFreeModels,
   ).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
@@ -634,9 +635,6 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   const discovery = discoveryExit.value.value;
-  if (discovery.extensionFreeModelSlugs !== undefined && onExtensionFreeModels !== undefined) {
-    yield* onExtensionFreeModels(discovery.extensionFreeModelSlugs);
-  }
   const models = piModelsFromSettings(
     piSettings.customModels,
     discovery.models,

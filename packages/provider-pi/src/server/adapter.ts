@@ -749,6 +749,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // Where Pi compacts for its current model; null while unreported or auto-compaction is off.
       // Only background compaction reads it, so usage and the context meter stay as before.
       let compactionPoint: { readonly model: string; readonly tokens: number } | null = null;
+      // Models a copy could not select for another reason; only this session skips them.
+      const copyRejectedModels = new Set<string>();
       const modelContextWindows = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
@@ -3577,12 +3579,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           Effect.tapError((error) =>
             copyInput.liveLike !== true &&
             error._tag === "PiRpcError" &&
-            error.operation === "set_model" &&
-            error.detail?.startsWith("Model not found") === true
-              ? Ref.update(extensionFreeModels, (models) => ({
-                  ...models,
-                  rejected: new Set(models.rejected).add(key),
-                }))
+            error.operation === "set_model"
+              ? error.detail?.startsWith("Model not found") === true
+                ? Ref.update(extensionFreeModels, (models) => ({
+                    ...models,
+                    rejected: new Set(models.rejected).add(key),
+                  }))
+                : Effect.sync(() => copyRejectedModels.add(key))
               : Effect.void,
           ),
         );
@@ -3677,6 +3680,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return yield* protocolError("Pi has no model to compact with");
           }
           const modelKey = model.key;
+          if (copyRejectedModels.has(modelKey)) {
+            return yield* protocolError(`Pi could not select ${modelKey} in a copy`);
+          }
           if (yield* needsExtensions(modelKey)) {
             return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
           }
@@ -4365,7 +4371,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const point = compactionPoint;
               return !enabled ||
                 threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-                point === null
+                point === null ||
+                copyRejectedModels.has(point.model)
                 ? Effect.undefined
                 : needsExtensions(point.model).pipe(
                     Effect.map((needed) => (needed ? undefined : point.tokens)),
