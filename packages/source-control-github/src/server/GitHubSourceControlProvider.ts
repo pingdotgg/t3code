@@ -1157,17 +1157,25 @@ export const make = Effect.gen(function* () {
       Effect.mapError(providerError("getChangeRequest", input.cwd, { reference: input.reference })),
     );
 
-  const loginHelper = Effect.fnUntraced(function* (repository: string) {
+  const loginHelper = Effect.fnUntraced(function* (repository: string, push = false) {
     // An app session can serve API reads, but Git needs the selected personal login.
     const held = yield* api.credential("github.com", { personal: true, repository }).pipe(
       Effect.catchTags({
         GitHubCliMissingError: () => Effect.succeed(null),
         GitHubCliOutdatedError: () => Effect.succeed(null),
-        GitHubNotSignedInError: () => Effect.succeed(null),
+        GitHubNotSignedInError: ({ account }) =>
+          Effect.succeed({ passedOver: account, namedLogin: undefined, account: undefined }),
         GitHubHostDisabledError: () => Effect.succeed(null),
       }),
       Effect.mapError((cause) => new SourceControlProvider.GitCredentialLookupError({ cause })),
     );
+    // gh answers a locked keyring like a login it never had. Publishing as whoever is next
+    // would be worse than stopping.
+    const passedOver = held?.passedOver;
+    if (push && passedOver !== undefined)
+      return yield* new SourceControlProvider.GitCredentialLookupError(
+        LOGIN.test(passedOver) ? { account: passedOver } : {},
+      );
     if (!held?.namedLogin) return null;
     const account = held.account;
     if (!account || !LOGIN.test(account))
@@ -1185,9 +1193,9 @@ export const make = Effect.gen(function* () {
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
     gitCredentialHelper: Effect.fn("GitHubSourceControlProvider.gitCredentialHelper")(
-      function* (url) {
+      function* (url, push) {
         const repository = SourceControlProvider.httpsCredentialRepository(url, "github.com");
-        return repository ? yield* loginHelper(repository) : null;
+        return repository ? yield* loginHelper(repository, push) : null;
       },
     ),
     withChangeRequestCheckout: Effect.fn("GitHubSourceControlProvider.withChangeRequestCheckout")(

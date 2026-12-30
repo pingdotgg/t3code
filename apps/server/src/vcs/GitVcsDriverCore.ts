@@ -2036,11 +2036,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const remote = separator < 0 ? input.implicitRemote : args[separator + 1];
     if (!remote || remote === ".") return [];
     const scoped = push ? undefined : yield* FetchCredentialHelper;
-    const lookupFailed = () =>
+    const lookupFailed = (account?: string) =>
       new GitCommandError({
         ...gitCommandContext(input),
         reason: "authentication_failed",
-        detail: "Could not resolve the configured account for this push. Nothing was pushed.",
+        detail: `Could not get a token for the configured account${account ? ` ${account}` : ""}. Nothing was pushed.`,
       });
     const helper =
       scoped ??
@@ -2074,8 +2074,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (direct && urls.length !== 1) return yield* lookupFailed();
     const credentials = [];
     for (const url of new Set(urls)) {
-      const command = yield* helper(url).pipe(
-        Effect.catch(() => (push ? Effect.fail(lookupFailed()) : Effect.succeed(null))),
+      const command = yield* helper(url, push).pipe(
+        Effect.catch(({ account }) =>
+          push ? Effect.fail(lookupFailed(account)) : Effect.succeed(null),
+        ),
       );
       if (command) credentials.push({ url, helper: command, push });
     }

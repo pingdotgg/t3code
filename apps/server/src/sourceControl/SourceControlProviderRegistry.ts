@@ -463,11 +463,13 @@ const make = Effect.gen(function* () {
           ).hosts[publicHost];
           if (!choice?.enabled || !(choice.account || choice.owners || choice.repositories))
             continue;
-          return Effect.fnUntraced(function* (url: string) {
+          return Effect.fnUntraced(function* (url: string, push?: boolean) {
             const repository = SourceControlProvider.httpsCredentialRepository(url, publicHost);
             if (!repository || !hostAccountsFor(choice, repository).length) return null;
             const provider = (yield* drivers.get(kind))?.sourceControl;
-            return provider?.gitCredentialHelper ? yield* provider.gitCredentialHelper(url) : null;
+            return provider?.gitCredentialHelper
+              ? yield* provider.gitCredentialHelper(url, push)
+              : null;
           });
         }
         return undefined;

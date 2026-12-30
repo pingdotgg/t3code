@@ -49,6 +49,8 @@ export interface GitHubCredential {
   readonly account?: string;
   /** Only a successful gh auth token --user lookup can be repeated by Git's helper. */
   readonly namedLogin?: true;
+  /** The login Settings chose first, when gh had no token for it and another one answered. */
+  readonly passedOver?: string;
   readonly fingerprint: string;
   /** An owner or repository rule in Settings picked this login, not the host's own choice. */
   readonly ruled?: boolean;
@@ -370,24 +372,41 @@ export const make = Effect.gen(function* () {
       readonly account: string | undefined;
       readonly namedLogin?: true;
     } | null = fromEnv === null ? null : { token: fromEnv, account: undefined };
+    let passedOver: string | undefined;
     for (const choice of accounts) {
       if (selected !== null) break;
       selected = yield* fromGh(host, choice).pipe(
         Effect.map((token) => ({ token, account: choice, namedLogin: true as const })),
         Effect.catchTags({
-          GitHubNotSignedInError: () => Effect.succeed(null),
+          GitHubNotSignedInError: () => {
+            passedOver ??= choice;
+            return Effect.succeed(null);
+          },
           // Older versions of gh can read the active login but cannot select one with --user.
           GitHubCliOutdatedError: () => fromActive(host),
         }),
       );
     }
-    const { token, account } = selected ?? (yield* fromActive(host));
+    const { token, account } =
+      selected ??
+      (yield* fromActive(host).pipe(
+        Effect.catchTags({
+          GitHubNotSignedInError: () =>
+            Effect.fail(
+              new GitHubNotSignedInError({
+                host,
+                ...(passedOver === undefined ? {} : { account: passedOver }),
+              }),
+            ),
+        }),
+      ));
     return {
       host,
       token: Redacted.make(token),
       source: fromEnv !== null ? "env" : "gh",
       ...(account === undefined ? {} : { account }),
       ...(selected?.namedLogin ? { namedLogin: true as const } : {}),
+      ...(passedOver === undefined ? {} : { passedOver }),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
   });
@@ -398,7 +417,10 @@ export const make = Effect.gen(function* () {
     // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
     timeToLive: (exit) =>
       Exit.isSuccess(exit)
-        ? TOKEN_TTL
+        ? // Unlocking the keyring must let a stopped push through soon after.
+          exit.value.passedOver === undefined
+          ? TOKEN_TTL
+          : MISSING_TTL
         : Exit.findErrorOption(exit).pipe(
               Option.exists((error) => error._tag === "GitHubCliFailedError"),
             )

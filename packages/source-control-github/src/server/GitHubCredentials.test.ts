@@ -61,7 +61,8 @@ function harness(
       if (tokenFailure === "keyring" && input.args.includes("--user")) {
         return TestSourceControlHost.processOutput("", {
           exitCode: ChildProcessSpawner.ExitCode(1),
-          stderr: "could not unlock the keyring",
+          // gh 2.102 says the same of a keyring it cannot read and a login it never had.
+          stderr: `no oauth token found for github.com account ${input.args.at(-1)}\n`,
         });
       }
       if (tokenFailure && input.args.includes(tokenFailure)) {
@@ -330,24 +331,22 @@ describe("GitHubCredentials", () => {
     },
   );
 
-  it.effect(
-    "does not fall through to the active login when the named lookup fails unexpectedly",
-    () => {
-      const { layer, calls } = harness(
-        { "github.com": { repositories: { "acme/web": "work" } } },
-        [],
-        {},
-        "personal",
-        "keyring",
-      );
-      return Effect.gen(function* () {
-        const credentials = yield* GitHubCredentials.GitHubCredentials;
-        const error = yield* Effect.flip(credentials.get("github.com", "acme/web"));
-        expect(error._tag).toBe("GitHubCliFailedError");
-        expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "work"]]);
-      }).pipe(Effect.provide(layer));
-    },
-  );
+  it.effect("names the login it passed over when gh cannot read its token", () => {
+    const { layer } = harness(
+      { "github.com": { repositories: { "acme/web": "work" } } },
+      [],
+      {},
+      "personal",
+      "keyring",
+    );
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com", "acme/web");
+      expect(credential.account).toBe("personal");
+      expect(credential.passedOver).toBe("work");
+      expect((yield* credentials.get("github.com", "other/web")).passedOver).toBeUndefined();
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
     const { layer, calls } = harness({}, [], {}, "personal", "timeout");

@@ -150,7 +150,7 @@ export interface CreatedChangeRequest extends ChangeRequest {
 
 export class GitCredentialLookupError extends Schema.TaggedError<GitCredentialLookupError>()(
   "GitCredentialLookupError",
-  { cause: Schema.optional(Schema.Defect()) },
+  { cause: Schema.optional(Schema.Defect()), account: Schema.optional(Schema.String) },
 ) {}
 
 export interface ChangeRequestLookup {
@@ -159,9 +159,13 @@ export interface ChangeRequestLookup {
   readonly reference: string;
 }
 
-/** A command-scoped credential helper for an effective Git URL. Never contains a token. */
+/**
+ * A command-scoped credential helper for an effective Git URL. Never contains a token. A push
+ * fails rather than use another login than the one chosen first.
+ */
 export type GitCredentialHelper = (
   url: string,
+  push?: boolean,
 ) => Effect.Effect<string | null, GitCredentialLookupError>;
 
 export const FetchCredentialHelper = Context.Reference<GitCredentialHelper | undefined>(

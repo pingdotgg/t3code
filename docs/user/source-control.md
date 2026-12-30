@@ -26,7 +26,7 @@ The choice covers T3 Code's own GitHub reads and writes, and agents: Codex, Clau
 
 For HTTPS remotes on github.com, T3 Code uses the selected `gh` login when you create a worktree from a remote branch, fetch, pull, or push. Background fetches use the same choice. If you push to a different repository, its own account rules apply. When you open a pull request locally or in a worktree, the base repository's login fetches both the PR and its fork. This also works if the repository was renamed and your remote still uses its old name.
 
-Signing in to the GitHub App leaves your selected `gh` login in place for Git operations. If T3 Code can't look up the selected login because of a timeout or keyring error, it stops the push. Unlock your keyring or check `gh auth status` on the server, then retry.
+Signing in to the GitHub App leaves your selected `gh` login in place for Git operations. If T3 Code can't get a token for the login chosen first, for example because the keyring is locked or `gh` is no longer signed in to it, it stops the push instead of using the next login. Unlock your keyring or check `gh auth status` on the server, then retry.
 
 If a saved token, `GH_TOKEN`, or `GITHUB_TOKEN` takes precedence, T3 Code uses it for the GitHub API and leaves Git to use its own credentials. Git also uses its own credentials for clones, SSH remotes, terminal commands, and older versions of `gh` without `gh auth token --user` support. Your active login and Git configuration stay unchanged.
 

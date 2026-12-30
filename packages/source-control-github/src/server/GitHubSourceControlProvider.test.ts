@@ -917,6 +917,42 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("stops a push, but not a fetch, when gh passed over the chosen login", () => {
+    const web = "https://github.com/acme/web.git";
+    const { layer } = harness({
+      remotes: "",
+      credential: (host, repository) =>
+        repository === "acme/none"
+          ? Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host, account: "work" }))
+          : Effect.succeed({
+              host,
+              source: "gh",
+              // The host's own account answered for acme/web, and the active login for the rest.
+              ...(repository === "acme/web" ? { namedLogin: true } : {}),
+              account: "personal",
+              // An old gh cannot select a login, so nothing was passed over.
+              ...(repository === "acme/old-gh" ? {} : { passedOver: "work" }),
+              token: Redacted.make("private-token"),
+              fingerprint: "fp",
+            }),
+    });
+    return Effect.gen(function* () {
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const gh = yield* GitHubSourceControlProvider.make.pipe(
+        Effect.provide(Layer.mock(GitHubRest.GitHubRest)({ credential: policy.credential })),
+      );
+      for (const name of ["web", "active", "none"]) {
+        const url = `https://github.com/acme/${name}.git`;
+        const error = yield* Effect.flip(gh.gitCredentialHelper!(url, true));
+        assert.strictEqual(error.account, "work");
+      }
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/old-gh.git", true));
+      assert.include(yield* gh.gitCredentialHelper!(web), "'personal'");
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/active.git"));
+      assert.isNull(yield* gh.gitCredentialHelper!("https://github.com/acme/none.git"));
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reports transient credential failures but leaves older gh installations to Git", () =>
     Effect.gen(function* () {
       const gh = yield* makeProvider({
