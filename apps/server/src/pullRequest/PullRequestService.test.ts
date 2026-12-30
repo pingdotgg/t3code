@@ -1192,6 +1192,8 @@ it.effect(
 
       yield* service.rerunChecks(one);
       yield* service.rerunChecks({ ...ref, check: "test", url: null });
+      const gone = yield* Effect.flip(service.rerunChecks({ ...ref, check: "Test", url: null }));
+      assert.include(gone.message, "Test without a link");
       access = { rerunChecks: false };
       const refused = yield* Effect.flip(service.rerunChecks(one));
       assert.include(refused.message, "write access");

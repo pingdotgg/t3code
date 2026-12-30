@@ -5059,7 +5059,7 @@ const make = Effect.gen(function* () {
     project: SupportedProject,
     input: PullRequestRef & {
       readonly check?: string | undefined;
-      /** Null is an app's row without a link: its exact name, and an unlinked check first. */
+      /** Null is an app's row without a link: only an unlinked check with its exact name. */
       readonly url?: string | null | undefined;
     },
     operation: string,
@@ -5080,25 +5080,24 @@ const make = Effect.gen(function* () {
     const matches = checks.filter((check) =>
       named === undefined && url === undefined
         ? check.status === "failure" || check.status === "cancelled"
-        : (named === undefined ||
-            (input.url === null
-              ? check.name === input.check?.trim()
-              : check.name.toLowerCase() === named) ||
-            check.url?.trim() === input.check?.trim()) &&
-          (url === undefined || check.url?.trim() === url),
+        : input.url === null
+          ? check.name === input.check?.trim() && !check.url?.trim()
+          : (named === undefined ||
+              check.name.toLowerCase() === named ||
+              check.url?.trim() === input.check?.trim()) &&
+            (url === undefined || check.url?.trim() === url),
     );
     if ((named !== undefined || url !== undefined) && matches.length === 0) {
-      const wanted = [input.check, url].filter((part) => part !== undefined).join(" at ");
+      const wanted =
+        input.url === null
+          ? `${input.check} without a link`
+          : [input.check, url].filter((part) => part !== undefined).join(" at ");
       return yield* new PullRequestOperationError({
         operation,
         detail: `No check is named ${wanted}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    const unlinked =
-      input.url === null && named !== undefined
-        ? matches.filter((check) => !check.url?.trim())
-        : [];
-    return (unlinked.length > 0 ? unlinked : matches).map(({ name, url, nativeId }) => ({
+    return matches.map(({ name, url, nativeId }) => ({
       name,
       url,
       ...(nativeId === undefined ? {} : { nativeId }),
