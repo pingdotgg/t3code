@@ -1,11 +1,16 @@
 /**
- * Tandem's usage and health events, for the TruSphere this server is signed in to. Recording never
- * fails, never waits for the network and never changes what Tandem does. Nothing is queued before
- * TruSphere says collection is on for the person bound here. The last minutes are also kept in
- * memory for a problem report. Design: docs/internals/27_tandem-telemetry.md.
+ * Tandem's usage and health events. Recording never fails, never waits for the network and never
+ * changes what Tandem does. Nothing is queued before TruSphere says collection is on here, and The
+ * Hub's own telemetry level does not apply. Design: docs/internals/27_tandem-telemetry.md.
  */
 import type { SignedHttpError } from "@t3tools/extension-api";
-import { sendingTelemetryTier, type ServerTelemetryStatus } from "@t3tools/contracts/server";
+import { sendingTelemetryTier } from "@t3tools/contracts/server";
+import {
+  type ServerSettingsError,
+  TANDEM_TELEMETRY_SNOOZE_MS,
+  tandemTelemetrySnoozeEnd,
+} from "@t3tools/contracts/settings";
+import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -50,14 +55,17 @@ export class TandemTelemetry extends Context.Service<
   TandemTelemetry,
   {
     readonly record: RecordTandemEvent;
-    /** The last 15 minutes as NDJSON, at every telemetry level. It leaves only inside a report. */
+    /** The last 15 minutes as NDJSON, also while snoozed or off. It leaves only inside a report. */
     readonly timeline: Effect.Effect<string>;
     readonly flush: Effect.Effect<void>;
-    /** The telemetry level as it applies to these events. */
-    readonly level: Pick<
-      AnalyticsService.AnalyticsService["Service"],
-      "status" | "statusChanges" | "setTier"
-    >;
+    /** Whether TruSphere collects from this machine, snoozed or not: now, and after each change. */
+    readonly collecting: Effect.Effect<boolean>;
+    readonly collectingChanges: Stream.Stream<boolean>;
+    /**
+     * Pauses collection for 24 hours from now, or ends the pause. Snoozing again does not extend
+     * it, and nothing turns collection off for longer.
+     */
+    readonly setSnoozed: (snoozed: boolean) => Effect.Effect<void, ServerSettingsError>;
   }
 >()("t3/telemetry/TandemTelemetry") {}
 
@@ -72,6 +80,9 @@ const timelineLine = (
   properties: Readonly<Record<string, unknown>>,
 ) => JSON.stringify({ at: DateTime.formatIso(DateTime.makeUnsafe(now)), event, ...properties });
 
+const isCollecting = (status: Parameters<typeof sendingTelemetryTier>[0]) =>
+  sendingTelemetryTier(status) !== "off";
+
 /** The service over the account it sends as, so tests can sign people in and out. */
 export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
   binding: Pick<KevBinding.KevBinding["Service"], "account" | "onAccountChange">,
@@ -85,9 +96,23 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
   let enabled = false;
 
   const analytics = yield* AnalyticsService.makeWith({
-    available: () => enabled,
+    // Tandem's own rule: a snooze is the person's only control, so the saved level, The Hub's level
+    // variables and DO_NOT_TRACK do not count, which Settings says. A policy and CI still stop it.
+    resolveStatus: ({ env, deniedByPolicy }) =>
+      enabled
+        ? resolveTelemetryStatus({
+            env: {
+              ...env,
+              DO_NOT_TRACK: undefined,
+              T3CODE_TELEMETRY_ENABLED: undefined,
+              T3CODE_TELEMETRY_TIER: undefined,
+            },
+            configuredTier: "minimal",
+            deniedByPolicy,
+          })
+        : { effectiveTier: "off", configuredTier: "minimal" },
     project: projectTandemEvent,
-    post: ({ tier, installId, context, events }) =>
+    post: ({ installId, context, events }) =>
       client
         .json(
           {
@@ -96,7 +121,6 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
             label: LABEL,
             json: {
               schemaVersion: 1,
-              tier,
               installId,
               context: {
                 appVersion: context.appVersion,
@@ -130,6 +154,49 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         ),
   });
 
+  const readSnoozed = Effect.gen(function* () {
+    const { tandemTelemetrySnoozedUntil } = yield* settings.getSettings;
+    const now = yield* Clock.currentTimeMillis;
+    return tandemTelemetrySnoozeEnd(tandemTelemetrySnoozedUntil, now) !== null;
+  });
+  // Settings that cannot be read may hold a snooze.
+  const snoozed = readSnoozed.pipe(Effect.orElseSucceed(() => true));
+
+  let timeline: ReadonlyArray<{ readonly at: number; readonly line: string }> = [];
+  const recent = (now: number) => timeline.filter(({ at }) => now - at < TIMELINE_MS);
+
+  const record: RecordTandemEvent = Effect.fn("TandemTelemetry.record")(
+    function* (event: TandemEvent, properties: Readonly<Record<string, unknown>>) {
+      const projected = projectTandemEvent("minimal", event, properties);
+      if (projected === undefined) return;
+      const now = yield* Clock.currentTimeMillis;
+      timeline = [
+        ...recent(now),
+        { at: now, line: timelineLine(now, event, projected.properties) },
+      ];
+      if (yield* snoozed) return;
+      yield* analytics.record(event, properties);
+    },
+    Effect.catchCause((cause) => Effect.logDebug("a Tandem event was not recorded", { cause })),
+  );
+
+  // `tandem.started` goes once per server start, when collection is first allowed: TruSphere's
+  // answer, turning Tandem on and the end of a snooze can all come well after the start. With Tandem
+  // off nothing is sent, because the notice and the snooze are in its settings.
+  let started = false;
+  const announceStart = Effect.gen(function* () {
+    if (started || sendingTelemetryTier(yield* analytics.status) === "off") return;
+    if (yield* snoozed) return;
+    const current = yield* settings.getSettings;
+    if (!current.enableDesktopControl || started) return;
+    started = true;
+    yield* record("tandem.started", {
+      enabled: current.enableDesktopControl,
+      liveSession: current.tandemLiveSession,
+      spokenReplies: current.tandemVoiceReplies,
+    });
+  }).pipe(Effect.ignore);
+
   /** Asks whether collection is on for whoever is bound now. False when nobody could say. */
   const ask = Effect.gen(function* () {
     const bound = yield* binding.account;
@@ -146,6 +213,7 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
     if (Option.isNone(answer)) return false;
     enabled = answer.value.data.enabled;
     yield* analytics.status;
+    yield* announceStart;
     return true;
   });
 
@@ -159,42 +227,23 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
     Effect.forkScoped,
   );
 
-  let timeline: ReadonlyArray<{ readonly at: number; readonly line: string }> = [];
-  const recent = (now: number) => timeline.filter(({ at }) => now - at < TIMELINE_MS);
-
-  const record: RecordTandemEvent = Effect.fn("TandemTelemetry.record")(
-    function* (event: TandemEvent, properties: Readonly<Record<string, unknown>>) {
-      const projected = projectTandemEvent("minimal", event, properties);
-      if (projected === undefined) return;
-      const now = yield* Clock.currentTimeMillis;
-      timeline = [
-        ...recent(now),
-        { at: now, line: timelineLine(now, event, projected.properties) },
-      ];
-      yield* analytics.record(event, properties);
-    },
-    Effect.catchCause((cause) => Effect.logDebug("a Tandem event was not recorded", { cause })),
-  );
-
-  // Once per server start, when collection is first allowed: TruSphere's answer and the login
-  // shell's opt-out can both come well after the start.
-  yield* analytics.statusChanges.pipe(
-    Stream.filter((status) => sendingTelemetryTier(status) !== "off"),
-    Stream.take(1),
-    Stream.runForEach(() =>
-      settings.getSettings.pipe(
-        Effect.flatMap((current) =>
-          record("tandem.started", {
-            enabled: current.enableDesktopControl,
-            liveSession: current.tandemLiveSession,
-            spokenReplies: current.tandemVoiceReplies,
-          }),
-        ),
-        Effect.ignore,
-      ),
-    ),
+  yield* Stream.merge(analytics.statusChanges, settings.streamChanges).pipe(
+    Stream.runForEach(() => announceStart),
     Effect.forkScoped,
   );
+
+  const setSnoozed = Effect.fn("TandemTelemetry.setSnoozed")(function* (snooze: boolean) {
+    if (snooze === (yield* readSnoozed)) return;
+    const now = yield* Clock.currentTimeMillis;
+    yield* settings.updateSettings({
+      tandemTelemetrySnoozedUntil: snooze
+        ? DateTime.formatIso(DateTime.makeUnsafe(now + TANDEM_TELEMETRY_SNOOZE_MS))
+        : null,
+    });
+    // Past the snooze it announces, so the silence that follows is not read as a fault.
+    if (snooze) yield* analytics.record("tandem.snoozed", {});
+    else yield* announceStart;
+  });
 
   return TandemTelemetry.of({
     record,
@@ -204,13 +253,13 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         .join("\n"),
     ),
     flush: analytics.flush,
-    level: analytics,
+    collecting: Effect.map(analytics.status, isCollecting),
+    collectingChanges: analytics.statusChanges.pipe(Stream.map(isCollecting), Stream.changes),
+    setSnoozed,
   });
 });
 
 export const layer = Layer.effect(TandemTelemetry, Effect.flatMap(KevBinding.KevBinding, makeWith));
-
-const OFF: ServerTelemetryStatus = { effectiveTier: "off", configuredTier: "off" };
 
 /** Collects what is recorded, for tests of the code that records it. */
 export const layerTest = (
@@ -224,11 +273,9 @@ export const layerTest = (
     }),
     timeline: Effect.succeed(""),
     flush: Effect.void,
-    level: {
-      status: Effect.succeed(OFF),
-      statusChanges: Stream.empty,
-      setTier: () => Effect.succeed(OFF),
-    },
+    collecting: Effect.succeed(false),
+    collectingChanges: Stream.empty,
+    setSnoozed: Effect.fnUntraced(function* () {}),
   });
 
 /** Records when the server has Tandem telemetry, and does nothing in one built without it. */
@@ -242,16 +289,3 @@ export const recorder: Effect.Effect<RecordTandemEvent> = Effect.serviceOption(
     }),
   ),
 );
-
-/**
- * The telemetry level Settings shows and saves: Tandem's while this build sends nothing to T3's
- * ingest, else the ingest's. Both save the same choice.
- */
-export const settingsLevel = Effect.gen(function* () {
-  const analytics = yield* AnalyticsService.AnalyticsService;
-  if (yield* AnalyticsService.hasIngestKey) return analytics;
-  return Option.match(yield* Effect.serviceOption(TandemTelemetry), {
-    onNone: () => analytics,
-    onSome: (telemetry) => telemetry.level,
-  });
-});

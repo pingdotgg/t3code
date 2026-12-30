@@ -72,10 +72,12 @@ export interface AnalyticsSendFailure {
   readonly cause: unknown;
 }
 
-/** Where a service's events go. The tiers, opt-outs, batching and retries are the same for each. */
+/** Where a service's events go. The batching, retries and reductions are the same for each. */
 export interface AnalyticsDestination {
-  /** Read for each status. While false the host is Off, and what is queued is dropped. */
-  readonly available: () => boolean;
+  /** The level and locks here, read for each status. At Off, what is queued is dropped. */
+  readonly resolveStatus: (
+    host: Parameters<typeof resolveTelemetryStatus>[0],
+  ) => ServerTelemetryStatus;
   /** What `event` may send at `tier`, or undefined when it is not sent. */
   readonly project: typeof projectEvent;
   readonly post: (batch: AnalyticsBatch) => Effect.Effect<void, AnalyticsSendFailure>;
@@ -262,20 +264,11 @@ export const makeWith = Effect.fn("AnalyticsService.makeWith")(function* (
       ),
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
-    const resolved = resolveTelemetryStatus({
+    const status = destination.resolveStatus({
       env: hostEnvironment,
       configuredTier,
       deniedByPolicy,
     });
-    const status: ServerTelemetryStatus =
-      !destination.available() && resolved.effectiveTier !== "off"
-        ? {
-            effectiveTier: "off",
-            configuredTier: resolved.configuredTier,
-            lockedBy: "environment",
-            lockDetail: "T3CODE_TELEMETRY_KEY",
-          }
-        : resolved;
     // A cached PATH does not establish consent from the current login shell.
     return hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
       status.effectiveTier !== "off"
@@ -695,7 +688,17 @@ const t3Ingest = Effect.gen(function* () {
   const { ingestKey, ingestHost } = yield* TelemetryEnvConfig;
   const httpClient = yield* HttpClient.HttpClient;
   return {
-    available: () => ingestKey !== "",
+    resolveStatus: (host) => {
+      const resolved = resolveTelemetryStatus(host);
+      return ingestKey !== "" || resolved.effectiveTier === "off"
+        ? resolved
+        : {
+            effectiveTier: "off",
+            configuredTier: resolved.configuredTier,
+            lockedBy: "environment",
+            lockDetail: "T3CODE_TELEMETRY_KEY",
+          };
+    },
     project: projectEvent,
     post: ({ tier, installId, context, events }) =>
       HttpClientRequest.post(`${ingestHost}/v2/events`).pipe(
@@ -727,8 +730,5 @@ const t3Ingest = Effect.gen(function* () {
 
 /** @public */
 export const make = Effect.flatMap(t3Ingest, makeWith);
-
-/** Whether this build sends usage events to T3's ingest at all. */
-export const hasIngestKey = Effect.map(TelemetryEnvConfig, ({ ingestKey }) => ingestKey !== "");
 
 export const layer = Layer.effect(AnalyticsService, make);

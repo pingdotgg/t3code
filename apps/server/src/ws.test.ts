@@ -126,6 +126,7 @@ import * as Statement from "effect/sql/Statement";
 
 import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
+import * as TandemTelemetry from "./telemetry/TandemTelemetry.ts";
 import {
   applyThreadStreamItem,
   initialThreadStreamState,
@@ -508,6 +509,7 @@ const layerConfigSources = makeLayerConfigSources();
 const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics()) =>
   Layer.mergeAll(
     Layer.succeed(AnalyticsService, analytics),
+    TandemTelemetry.layerTest([]),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({

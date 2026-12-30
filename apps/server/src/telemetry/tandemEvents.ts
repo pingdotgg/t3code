@@ -42,6 +42,8 @@ const sourceReason = reasonOf(
 
 export const TANDEM_EVENTS = {
   "tandem.started": { enabled: bool, liveSession: bool, spokenReplies: bool },
+  /** The person paused telemetry for 24 hours. */
+  "tandem.snoozed": {},
   "tandem.session.started": { session, path },
   "tandem.session.ended": {
     session,
@@ -148,7 +150,7 @@ export type TandemEventProperties<E extends TandemEvent> = {
   readonly [Field in keyof (typeof TANDEM_EVENTS)[E]]?: string | number | boolean | undefined;
 };
 
-/** Minimal and Full send the same Tandem fields. */
+/** Tandem events have no levels: the tier is only what `AnalyticsService` passes along. */
 export function projectTandemEvent(
   _tier: "minimal" | "full",
   event: string,

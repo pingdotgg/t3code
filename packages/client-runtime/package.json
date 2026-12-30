@@ -131,6 +131,7 @@
     "./environment-access": "./src/environmentAccess.ts",
     "./personal-slack": "./src/personalSlack.ts",
     "./problem-reports": "./src/problemReports.ts",
+    "./tandem-telemetry": "./src/tandemTelemetry.ts",
     "./qr-code-path": "./src/qrCodePath.ts",
     "./environments-map": "./src/environmentsMap.ts",
     "./link-batch": "./src/linkBatch.ts",

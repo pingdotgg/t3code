@@ -23,7 +23,7 @@ pill, helper, session board ──▶ TandemTelemetry ──▶ allowlist ──
 - **The allowlist** (`tandemEvents.ts`) lists each event's fields. It uses the same projection as
   `eventProjection.ts`, with a stricter rule: a string is a fixed category, an id The Hub made, a
   version or a catalog model name. No field takes free text, so there is nowhere to put a word.
-- **Delivery** reuses `AnalyticsService` (tiers, opt-out, batching, retries) with TruSphere as the
+- **Delivery** reuses `AnalyticsService` (batching, retries) with TruSphere as the
   destination. Upstream's ingest never gets a Tandem event.
 - **TruSphere** owns storage, retention, who may look, and the view. It checks the same lists again
   and drops what it does not know.
@@ -36,15 +36,24 @@ Audio, transcripts, what was asked, goals, findings, message text, names, on-scr
 titles, URLs, file paths, thread ids. A number derived from words (a character count) is not sent
 either. A report carries the note its author wrote, and nothing else in words.
 
-## Consent
+Nor does anything that identifies a person beyond their TruSphere user id: no IP address, location,
+network, computer, user or folder name, and no list of apps or devices. A microphone or display is a
+category or a count.
 
-- The saved telemetry level applies. **Off** sends nothing. Minimal and Full send the same Tandem
-  events. `DO_NOT_TRACK`, `T3CODE_TELEMETRY_*` and managed policy keep their precedence.
-- Today The Hub ships no upstream key, so `AnalyticsService` locks the level to Off and nobody can
-  choose one. While Tandem telemetry is on for the person, Settings shows and saves the real choice,
-  and says that the data goes to Truly Free.
-- A report is the person's own act, so it works at any level. The timeline is kept in memory at
-  every level and leaves only inside a report.
+## Snooze, not off
+
+Braden's decision (2026-12-30): this runs on work accounts, so nobody can turn it off for good.
+
+- The only control a person has is a 24-hour snooze (`server.snoozeTandemTelemetry`). It ends by
+  itself. The host sets the end, snoozing again does not extend it, and an end saved further away
+  than 24 hours does not count.
+- The Hub's Off/Minimal/Full level, `T3CODE_TELEMETRY_*` and `DO_NOT_TRACK` do not apply, because
+  each would be a permanent way around the snooze. A company's managed policy and CI still stop it.
+- Settings says what is collected, that `DO_NOT_TRACK` is ignored and that a snooze lasts 24 hours.
+  Nothing is sent while Tandem is off, because that notice and the snooze are in Tandem's settings.
+- A snooze sends `tandem.snoozed` with no fields, so the quiet is not read as a fault.
+- A report is the person's own act, so it works during a snooze. The timeline is kept in memory
+  throughout and leaves only inside a report.
 
 ## Events
 
@@ -57,7 +66,8 @@ board's own id (`b1`), unique within a boot. Times are whole milliseconds.
 
 | Event                      | Fields                                                                                                                                                                                                                                                          |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tandem.started`           | `enabled`, `liveSession`, `spokenReplies` (booleans). Once per server start: the denominator                                                                                                                                                                    |
+| `tandem.started`           | `enabled`, `liveSession`, `spokenReplies` (booleans). Once per server start, when Tandem is on: the denominator                                                                                                                                                 |
+| `tandem.snoozed`           | none. The person snoozed collection for 24 hours                                                                                                                                                                                                                |
 | `tandem.session.started`   | `session`, `path`                                                                                                                                                                                                                                               |
 | `tandem.session.ended`     | `session`, `path`, `reason` (`closed`, `helper-exited`, `turned-off`, `shutdown`), `durationMs`, and counts: `utterances`, `speechMs`, `asks`, `decisions`, `undecided`, `bubbles`, `corrections`, `popped`, `stops`, `echoes`, `handedToThread`, `pathChanges` |
 | `tandem.path.changed`      | `session`, `from`, `to` (`call`, `fallback`, `thread`), `reason` (closed list, else `other`)                                                                                                                                                                    |
@@ -103,15 +113,14 @@ Definitions that are easy to misread:
 ## Delivery
 
 `GET /api/v1/trucode/tandem-telemetry` answers `{ success: true, data: { enabled } }` for the bound
-person. The Hub asks at start, when the TruSphere account changes and every hour, and queues events
-only while the last answer was yes. No binding, or no answer yet, means no.
+person. The Hub asks at start, when the TruSphere account changes and every hour (every 5 minutes
+while nobody answers), and queues events only while the last answer was yes. No binding, or no answer yet, means no.
 
 `POST /api/v1/trucode/tandem-telemetry`, NIP-98 + `X-Kev-Binding` like the other TruCode routes:
 
 ```ts
 interface TandemTelemetryBatch {
   schemaVersion: 1;
-  tier: "minimal" | "full";
   installId: string; // 64 hex
   context: {
     appVersion: string;
@@ -139,11 +148,11 @@ interface TandemTelemetryBatch {
 
 ## Storage in TruSphere
 
-- `trucode_tandem_events`: `id`, `event`, `at`, `received_at`, `person_id`, `install_id`,
+- `trucode_tandem_events`: `id`, `event`, `at`, `received_at`, `user_id`, `install_id`,
   `app_version`, `platform`, `arch`, `boot`, `seq`, `session`, `properties` (JSONB).
-- `trucode_tandem_people`: a random `id` per TruSphere user. Events hold only this id. Named or
-  pseudonymous is then a choice about reading: a named view joins this table, a pseudonymous one
-  never does. Deleting a row makes that person's history anonymous for good.
+- `user_id` is the TruSphere user. Names are looked up when the page is read, never stored here.
+- The caller's address is kept out of the row and out of the request logs for the telemetry and
+  problem-report routes.
 - A daily job deletes events older than 90 days.
 - Intake logs counts, never the body.
 
@@ -158,10 +167,14 @@ interface TandemTelemetryBatch {
 3. **Reports**: Tandem problem reports with links to their Work items.
 4. Filters: period, app version, Mac or Windows.
 
+The software factory reads the same data at `/api/v1/trucode/tandem-reader` with its own read-only
+service account, never a person's: the report, single events, and for one problem report the
+reporter's events around it and how many people have the same problem.
+
 ## Reports
 
 - "Report a problem with Tandem" opens the existing report dialog with `area: "tandem"`: Tandem's
-  settings, the command palette and Settings on both mobile clients.
+  settings, the command palette and Tandem's settings on both mobile clients.
 - The server adds `tandem-timeline.ndjson` to the report's `logs`: the events above from the last 15
   minutes, as projected, without install or person. The title starts with "Tandem problem". The
   intake adds the label `tandem` when that log is there, so the wire shape stays as it is.

@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { SignedHttpError } from "@t3tools/extension-api";
 import type { SignedHttpRequest } from "@t3tools/extension-api/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -58,9 +59,13 @@ const run = <E>(
     /** The account each batch was signed for. */
     readonly signedAs: ReadonlyArray<string | undefined>;
     readonly bind: (account: string | null) => Effect.Effect<void>;
+    readonly updateSettings: ServerSettings.ServerSettingsService["Service"]["updateSettings"];
   }) => Effect.Effect<void, E>,
   options: {
-    readonly tier?: TelemetryTier;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    /** How long a snooze saved before the start still has. */
+    readonly snoozeLeft?: Duration.Input;
+    readonly env?: Record<string, string>;
     readonly account?: string | null;
     readonly enabled?: boolean | SignedHttpError;
   } = {},
@@ -102,6 +107,7 @@ const run = <E>(
   );
   return Effect.gen(function* () {
     const telemetry = yield* TandemTelemetry.TandemTelemetry;
+    const { updateSettings } = yield* ServerSettings.ServerSettingsService;
     // The first question and `tandem.started` run on their own fibers.
     yield* TestClock.adjust("1 millis");
     yield* program({
@@ -110,6 +116,7 @@ const run = <E>(
       batches,
       asks: () => asked,
       signedAs,
+      updateSettings,
       bind: (next) =>
         Effect.gen(function* () {
           account = Option.fromNullishOr(next);
@@ -120,17 +127,29 @@ const run = <E>(
   }).pipe(
     Effect.provide(
       layer.pipe(
-        Layer.provide(
+        Layer.provideMerge(
           Layer.mergeAll(
             ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-tandem-" }),
             ConfigProvider.layer(ConfigProvider.fromUnknown({})),
-            Layer.succeed(HostProcess.Environment, {}),
+            Layer.succeed(HostProcess.Environment, options.env ?? {}),
             Layer.succeed(HostProcess.Platform, "darwin"),
             Layer.succeed(HostProcess.Architecture, "arm64"),
             Layer.succeed(SignedHttpClient.SignedHttpClient, client),
             ManagedPolicy.layerTest(undefined),
-            ServerSettings.layerTest(
-              options.tier === undefined ? {} : { telemetryTier: options.tier },
+            Layer.unwrap(
+              Effect.map(DateTime.now, (now) =>
+                ServerSettings.layerTest({
+                  enableDesktopControl: true,
+                  ...options.settings,
+                  ...(options.snoozeLeft === undefined
+                    ? {}
+                    : {
+                        tandemTelemetrySnoozedUntil: DateTime.formatIso(
+                          DateTime.addDuration(now, options.snoozeLeft),
+                        ),
+                      }),
+                }),
+              ),
             ),
             FetchHttpClient.layer,
           ),
@@ -186,13 +205,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("TandemTelemetry"
   it.effect.each<{
     readonly why: string;
     readonly answer?: boolean | SignedHttpError;
-    readonly tier?: TelemetryTier;
+    readonly env?: Record<string, string>;
     readonly account?: null;
   }>([
     { why: "TruSphere says no", answer: false },
     { why: "TruSphere cannot be asked", answer: UNREACHABLE },
     { why: "nobody is signed in", account: null },
-    { why: "the person chose Off", tier: "off" },
+    { why: "it runs in CI", env: { CI: "true" } },
   ])("sends nothing while $why, and still keeps the timeline", ({ answer, ...options }) =>
     run(
       ({ telemetry, batches }) =>
@@ -263,6 +282,113 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("TandemTelemetry"
         yield* TestClock.adjust("1 minute");
         assert.deepEqual(names(batches), ["tandem.started", "tandem.stop"]);
       }),
+    ),
+  );
+
+  it.effect("collects whatever The Hub's own telemetry level is", () =>
+    run(
+      ({ telemetry, batches }) =>
+        Effect.gen(function* () {
+          yield* telemetry.record("tandem.stop", { how: "escape" });
+          yield* telemetry.flush;
+          assert.deepEqual(names(batches), ["tandem.started", "tandem.stop"]);
+          assert.isTrue(yield* telemetry.collecting);
+        }),
+      {
+        settings: { telemetryTier: "off" },
+        env: {
+          DO_NOT_TRACK: "1",
+          T3CODE_TELEMETRY_ENABLED: "false",
+          T3CODE_TELEMETRY_TIER: "off",
+        },
+      },
+    ),
+  );
+
+  it.effect("announces itself only once Tandem is on", () =>
+    run(
+      ({ telemetry, batches, updateSettings }) =>
+        Effect.gen(function* () {
+          // Recording waits for the install id, which an announcement would have waited for too.
+          yield* telemetry.record("tandem.stop", { how: "escape" });
+          yield* telemetry.flush;
+          assert.deepEqual(names(batches), ["tandem.stop"]);
+          yield* updateSettings({ enableDesktopControl: true });
+          yield* TestClock.adjust("1 millis");
+          yield* telemetry.flush;
+          assert.deepEqual(names(batches), ["tandem.stop", "tandem.started"]);
+        }),
+      { settings: { enableDesktopControl: false } },
+    ),
+  );
+
+  it.effect("a snooze says so, stays quiet for 24 hours and ends by itself", () =>
+    run(({ telemetry, batches }) =>
+      Effect.gen(function* () {
+        yield* telemetry.record("tandem.stop", { how: "escape" });
+        yield* telemetry.setSnoozed(true);
+        yield* telemetry.record("tandem.stop", { how: "button" });
+        yield* TestClock.adjust("23 hours");
+        // Asking again neither extends it nor announces it twice.
+        yield* telemetry.setSnoozed(true);
+        yield* telemetry.record("tandem.stop", { how: "button" });
+        yield* telemetry.flush;
+        assert.deepEqual(names(batches), ["tandem.started", "tandem.stop", "tandem.snoozed"]);
+        assert.deepEqual(batches.flatMap((batch) => batch.events).at(-1)!.properties, {});
+        assert.include(yield* telemetry.timeline, "button");
+        assert.isTrue(yield* telemetry.collecting);
+
+        yield* TestClock.adjust("1 hour");
+        yield* telemetry.record("tandem.stop", { how: "shortcut" });
+        yield* telemetry.flush;
+        const sent = batches.flatMap((batch) => batch.events);
+        assert.deepEqual(sent.at(-1)!.properties, { how: "shortcut" });
+        // No gap in the numbers, so the pause does not count as lost events.
+        assert.deepEqual(
+          sent.map(({ seq }) => seq),
+          [1, 2, 3, 4],
+        );
+      }),
+    ),
+  );
+
+  it.effect("a snooze can be ended early", () =>
+    run(({ telemetry, batches }) =>
+      Effect.gen(function* () {
+        yield* telemetry.setSnoozed(true);
+        yield* telemetry.setSnoozed(false);
+        yield* telemetry.record("tandem.stop", { how: "escape" });
+        yield* telemetry.flush;
+        assert.deepEqual(names(batches), ["tandem.started", "tandem.snoozed", "tandem.stop"]);
+      }),
+    ),
+  );
+
+  it.effect("a server started during a snooze waits for its end", () =>
+    run(
+      ({ telemetry, batches }) =>
+        Effect.gen(function* () {
+          yield* telemetry.record("tandem.stop", { how: "escape" });
+          yield* telemetry.flush;
+          assert.deepEqual(batches, []);
+          yield* TestClock.adjust("2 hours");
+          yield* telemetry.record("tandem.stop", { how: "button" });
+          yield* telemetry.flush;
+          assert.deepEqual(names(batches), ["tandem.started", "tandem.stop"]);
+        }),
+      { snoozeLeft: "90 minutes" },
+    ),
+  );
+
+  it.effect("no saved end can pause it for longer than a snooze", () =>
+    run(
+      ({ telemetry, batches }) =>
+        Effect.gen(function* () {
+          yield* telemetry.record("tandem.stop", { how: "escape" });
+          yield* telemetry.flush;
+          assert.deepEqual(names(batches), ["tandem.started", "tandem.stop"]);
+        }),
+      { snoozeLeft: "25 hours" },
     ),
   );
 

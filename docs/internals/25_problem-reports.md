@@ -34,7 +34,8 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
 - **TruSphere** (`POST /api/v1/trucode/problem-reports`) owns grouping, the Work item, comments and
   attachments. It learns who reported from the binding, never from the body.
 - **Software Factory** (phase 2–3) is a personal bot on Braden's Mac. It reads Work items and
-  writes comments; it holds no special TruSphere access beyond Braden's own binding.
+  writes comments; it reads with its own read-only service account, never a person's binding
+  ([what it can read](27_tandem-telemetry.md#the-view)).
 
 ## 1. Detection and the pop-up
 

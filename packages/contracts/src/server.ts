@@ -834,6 +834,9 @@ export const ServerSetTelemetryTierInput = Schema.Struct({
 });
 export type ServerSetTelemetryTierInput = typeof ServerSetTelemetryTierInput.Type;
 
+/** True pauses Tandem telemetry for 24 hours by the server's clock; false resumes it now. */
+export const ServerSnoozeTandemTelemetryInput = Schema.Struct({ snoozed: Schema.Boolean });
+
 export const ClientErrorSource = Schema.Literals([
   "window.error",
   "window.unhandledrejection",
@@ -885,6 +888,8 @@ export const ServerObservability = Schema.Struct({
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
   /** This host's telemetry tier and any lock. Absent on servers from before the three tiers. */
   telemetry: Schema.optionalKey(ServerTelemetryStatus),
+  /** True while TruSphere collects Tandem telemetry from this host, snoozed or not. */
+  tandemTelemetry: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
@@ -1417,6 +1422,7 @@ export type ServerConfigProviderStatusDeltasPayload =
 const TelemetryStatusPush = {
   telemetry: Schema.optionalKey(ServerTelemetryStatus),
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  tandemTelemetry: Schema.optionalKey(Schema.Boolean),
 };
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({

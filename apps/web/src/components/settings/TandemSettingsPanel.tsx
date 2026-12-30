@@ -8,14 +8,23 @@ import {
   tandemLiveSessionOnWindows,
   tandemVoiceModePatch,
 } from "@t3tools/client-runtime/tandem-settings";
+import {
+  TANDEM_TELEMETRY_COPY,
+  tandemTelemetryRow,
+  tandemTelemetrySnoozedLabel,
+} from "@t3tools/client-runtime/tandem-telemetry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { useNowMinuteSeconds } from "../../hooks/useNowMinute";
 import { clickFinderStatus } from "../../state/desktopControl";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -72,6 +81,10 @@ export function TandemSettingsPanel() {
     .filter(isTandemEnabled);
   const pill = configs.some(hasTandemPill);
   const inApp = configs.some(drawsTandemInApp);
+  const reports = configs.some(
+    (config) => config?.environment.capabilities.problemReports === true,
+  );
+  const collects = configs.some((config) => config?.observability.tandemTelemetry === true);
   return (
     <SettingsPageContainer>
       {pill ? (
@@ -100,9 +113,10 @@ export function TandemSettingsPanel() {
       <SettingsSection {...subsection("tandem-click-finder")}>
         <ClickFinderRows />
       </SettingsSection>
-      {configs.some((config) => config?.environment.capabilities.problemReports === true) ? (
+      {reports || collects ? (
         <SettingsSection {...subsection("tandem-report")}>
-          <ReportRow />
+          {reports ? <ReportRow /> : null}
+          {collects ? <UsageDataRow /> : null}
         </SettingsSection>
       ) : null}
     </SettingsPageContainer>
@@ -146,6 +160,73 @@ function ReportRow() {
         </div>
       }
     />
+  );
+}
+
+/** Each machine collects for itself, so each one has its own snooze. */
+function UsageDataRow() {
+  const searchableSetting = useSearchableSetting();
+  const { connectedEnvironments } = useSettingsScope();
+  const m = useMessages();
+  const locale = useLocale();
+  const now = useNowMinuteSeconds() * 1000;
+  const machines = connectedEnvironments.flatMap(({ environmentId, label, serverConfig }) => {
+    const row = isTandemEnabled(serverConfig) ? tandemTelemetryRow(serverConfig, now) : null;
+    return row === null ? [] : [{ environmentId, label, snoozedUntil: row.snoozedUntil }];
+  });
+  return (
+    <SettingsRow
+      {...searchableSetting("tandem-usage-data")}
+      description={m(TANDEM_TELEMETRY_COPY.description)}
+      status={machines.map(({ environmentId, label, snoozedUntil }) => {
+        if (snoozedUntil === null) return null;
+        const text = tandemTelemetrySnoozedLabel(snoozedUntil, locale, m);
+        return (
+          <span key={environmentId} className="block tabular-nums">
+            {machines.length === 1 ? text : `${label}: ${text}`}
+          </span>
+        );
+      })}
+      control={
+        <div className="flex flex-wrap justify-end gap-2">
+          {machines.map(({ environmentId, label, snoozedUntil }) => (
+            <SnoozeButton
+              key={environmentId}
+              environmentId={environmentId}
+              label={machines.length === 1 ? null : label}
+              snoozed={snoozedUntil !== null}
+            />
+          ))}
+        </div>
+      }
+    />
+  );
+}
+
+function SnoozeButton({
+  environmentId,
+  label,
+  snoozed,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+  readonly snoozed: boolean;
+}) {
+  const m = useMessages();
+  const allowed = useAtomValue(
+    serverEnvironment.snoozeTandemTelemetry.permissionAtom(environmentId),
+  );
+  const snooze = useAtomCommand(serverEnvironment.snoozeTandemTelemetry, { reportFailure: true });
+  const action = m(snoozed ? TANDEM_TELEMETRY_COPY.resume : TANDEM_TELEMETRY_COPY.snooze);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={!allowed}
+      onClick={() => void snooze({ environmentId, input: { snoozed: !snoozed } })}
+    >
+      {label === null ? action : `${label}: ${action}`}
+    </Button>
   );
 }
 
