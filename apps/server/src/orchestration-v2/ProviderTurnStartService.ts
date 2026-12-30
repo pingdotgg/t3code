@@ -131,7 +131,9 @@ import {
   pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
+  mergeRestartCancelledBackgroundWork,
   restartCancelledBackgroundWorkNote,
+  restartContinuationNote,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
@@ -2050,6 +2052,64 @@ export const layer: Layer.Layer<
           projection.attempts.find(
             (candidate) => candidate.id === earliestCutTurn.run.activeAttemptId,
           )?.startedAt ?? earliestCutTurn.run.startedAt;
+        // A consumed reminder is lost with a dropped request. Keep it on that cut run so a
+        // later restart still owes it, even when the step history has been deleted.
+        const droppedRunIds = new Set(droppedCutTurns.map((dropped) => dropped.run.id));
+        const unreadRuns = projection.runs.map((source) =>
+          droppedRunIds.has(source.id) ? { ...source, restartNoteRead: undefined } : source,
+        );
+        const restoredNotes = droppedCutTurns.flatMap(({ run: source }) => {
+          if (source.restartNoteRead !== true) return [];
+          const existing = source.restartCancelledBackgroundWork ?? [];
+          const work = mergeRestartCancelledBackgroundWork(
+            existing,
+            restartContinuationNote(
+              { ...source, restartNoteRead: undefined },
+              unreadRuns,
+              projection.providerTurns,
+              projection.attempts,
+            ).work,
+          );
+          return work.length === existing.length ? [] : [{ source, work }];
+        });
+        const restoredByRun = new Map(restoredNotes.map(({ source, work }) => [source.id, work]));
+        const restoredRuns = projection.runs.map((source) => {
+          const work = restoredByRun.get(source.id);
+          return work === undefined ? source : { ...source, restartCancelledBackgroundWork: work };
+        });
+        const continuationSource = restoredRuns.find(
+          (source) => source.id === run.restartContinuationOfRunId,
+        );
+        const existingNote =
+          continuationSource === undefined
+            ? []
+            : restartContinuationNote(
+                projection.runs.find((source) => source.id === continuationSource.id)!,
+                projection.runs,
+                projection.providerTurns,
+                projection.attempts,
+              ).work;
+        const missingWork =
+          continuationSource === undefined || isCompactionCommandMessage(message)
+            ? []
+            : mergeRestartCancelledBackgroundWork(
+                existingNote,
+                restartContinuationNote(
+                  continuationSource,
+                  restoredRuns,
+                  projection.providerTurns,
+                  projection.attempts,
+                ).work,
+              ).slice(existingNote.length);
+        const restoredText =
+          missingWork.length === 0
+            ? undefined
+            : `${restartCancelledBackgroundWorkNote(missingWork)}\n\n${message.text}`;
+        const notification = projection.turnItems.find(
+          (item) =>
+            item.type === "notification" &&
+            item.id === idAllocator.derive.userTurnItem({ messageId: message.id }),
+        );
         const settled = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
           runId: run.id,
@@ -2057,6 +2117,51 @@ export const layer: Layer.Layer<
           expectedStatus: "starting",
           whileProviderTurnsStopped: droppedCutTurns.map((dropped) => dropped.turn.id),
           events: [
+            ...(yield* Effect.forEach(restoredNotes, ({ source, work }) =>
+              Effect.map(allocateEventId(), (id) => ({
+                id,
+                type: "run.background-work-cancelled" as const,
+                threadId: projection.thread.id,
+                runId: source.id,
+                providerInstanceId: source.providerInstanceId,
+                occurredAt,
+                payload: { runId: source.id, restartCancelledBackgroundWork: work },
+              })),
+            )),
+            ...(restoredText === undefined
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "message.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: {
+                      ...message,
+                      text: restoredText,
+                      ...(message.notification === undefined
+                        ? {}
+                        : { notification: { ...message.notification, detail: restoredText } }),
+                      updatedAt: occurredAt,
+                    },
+                  },
+                ]),
+            ...(restoredText === undefined || notification?.type !== "notification"
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: notification.nodeId ?? undefined,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: { ...notification, detail: restoredText, updatedAt: occurredAt },
+                  },
+                ]),
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
                 id,
