@@ -26,11 +26,13 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterSearchableThreadRows } from "./threadSearch.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -321,6 +323,19 @@ describe("v2 thread shell lists", () => {
     });
     expect(registry.get(threads.navigationThreadShellsAtom)).toBe(before);
     expect(registry.get(threads.threadShellsAtom)).toHaveLength(3);
+    const childRef = { environmentId, threadId: child.id };
+    const rowOfChild = () =>
+      resolveListedAncestorThreadRef(childRef, registry.get(threads.threadShellsAtom)).threadId;
+    expect(rowOfChild()).toBe(root.id);
+    // A pin gives the child its own row, which is then the one selected.
+    registry.set(snapshotAtom(environmentId), {
+      ...snapshot,
+      threads: [root, { ...child, pinnedAt: root.createdAt }, fork],
+    });
+    const pinnedRows = registry.get(threads.navigationThreadShellsAtom);
+    expect(pinnedRows.map((thread) => thread.id)).toEqual([root.id, child.id, fork.id]);
+    expect(filterSearchableThreadRows(pinnedRows)).toHaveLength(3);
+    expect(rowOfChild()).toBe(child.id);
     lists.length = 0;
     registry.set(snapshotAtom(environmentId), v2ShellSnapshot);
     expect(lists).toEqual([[root.id]]);

@@ -67,10 +67,11 @@ active connections stay manageable without extending the credential's lifetime.
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
   on absence must verify with the family or server first. A `thread.removed` item proves it only
   when marked `deleted`: archiving a thread sends one too. Clients commit a cursor after each
-  delta, so the shell stream sends a live child row only after every row its walk to a listed
-  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
+  delta, so the shell stream sends a live or pinned child row only after every row its walk to a
+  listed ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
   client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
-  authoritative snapshot in place of the child. A resumed stream trusts only the root.
+  authoritative snapshot in place of the child. A resumed stream trusts only the root, and not for
+  a pinned subagent, whose settled root may have been left out while the subagent was idle.
 
 ## Machines that are often offline
 

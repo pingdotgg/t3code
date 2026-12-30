@@ -1263,8 +1263,9 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 
 /**
  * Clients commit a cursor per delta, so a live or pinned child needs its ancestors first.
- * Runs after the live buffer, which can move a parent after its child. On resume we assume
- * the root is present except for pins, which can reveal a child of a trimmed settled root.
+ * Runs after the live buffer, which can move a parent after its child. A resumed stream knows only
+ * rows it sent, and trusts the root unless a pinned subagent needs it: the snapshot that left the
+ * idle subagent out may have left out its settled root too. Side chats always keep their parent.
  */
 export const guardShellChains =
   <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
@@ -1302,7 +1303,8 @@ export const guardShellChains =
                     missing !== undefined &&
                     !state.absent.has(missing) &&
                     (state.complete ||
-                      thread.pinnedAt != null ||
+                      (thread.pinnedAt != null &&
+                        thread.lineage.relationshipToParent === "subagent") ||
                       missing !== thread.lineage.rootThreadId)
                   ) {
                     const snapshot = yield* loadSnapshot;

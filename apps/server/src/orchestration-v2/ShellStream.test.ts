@@ -229,7 +229,7 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
+  it("drops idle children and dormant chains but keeps live and pinned ones and the chains above them", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -251,6 +251,8 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      row("above-pinned", "root"),
+      row("pinned", "above-pinned", { pinnedAt: DateTime.makeUnsafe(0) }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -260,6 +262,8 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "above-pinned",
+      "pinned",
     ]);
   });
 });
@@ -364,6 +368,25 @@ describe("guardShellChains", () => {
         loads: 1,
         sent: ["snapshot@4", "thread.removed", "snapshot@120", "child@121"],
       });
+    }),
+  );
+
+  it.effect("restores a trimmed root for a pinned idle subagent, but not for a side chat", () =>
+    Effect.gen(function* () {
+      const pinned = { ...thread("direct", "root"), pinnedAt: DateTime.makeUnsafe(0) };
+      expect(yield* run([snapshotOf(4, []), updated(pinned, 5), updated(pinned, 121)])).toEqual({
+        loads: 1,
+        sent: ["snapshot@4", "snapshot@120", "direct@121"],
+      });
+      expect(yield* run([updated(pinned, 5), updated(pinned, 121)])).toEqual({
+        loads: 1,
+        sent: ["snapshot@120", "direct@121"],
+      });
+      const sideChat = {
+        ...pinned,
+        lineage: { ...pinned.lineage, relationshipToParent: "fork" as const, sideChat: true },
+      };
+      expect(yield* run([updated(sideChat, 5)])).toEqual({ loads: 0, sent: ["direct@5"] });
     }),
   );
 

@@ -203,7 +203,7 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
   );
 }
 
-// The sidebar already filtered by lineage and pin. Keep those rows in title search.
+// Sidebar rows are already filtered by lineage and pin, so pinned children stay searchable.
 export function filterSearchableThreadRows(threads: readonly EnvironmentThreadShell[]) {
   return filterWithoutMovedCopies(threads, (thread) => thread.delegatedFrom == null);
 }
