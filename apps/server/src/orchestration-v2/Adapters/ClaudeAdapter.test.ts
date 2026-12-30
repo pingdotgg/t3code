@@ -7896,24 +7896,37 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("explains a Claude token override when a turn fails authentication", () =>
-    Effect.gen(function* () {
-      const token = "private-token-fixture";
-      const h = yield* makeClaudeHarness({
-        environment: { CLAUDE_CODE_OAUTH_TOKEN: token },
-      });
-      yield* h.startTurn("Continue.");
-      yield* h.claude.emitAll([
-        F.assistantError("authentication_failed"),
-        F.result({ result: "API Error: 401 Credentials expired.", terminalReason: "api_error" }),
-      ]);
-      const terminal = yield* h.awaitTerminal(1);
-      assert.equal(terminal.status, "failed");
-      if (terminal.status !== "failed") return;
-      assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
-      assert.notInclude(terminal.failure.message, "claude auth login");
-      assert.notInclude(terminal.failure.message, token);
-    }).pipe(Effect.provide(layerAdapterTest)),
+  it.effect.each([
+    { override: "CLAUDE_CODE_OAUTH_TOKEN", extra: {} },
+    { override: "ANTHROPIC_AUTH_TOKEN", extra: { ANTHROPIC_AUTH_TOKEN: "private-bearer-fixture" } },
+    { override: "ANTHROPIC_API_KEY", extra: { ANTHROPIC_API_KEY: "private-key-fixture" } },
+    {
+      override: "CLAUDE_CODE_USE_VERTEX",
+      extra: { CLAUDE_CODE_USE_VERTEX: "1", ANTHROPIC_API_KEY: "private-key-fixture" },
+    },
+  ])(
+    "explains the $override override when a Claude turn fails authentication",
+    ({ override, extra }) =>
+      Effect.gen(function* () {
+        const token = "private-token-fixture";
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CODE_OAUTH_TOKEN: token, ...extra },
+        });
+        yield* h.startTurn("Continue.");
+        yield* h.claude.emitAll([
+          F.assistantError("authentication_failed"),
+          F.result({ result: "API Error: 401 Credentials expired.", terminalReason: "api_error" }),
+        ]);
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.include(terminal.failure.message, override);
+        if (override !== "CLAUDE_CODE_OAUTH_TOKEN") {
+          assert.notInclude(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
+        }
+        assert.notInclude(terminal.failure.message, "claude auth login");
+        assert.notInclude(terminal.failure.message, "private-");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("names an expired Claude login instead of the terminal API error", () =>

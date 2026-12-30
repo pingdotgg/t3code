@@ -262,6 +262,7 @@ import {
   claudeLocalSettingsDirectory,
   claudeOAuthTokenOverrideMessage,
   claudeSignedOutMessage,
+  isClaudeEnvTruthy,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
@@ -397,11 +398,6 @@ const CLAUDE_SESSION_COPY_TIMEOUT = "20 minutes";
 // The SDK's forkSession loads the file with readFile, which Node refuses from 2 GiB, and then
 // reports the session as not found.
 const CLAUDE_FORK_MAX_TRANSCRIPT_BYTES = 2 ** 31 - 1;
-
-// Claude Code's isEnvTruthy.
-function isClaudeEnvTruthy(value: string | undefined): boolean {
-  return value !== undefined && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
 
 function claudeContextWindowUsage(
   autoCompactWindow: string,
