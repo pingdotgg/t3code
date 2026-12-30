@@ -248,7 +248,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;
   const scale = Math.min(
-    Math.max(window.devicePixelRatio || 1, 1),
+    Math.max((table.ownerDocument.defaultView ?? window).devicePixelRatio || 1, 1),
     MAX_SCALE,
     MAX_CANVAS_SIDE / width,
     MAX_CANVAS_SIDE / height,
