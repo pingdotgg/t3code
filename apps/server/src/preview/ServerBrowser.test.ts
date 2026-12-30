@@ -4230,6 +4230,8 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
       const manager = yield* Manager.PreviewManager;
       const events = yield* manager.subscribeEvents;
       yield* Effect.yieldNow;
+      // A client that shows a thread's tabs reads the thread.
+      yield* (yield* ThreadViewers.ThreadViewers).view(scope.thread.threadId);
       // Like a real client, the stream attaches asynchronously after the reveal request arrives.
       yield* Effect.gen(function* () {
         let event;
@@ -4300,6 +4302,42 @@ it.effect("preview_open waits for a desktop tab only while a reader has not decl
       expect(kept.opened.pollUnsafe()).toBeUndefined();
       shownDesktopTabs.add(tabId);
       expect((yield* Fiber.join(kept.opened)).visible).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("preview_open waits for a headless tab only while a reader has not declined it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const threadId = scope.thread.threadId;
+      // The test clock never advances, so this returns only if nothing waits for a viewer.
+      const unread = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: true },
+      });
+      expect(unread.visible).toBe(false);
+      const tabId = PreviewTabId.make(unread.tabId!);
+
+      const reader = {};
+      yield* threadViewers.view(threadId, reader);
+      const events = yield* manager.subscribeEvents;
+      const opened = yield* broker
+        .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input: { open: true } })
+        .pipe(Effect.forkScoped);
+      let event;
+      do event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest);
+      yield* Effect.yieldNow;
+      expect(opened.pollUnsafe()).toBeUndefined();
+      yield* manager.declineReveal(
+        { threadId, tabId, requestId: event.snapshot.revealRequest.id },
+        reader,
+      );
+      expect((yield* Fiber.join(opened)).visible).toBe(false);
     }),
   ).pipe(Effect.provide(layer)),
 );

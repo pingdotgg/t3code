@@ -13,7 +13,7 @@ import { useAppForeground } from "../../lib/appState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { browserTabTitle } from "./browserTabs";
 import { PreviewStreamWebView } from "./PreviewStreamWebView";
-import { useThreadServerBrowserTabs } from "../../state/preview";
+import { usePresentsPreviewThread, useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
 
 const PLAYER_LONG_SIDE = 184;
@@ -57,6 +57,7 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
+  usePresentsPreviewThread(props.environmentId, props.threadId, focused && foreground);
   const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
   const onOpen = props.onOpen;
   const open = () => {

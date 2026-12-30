@@ -5,7 +5,7 @@ import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
-import { useThreadServerBrowserTabs } from "../../state/preview.ts";
+import { usePresentsPreviewThread, useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -52,6 +52,7 @@ export function ThreadBrowserFloat(props: {
   }
   const focused = useIsFocused();
   const foreground = useAppForeground();
+  usePresentsPreviewThread(props.environmentId, props.threadId, focused && foreground);
   const tab = tabs.find((entry) => entry.tabId === tabId) ?? null;
   if (!tab || !focused) return null;
   return (

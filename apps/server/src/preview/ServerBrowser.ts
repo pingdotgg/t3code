@@ -3262,24 +3262,24 @@ const make = Effect.gen(function* () {
                 const remainingMs = Math.max(0, deadlineMs - performance.now());
                 const { promise, resolve } = Promise.withResolvers<void>();
                 tab.onViewerActive = resolve;
-                const viewer = Effect.promise(() => promise);
+                const shown = Effect.raceFirst(
+                  Effect.promise(() => promise),
+                  manager.awaitRevealDeclined(
+                    { threadId: tab.threadId, tabId: tab.tabId, requestId },
+                    (declined) => revealUnwatched(tab.threadId, declined),
+                  ),
+                );
                 if (tab.desktop === null) {
                   await runPromise(
-                    Effect.timeoutOption(viewer, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
+                    Effect.timeoutOption(shown, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
                   );
                 } else {
                   await runPromise(
                     Effect.raceFirst(
-                      viewer,
-                      Effect.raceFirst(
-                        desktopChannel.awaitShown(
-                          tab,
-                          Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
-                        ),
-                        manager.awaitRevealDeclined(
-                          { threadId: tab.threadId, tabId: tab.tabId, requestId },
-                          (declined) => revealUnwatched(tab.threadId, declined),
-                        ),
+                      shown,
+                      desktopChannel.awaitShown(
+                        tab,
+                        Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
                       ),
                     ),
                   );

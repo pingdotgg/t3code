@@ -2,7 +2,10 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
+import {
+  createPreviewEnvironmentAtoms,
+  presentPreviewThread,
+} from "@t3tools/client-runtime/state/preview";
 import { createPreviewTunnelUrlReader } from "@t3tools/client-runtime/state/previewTunnel";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -17,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -123,7 +127,15 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
         get.refresh(listAtom);
         return;
       }
+      const answered = state.sessions.find((session) => session.tabId === event.tabId)
+        ?.revealRequest?.id;
       publish(applyEvent(state, event));
+      if (
+        event.type !== "closed" &&
+        event.type !== "failed" &&
+        event.snapshot.revealRequest?.id !== answered
+      )
+        previewEnvironment.declineUnshownReveals(appAtomRegistry, ref, [event.snapshot]);
     });
     get.mount(listAtom);
     get.mount(eventsAtom);
@@ -142,6 +154,19 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     Atom.withLabel(`nitro-preview-tabs:${threadKey}`),
   );
 });
+
+/** Counts the screen as able to show the thread's browser tabs while `shown` holds. */
+export function usePresentsPreviewThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  shown: boolean,
+): void {
+  // Records the screen where reveal handling, which runs outside React, can read it.
+  useEffect(
+    () => (shown ? presentPreviewThread({ environmentId, threadId }) : undefined),
+    [environmentId, threadId, shown],
+  );
+}
 
 interface ServerBrowserTabs {
   readonly tabs: ReadonlyArray<PreviewSessionSnapshot>;

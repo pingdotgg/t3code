@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { presentPreviewThread } from "@t3tools/client-runtime/state/preview";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewEvent, PreviewListResult } from "@t3tools/contracts/preview";
@@ -110,26 +111,13 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
 
 const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
-// Chats and browser panels that are mounted, per thread. The sync above also follows threads
-// that are on no screen.
-const presentedThreads = new Map<string, number>();
-
-/** Whether a chat or a browser panel of the thread is mounted, so its browser tabs can show. */
-export function isPreviewThreadPresented(threadRef: ScopedThreadRef): boolean {
-  return presentedThreads.has(scopedThreadKey(threadRef));
-}
-
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
   const threadKey = scopedThreadKey(threadRef);
   useAtomValue(previewSessionSyncAtom(threadKey));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the mounted chat or panel where reveal handling, which runs outside React, can read it
   useEffect(() => {
-    presentedThreads.set(threadKey, (presentedThreads.get(threadKey) ?? 0) + 1);
-    return () => {
-      const remaining = (presentedThreads.get(threadKey) ?? 1) - 1;
-      if (remaining > 0) presentedThreads.set(threadKey, remaining);
-      else presentedThreads.delete(threadKey);
-    };
+    const ref = parseScopedThreadKey(threadKey);
+    return ref === null ? undefined : presentPreviewThread(ref);
   }, [threadKey]);
 }
 
