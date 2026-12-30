@@ -88,12 +88,7 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import {
-  CommandId,
-  type EnvironmentId,
-  type MessageId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -287,7 +282,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId, randomUUID } from "~/lib/utils";
+import { newMessageId } from "~/lib/utils";
 import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
@@ -3685,6 +3680,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const canRunShellCommand =
     isServerThread &&
+    !isProviderSubagent &&
     canOperateThread &&
     canOperateTerminal &&
     serverConfig?.environment.capabilities.terminalRun === true;
@@ -3693,7 +3689,6 @@ export default function ChatView(props: ChatViewProps) {
   const runShellCommand = async (command: string, dispatchMode: ComposerDispatchMode) => {
     const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
     const freshArm = readFreshSessionArm(routeThreadKey);
-    const commandId = CommandId.make(randomUUID());
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     if (dispatchMode !== "queue") anchorNewTurn(routeThreadKey, messageId);
@@ -3712,7 +3707,16 @@ export default function ChatView(props: ChatViewProps) {
         ...(dispatchMode === "steer" ? { inputIntent: "steer" } : {}),
       },
     ]);
-    const result = await runTerminalCommand({ environmentId, input: { threadId, command } });
+    const settings = await persistThreadSettingsForNextTurn({
+      threadId,
+      createdAt,
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+    });
+    const result =
+      settings._tag === "Failure"
+        ? settings
+        : await runTerminalCommand({ environmentId, input: { threadId, command } });
     if (result._tag === "Failure") {
       setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== messageId));
       setThreadError(threadId, atomCommandFailureMessage(result, messages));
@@ -3723,21 +3727,23 @@ export default function ChatView(props: ChatViewProps) {
       existing.map((message) => (message.id === messageId ? { ...message, text } : message)),
     );
     const send = async (): Promise<void> => {
+      // Another message may have used the armed session while the command ran.
+      const freshContext =
+        freshArm !== undefined && readFreshSessionArm(routeThreadKey) === freshArm;
       const sent = await startThreadTurn({
         environmentId,
         input: {
           threadId,
-          commandId,
           message: { messageId, role: "user", text, attachments: [] },
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode,
           ...(modelSelection ? { modelSelection } : {}),
-          freshContext: freshArm !== undefined,
+          freshContext,
         },
       });
       if (sent._tag === "Success") {
-        if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
+        if (freshContext) disarmFreshSession(routeThreadKey, freshArm);
         return;
       }
       const failed = toastManager.add({
@@ -3815,6 +3821,7 @@ export default function ChatView(props: ChatViewProps) {
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     onForkLatest,
+    windowsHost: serverConfig?.environment.platform.os === "windows",
     onShellCommand: canRunShellCommand ? runShellCommand : undefined,
     resumeCompactionTokens,
     usageLimitsKey,

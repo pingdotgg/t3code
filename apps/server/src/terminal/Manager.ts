@@ -839,9 +839,10 @@ function commandCandidate(
   { shell, args = [] }: ShellCandidate,
   command: string,
   platform: NodeJS.Platform,
-): ShellCandidate {
+): ShellCandidate | null {
   const name = basenameForPlatform(shell, platform).toLowerCase();
-  if (name === "cmd.exe") return { shell, args: ["/d", "/s", "/c", command] };
+  // node-pty escapes quotes in a way cmd does not read. PowerShell is always another candidate.
+  if (name === "cmd.exe") return null;
   if (/^(?:pwsh|powershell)(?:\.exe)?$/.test(name)) {
     return { shell, args: ["-NoLogo", "-Command", `${POWERSHELL_UTF8_SETUP}; ${command}`] };
   }
@@ -3842,7 +3843,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const spawnResult = yield* trySpawn(
               command === undefined
                 ? shellCandidates
-                : shellCandidates.map((entry) => commandCandidate(entry, command, platform)),
+                : uniqueShellCandidates(
+                    shellCandidates.map((entry) => commandCandidate(entry, command, platform)),
+                  ),
               terminalEnv,
               session,
             );
@@ -5353,9 +5356,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
     const { pid } = session;
     const { history } = snapshotHistory(session, false, COMMAND_OUTPUT_MAX_BYTES);
+    const omitted = session.history.appendedLength > history.length;
+    const log = `\`${historyPath(threadId, terminalId)}\``;
     const transcript = [
       `$ ${command}`,
-      session.history.appendedLength > history.length && "[earlier output omitted]",
+      omitted && "[earlier output omitted]",
       terminalOutputPlainText(history).trimEnd(),
       pid === null && (session.exitSignal || session.exitCode !== 0) && exitStatus(),
     ];
@@ -5364,12 +5369,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       "console",
     ).trimEnd();
     if (pid === null) {
-      yield* withThreadLock(threadId, closeSession(threadId, terminalId, true));
-      return block;
+      yield* withThreadLock(threadId, closeSession(threadId, terminalId, !omitted));
+      return omitted ? `${block}\n\nMore of its output is in ${log}.` : block;
     }
     yield* persistHistory(threadId, terminalId, session.history);
     yield* finishInBackground;
-    return `${block}\n\nStill running as process ${pid}, outside any sandbox of yours. Its output continues in \`${historyPath(threadId, terminalId)}\`, ending with a line such as \`[exit 0]\`. Nothing else will tell you when it ends. Stop it if it should not continue.`;
+    return `${block}\n\nStill running as process ${pid}, outside any sandbox of yours. Its output continues in ${log}, ending with a line such as \`[exit 0]\`. Nothing else will tell you when it ends. Stop it if it should not continue.`;
   });
 
   const closeOnSettle = Effect.fn("terminal.closeOnSettle")(function* (input: {

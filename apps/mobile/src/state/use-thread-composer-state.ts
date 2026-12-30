@@ -103,7 +103,6 @@ import {
   flushComposerDrafts,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
-  sameComposerDraftState,
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
@@ -947,14 +946,20 @@ export function useThreadComposerState(input: {
       draft.context === undefined &&
       serverConfig?.environment.capabilities.terminalRun === true &&
       readEnvironmentScope(thread.environmentId, AuthTerminalOperateScope)
-        ? parseShellCommand(text)
+        ? parseShellCommand(text, serverConfig.environment.platform.os === "windows")
         : null;
-    if (shellCommand) {
+    if (shellCommand === "") return null;
+    // A redirect belongs to the approval it answers; the armed session waits for the next message.
+    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    if (shellCommand !== null) {
+      // Cleared before the wait, so a reopened thread cannot run it again.
+      clearComposerDraftContent(threadKey);
       const result = await runTerminalCommand({
         environmentId: thread.environmentId,
         input: { threadId: thread.id, command: shellCommand },
       });
       if (result._tag === "Failure") {
+        void mergeComposerDraftContent(threadKey, { text, attachments: [] });
         setThreadComposerError(threadKey, atomCommandFailureMessage(result, resolve));
         return null;
       }
@@ -1005,8 +1010,6 @@ export function useThreadComposerState(input: {
         ? null
         : followUpAction;
 
-    // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
@@ -1039,8 +1042,7 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
-    // The draft stays editable while a shell command runs.
-    if (!shellCommand || sameComposerDraftState(getComposerDraftSnapshot(threadKey), draft)) {
+    if (shellCommand === null) {
       clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     }
     if (freshContext) setFreshSessionPending(threadKey, false);

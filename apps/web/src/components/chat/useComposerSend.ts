@@ -286,6 +286,7 @@ interface ComposerSendInput {
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
+  readonly windowsHost: boolean;
   readonly onShellCommand:
     | ((command: string, dispatchMode: ComposerDispatchMode) => Promise<boolean>)
     | undefined;
@@ -390,6 +391,7 @@ export function useComposerSend(input: ComposerSendInput) {
     keepFullHistory,
     freshSessionAvailable,
     onForkLatest,
+    windowsHost,
     onShellCommand,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -1060,9 +1062,10 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     const shellCommand =
       composerHoldsOnlyText && pendingApprovalsRef.current.length === 0
-        ? parseShellCommand(trimmed)
+        ? parseShellCommand(trimmed, windowsHost)
         : null;
-    if (shellCommand && onShellCommand) {
+    if (shellCommand !== null && onShellCommand) {
+      if (shellCommand === "") return;
       clearComposerDraftContent(composerDraftTarget);
       writeToEditor("");
       const ran = await onShellCommand(shellCommand, dispatchMode);

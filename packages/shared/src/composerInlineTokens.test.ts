@@ -21,11 +21,17 @@ describe("parseShellCommand", () => {
     ["!ls -la", "ls -la"],
     [" ! git status\n", "git status"],
     ["!git add [a.ts](src/a.ts) ", "git add src/a.ts"],
-    [`!cat ${serializeComposerFileLink("my docs/it's.md")}`, `cat "my docs/it's.md"`],
+    [`!cat "${serializeComposerFileLink("my docs/a.md")}"`, "cat 'my docs/a.md'"],
     ["!", ""],
     ["![logo](a.png)", null],
   ])("reads %j", (text, command) => {
     expect(parseShellCommand(text)).toBe(command);
+  });
+
+  it("keeps a file name from running code in POSIX shells and PowerShell", () => {
+    const text = `!cat ${serializeComposerFileLink("$(id)';id;'.md")}`;
+    expect(parseShellCommand(text)).toBe("cat '$(id)'\\'';id;'\\''.md'");
+    expect(parseShellCommand(text, true)).toBe("cat '$(id)'';id;''.md'");
   });
 });
 

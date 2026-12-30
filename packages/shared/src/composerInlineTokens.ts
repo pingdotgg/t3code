@@ -452,14 +452,18 @@ export function composerFileLinksToPlainText(text: string, show = fileBasename):
 }
 
 /** The command in `!command`, its `@`-file links as paths; empty for a bare `!`. `![` is an image. */
-export function parseShellCommand(text: string): string | null {
-  const command = /^\s*!(?!\[)([\s\S]*)$/.exec(text)?.[1];
-  return command === undefined
-    ? null
-    : composerFileLinksToPlainText(command.trim(), quoteShellPath);
+export function parseShellCommand(text: string, windows = false): string | null {
+  const command = /^\s*!(?!\[)([\s\S]*)$/.exec(text)?.[1]?.trim();
+  if (command === undefined) return null;
+  // The path brings its own quotes, so quotes typed around a link would end them.
+  const unquoted = command.replace(/(["'])(\[[^\n]*?\]\(\S+?\))\1/g, "$2");
+  return composerFileLinksToPlainText(unquoted, (path) => quoteShellPath(path, windows));
 }
 
-/** Escapes for a POSIX shell. Double quotes also hold a path with spaces in PowerShell and cmd. */
-function quoteShellPath(path: string): string {
-  return /^[\w@%+=:,./-]+$/.test(path) ? path : `"${path.replace(/["$`\\]/g, "\\$&")}"`;
+/** PowerShell also ends a single-quoted string at a curly quote, and escapes one by doubling it. */
+function quoteShellPath(path: string, windows: boolean): string {
+  if (/^[\w+=:./-]+$/.test(path)) return path;
+  return windows
+    ? `'${path.replace(/['\u2018-\u201b]/g, "$&$&")}'`
+    : `'${path.replaceAll("'", `'\\''`)}'`;
 }

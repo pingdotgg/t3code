@@ -1388,9 +1388,12 @@ export const Composer = memo(function Composer(props: {
       sending.length === 0 &&
       records.length === 0 &&
       sendingReviewCommentIds.size === 0
-        ? parseShellCommand(text)
+        ? parseShellCommand(text, local.windowsHost)
         : null;
-    if (shellCommand) {
+    if (shellCommand === "") return;
+    if (shellCommand !== null) {
+      // Cleared before the wait, so a reopened thread cannot run it again.
+      clearDraft();
       const result = await runAtomCommand(
         appAtomRegistry,
         terminalEnvironment.run,
@@ -1398,6 +1401,7 @@ export const Composer = memo(function Composer(props: {
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
+        restoreDraft(text, records);
         setError(atomCommandFailureMessage(result, m));
         return;
       }
