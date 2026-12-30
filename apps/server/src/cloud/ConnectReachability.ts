@@ -153,7 +153,7 @@ export function classifyReachability(
   ) {
     return fail(
       "edge_unreachable",
-      `Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}) times out from this machine.`,
+      `The T3 Code server could not reach Cloudflare on TCP port ${TUNNEL_EDGE_PORT}.`,
       exitNode
         ? `tailscale set --exit-node=   (or allow outbound ${TUNNEL_EDGE_PORT} on that network)`
         : `Allow outbound TCP and UDP port ${TUNNEL_EDGE_PORT}, or turn off the VPN or firewall that blocks it.`,
@@ -170,7 +170,7 @@ export function classifyReachability(
   if (facts.connectorStalled) {
     return fail(
       "connector_not_ready",
-      `cloudflared can reach Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}), but has not connected for over 3 minutes.`,
+      `The T3 Code server reached Cloudflare on TCP port ${TUNNEL_EDGE_PORT}, but cloudflared has not connected for at least 3 minutes.`,
       "Check relay-client.ndjson in T3 Code's logs folder. If it shows no error, check any antivirus or proxy that inspects TLS.",
       "Cloudflare may be rejecting the tunnel, or this machine may be stuck verifying Cloudflare's certificate.",
     );
