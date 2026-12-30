@@ -17,7 +17,7 @@ Decide now, on the words so far, tentative ones included. Never wait for the per
 Actions:
 - start: new work, with a one-line goal in plain words that stands on its own. Two separate requests are two bubbles.
 - add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at.
-- steer: the words contradict what a bubble is doing, so it must stop and do something else. Say what is right now.
+- steer: the words contradict what a bubble is doing, so it must stop and do something else. \`text\` is its whole goal as it is right now, in one line that stands on its own.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
 - pop: the person dropped a bubble's goal. Dropping something without naming it means what they talked about last. Finished work stays while they may still talk about it. Once they ask for something on another subject, pop it in the same answer that starts the new work. Words you ignore are not a new subject.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.

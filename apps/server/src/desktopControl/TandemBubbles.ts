@@ -2,12 +2,15 @@
  * How a bubble gets its thread: an ordinary one in the scratch project, snoozed in the Tandem group,
  * as the pill launches its own. The only place that knows, so a bubble kind of thread can replace it.
  */
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/desktopControl";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,8 +45,15 @@ export type BubbleEvent =
   | {
       readonly kind: "run";
       readonly threadId: ThreadId;
+      readonly runId: RunId;
       readonly status: OrchestrationV2RunStatus;
     };
+
+/** A correction ends the run it replaces as interrupted while the next one waits or already works. */
+export const wasReplaced = (
+  event: Extract<BubbleEvent, { readonly kind: "run" }>,
+  shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
+) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
 const FINISHED =
@@ -79,6 +89,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const scope = yield* Effect.scope;
 
   const failed = (reason: string) => (cause: unknown) => new TandemBubbleError({ reason, cause });
   const shellOf = (threadId: ThreadId) =>
@@ -154,7 +165,7 @@ const make = Effect.gen(function* () {
           commandId,
           projectId,
           title: goal.slice(0, 80),
-          generateTitle: true,
+          generateTitle: false,
           modelSelection,
           runtimeMode: like?.runtimeMode ?? "full-access",
           interactionMode: "default",
@@ -195,12 +206,27 @@ const make = Effect.gen(function* () {
           creationSource: "server",
         });
       });
+      const restarts = restart && shell.activeRunId !== null;
+      // Its message wakes a snoozed thread, and one whose next run waits can't be snoozed again.
+      if (restarts) {
+        yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.threadId === threadId &&
+              event.payload.status === "running" &&
+              event.payload.id !== shell.activeRunId,
+          ),
+          Stream.runHead,
+          Effect.andThen(snooze(threadId)),
+          Effect.ignore,
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+      }
       yield* (
-        restart && shell.activeRunId !== null
-          ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
-          : dispatch("auto")
+        restarts ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto"))) : dispatch("auto")
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
-      yield* snooze(threadId);
+      if (!restarts) yield* snooze(threadId);
     }),
     interrupt,
     end: Effect.fn("TandemBubbles.end")(function* (threadId, reason) {
@@ -218,8 +244,8 @@ const make = Effect.gen(function* () {
     events: orchestrator.streamDomainEvents.pipe(
       Stream.flatMap((event): Stream.Stream<BubbleEvent> => {
         if (event.type === "run.created" || event.type === "run.updated") {
-          const { threadId, status } = event.payload;
-          return Stream.succeed({ kind: "run", threadId, status });
+          const { id: runId, threadId, status } = event.payload;
+          return Stream.succeed({ kind: "run", threadId, runId, status });
         }
         if (
           event.type === "turn-item.updated" &&
@@ -230,10 +256,9 @@ const make = Effect.gen(function* () {
         }
         return Stream.empty;
       }),
-      // A restarted run ends as interrupted while the next one already works.
       Stream.filterEffect((event) =>
         event.kind === "run" && event.status === "interrupted"
-          ? Effect.map(shellOf(event.threadId), (shell) => shell?.activeRunId == null)
+          ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),
       Stream.catchCause(() => Stream.empty),

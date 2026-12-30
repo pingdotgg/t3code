@@ -7,7 +7,7 @@
 import * as NodeUtil from "node:util";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import type { UnsavedChat } from "@t3tools/provider-core/server/driver";
@@ -189,11 +189,16 @@ const speak = Effect.fn("speak")(function* (run: number) {
 
   yield* Queue.take(finished).pipe(
     Effect.flatMap(({ threadId, goal }) =>
-      session
-        .reported(threadId, `I finished: ${goal}. The answer is on your screen.`)
-        .pipe(
-          Effect.andThen(PubSub.publish(events, { kind: "run", threadId, status: "completed" })),
+      session.reported(threadId, `I finished: ${goal}. The answer is on your screen.`).pipe(
+        Effect.andThen(
+          PubSub.publish(events, {
+            kind: "run",
+            threadId,
+            runId: RunId.make("eval"),
+            status: "completed",
+          }),
         ),
+      ),
     ),
     Effect.forever,
     Effect.forkScoped,

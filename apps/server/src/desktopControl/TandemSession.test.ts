@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -135,3 +135,15 @@ it.effect("asks once more when an utterance ends on words the model saw as tenta
     assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|never mind", "never mind|"]);
   }).pipe(Effect.scoped),
 );
+
+it("keeps a corrected bubble at work while its next run waits to start", () => {
+  const [old, next] = [RunId.make("run:old"), RunId.make("run:next")];
+  const ended = {
+    kind: "run",
+    threadId: THREAD,
+    runId: old,
+    status: "interrupted",
+  } as const;
+  assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
+  assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
+});
