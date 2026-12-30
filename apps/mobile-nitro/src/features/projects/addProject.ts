@@ -3,6 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   canCreateProjectInEnvironment,
   findExistingAddProject,
+  findLatestOpenThreadForProject,
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
@@ -29,7 +30,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
@@ -163,6 +164,7 @@ export async function openExistingProject(
   environmentId: EnvironmentId,
   path: string,
   cloneRemoteUrl?: string,
+  prompt?: string,
 ): Promise<boolean> {
   const existing = findExistingAddProject({
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
@@ -196,9 +198,27 @@ export async function openExistingProject(
       ? existing.title
       : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
   );
+  if (!navigation.isFocused()) return true;
+  const routes = navigation.getState().routes;
+  const origin = routes.findLast((route) => !route.name.startsWith("AddProject"))?.name;
+  if (!prompt && origin !== "NewChat" && origin !== "NewChatProject") {
+    const latest = findLatestOpenThreadForProject({
+      threads: appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom),
+      environmentId: existing.environmentId,
+      projectId: existing.id,
+      now: new Date().toISOString(),
+    });
+    if (latest !== null) {
+      const firstAddProject = routes.findIndex((route) => route.name.startsWith("AddProject"));
+      if (firstAddProject > 0) navigation.pop(routes.length - firstAddProject);
+      openAppLink({ kind: "thread", environmentId: latest.environmentId, threadId: latest.id });
+      return true;
+    }
+  }
   openNewChatOnProject(navigation, {
     environmentId: existing.environmentId,
     projectId: existing.id,
+    ...(prompt ? { prompt } : {}),
   });
   return true;
 }

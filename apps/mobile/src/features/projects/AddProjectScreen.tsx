@@ -15,6 +15,7 @@ import {
   buildProjectCreateCommand,
   canCreateProjectInEnvironment,
   findExistingAddProject,
+  findLatestOpenThreadForProject,
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
   getCloneDestinationPath,
@@ -85,7 +86,12 @@ import * as Cause from "effect/Cause";
 import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { cn } from "../../lib/cn";
-import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
+import {
+  readVisibleThreadShells,
+  useProjects,
+  useServerConfigs,
+  waitForProject,
+} from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
@@ -848,6 +854,8 @@ async function draftWithPrompt(
 
 function useOpenExistingProject(environment: EnvironmentOption | null) {
   const m = useMessages();
+  const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
+  const selectDetail = useSelectWorkspaceDetail();
   const openNewTaskDraft = useOpenNewTaskDraft();
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project unarchive",
@@ -890,7 +898,27 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
         ? existing.title
         : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
     );
-    void openNewTaskDraft(
+    if (
+      !prompt &&
+      isActiveRoute(navigation, originRoute) &&
+      navigation.getState()?.routes.findLast((route) => !route.name.startsWith("AddProject"))
+        ?.name !== "NewTaskProject"
+    ) {
+      const latest = findLatestOpenThreadForProject({
+        threads: readVisibleThreadShells(),
+        environmentId: existing.environmentId,
+        projectId: existing.id,
+        now: new Date().toISOString(),
+      });
+      if (latest !== null) {
+        selectDetail({
+          name: "Thread",
+          params: { environmentId: latest.environmentId, threadId: latest.id },
+        });
+        return true;
+      }
+    }
+    await openNewTaskDraft(
       {
         environmentId: existing.environmentId,
         projectId: existing.id,

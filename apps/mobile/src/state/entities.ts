@@ -81,6 +81,10 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
+export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+}
+
 // Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
 const destinationThreadShellsAtom = quietThreadShellList(
   environmentThreadShells.visibleThreadShellsAtom,

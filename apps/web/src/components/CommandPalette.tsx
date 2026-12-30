@@ -29,6 +29,7 @@ import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   addProjectRemoteSourceProvider,
+  findLatestOpenThreadForProject,
   sortAddProjectProviderSources,
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
@@ -197,7 +198,7 @@ import {
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
-import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   cn,
@@ -1034,23 +1035,23 @@ function OpenCommandPaletteDialog(props: {
       : null;
     const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-    const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
-    );
     const latestThread = groupedProjectKeys
       ? (sortThreads(
-          openableThreads.filter(
+          filterSearchableThreads(readVisibleThreadShells()).filter(
             (thread) =>
-              thread.archivedAt === null &&
+              thread.settledOverride !== "settled" &&
+              !effectiveSnoozed(thread, { now }) &&
               groupedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
           ),
           clientSettings.sidebarThreadSortOrder,
         )[0] ?? null)
-      : getLatestThreadForProject(
-          openableThreads.filter((thread) => thread.environmentId === project.environmentId),
-          project.id,
-          clientSettings.sidebarThreadSortOrder,
-        );
+      : findLatestOpenThreadForProject({
+          threads: readVisibleThreadShells(),
+          environmentId: project.environmentId,
+          projectId: project.id,
+          now,
+          sortOrder: clientSettings.sidebarThreadSortOrder,
+        });
     if (latestThread) {
       await navigate({
         to: "/$environmentId/$threadId",
@@ -2401,14 +2402,14 @@ function OpenCommandPaletteDialog(props: {
         closeProjectView();
         return;
       }
-      const latestThread = getLatestThreadForProject(
-        filterSearchableThreads(readVisibleThreadShells()).filter(
-          (thread) => thread.environmentId === existing.environmentId,
-        ),
-        existing.id,
-        clientSettings.sidebarThreadSortOrder,
-      );
-      if (latestThread && latestThread.settledOverride !== "settled") {
+      const latestThread = findLatestOpenThreadForProject({
+        threads: readVisibleThreadShells(),
+        environmentId: existing.environmentId,
+        projectId: existing.id,
+        now: new Date().toISOString(),
+        sortOrder: clientSettings.sidebarThreadSortOrder,
+      });
+      if (latestThread) {
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(

@@ -3,7 +3,7 @@ import type { CommandId, EnvironmentId, ProjectId } from "@t3tools/contracts/bas
 import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
 import type { ProjectMutation, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerSettings, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import {
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
@@ -41,7 +41,10 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
-import type { EnvironmentProject } from "../state/models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "../state/models.ts";
+import { filterSearchableThreads } from "../state/threadSearch.ts";
+import { effectiveSnoozed, type ThreadSnoozeShell } from "../state/threadSettled.ts";
+import { getLatestThreadForProject, type ThreadSortInput } from "../state/threadSort.ts";
 import {
   readHostCredentialSettings,
   sourceControlClients,
@@ -533,6 +536,32 @@ export function findExistingAddProject(input: {
       input.projects.filter((project) => project.environmentId === input.environmentId),
       input.path,
     ) ?? null
+  );
+}
+
+export function findLatestOpenThreadForProject<
+  T extends Parameters<typeof filterSearchableThreads>[0][number] &
+    ThreadSnoozeShell &
+    ThreadSortInput & {
+      readonly projectId: ProjectId;
+      readonly settledOverride?: EnvironmentThreadShell["settledOverride"];
+    },
+>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly now: string;
+  readonly sortOrder?: SidebarThreadSortOrder;
+}): T | null {
+  return getLatestThreadForProject(
+    filterSearchableThreads(input.threads).filter(
+      (thread) =>
+        thread.environmentId === input.environmentId &&
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now: input.now }),
+    ),
+    input.projectId,
+    input.sortOrder ?? "updated_at",
   );
 }
 

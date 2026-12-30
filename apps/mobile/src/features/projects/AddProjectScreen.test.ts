@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
     workspaceRoot: string;
     repositoryIdentity?: { canonicalKey: string };
   }[],
+  threads: [] as unknown[],
+  retargetSavedNewTaskDraft: vi.fn(async () => false),
   cloneDestinations: [] as string[],
   createResult: null as Promise<unknown> | null,
   createNewResult: null as Promise<unknown> | null,
@@ -112,6 +114,7 @@ vi.mock("../../state/session", () => ({
   readEnvironmentScope: (_environmentId: string, scope: string) => state.scopes.has(scope),
 }));
 vi.mock("../../state/entities", () => ({
+  readVisibleThreadShells: () => state.threads,
   useProjects: () => state.existingProjects,
   waitForProject: state.waitForProject,
   useServerConfigs: () =>
@@ -191,6 +194,7 @@ vi.mock("../../state/projects", () => ({
 vi.mock("../../state/use-composer-drafts", () => ({
   waitForComposerDraftsLoaded: async () => {},
   createNewTaskDraft: () => "prompt-draft",
+  retargetSavedNewTaskDraft: state.retargetSavedNewTaskDraft,
   setComposerDraftText: () => {},
 }));
 
@@ -446,6 +450,10 @@ describe("local project navigation", () => {
     state.scopes = new Set([AuthOrchestrationOperateScope]);
     state.baseDirectory = baseDirectory;
     state.projects = [];
+    state.existingProjects = [];
+    state.threads = [];
+    state.retargetSavedNewTaskDraft.mockReset();
+    state.retargetSavedNewTaskDraft.mockResolvedValue(false);
     state.dispatch.mockReset();
     state.alert.mockReset();
     state.waitForProject.mockReset();
@@ -490,4 +498,196 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+
+  it("skips newer settled and future-snoozed threads when re-adding an existing folder", async () => {
+    setup();
+    state.existingProjects = [
+      {
+        environmentId: "environment",
+        id: "project",
+        title: "t3-mobile-audit-fixture",
+        workspaceRoot: "/tmp/t3-mobile-audit-fixture",
+      },
+    ];
+    state.threads = [
+      {
+        id: "open-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "open-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-02T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-02T00:00:00.000Z",
+        settledOverride: null,
+        snoozedUntil: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+      {
+        id: "settled-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "settled-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-05T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-05T00:00:00.000Z",
+        settledOverride: "settled",
+        snoozedUntil: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+      {
+        id: "snoozed-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "snoozed-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-06T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+        settledOverride: null,
+        snoozedUntil: "2999-01-01T00:00:00.000Z",
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+    ];
+    const navigation = mountProjectFlow(false, false, false);
+    const submitExisting = findAction(
+      renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
+      "Add project",
+    );
+    if (!submitExisting) throw new Error("Add project action missing");
+    await submitExisting();
+    expect(navigation.getState().routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+    expect(navigation.getState().routes[1]?.params).toEqual({
+      environmentId: "environment",
+      threadId: "open-thread",
+    });
+  });
+
+  it("opens a new task draft when re-adding an existing folder whose threads are all parked", async () => {
+    setup();
+    state.existingProjects = [
+      {
+        environmentId: "environment",
+        id: "project",
+        title: "t3-mobile-audit-fixture",
+        workspaceRoot: "/tmp/t3-mobile-audit-fixture",
+      },
+    ];
+    state.threads = [
+      {
+        id: "settled-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "settled-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-05T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-05T00:00:00.000Z",
+        settledOverride: "settled",
+        snoozedUntil: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+      {
+        id: "snoozed-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "snoozed-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-06T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+        settledOverride: null,
+        snoozedUntil: "2999-01-01T00:00:00.000Z",
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+    ];
+    const navigation = mountProjectFlow(false, false, false);
+    const submitExisting = findAction(
+      renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
+      "Add project",
+    );
+    if (!submitExisting) throw new Error("Add project action missing");
+    await submitExisting();
+    expect(navigation.getState().routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+    expect(navigation.getState().routes[1]?.params).toEqual({
+      draft: {
+        environmentId: "environment",
+        projectId: "project",
+        title: "t3-mobile-audit-fixture",
+      },
+    });
+  });
+
+  it("keeps the new task draft when re-adding an existing folder from NewTaskProject without a saved draft", async () => {
+    setup();
+    state.existingProjects = [
+      {
+        environmentId: "environment",
+        id: "project",
+        title: "t3-mobile-audit-fixture",
+        workspaceRoot: "/tmp/t3-mobile-audit-fixture",
+      },
+    ];
+    state.threads = [
+      {
+        id: "open-thread",
+        environmentId: "environment",
+        projectId: "project",
+        archivedAt: null,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: "open-thread",
+        },
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-03-02T00:00:00.000Z",
+        latestUserMessageAt: "2026-03-02T00:00:00.000Z",
+        settledOverride: null,
+        snoozedUntil: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+      },
+    ];
+    const navigation = mountProjectFlow(false, true, false);
+    const submitExisting = findAction(
+      renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
+      "Add project",
+    );
+    if (!submitExisting) throw new Error("Add project action missing");
+    await submitExisting();
+    expect(navigation.getState().routes.map((route) => route.name)).toEqual(["Home", "Thread"]);
+    expect(navigation.getState().routes[1]?.params).toEqual({
+      draft: {
+        environmentId: "environment",
+        projectId: "project",
+        title: "t3-mobile-audit-fixture",
+      },
+    });
+  });
 });

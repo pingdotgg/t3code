@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type SourceControlDiscoveryResult,
   SourceControlProviderKind,
@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 
 import {
   findExistingAddProject,
+  findLatestOpenThreadForProject,
   getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
@@ -395,6 +396,121 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("findLatestOpenThreadForProject", () => {
+  const env = EnvironmentId.make("env-a");
+  const otherEnv = EnvironmentId.make("env-b");
+  const projectId = ProjectId.make("project-a");
+  const now = "2026-12-30T12:00:00.000Z";
+  const makeThread = (
+    id: string,
+    overrides: Partial<{
+      environmentId: EnvironmentId;
+      projectId: ProjectId;
+      latestUserMessageAt: string;
+      settledOverride: "settled" | "active" | null;
+      snoozedUntil: string | null;
+      archivedAt: string | null;
+      hasPendingApprovals: boolean;
+    }> = {},
+  ) => {
+    const threadId = ThreadId.make(id);
+    return {
+      id: threadId,
+      environmentId: overrides.environmentId ?? env,
+      projectId: overrides.projectId ?? projectId,
+      archivedAt: overrides.archivedAt ?? null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+      },
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: overrides.latestUserMessageAt ?? "2026-03-01T00:00:00.000Z",
+      latestUserMessageAt: overrides.latestUserMessageAt ?? "2026-03-01T00:00:00.000Z",
+      settledOverride: overrides.settledOverride ?? null,
+      snoozedUntil: overrides.snoozedUntil ?? null,
+      hasPendingApprovals: overrides.hasPendingApprovals ?? false,
+      hasPendingUserInput: false,
+    };
+  };
+
+  it("skips newer settled and future-snoozed threads and selects the latest open thread", () => {
+    const result = findLatestOpenThreadForProject({
+      threads: [
+        makeThread("open-thread", { latestUserMessageAt: "2026-03-02T00:00:00.000Z" }),
+        makeThread("settled-thread", {
+          latestUserMessageAt: "2026-03-05T00:00:00.000Z",
+          settledOverride: "settled",
+        }),
+        makeThread("snoozed-thread", {
+          latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+          snoozedUntil: "2999-01-01T00:00:00.000Z",
+        }),
+        makeThread("other-env-thread", {
+          environmentId: otherEnv,
+          latestUserMessageAt: "2026-03-07T00:00:00.000Z",
+        }),
+      ],
+      environmentId: env,
+      projectId,
+      now,
+    });
+
+    expect(result?.id).toBe("open-thread");
+  });
+
+  it("selects a thread whose snooze has elapsed or that raised a hand while snoozed", () => {
+    const elapsed = findLatestOpenThreadForProject({
+      threads: [
+        makeThread("older-open", { latestUserMessageAt: "2026-03-02T00:00:00.000Z" }),
+        makeThread("woke-snoozed", {
+          latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+          snoozedUntil: "2026-12-30T11:00:00.000Z",
+        }),
+      ],
+      environmentId: env,
+      projectId,
+      now,
+    });
+    expect(elapsed?.id).toBe("woke-snoozed");
+
+    const handRaised = findLatestOpenThreadForProject({
+      threads: [
+        makeThread("older-open", { latestUserMessageAt: "2026-03-02T00:00:00.000Z" }),
+        makeThread("approval-woke", {
+          latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+          snoozedUntil: "2999-01-01T00:00:00.000Z",
+          hasPendingApprovals: true,
+        }),
+      ],
+      environmentId: env,
+      projectId,
+      now,
+    });
+    expect(handRaised?.id).toBe("approval-woke");
+  });
+
+  it("returns null when all project threads are settled or future-snoozed", () => {
+    const result = findLatestOpenThreadForProject({
+      threads: [
+        makeThread("settled-thread", {
+          latestUserMessageAt: "2026-03-05T00:00:00.000Z",
+          settledOverride: "settled",
+        }),
+        makeThread("snoozed-thread", {
+          latestUserMessageAt: "2026-03-06T00:00:00.000Z",
+          snoozedUntil: "2999-01-01T00:00:00.000Z",
+        }),
+      ],
+      environmentId: env,
+      projectId,
+      now,
+    });
+
+    expect(result).toBeNull();
   });
 });
 
