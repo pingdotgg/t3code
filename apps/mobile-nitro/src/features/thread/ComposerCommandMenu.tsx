@@ -1,3 +1,4 @@
+import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -203,10 +204,7 @@ type CommandItem =
 export type ComposerMenuEdit = (
   trigger: ComposerTrigger,
   replacement: string,
-  options?: {
-    readonly expectedDraftKey?: string;
-    readonly trailingBoundary?: boolean | { readonly code?: boolean };
-  },
+  expectedDraftKey?: string,
 ) => boolean;
 /** Replaces the open trigger once its results settled, unless an edit came first. */
 export type ComposerMenuSettle = (from: ComposerTrigger, to: ComposerTrigger | null) => void;
@@ -498,15 +496,16 @@ function modelItems(
   }));
 }
 
-function replacementFor(item: CommandItem): string {
+function replacementFor(item: CommandItem, draft: string, rangeEnd: number): string {
   switch (item.type) {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
     case "thread":
     case "environment":
     case "pull-request":
-    case "path":
       return "";
+    case "path":
+      return `${serializeComposerFileLink(item.path)}${trailingBoundary(draft, rangeEnd, { code: false })}`;
     case "skill":
       return `$${item.skill.name} `;
     case "provider-slash-command":
@@ -1020,7 +1019,8 @@ function MenuPopover(props: {
       );
       return;
     }
-    props.onEdit(trigger, formatComposerContextReference(record), { trailingBoundary: true });
+    const suffix = trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd);
+    props.onEdit(trigger, `${formatComposerContextReference(record)}${suffix}`);
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
@@ -1045,11 +1045,6 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
-      case "path":
-        props.onEdit(trigger, serializeComposerFileLink(item.path), {
-          trailingBoundary: { code: false },
-        });
-        return;
       case "skill":
         if (props.expandsSkillText) {
           props.onExpandSkill(trigger, item.skill.path);
@@ -1067,7 +1062,7 @@ function MenuPopover(props: {
           readDraftAttachments(draftKey).length === 0 &&
           !draftImportsPending(draftKey) &&
           composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
-          props.onEdit(trigger, "", { expectedDraftKey: draftKey }),
+          props.onEdit(trigger, "", draftKey),
       );
       return;
     }
@@ -1075,7 +1070,8 @@ function MenuPopover(props: {
       if (props.onEdit(trigger, "")) props.onAddSecret?.();
       return;
     }
-    props.onEdit(trigger, replacementFor(item));
+    const draft = readComposerDraft(props.draftKey).text;
+    props.onEdit(trigger, replacementFor(item, draft, trigger.rangeEnd));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);

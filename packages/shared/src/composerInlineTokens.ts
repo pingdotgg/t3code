@@ -74,8 +74,7 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
-// Closing emphasis markers (`*`, `**`, `~~`) confirm a file link at end-of-text or before
-// punctuation or CJK, matching the CommonMark flanking rule that lets them close after `)`.
+// Closing `*`/`**`/`~~` confirms a link at EOF or before punctuation/CJK (CommonMark flanking).
 const FILE_LINK_CLOSING_EMPHASIS_BOUNDARY = String.raw`(?:\*+(?!\*)|~~(?!~))(?:$|\s|(?!\uFFFC)[\p{P}\p{S}]|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF])`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,

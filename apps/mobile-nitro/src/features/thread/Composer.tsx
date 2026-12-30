@@ -874,10 +874,10 @@ export const Composer = memo(function Composer(props: {
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement, options) => {
+    latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
       if (
-        options?.expectedDraftKey !== undefined &&
-        (draftKey !== options.expectedDraftKey ||
+        expectedDraftKey !== undefined &&
+        (draftKey !== expectedDraftKey ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -892,18 +892,11 @@ export const Composer = memo(function Composer(props: {
           ))
       )
         return false;
-      const text = options?.trailingBoundary
-        ? `${replacement}${trailingBoundary(
-            draftRef.current,
-            menuTrigger.rangeEnd,
-            options.trailingBoundary === true ? undefined : options.trailingBoundary,
-          )}`
-        : replacement;
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
         menuTrigger.rangeEnd,
-        text,
+        replacement,
       );
       replaceDraft(result.text, result.cursor);
       return true;
@@ -1753,8 +1746,7 @@ export const Composer = memo(function Composer(props: {
     const current = draftRef.current;
     const range = selection.current ?? { start: current.length, end: current.length };
     const prefix = leadingBoundary(current, range.start);
-    const suffix = trailingBoundary(current, range.end);
-    const inserted = `${prefix}${serializeAssistantCitation(citation)}${suffix}`;
+    const inserted = `${prefix}${serializeAssistantCitation(citation)}${trailingBoundary(current, range.end)}`;
     const next = current.slice(0, range.start) + inserted + current.slice(range.end);
     if (!assistantCitationDraftWithinLimit(next)) {
       void showAlert(

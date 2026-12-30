@@ -125,28 +125,17 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
-export function trailingBoundary(
-  prompt: string,
-  end: number,
-  options?: { readonly code?: boolean },
-): "" | " " {
+export function trailingBoundary(prompt: string, end: number, options?: { code?: boolean }) {
   const delimiter = prompt[end] ?? "";
-  if (!STYLED_DELIMITER.test(delimiter)) return " ";
-  if (delimiter === "`" && options?.code === false) return " ";
+  if (!STYLED_DELIMITER.test(delimiter) || (delimiter === "`" && options?.code === false))
+    return " ";
   const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
   const lineEnd = prompt.indexOf("\n", end);
   const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
-  const at = end - lineStart;
-  if (!inlineMarkdownClosingDelimiters(line).has(at)) return " ";
-  let runEnd = at;
-  while (line[runEnd] === delimiter) runEnd += 1;
-  if (
-    delimiter !== "`" &&
-    !flanksPunctuation(Array.from(line.slice(runEnd, runEnd + 2))[0] ?? "")
-  ) {
-    return " ";
-  }
-  return isInsideMarkdownCode(prompt, lineStart) ? " " : "";
+  return inlineMarkdownClosingDelimiters(line).has(end - lineStart) &&
+    !isInsideMarkdownCode(prompt, lineStart)
+    ? ""
+    : " ";
 }
 
 export function inlineContextReferenceReplacement(

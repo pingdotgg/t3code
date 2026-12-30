@@ -2908,9 +2908,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const shell = readThreadShell(item.thread);
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
-      const replacement = `${formatInlineContextReference(
-        threadContextReference(record),
-      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const replacement = `${formatInlineContextReference(threadContextReference(record))}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2946,9 +2944,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
-      const replacement = `${formatInlineContextReference(
-        environmentContextReference(record),
-      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const replacement = `${formatInlineContextReference(environmentContextReference(record))}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3751,11 +3747,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : continuesOnNewLine
         ? "\n"
         : "";
-    const trimmed =
-      options?.ensureLeadingBoundary &&
-      text.endsWith(" ") &&
-      trailingBoundary(prompt, cursor) === "";
-    if (trimmed) text = text.slice(0, -1);
+    if (options?.ensureLeadingBoundary && text.endsWith(" ") && !trailingBoundary(prompt, cursor)) {
+      text = text.slice(0, -1);
+    }
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
@@ -3766,7 +3760,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             citationComment: {
               start: cursor + boundary.length,
               sourceAnchor: options.citationComment.sourceAnchor,
-              insertedSpaces: { before: boundary !== "", after: !trimmed && rangeEnd === cursor },
+              insertedSpaces: {
+                before: boundary !== "",
+                after: text.endsWith(" ") && rangeEnd === cursor,
+              },
             },
             focusEditorAfterReplace: false,
           }
@@ -3889,13 +3886,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
+    const joined = paths
+      .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
+      .join(" ");
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
-    const text = `${paths
-      .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
-      .join(
-        " ",
-      )}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end, { code: false })}`;
+    const text = `${joined}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end, { code: false })}`;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
@@ -4559,11 +4555,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canOperateThread &&
         !activePendingIsResponding &&
         activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
+      const refs = records
+        .map((record) => formatInlineContextReference(threadContextReference(record)))
+        .join(" ");
       const snapshot = readComposerSnapshotStable();
       const cursor = snapshot.expandedCursor;
-      const text = `${records
-        .map((record) => formatInlineContextReference(threadContextReference(record)))
-        .join(" ")}${trailingBoundary(snapshot.value, cursor)}`;
+      const text = `${refs}${trailingBoundary(snapshot.value, cursor)}`;
       const inserted =
         canAnswer &&
         applyPromptReplacementStable(
