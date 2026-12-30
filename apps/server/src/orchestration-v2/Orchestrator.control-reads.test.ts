@@ -5254,6 +5254,156 @@ it.effect("keeps a used side chat without reading its history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "a delegated task names the model that took it over, also after a later follow-up",
+  () => {
+    const other = { instanceId: ProviderInstanceId.make("claude"), model: "claude-haiku-5-5" };
+    const otherDriver = ProviderDriverKind.make("claudeAgent");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:takeover-parent");
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-takeover-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:takeover"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = (threadId: ThreadId, name: string, selection: typeof modelSelection) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`send-${name}`),
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          text: name,
+          attachments: [],
+          modelSelection: selection,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* send(parentThreadId, "takeover-parent", modelSelection);
+      const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-takeover"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Do the work",
+        completionWake: "always",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const original = (yield* projections.getThreadRecords(parentThreadId, ["subagents"]))
+        .subagents[0]!;
+      const childThreadId = original.childThreadId!;
+      const runs = projections
+        .getThreadRecords(childThreadId, ["runs"])
+        .pipe(Effect.map((child) => child.runs));
+      const complete = (run: OrchestrationV2Run) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:takeover:complete:${run.id}`),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      const itemUpdate = (
+        matches: (item: { providerInstanceId: string; status: string }) => boolean,
+      ) =>
+        orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "turn-item.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "subagent" &&
+                event.payload.subagentId === original.id &&
+                matches(event.payload),
+            ),
+            Stream.runHead,
+          );
+      const recorded = projections
+        .getThreadRecords(parentThreadId, ["subagents", "turnItems"])
+        .pipe(
+          Effect.map(({ subagents, turnItems }) => {
+            const task = subagents.find(({ id }) => id === original.id)!;
+            const item = turnItems.find(
+              (candidate) => candidate.type === "subagent" && candidate.subagentId === original.id,
+            )!;
+            return {
+              task: [task.status, task.driver, task.providerInstanceId, task.model],
+              selection: task.modelSelection,
+              item: item.type === "subagent" ? [item.driver, item.providerInstanceId] : [],
+            };
+          }),
+        );
+
+      const [first] = yield* runs;
+      yield* send(childThreadId, "takeover-queued", other);
+      assert.equal(
+        (yield* recorded).task[2],
+        instanceId,
+        "a queued message has not taken over yet",
+      );
+
+      yield* complete(first!);
+      yield* itemUpdate((item) => item.providerInstanceId === other.instanceId);
+      assert.deepEqual(yield* recorded, {
+        task: ["running", otherDriver, other.instanceId, other.model],
+        selection: other,
+        item: [otherDriver, other.instanceId],
+      });
+
+      yield* complete((yield* runs).find((run) => run.providerInstanceId === other.instanceId)!);
+      yield* itemUpdate((item) => item.status === "completed");
+      yield* send(childThreadId, "takeover-follow-up", modelSelection);
+      const { subagents } = yield* projections.getThreadRecords(parentThreadId, ["subagents"]);
+      assert.equal(
+        subagents.find(({ id }) => id !== original.id)?.providerInstanceId,
+        instanceId,
+        "the follow-up is its own task",
+      );
+      assert.deepEqual(yield* recorded, {
+        task: ["completed", otherDriver, other.instanceId, other.model],
+        selection: other,
+        item: [otherDriver, other.instanceId],
+      });
+    }).pipe(
+      Effect.provide(
+        makeTestLayer(undefined, adapter, {
+          ...adapter,
+          instanceId: other.instanceId,
+          driver: otherDriver,
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("a wake reads a delegated child's history only to join an open follow-up", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

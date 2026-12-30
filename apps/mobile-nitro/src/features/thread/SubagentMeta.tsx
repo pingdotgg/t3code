@@ -9,6 +9,10 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  runningRemoteChildRef,
+  withCurrentSubagentModel,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -38,6 +42,7 @@ type MetaSubagent = Pick<
   "threadId" | "childThreadId" | "model" | "modelSelection" | "providerInstanceId" | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly origin?: OrchestrationV2Subagent["origin"] | undefined;
 };
 
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
@@ -236,6 +241,26 @@ export function useSubagentProvider(
   };
 }
 
+const selectModelSelection = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection;
+const selectInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+
+/** The provider instance that works on a task; see runningRemoteChildRef. */
+export function useCurrentSubagentInstanceId(
+  subagent: Pick<OrchestrationV2Subagent, "providerInstanceId" | "remoteChild" | "status">,
+): ProviderInstanceId {
+  const childRef = runningRemoteChildRef(subagent);
+  return (
+    useAtomValue(
+      childRef === null
+        ? NO_THREAD_SHELL_ATOM
+        : environmentThreadShells.quietThreadShellAtom(childRef),
+      selectInstanceId,
+    ) ?? subagent.providerInstanceId
+  );
+}
+
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
 export function SubagentProviderMark(props: {
@@ -323,10 +348,25 @@ function RemoteSubagentMetadataSegments(
   },
 ) {
   const { environmentId, ...rest } = props;
+  const { remoteChild } = props.subagent;
+  const childRef = remoteChild
+    ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+    : null;
+  const modelSelection = useAtomValue(
+    childRef === null
+      ? NO_THREAD_SHELL_ATOM
+      : environmentThreadShells.quietThreadShellAtom(childRef),
+    selectModelSelection,
+  );
+  const subagent = withCurrentSubagentModel(
+    props.subagent,
+    modelSelection === null ? null : { modelSelection },
+  );
   return (
     <ResolvedSubagentMetadataSegments
       {...rest}
-      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
+      subagent={subagent}
+      subagentProvider={useSubagentProvider(environmentId, subagent)}
     />
   );
 }

@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
 
+import { scopeThreadRef } from "../environment/scoped.ts";
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
 import {
@@ -375,6 +377,49 @@ export function reconcileProjectedSubagentWithShell(
     completedAt: timing.completedAt,
     updatedAt: timing.updatedAt ?? subagent.updatedAt,
     result: null,
+  };
+}
+
+/**
+ * The linked environment's thread that works on a task now. Its server tells this one which model
+ * ran only once the task ends, so until then a model switch there shows only in that thread.
+ */
+export function runningRemoteChildRef(
+  task: Pick<Subagent, "remoteChild"> & { readonly status: OrchestrationV2TurnItemStatus },
+): ScopedThreadRef | null {
+  const { remoteChild, status } = task;
+  if (remoteChild === undefined || status === "pending" || !isOrchestrationV2WorkActive(status)) {
+    return null;
+  }
+  return scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
+}
+
+/**
+ * A subagent with the model its thread uses now. The task records the model it was delegated with,
+ * and an app-owned child can be switched to another one. A native child's selection is only
+ * inherited from its parent, so its own record wins.
+ */
+export function withCurrentSubagentModel<
+  Agent extends Pick<Subagent, "providerInstanceId"> &
+    Partial<Pick<Subagent, "origin" | "model" | "modelSelection" | "executedModel">>,
+>(
+  subagent: Agent,
+  childShell: Pick<OrchestrationV2ThreadShell, "modelSelection"> | null | undefined,
+): Agent {
+  const selection = childShell?.modelSelection;
+  if (subagent.origin !== "app_owned" || selection === undefined) return subagent;
+  if (
+    selection.instanceId === subagent.providerInstanceId &&
+    selection.model === (subagent.modelSelection?.model ?? subagent.model)
+  ) {
+    return { ...subagent, modelSelection: selection };
+  }
+  return {
+    ...subagent,
+    providerInstanceId: selection.instanceId,
+    model: selection.model,
+    modelSelection: selection,
+    executedModel: undefined,
   };
 }
 
@@ -838,7 +883,12 @@ export function deriveThreadSubagentsOverview(input: {
           ? null
           : (workflowGroupsById.get(projected.id) ?? null);
     const reconciled =
-      projected === null ? null : reconcileProjectedSubagentWithShell(projected, childShell);
+      projected === null
+        ? null
+        : withCurrentSubagentModel(
+            reconcileProjectedSubagentWithShell(projected, childShell),
+            childShell,
+          );
     const status = workflowGroup
       ? normalizeSubagentStatus(workflowGroup.workflow.status)
       : reconciled !== null

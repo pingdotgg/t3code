@@ -4,8 +4,13 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  runningRemoteChildRef,
+  withCurrentSubagentModel,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -22,7 +27,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
-import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProject,
+  useQuietThreadShell,
+  useQuietThreadShellSelector,
+} from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
@@ -41,6 +51,7 @@ type SubagentRowSubagent = Pick<
   | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly origin?: OrchestrationV2Subagent["origin"] | undefined;
 };
 
 export function SubagentRow(props: {
@@ -205,6 +216,19 @@ export function useSubagentProvider(
   };
 }
 
+const selectModelSelection = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection;
+const selectInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+
+/** The provider instance that works on a task; see runningRemoteChildRef. */
+export function useCurrentSubagentInstanceId(
+  subagent: Pick<OrchestrationV2Subagent, "providerInstanceId" | "remoteChild" | "status">,
+): ProviderInstanceId {
+  const childRef = runningRemoteChildRef(subagent);
+  return useQuietThreadShellSelector(childRef, selectInstanceId) ?? subagent.providerInstanceId;
+}
+
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
 
 export function SubagentProviderMark(props: {
@@ -292,10 +316,20 @@ function RemoteSubagentMetadataSegments(
   },
 ) {
   const { environmentId, ...rest } = props;
+  const { remoteChild } = props.subagent;
+  const childRef = remoteChild
+    ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+    : null;
+  const modelSelection = useQuietThreadShellSelector(childRef, selectModelSelection);
+  const subagent = withCurrentSubagentModel(
+    props.subagent,
+    modelSelection === null ? null : { modelSelection },
+  );
   return (
     <ResolvedSubagentMetadataSegments
       {...rest}
-      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
+      subagent={subagent}
+      subagentProvider={useSubagentProvider(environmentId, subagent)}
     />
   );
 }

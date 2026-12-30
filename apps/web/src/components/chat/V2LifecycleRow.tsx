@@ -5,7 +5,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
-import { useThreadShell, useProject } from "../../state/entities";
+import { useProject, useQuietThreadShellSelector, useThreadShell } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -37,6 +37,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { runningRemoteChildRef } from "@t3tools/client-runtime/state/thread-subagents";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -557,6 +558,10 @@ function SubagentTimelineLink(props: {
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
+  const remoteInstanceId = useQuietThreadShellSelector(
+    runningRemoteChildRef({ remoteChild: remote, status: liveStatus }),
+    (shell) => shell?.modelSelection.instanceId,
+  );
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx)?.subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
@@ -661,7 +666,7 @@ function SubagentTimelineLink(props: {
     icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
-        providerInstanceId={props.providerInstanceId}
+        providerInstanceId={remoteInstanceId ?? props.providerInstanceId}
         driver={props.driver}
         remote={remote}
         plain
@@ -769,7 +774,11 @@ function SubagentTimelineTooltip(
       ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
       : null;
   const child = useThreadShell(childRef)?.source;
+  const runningRemotely =
+    runningRemoteChildRef({ remoteChild: props.remote, status: props.status }) !== null;
+  const remoteSelection = runningRemotely ? child?.modelSelection : undefined;
   const modelSelection =
+    remoteSelection ??
     props.modelSelection ??
     (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
@@ -782,7 +791,7 @@ function SubagentTimelineTooltip(
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
-      model={props.model}
+      model={remoteSelection?.model ?? props.model}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}

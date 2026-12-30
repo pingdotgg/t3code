@@ -13406,8 +13406,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // peer or a warning that the stop didn't reach it still needs to wake the parent.
     const cancelledHere = command.status === "cancelled" && command.stoppedThere === "stopped";
     const now = yield* DateTime.now;
+    const ranOn = command.ranOn;
+    const ranModel =
+      ranOn === undefined ||
+      (ranOn.instanceId === task.providerInstanceId && ranOn.model === task.model)
+        ? {}
+        : { providerInstanceId: ranOn.instanceId, model: ranOn.model, modelSelection: ranOn };
     const updatedTask: OrchestrationV2Subagent = {
       ...(cancelledHere ? cancelledAppOwnedTask(task, now) : task),
+      ...ranModel,
       remoteChild,
       status: command.status,
       result: command.result,
@@ -13454,6 +13461,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...item,
+          providerInstanceId: updatedTask.providerInstanceId,
           status: command.status,
           result: command.result,
           completedAt: now,
@@ -18991,6 +18999,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** The provider and model of the run that works on a task, which a switch in its thread changes. */
+  const taskRunModel = Effect.fn("Orchestrator.taskRunModel")(function* (
+    task: OrchestrationV2Subagent,
+    run: OrchestrationV2Run,
+  ) {
+    return {
+      driver:
+        run.providerInstanceId === task.providerInstanceId
+          ? task.driver
+          : // A removed provider must not keep the task from settling.
+            yield* providerAdapters.get(run.providerInstanceId).pipe(
+              Effect.map((adapter) => adapter.driver),
+              Effect.orElseSucceed(() => task.driver),
+            ),
+      providerInstanceId: run.providerInstanceId,
+      model: run.modelSelection.model,
+      modelSelection: run.modelSelection,
+    };
+  });
+
+  /**
+   * Records the model of a run that took over an open task, as a message queued in its thread does.
+   * Callers must hold the parent thread's dispatch lock.
+   */
+  const recordTaskRunModel = Effect.fn("Orchestrator.recordTaskRunModel")(function* (
+    task: OrchestrationV2Subagent,
+    run: OrchestrationV2Run,
+  ) {
+    const model = yield* taskRunModel(task, run);
+    const { turnItems } = yield* projectionStore.getThreadRecords(task.threadId, ["turnItems"], {
+      turnItemNodeIds: [task.id],
+      turnItemTypes: ["subagent"],
+    });
+    const now = yield* DateTime.now;
+    const updatedTask: OrchestrationV2Subagent = { ...task, ...model, updatedAt: now };
+    const scope = {
+      threadId: task.threadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: model.driver,
+      providerInstanceId: model.providerInstanceId,
+      occurredAt: now,
+    };
+    yield* writeSystemEvents([
+      { ...scope, type: "subagent.updated", payload: updatedTask },
+      ...turnItems.flatMap((item) =>
+        item.type === "subagent" && item.subagentId === task.id
+          ? [
+              {
+                ...scope,
+                type: "turn-item.updated" as const,
+                payload: {
+                  ...item,
+                  driver: model.driver,
+                  providerInstanceId: model.providerInstanceId,
+                  updatedAt: now,
+                },
+              },
+            ]
+          : [],
+      ),
+    ]);
+    return updatedTask;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -19250,8 +19323,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         settledAt !== null &&
         task.startedAt !== null &&
         DateTime.isLessThanOrEqualTo(settledAt, task.startedAt);
+      const runModel = yield* taskRunModel(task, childRun);
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
+        ...runModel,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
@@ -19344,6 +19419,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 occurredAt: now,
                 payload: {
                   ...parentTurnItem,
+                  driver: runModel.driver,
+                  providerInstanceId: runModel.providerInstanceId,
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,
@@ -19417,7 +19494,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     );
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
-    for (const task of openTasks) {
+    const startedRun = childControls.runs.find(
+      (run) => run.status === "starting" || run.status === "running",
+    );
+    for (const openTask of openTasks) {
+      const task =
+        startedRun !== undefined &&
+        openTask.id === (startedRun.delegatedTaskId ?? forkedFrom.nodeId) &&
+        openTask.result === null &&
+        openTask.modelSelection !== undefined &&
+        !modelSelectionsEqual(openTask.modelSelection, startedRun.modelSelection)
+          ? yield* recordTaskRunModel(openTask, startedRun)
+          : openTask;
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
       if (
@@ -21693,6 +21781,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       withoutParentSpan,
       Effect.forkScoped,
     );
+
+  // A run that takes over an open task with another model switches its thread as it starts.
+  yield* Stream.merge(
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "thread.provider-switched",
+    }),
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "thread.model-selection-updated",
+    }),
+  ).pipe(
+    Stream.filter(
+      ({ event }) =>
+        (event.type === "thread.provider-switched" ||
+          event.type === "thread.model-selection-updated") &&
+        event.payload.lineage.relationshipToParent === "subagent",
+    ),
+    Stream.runForEach(({ event: { threadId } }) =>
+      threadReactions.run(
+        threadId,
+        parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
+      ),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   // Shares the subscriptions below; without a held wake it is one map lookup per update.
   const releaseHeldWakesOnUpdate =
