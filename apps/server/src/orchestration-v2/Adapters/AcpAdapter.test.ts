@@ -5054,6 +5054,68 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("a Devin subagent that finishes after a steer leaves no running tool row", () =>
+    Effect.gen(function* () {
+      const spawned = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      let promptOrdinal = 0;
+      const acp = yield* openAcpHarness({
+        flavor: devinFlavor,
+        runtime: {
+          onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("devinSteer.onPrompt")(function* (_p, _o, ctrl) {
+            if (++promptOrdinal === 1) {
+              yield* emit(
+                ctrl,
+                u.tcu("child-a", {
+                  status: "in_progress",
+                  _meta: {
+                    "cognition.ai/subagent_started": {
+                      agentId: "child-a",
+                      title: "Map orchestration",
+                      task: "Read the code.",
+                    },
+                  },
+                }),
+              );
+              yield* Deferred.succeed(spawned, undefined);
+              yield* Deferred.await(cancelled);
+              return { stopReason: "cancelled" as const };
+            }
+            yield* emit(
+              ctrl,
+              u.tcu("child-a", { status: "in_progress" }),
+              u.done("child-a", {
+                _meta: {
+                  "cognition.ai/subagent_completed": {
+                    agentId: "child-a",
+                    success: true,
+                    summary: "Done",
+                  },
+                },
+              }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      const t1 = yield* acp.thread.startTurn("map");
+      yield* Deferred.await(spawned);
+      yield* t1.interrupt();
+      assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
+      assert.equal(acp.eventsOf("subagent.updated").at(-1)?.subagent.status, "running");
+
+      const t2 = yield* acp.thread.turn("also check the tests");
+      assert.equal(t2.terminal.status, "completed");
+      assert.equal(acp.eventsOf("subagent.updated").at(-1)?.subagent.status, "completed");
+      const latest = new Map(acp.items().map((item) => [item.id, item]));
+      assert.deepEqual(
+        [...latest.values()].filter((item) => item.status === "running").map((item) => item.type),
+        [],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
     Effect.gen(function* () {
       const userPromptStarted = yield* Deferred.make<void>();

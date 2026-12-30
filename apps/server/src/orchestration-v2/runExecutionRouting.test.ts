@@ -421,6 +421,48 @@ describe("RunExecutionService provider event routing", () => {
     assert.isFalse(afterStray.ownedThreadIds.has(strayDescendant));
   });
 
+  it("settles a carried-over child whose first event after a steer is its completion", () => {
+    const identity = identityFor("steered", "2");
+    const child = ThreadId.make("thread:steered:child");
+    const row = subagent({
+      threadId: identity.threadId,
+      runId: identity.runId,
+      childThreadId: child,
+    });
+    const [accepted, state] = route(
+      subagentUpdated({ ...row, status: "completed", completedAt: at }),
+      identity,
+      makeProviderEventRoutingState({
+        identity,
+        providerTurnId: ProviderTurnId.make("provider-turn:steered:2"),
+      }),
+    );
+    assert.isTrue(accepted);
+    const childRoot = NodeId.make("node:steered:child-root");
+    const childRootCompleted: Event = {
+      type: "node.updated",
+      driver,
+      node: {
+        id: childRoot,
+        threadId: child,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: childRoot,
+        kind: "root_turn",
+        status: "completed",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: at,
+        completedAt: at,
+      },
+    };
+    assert.isTrue(accepts(childRootCompleted, identity, state));
+  });
+
   it("moves a child thread to the run that shows its subagent now", () => {
     const identity = identityFor("handoff");
     const root = identity.threadId;
