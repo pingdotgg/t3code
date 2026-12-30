@@ -24,6 +24,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -1652,6 +1653,14 @@ export const Composer = memo(function Composer(props: {
       globalVoiceSession.cancelPendingSend(composerKey);
     }
   }, [dictation.sendQueued, sendBlocked, composerKey]);
+  const lastSendPressAt = useRef(-Infinity);
+  const pressSend = (followUp?: ActiveTurnComposerAction) => {
+    lastSendPressAt.current = performance.now();
+    void (dictating ? sendDictation : send)(followUp);
+  };
+  const pressStop = () => {
+    if (!stopPressRepeatsSend(lastSendPressAt.current, performance.now())) onStop?.();
+  };
   const sendAfterDictation = useEffectEvent(() => {
     if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
     const queued = queuedFollowUp.current;
@@ -1943,18 +1952,18 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSendDictation}
           busy={dictation.sendQueued}
-          onSend={sendDictation}
+          onSend={pressSend}
         />
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
           title={m(msg("Stop agent"))}
-          onPress={onStop}
+          onPress={pressStop}
           enabled={canOperate}
           filled
           large={usesLargeControls}
           tone="danger"
-          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
+          menu={canOperate ? <StopOverlay onStop={pressStop} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1971,7 +1980,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSend}
           busy={dictation.sendQueued || sendInFlight}
-          onSend={(followUp) => void send(followUp)}
+          onSend={pressSend}
         />
       )}
     </>

@@ -131,6 +131,7 @@ import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  stopPressRepeatsSend,
   type ActiveTurnComposerAction,
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -871,6 +872,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const lastSendPressAt = useRef(-Infinity);
+  const pressSend = (followUp?: ActiveTurnComposerAction) => {
+    lastSendPressAt.current = performance.now();
+    void submitDraft(followUp);
+  };
+  const pressStop = () => {
+    if (!stopPressRepeatsSend(lastSendPressAt.current, performance.now())) props.onStopThread();
+  };
 
   const currentModelOption =
     modelOptions.find(
@@ -1394,7 +1403,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     icon="stop.fill"
                     variant="danger"
                     disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
+                    onPress={pressStop}
                   />
                 ) : showResumeAction && !dictationOwnsSend ? (
                   <ComposerActionButton
@@ -1410,7 +1419,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     accessibilityLabel={sendBlockedReason ?? sendLabel}
                     presentation={sendPresentation}
                     disabled={!canTapSend}
-                    onSend={submitDraft}
+                    onSend={pressSend}
                   />
                 )}
               </View>

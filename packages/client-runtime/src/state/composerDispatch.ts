@@ -65,6 +65,14 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
+/** Stop and Send swap places. For this long, a repeat press must not trigger the one that took over. */
+export const STOP_PRESS_GUARD_MS = 500;
+
+/** Whether a press on Stop is the second half of a double press on Send. Times share one clock. */
+export function stopPressRepeatsSend(sendPressedAt: number, stopPressedAt: number): boolean {
+  return stopPressedAt - sendPressedAt < STOP_PRESS_GUARD_MS;
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;

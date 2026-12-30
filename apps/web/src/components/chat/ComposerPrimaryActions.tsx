@@ -33,6 +33,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
+  STOP_PRESS_GUARD_MS,
+  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
@@ -103,8 +105,6 @@ const formatPendingPrimaryActionLabel = (
 };
 
 const STOP_PENDING_MAX_MS = 10_000;
-// Stop and Send swap places. For this long, a repeat click must not trigger the one that took over.
-const STOP_CLICK_GUARD_MS = 500;
 
 const messageActionPillClassName =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
@@ -148,7 +148,7 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
     if (stopPhase === "landed") {
-      const timeout = setTimeout(() => setStopPhase(null), STOP_CLICK_GUARD_MS);
+      const timeout = setTimeout(() => setStopPhase(null), STOP_PRESS_GUARD_MS);
       return () => clearTimeout(timeout);
     }
   }, [stopPhase]);
@@ -165,7 +165,7 @@ function useStopPhase(input: {
   };
   const clickStop: MouseEventHandler = (event) => {
     // Keyboard clicks have no detail and always stop.
-    if (event.detail > 0 && event.timeStamp - lastSendClickAt.current < STOP_CLICK_GUARD_MS) return;
+    if (event.detail > 0 && stopPressRepeatsSend(lastSendClickAt.current, event.timeStamp)) return;
     requestStop(true);
   };
   return [stopPhase, clickStop, rememberSend] as const;
