@@ -299,6 +299,20 @@ index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6f
        e.printStackTrace();
      }
    }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgViewModule.java b/android/src/main/java/com/horcrux/svg/SvgViewModule.java
+index 74c2ef38232f4e1597fde8bdb6efb0c3e998ccf9..b33e224e2bc8475ef73b4284d2080a082e90d8dc 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgViewModule.java
++++ b/android/src/main/java/com/horcrux/svg/SvgViewModule.java
+@@ -81,6 +81,9 @@ class SvgViewModule extends NativeSvgViewModuleSpec {
+   @ReactMethod
+   @Override
+   public void toDataURL(Double tag, ReadableMap options, Callback successCallback) {
++    if (tag == null || successCallback == null) {
++      return;
++    }
+     toDataURL(tag.intValue(), options, successCallback, 0);
+   }
+ }
 diff --git a/android/src/main/java/com/horcrux/svg/TSpanView.java b/android/src/main/java/com/horcrux/svg/TSpanView.java
 index b6e0a3892eb5416b1badf447d4f8c4e4baef828c..4660fb4b7b49ec44e78fb413a543dd5f9f93ed6a 100644
 --- a/android/src/main/java/com/horcrux/svg/TSpanView.java
@@ -438,3 +452,45 @@ index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075
    CTFontRef ref = (__bridge CTFontRef)font;
  
    double weight = topFont_->absoluteFontWeight;
+diff --git a/lib/commonjs/elements/Svg.js b/lib/commonjs/elements/Svg.js
+index 6fa971878af4cba2d925e5c2d8f567eff0049895..717b5d18821b4d24443e2cdabbefefaae074ab14 100644
+--- a/lib/commonjs/elements/Svg.js
++++ b/lib/commonjs/elements/Svg.js
+@@ -58,6 +58,9 @@ class Svg extends _Shape.default {
+       return;
+     }
+     const handle = (0, _reactNative.findNodeHandle)(this.root);
++    if (handle == null) {
++      return;
++    }
+     const RNSVGSvgViewModule =
+     // eslint-disable-next-line @typescript-eslint/no-var-requires
+     require('../fabric/NativeSvgViewModule').default;
+diff --git a/lib/module/elements/Svg.js b/lib/module/elements/Svg.js
+index 004acd3e7676b136caa4ef8fa10f8750d86cd0e5..cc29303abba9477a115ba005d1b271efbaadc915 100644
+--- a/lib/module/elements/Svg.js
++++ b/lib/module/elements/Svg.js
+@@ -50,6 +50,9 @@ export default class Svg extends Shape {
+       return;
+     }
+     const handle = findNodeHandle(this.root);
++    if (handle == null) {
++      return;
++    }
+     const RNSVGSvgViewModule =
+     // eslint-disable-next-line @typescript-eslint/no-var-requires
+     require('../fabric/NativeSvgViewModule').default;
+diff --git a/src/elements/Svg.tsx b/src/elements/Svg.tsx
+index 7ec207c0ef22323d190e5bd92938db690c93cf7f..6081ec4149b8a9580dbb1c919b32f34d4227def0 100644
+--- a/src/elements/Svg.tsx
++++ b/src/elements/Svg.tsx
+@@ -86,6 +86,9 @@ export default class Svg extends Shape<SvgProps> {
+       return;
+     }
+     const handle = findNodeHandle(this.root as Component);
++    if (handle == null) {
++      return;
++    }
+     const RNSVGSvgViewModule: Spec =
+       // eslint-disable-next-line @typescript-eslint/no-var-requires
+       require('../fabric/NativeSvgViewModule').default;
