@@ -334,19 +334,21 @@ it.effect("recovers cleanly when a deferred BEGIN IMMEDIATE fails on a lock", ()
       assert.isTrue(Exit.hasFails(nestedExit));
       assert.isFalse(Exit.hasDies(nestedExit));
 
-      // A concurrent sibling queued in the same transaction must not autocommit after BEGIN fails.
+      // A concurrent sibling queued in the same transaction (even in a nested savepoint)
+      // must not autocommit or die with "no such savepoint" after BEGIN fails.
       const concurrentExit = yield* sql
         .withTransaction(
           Effect.all(
             [
               sql`UPDATE counters SET value = 2 WHERE id = 1`,
-              sql`UPDATE counters SET value = 3 WHERE id = 1`,
+              sql.withTransaction(sql`UPDATE counters SET value = 3 WHERE id = 1`),
             ],
             { concurrency: 2 },
           ),
         )
         .pipe(Effect.exit);
       assert.isTrue(Exit.hasFails(concurrentExit));
+      assert.isFalse(Exit.hasDies(concurrentExit));
 
       yield* Effect.sync(() => other.exec("COMMIT"));
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[0]]);

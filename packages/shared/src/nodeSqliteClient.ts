@@ -308,7 +308,13 @@ parentPort.on("message", (request) => {
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
     if (txId !== undefined && txId === failedTxId) {
-      parentPort.postMessage({ id, error: failedTxError });
+      parentPort.postMessage({
+        id,
+        error: {
+          ...failedTxError,
+          ...(savepoints.length > 0 ? { unappliedControls: savepoints.length } : {}),
+        },
+      });
       return;
     }
     if (txId !== undefined && failedTxId !== undefined) {
@@ -671,6 +677,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         ...(sharedReceived ? { received: sharedReceived } : {}),
       },
     });
+    const post = (message: unknown) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+      worker.postMessage(message);
+    };
     // Materialize BEGIN and nested savepoints with the first statement; empty transactions need no round trip.
     const pendingControls: string[] = [];
     let nextTxId = 0;
@@ -737,10 +747,12 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const restored = request.sentControls.slice(
           request.sentControls.length - reply.error.unappliedControls,
         );
-        pendingControls.unshift(...restored);
         if (restored.length > 0 && beginsTransaction(restored[0]!)) {
+          pendingControls.unshift(...restored);
           // Advance txId so already-queued sibling requests stay failed, while a caught retry starts fresh.
           currentTxId = ++nextTxId;
+        } else {
+          pendingControls.push(...restored);
         }
       }
       options.onReply?.();
@@ -809,8 +821,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               : {}),
           };
           try {
-            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-            worker.postMessage(message);
+            post(message);
           } catch (error) {
             pending.delete(id);
             if (pending.size === 0) worker.unref();
@@ -917,12 +928,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               return Effect.succeed([]);
             }
             pendingControls.length = 0;
-            if (readOnly) {
+            if (readOnly && pending.size === 0) {
               currentTxId = undefined;
               if (stoppedMessage !== undefined) return Effect.succeed([]);
               try {
-                // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-                worker.postMessage({ id: 0, fireAndForget: true, sql: statement });
+                post({ id: 0, fireAndForget: true, sql: statement });
               } catch {
                 // The worker is closing; read-only cleanup is moot.
               }
