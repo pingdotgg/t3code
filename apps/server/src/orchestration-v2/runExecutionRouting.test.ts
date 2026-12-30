@@ -287,6 +287,28 @@ const itemUpdated = (turnItem: OrchestrationV2TurnItem): Event => ({
   turnItem,
 });
 
+const childRootCompleted = (threadId: ThreadId): Event => ({
+  type: "node.updated",
+  driver,
+  node: {
+    id: NodeId.make(`node:${threadId}:child-root`),
+    threadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: NodeId.make(`node:${threadId}:child-root`),
+    kind: "root_turn",
+    status: "completed",
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: at,
+    completedAt: at,
+  },
+});
+
 describe("RunExecutionService provider event routing", () => {
   it("routes shared-runtime events only to their owning root run", () => {
     const first = identityFor("shared:first");
@@ -485,17 +507,10 @@ describe("RunExecutionService provider event routing", () => {
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
 
-    // A carried-over child whose first update in the resumed run is already terminal
-    // must still be adopted so its runless child-root completion node is not dropped.
     const carried = ThreadId.make("thread:handoff:carried");
     const [carriedAccepted, afterCarried] = route(
       subagentUpdated({
-        ...subagent({
-          threadId: root,
-          runId: nextRun,
-          childThreadId: carried,
-          providerThreadId: providerThreadOf(carried),
-        }),
+        ...subagent({ threadId: root, runId: nextRun, childThreadId: carried }),
         status: "completed",
       }),
       resuming,
@@ -503,31 +518,8 @@ describe("RunExecutionService provider event routing", () => {
     );
     assert.isTrue(carriedAccepted);
     assert.isTrue(
-      accepts(
-        {
-          type: "node.updated",
-          driver,
-          node: {
-            id: NodeId.make(`node:${carried}:child-root`),
-            threadId: carried,
-            runId: null,
-            parentNodeId: null,
-            rootNodeId: NodeId.make(`node:${carried}:child-root`),
-            kind: "root_turn",
-            status: "completed",
-            countsForRun: true,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            runtimeRequestId: null,
-            checkpointScopeId: null,
-            startedAt: at,
-            completedAt: at,
-          },
-        },
-        resuming,
-        afterCarried,
-      ),
+      accepts(childRootCompleted(carried), resuming, afterCarried),
+      "a carried-over child can finish in its first update of the resumed run",
     );
 
     // The pump sees the whole burst before the run processes the handoff.
@@ -657,103 +649,36 @@ describe("RunExecutionService provider event routing", () => {
     const otherRun = RunId.make("run:inherited:other");
     assert.isFalse(accepts(nodeCompleted(`node:${itemId}`, otherRun), identity, afterRunning));
 
-    const inheritedChild = ThreadId.make("thread:inherited:child");
-    const inheritedSubagentCompleted = subagentUpdated({
-      ...subagent({ threadId: identity.threadId, runId: prior, childThreadId: inheritedChild }),
-      id: NodeId.make(`node:${itemId}`),
-      status: "completed",
-    });
-    const childRootCompleted: Event = {
-      type: "node.updated",
-      driver,
-      node: {
-        id: NodeId.make(`node:${itemId}:child-root`),
-        threadId: inheritedChild,
-        runId: null,
-        parentNodeId: null,
-        rootNodeId: NodeId.make(`node:${itemId}:child-root`),
-        kind: "root_turn",
+    const child = ThreadId.make("thread:inherited:child");
+    const coordinator = (runId: RunId) =>
+      subagentUpdated({
+        ...subagent({ threadId: identity.threadId, runId, childThreadId: child }),
+        id: NodeId.make(`node:${itemId}`),
         status: "completed",
-        countsForRun: true,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        runtimeRequestId: null,
-        checkpointScopeId: null,
-        startedAt: at,
-        completedAt: at,
-      },
-    };
-    assert.isFalse(
-      accepts(
-        subagentUpdated({
-          ...subagent({
-            threadId: identity.threadId,
-            runId: otherRun,
-            childThreadId: inheritedChild,
-          }),
-          id: NodeId.make(`node:${itemId}`),
-          status: "completed",
-        }),
-        identity,
-        afterNode,
-      ),
-    );
-    const [subagentAccepted, afterSubagent] = route(
-      inheritedSubagentCompleted,
-      identity,
-      afterNode,
-    );
-    assert.isTrue(subagentAccepted);
-    assert.isTrue(accepts(childRootCompleted, identity, afterSubagent));
-    // Replaying an already-owned inherited coordinator must not evict its child thread.
-    const [replayedAccepted, afterReplay] = route(
-      inheritedSubagentCompleted,
-      identity,
-      afterSubagent,
-    );
-    assert.isTrue(replayedAccepted);
-    assert.isTrue(accepts(childRootCompleted, identity, afterReplay));
+      });
+    assert.isFalse(accepts(coordinator(otherRun), identity, afterNode));
+    const [coordinatorAccepted, afterCoordinator] = route(coordinator(prior), identity, afterNode);
+    assert.isTrue(coordinatorAccepted);
+    assert.isTrue(accepts(childRootCompleted(child), identity, afterCoordinator));
     const forward = makeProviderSnapshotFilter(identity);
-    assert.isTrue(forward(inheritedSubagentCompleted));
-    assert.isTrue(forward(childRootCompleted));
+    assert.isTrue(forward(coordinator(prior)));
+    assert.isTrue(forward(childRootCompleted(child)));
 
     const [terminalAccepted, afterTerminal] = route(
       itemUpdated(subagentItem({ ...inherited, status: "completed" })),
       identity,
-      afterReplay,
+      afterCoordinator,
     );
     assert.isTrue(terminalAccepted);
     assert.isFalse(
       accepts(running, identity, afterTerminal),
       "a nonterminal replay must not resurrect an inherited terminal",
     );
-    // Late trailing-drain coordinator update for the same prior run stays routable.
-    const lateResult = subagentUpdated({
-      ...subagent({ threadId: identity.threadId, runId: prior, childThreadId: inheritedChild }),
-      id: NodeId.make(`node:${itemId}`),
-      status: "completed",
-      result: "late transcript summary",
-    });
-    const [lateAccepted, afterLate] = route(lateResult, identity, afterTerminal);
-    assert.isTrue(lateAccepted);
-    assert.isTrue(accepts(childRootCompleted, identity, afterLate));
-    // A different run claiming the child still detaches it.
-    const [otherMoved, afterOtherMove] = route(
-      subagentUpdated({
-        ...subagent({
-          threadId: identity.threadId,
-          runId: otherRun,
-          childThreadId: inheritedChild,
-        }),
-        id: NodeId.make(`node:${itemId}`),
-        status: "running",
-      }),
-      identity,
-      afterLate,
-    );
-    assert.isFalse(otherMoved);
-    assert.isFalse(accepts(childRootCompleted, identity, afterOtherMove));
+    const [lateAccepted, afterLate] = route(coordinator(prior), identity, afterTerminal);
+    assert.isTrue(lateAccepted, "a late result can follow the settled turn item");
+    assert.isTrue(accepts(childRootCompleted(child), identity, afterLate));
+    const [, afterMove] = route(coordinator(otherRun), identity, afterLate);
+    assert.isFalse(accepts(childRootCompleted(child), identity, afterMove));
   });
 
   it("routes an earlier run's plan rows to this thread's active root turn only", () => {

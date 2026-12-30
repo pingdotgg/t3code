@@ -87,7 +87,8 @@ export interface ProviderEventRoutingState {
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
-  readonly adoptedInheritedSubagentRuns: ReadonlyMap<NodeId, OrchestrationV2Run["id"]>;
+  // Outlives the turn item's settlement: a subagent's late result still names its original run.
+  readonly inheritedNodeRuns: ReadonlyMap<NodeId, OrchestrationV2Run["id"]>;
   readonly rootProviderTurnId: ProviderTurnId | null;
 }
 
@@ -473,7 +474,11 @@ export function makeProviderEventRoutingState(input: {
     inheritedBackgroundTurnItems: new Map(
       (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item]),
     ),
-    adoptedInheritedSubagentRuns: new Map(),
+    inheritedNodeRuns: new Map(
+      (input.inheritedBackgroundTurnItems ?? []).flatMap((item) =>
+        item.nodeId === null ? [] : [[item.nodeId, item.runId] as const],
+      ),
+    ),
     rootProviderTurnId: input.providerTurnId,
   };
 }
@@ -621,34 +626,30 @@ export function routeProviderEvent(
       return [true, addProviderThread(event.node.providerThreadId)];
     }
     case "subagent.updated": {
-      const coordinator = event.subagent;
-      const isInheritedSubagent =
-        coordinator.threadId === input.threadId &&
-        coordinator.runId !== null &&
-        (state.inheritedBackgroundTurnItems
-          .values()
-          .some((item) => item.nodeId === coordinator.id && item.runId === coordinator.runId) ||
-          state.adoptedInheritedSubagentRuns.get(coordinator.id) === coordinator.runId);
+      const moved = event.subagent;
+      const inherited =
+        moved.threadId === input.threadId &&
+        moved.runId !== null &&
+        state.inheritedNodeRuns.get(moved.id) === moved.runId;
       if (
-        !isInheritedSubagent &&
-        coordinator.origin === "provider_native" &&
-        coordinator.threadId === input.threadId &&
-        coordinator.runId !== null &&
-        !ownsRun(coordinator.runId) &&
-        coordinator.childThreadId !== null &&
-        ownsChildThread(coordinator.childThreadId)
+        !inherited &&
+        moved.origin === "provider_native" &&
+        moved.threadId === input.threadId &&
+        moved.runId !== null &&
+        !ownsRun(moved.runId) &&
+        moved.childThreadId !== null &&
+        ownsChildThread(moved.childThreadId)
       ) {
         const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(coordinator.childThreadId);
+        ownedThreadIds.delete(moved.childThreadId);
         const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (coordinator.providerThreadId !== null)
-          ownedProviderThreadIds.delete(coordinator.providerThreadId);
+        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
         const ownedProviderTurns = new Map(state.ownedProviderTurns);
         for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === coordinator.providerThreadId) ownedProviderTurns.delete(turnId);
+          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
         }
-        const adoptedInheritedSubagentRuns = new Map(state.adoptedInheritedSubagentRuns);
-        adoptedInheritedSubagentRuns.delete(coordinator.id);
+        const inheritedNodeRuns = new Map(state.inheritedNodeRuns);
+        inheritedNodeRuns.delete(moved.id);
         return [
           false,
           {
@@ -656,32 +657,23 @@ export function routeProviderEvent(
             ownedThreadIds,
             ownedProviderThreadIds,
             ownedProviderTurns,
-            adoptedInheritedSubagentRuns,
+            inheritedNodeRuns,
           },
         ];
       }
       const belongs =
-        ownsRun(coordinator.runId) || ownsChildThread(coordinator.threadId) || isInheritedSubagent;
-      // Resumes and carried-over completions reattribute child threads to the live run.
-      const shouldAdoptChild =
-        ((ownsRun(coordinator.runId) && !state.rootTurnEnded) || isInheritedSubagent) &&
+        inherited || ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
+      const coordinator = event.subagent;
+      // The live run may not have observed the creation of a resumed or carried-over child, whose
+      // first update here can already be terminal.
+      const adopted =
+        (inherited || (ownsRun(coordinator.runId) && !state.rootTurnEnded)) &&
         coordinator.origin === "provider_native" &&
         coordinator.childThreadId !== null &&
-        !ownsThread(coordinator.childThreadId);
-      const adoptedInheritedSubagentRuns =
-        isInheritedSubagent &&
-        coordinator.runId !== null &&
-        state.adoptedInheritedSubagentRuns.get(coordinator.id) !== coordinator.runId
-          ? new Map(state.adoptedInheritedSubagentRuns).set(coordinator.id, coordinator.runId)
-          : state.adoptedInheritedSubagentRuns;
-      const adopted =
-        shouldAdoptChild || adoptedInheritedSubagentRuns !== state.adoptedInheritedSubagentRuns
+        !ownsThread(coordinator.childThreadId)
           ? {
               ...state,
-              ...(shouldAdoptChild && coordinator.childThreadId !== null
-                ? { ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]) }
-                : {}),
-              adoptedInheritedSubagentRuns,
+              ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
             }
           : state;
       if (
