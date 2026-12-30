@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { hasRelayRoute, PAIRING_SETUP_GUIDE_URL } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -9,7 +9,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import {
@@ -327,6 +327,13 @@ export function AddEnvironmentScreen() {
                 ),
               )}
           </Text>
+          <Button
+            compact
+            tone="text"
+            icon="arrow.up.right"
+            label={m(msg("Setup guide"))}
+            onPress={() => openUrl(PAIRING_SETUP_GUIDE_URL)}
+          />
         </View>
 
         {signedIn && routeFor === undefined ? <T3ConnectSection key="connect" /> : null}
