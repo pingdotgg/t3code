@@ -4,16 +4,15 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthTerminalOperateScope,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type AuthSessionState,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -155,6 +154,7 @@ function agent(
 }
 const notInstalled = { installed: false, status: "error", auth: { status: "unknown" } } as const;
 const signedOut = { status: "error", auth: { status: "unauthenticated" } } as const;
+const chatGptPaths = { runtimePaths: { homePath: "/home/me/.codex", shadowHomePath: null } };
 
 function install(overrides: Partial<ProviderInstallState>): ProviderInstallState {
   return {
@@ -736,7 +736,7 @@ it("keeps a signed-in ChatGPT account ready, and moves a signed-out one to the C
 
   setup(
     [
-      agent("codex", "Codex", signedOut),
+      agent("codex", "Codex", { ...signedOut, ...chatGptPaths }),
       agent("codex", "Codex Work", { ...signedOut, instanceId: codexWork }),
     ],
     managed,
@@ -746,7 +746,7 @@ it("keeps a signed-in ChatGPT account ready, and moves a signed-out one to the C
   await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledOnce());
   const saved = () =>
     state.mutateProviderInstance.mock.lastCall![0].input.providerInstanceMutation.instance;
-  expect(saved().config).toEqual({ setupMode: "existing" });
+  expect(saved().config).toMatchObject({ setupMode: "existing" });
 
   // Turn on only enables a second account; it keeps its ChatGPT account mode.
   await click("Add more agents");
@@ -759,7 +759,8 @@ it("follows the Codex CLI install after Set up moves a signed-out ChatGPT accoun
   type Instances = Record<string, { readonly config?: { readonly setupMode?: string } }>;
   type Config = { readonly settings: { readonly providerInstances: Instances } };
   type Mutation = { readonly instanceId: string; readonly instance: Instances[string] };
-  setup([agent("codex", "Codex", notInstalled), agent("claudeAgent", "Claude Code")], {
+  const codex = agent("codex", "Codex", { ...notInstalled, ...chatGptPaths });
+  setup([codex, agent("claudeAgent", "Claude Code")], {
     [ProviderInstanceId.make("codex")]: {
       driver: ProviderDriverKind.make("codex"),
       config: { setupMode: "managed" },

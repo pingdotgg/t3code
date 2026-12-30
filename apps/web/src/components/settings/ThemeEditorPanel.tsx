@@ -1,4 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  getManagedEditorColors,
+  hasValidSimpleEditorColors,
+  isThemeEditorColor,
+  THEME_EDITOR_COLOR_FAMILY_BY_ROLE,
+  THEME_EDITOR_ROLE_GROUPS,
+  THEME_EDITOR_SIMPLE_ROLES,
+  type ThemeEditorColorFamily,
+} from "@t3tools/client-runtime/theme-editor";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
@@ -14,13 +23,11 @@ import {
   applyThemeColorPreview,
   THEME_COLOR_ROLES,
   THEME_FILE_VERSION,
-  createVividThemeColors,
   getCustomThemes,
   getStandardThemeColors,
   getThemeColorsForMode,
   getThemeModes,
   installCustomTheme,
-  isThemeColor,
   parseThemeFile,
   removeCustomTheme,
   themeIdFromName,
@@ -51,209 +58,8 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-
-const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
-
-type ThemeEditorColorFamily = Readonly<{
-  id: string;
-  label: string | Msg;
-  role: ThemeColorRole;
-  roles: ReadonlyArray<ThemeColorRole>;
-}>;
-
-const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
-  id: string;
-  title: string;
-  families: ReadonlyArray<ThemeEditorColorFamily>;
-}> = [
-  {
-    id: "foundation",
-    title: msg("Foundation"),
-    families: [
-      {
-        id: "background",
-        label: msg("Background"),
-        role: "canvas",
-        roles: ["canvas", "chrome", "toolbar"],
-      },
-      { id: "surface", label: msg("Surface"), role: "surface", roles: ["surface"] },
-      {
-        id: "raised-surface",
-        label: msg("Raised surface"),
-        role: "surfaceRaised",
-        roles: ["surfaceRaised"],
-      },
-      {
-        id: "overlay",
-        label: msg("Overlay"),
-        role: "surfaceOverlay",
-        roles: ["surfaceOverlay"],
-      },
-      {
-        id: "text",
-        label: msg("Text"),
-        role: "text",
-        roles: ["text", "toolbarForeground", "toolbarControlForeground"],
-      },
-      {
-        id: "muted-text",
-        label: msg("Muted text"),
-        role: "mutedForeground",
-        roles: [
-          "textMuted",
-          "mutedForeground",
-          "placeholder",
-          "secondaryLabel",
-          "iconMuted",
-          "sidebarMutedForeground",
-        ],
-      },
-      {
-        id: "border",
-        label: msg("Border"),
-        role: "border",
-        roles: ["border", "toolbarBorder", "sidebarBorder"],
-      },
-      {
-        id: "input",
-        label: msg({ context: "theme color for text fields" })`Input`,
-        role: "input",
-        roles: ["input"],
-      },
-    ],
-  },
-  {
-    id: "brand-content",
-    title: msg("Brand & content"),
-    families: [
-      {
-        id: "subtle-surface",
-        label: msg("Subtle surface"),
-        role: "secondary",
-        roles: ["secondary", "secondaryForeground", "muted", "toolbarControl"],
-      },
-      {
-        id: "highlight-surface",
-        label: msg("Highlight surface"),
-        role: "accentSurface",
-        roles: ["accentSurface", "accentSurfaceForeground", "toolbarControlHover"],
-      },
-      {
-        id: "accent",
-        label: msg("Accent"),
-        role: "accent",
-        roles: [
-          "accent",
-          "accentForeground",
-          "focus",
-          "update",
-          "updateForeground",
-          "updateSurface",
-          "terminalCursor",
-        ],
-      },
-      {
-        id: "action",
-        label: msg("Action"),
-        role: "messageAction",
-        roles: ["messageAction", "messageActionForeground", "messageActionHover"],
-      },
-      {
-        id: "message-surface",
-        label: msg("Message surface"),
-        role: "messageSurface",
-        roles: ["messageSurface", "messageForeground"],
-      },
-      {
-        id: "code-surface",
-        label: msg("Code surface"),
-        role: "codeBackground",
-        roles: ["codeBackground", "codeForeground"],
-      },
-    ],
-  },
-  {
-    id: "search",
-    title: msg("Search"),
-    families: [
-      {
-        id: "search-matches",
-        label: msg("Search matches"),
-        role: "searchMatchBackground",
-        roles: ["searchMatchBackground", "searchMatchForeground"],
-      },
-      {
-        id: "current-match",
-        label: msg("Current match"),
-        role: "searchMatchActiveBackground",
-        roles: ["searchMatchActiveBackground", "searchMatchActiveForeground"],
-      },
-    ],
-  },
-  {
-    id: "context",
-    title: msg("Context"),
-    families: [
-      {
-        id: "sidebar-background",
-        label: msg("Sidebar background"),
-        role: "sidebar",
-        roles: ["sidebar", "sidebarForeground"],
-      },
-      {
-        id: "sidebar-controls",
-        label: msg("Sidebar controls"),
-        role: "sidebarControlSurface",
-        roles: ["sidebarControlSurface"],
-      },
-      {
-        id: "sidebar-selection",
-        label: msg("Sidebar selection"),
-        role: "sidebarRowSelected",
-        roles: ["sidebarRowHover", "sidebarRowActive", "sidebarRowSelected"],
-      },
-      {
-        id: "terminal-background",
-        label: msg("Terminal background"),
-        role: "terminalBackground",
-        roles: [
-          "terminalBackground",
-          "terminalForeground",
-          "terminalSelection",
-          "terminalScrollbar",
-          "terminalScrollbarHover",
-        ],
-      },
-    ],
-  },
-  {
-    id: "status",
-    title: msg("Status"),
-    families: [
-      {
-        id: "error",
-        label: msg("Error"),
-        role: "error",
-        roles: ["error", "errorForeground", "errorSurface"],
-      },
-      {
-        id: "warning",
-        label: msg("Warning"),
-        role: "warning",
-        roles: ["warning", "warningForeground", "warningSurface"],
-      },
-    ],
-  },
-];
-
-const THEME_EDITOR_COLOR_FAMILIES = THEME_EDITOR_ROLE_GROUPS.flatMap((group) => group.families);
-const THEME_EDITOR_COLOR_FAMILY_BY_ROLE = new Map(
-  THEME_EDITOR_COLOR_FAMILIES.flatMap((family) =>
-    family.roles.map((role) => [role, family] as const),
-  ),
-);
 
 function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily | null {
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
@@ -276,26 +82,6 @@ function getThemeEditorColorsByAppearance(): ThemeEditorColorsByAppearance {
     light: getThemeEditorDefaults("light"),
     dark: getThemeEditorDefaults("dark"),
   };
-}
-
-function isThemeEditorColor(value: string): boolean {
-  return isThemeColor(value.trim());
-}
-
-function hasValidSimpleEditorColors(colors: ThemeEditorColors): boolean {
-  return isThemeEditorColor(colors.canvas) && isThemeEditorColor(colors.accent);
-}
-
-function getManagedEditorColors(
-  appearance: ThemeAppearance,
-  colors: ThemeEditorColors,
-): ThemeEditorColors {
-  const defaults = getStandardThemeColors(appearance);
-  return createVividThemeColors(
-    appearance,
-    isThemeEditorColor(colors.canvas) ? colors.canvas : defaults.canvas,
-    isThemeEditorColor(colors.accent) ? colors.accent : defaults.accent,
-  );
 }
 
 const PANEL_MARGIN = 8;
@@ -371,6 +157,10 @@ export function ThemeEditorPanel({
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
+  const [editedAppearances, setEditedAppearances] = useState<Record<ThemeAppearance, boolean>>({
+    light: false,
+    dark: false,
+  });
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
@@ -388,6 +178,7 @@ export function ThemeEditorPanel({
   const colorEditSnapshotRef = useRef<{
     colorsByAppearance: ThemeEditorColorsByAppearance;
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
+    editedAppearances: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
@@ -423,6 +214,7 @@ export function ThemeEditorPanel({
       // Open unmanaged themes in advanced mode to preserve imported or hand-tuned colors.
       setIsAdvanced(sourceTheme !== null && sourceTheme.managed !== true);
       setSimpleColorsDirtyByAppearance({ light: false, dark: false });
+      setEditedAppearances({ light: false, dark: false });
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
@@ -449,6 +241,18 @@ export function ThemeEditorPanel({
   // A merge keeps the target's CSS when this draft has none.
   const cssForSave = css.trim() ? css : (mergeTarget?.css ?? "");
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
+  // A duplicate of the standard theme has a seed name but no definition; it has both palettes.
+  const sourceAppearances: ReadonlyArray<ThemeAppearance> = sourceTheme
+    ? getThemeModes(sourceTheme)
+    : seedName
+      ? ["light", "dark"]
+      : [];
+  const appearancesToSave = (["light", "dark"] as const).filter(
+    (appearance) =>
+      appearance === activeAppearance ||
+      sourceAppearances.includes(appearance) ||
+      editedAppearances[appearance],
+  );
 
   const appearanceLockReason = (appearance: ThemeAppearance): string | null => {
     if (editableAppearances && !editableAppearances.includes(appearance)) {
@@ -518,6 +322,7 @@ export function ThemeEditorPanel({
             : nextColors,
       };
     });
+    setEditedAppearances((current) => ({ ...current, [activeAppearance]: true }));
     if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
       setSimpleColorsDirtyByAppearance((current) => ({
         ...current,
@@ -533,6 +338,7 @@ export function ThemeEditorPanel({
     colorEditSnapshotRef.current = {
       colorsByAppearance,
       simpleColorsDirtyByAppearance,
+      editedAppearances,
       shouldRegenerateGuidedColors,
     };
   };
@@ -543,6 +349,7 @@ export function ThemeEditorPanel({
     if (!snapshot) return;
     setColorsByAppearance(snapshot.colorsByAppearance);
     setSimpleColorsDirtyByAppearance(snapshot.simpleColorsDirtyByAppearance);
+    setEditedAppearances(snapshot.editedAppearances);
     setShouldRegenerateGuidedColors(snapshot.shouldRegenerateGuidedColors);
   };
 
@@ -778,18 +585,14 @@ export function ThemeEditorPanel({
     }
     if (!shouldRegenerateGuidedColors) return;
 
-    const managedAppearances: ReadonlyArray<ThemeAppearance> =
-      editingTheme && getThemeModes(editingTheme).length > 1
-        ? ["light", "dark"]
-        : [activeAppearance];
     setSimpleColorsDirtyByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) next[appearance] = true;
+      for (const appearance of appearancesToSave) next[appearance] = true;
       return next;
     });
     setColorsByAppearance((current) => {
       const next = { ...current };
-      for (const appearance of managedAppearances) {
+      for (const appearance of appearancesToSave) {
         next[appearance] = getManagedEditorColors(appearance, current[appearance]);
       }
       return next;
@@ -920,6 +723,7 @@ export function ThemeEditorPanel({
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
+        const otherAppearance = activeAppearance === "light" ? "dark" : "light";
         savedTheme = installCustomTheme(
           parseThemeFile(
             {
@@ -927,9 +731,12 @@ export function ThemeEditorPanel({
               name,
               appearance: activeAppearance,
               colors: colorsForSave[activeAppearance],
+              ...(appearancesToSave.includes(otherAppearance)
+                ? { variants: { [otherAppearance]: colorsForSave[otherAppearance] } }
+                : {}),
               ...(isAdvanced ? {} : { managed: true }),
               ...(cssForSave ? { css: cssForSave } : {}),
-              syntax: seedSyntax,
+              syntax: sourceTheme?.syntax,
             },
             messages,
           ),
@@ -974,7 +781,6 @@ export function ThemeEditorPanel({
       <Input
         autoFocus
         size="sm"
-        dir="auto"
         onChange={(event) => {
           setName(event.currentTarget.value);
           setError(null);

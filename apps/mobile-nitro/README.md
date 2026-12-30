@@ -1,18 +1,15 @@
-# T3 Code on Nitro UI (trial)
+# T3 Code on Nitro UI
 
-A trial port of the mobile client to [Nitro UI](https://github.com/margelo/nitro-ui) `0.6.1`, Margelo's
-Hermes renderer with UIKit/AndroidX hosts. React Native is not involved. The app reuses
+The mobile client on [Nitro UI](https://github.com/margelo/nitro-ui) `0.6.1`, Margelo's Hermes renderer
+with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile change lands here too; see
+[Client parity](../../docs/internals/18_client-parity.md). React Native is not involved. The app reuses
 `@t3tools/client-runtime` unchanged. Only the host layers in `src/platform`, `src/connection` and
 `src/cloud` are Nitro-specific.
 
-Scope: pair by link or sign in to T3 Connect; a cross-environment thread list; a thread view with
-markdown, collapsed work and a keyboard-following, growing composer with dictation and a model picker;
-send a message; pull requests and issues across environments, with merge, approve, state actions and
-comments; usage (cost, tokens and limits); agent notifications through T3 Connect; `t3nitro://` links
-(`t3nitro-dev://` for Debug) to the RN app's paths that have a screen here; and the RN app's Settings
-list, minus pages that need native work (keyboard, language). Layout follows `apps/mobile`, and the
-colors come from its generated theme. App preferences (theme, follow-up, project grouping) live in `preferences.json` in the
-cache directory, since the RN app keeps them outside client-runtime too.
+Layout follows `apps/mobile`, and the colors come from its generated theme. `t3nitro://` links
+(`t3nitro-dev://` for Debug) open the RN app's paths that have a screen here. App preferences (theme,
+follow-up, project grouping) live in `preferences.json` in the documents directory, since the RN app
+keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 
@@ -35,7 +32,7 @@ Native modules in `Modules/`:
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
   the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
-  presents as sheets or modals go through `src/navigation/createSheetStackNavigator.tsx`: our patch
+  presents as sheets or modals go through `src/navigation/createSheetSplitNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
   renders its own native stack inside a `ModalScreen`. React detaches that host's ref before it
   unmounts the content, which is when the sheet snapshots itself to slide away intact.
@@ -55,7 +52,8 @@ Native modules in `Modules/`:
   for syntax highlighting with the fork's `vendor-grammars.mjs`; run it before `nitro-ui
   prepare`. `native/` replaces the Fabric component with a plain `UIView` and shims the few React
   Native helpers the renderer calls. Highlighting compiles the fork's default languages, the set
-  `apps/mobile` uses. Math, video, block slots, menus and press events are off.
+  `apps/mobile` uses. Both platforms typeset math with RaTeX. iOS uses the fork's math parser and Android
+  gets formula ranges from the shared Markdown parser before laying out text and scrollable equations.
 - `T3ReviewDiff`: `apps/mobile`'s review diff surface (`modules/t3-review-diff/ios`), its
   drawing code copied unchanged behind a HybridView. It scrolls itself, so screens give it
   `flex: 1` rather than nesting it in a `List`; rows go through `setRowsJson`, not a prop. The
@@ -110,7 +108,10 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
   measurement and cell portal updates. Native views whose height changes outside a React commit
   (such as the markdown view after an image loads) call `View.invalidateLayout()` /
-  `ViewState.invalidateLayout()`.
+  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim` and `TextInputEdit.replacement`,
+  whose generated bindings come from running `nitrogen` in the patched package. The same goes for `List`'s `onReorder`: rows with a
+  `reorderGroup` are dragged by `UICollectionView`'s interactive movement and Android's
+  `ItemTouchHelper`, and a snapshot that arrives during a drag waits for the drop.
 - Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
   the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
   xcodebuild instead:

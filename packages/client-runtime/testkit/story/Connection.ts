@@ -1,4 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_VERSION, type ServerConfigStreamEvent } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { expect } from "@effect/vitest";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,7 +38,7 @@ import type { EnvironmentNotRegisteredError } from "../../src/connection/registr
 import { connectionRouteId, connectionRoutes } from "../../src/connection/routes.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
-import { FakeWebSocket, type FakeHost } from "../FakeHost.ts";
+import { FakeWebSocket, type FakeHost, type HostEndpointBehavior } from "../FakeHost.ts";
 import { doStep, expectStep } from "./Actors.ts";
 import { createHostStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
@@ -102,6 +103,8 @@ export const Connection = {
       readonly httpDelay?: Duration.Input | null;
       readonly socketOpenDelay?: Duration.Input | null;
       readonly failSocketOpen?: boolean;
+      readonly headerSockets?: HostEndpointBehavior["headerSockets"];
+      readonly socketOpenSilent?: boolean;
       readonly suppressPong?: boolean;
       readonly httpSilent?: boolean;
       readonly socketSilent?: boolean;

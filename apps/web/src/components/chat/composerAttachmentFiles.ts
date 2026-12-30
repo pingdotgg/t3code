@@ -1,16 +1,18 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
+  indirectUploadRoute,
+  type IndirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import {
   directFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { mSource, msg } from "gt-react";
 
@@ -18,7 +20,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
+import { GENERIC_MIME_TYPES, imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -26,22 +28,31 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
-  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
 }
 
-/** The largest file this client may upload to the environment now; null when its server takes none. */
-export function environmentFileAttachmentBytes(
+interface FileUploadLimit {
+  /** The largest file this client may upload now; null when the server takes none. */
+  readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
+}
+
+export function environmentFileUploadLimit(
   config: Pick<ServerConfig, "environment"> | null,
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
-): number | null {
+): FileUploadLimit {
   const advertised = config?.environment.capabilities.fileAttachments;
-  return advertised === undefined
-    ? null
-    : directFileAttachmentUploadBytes(
-        advertised.maxUploadBytes,
-        isDirectUploadConnection(connection, advertised.tailscalePeer),
-      );
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
 }
 
 /**
@@ -50,7 +61,7 @@ export function environmentFileAttachmentBytes(
  */
 function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
   const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (mimeType !== "" && mimeType !== "application/octet-stream" && mimeType !== "image/jpg") {
+  if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType) && mimeType !== "image/jpg") {
     return null;
   }
   return imageMimeType({ name: file.name, mimeType });
@@ -253,6 +264,7 @@ export function fileAttachmentCapabilityBlockReason(
       >
     >;
     readonly environmentId: EnvironmentId;
+    readonly indirectRoute: IndirectUploadRoute | null;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
@@ -272,7 +284,12 @@ export function fileAttachmentCapabilityBlockReason(
     (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
   );
   if (oversizedFile) {
-    return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
+    return uploadTooLargeMessage(
+      oversizedFile,
+      maxFileAttachmentBytes,
+      input.indirectRoute,
+      resolve,
+    );
   }
   return null;
 }

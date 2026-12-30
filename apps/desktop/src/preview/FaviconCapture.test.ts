@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon } from "./FaviconCapture.ts";
+import { MAX_FAVICON_RESPONSE_BYTES, captureFavicon, sourceDimensions } from "./FaviconCapture.ts";
 
 const PNG = "data:image/png;base64,cG5n";
 const SOURCE_PNG = Buffer.alloc(24);
 Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(SOURCE_PNG);
+SOURCE_PNG.write("IHDR", 12, "ascii");
 SOURCE_PNG.writeUInt32BE(1, 16);
 SOURCE_PNG.writeUInt32BE(1, 20);
 const SOURCE_PNG_URL = `data:image/png;base64,${SOURCE_PNG.toString("base64")}`;
@@ -115,6 +116,14 @@ function sourceIco(embedded: Buffer): Buffer {
   return buffer;
 }
 
+function sourceIcoDib(width: number, height: number): Buffer {
+  const buffer = Buffer.alloc(40);
+  buffer.writeUInt32LE(40, 0);
+  buffer.writeInt32LE(width, 4);
+  buffer.writeInt32LE(height * 2, 8);
+  return buffer;
+}
+
 function makeUnsafePng(): Buffer {
   const buffer = Buffer.from(SOURCE_PNG);
   buffer.writeUInt32BE(4096, 16);
@@ -198,6 +207,38 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(2);
   });
 
+  it("matches Chromium handling of wrapped base64, parameter spaces, fragments, and padding", async () => {
+    const { webContents, fetch, executeJavaScriptInIsolatedWorld } = makeWebContents();
+    const run = (candidate: string) =>
+      captureFavicon({
+        webContents,
+        pageUrl: "https://example.com/page",
+        candidates: [candidate],
+        signal: new AbortController().signal,
+      });
+    const twoPadBase64 = Buffer.concat([SOURCE_PNG, Buffer.from([0])]).toString("base64");
+    const accepted = [
+      `data:image/png;base64,%0A      ${twoPadBase64.slice(0, 12)}\r\n\t\f ${twoPadBase64.slice(12)}`,
+      `data:image/png; base64 ,${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64}#icon`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}= =`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -2)}`,
+    ];
+    for (const candidate of accepted) {
+      expect(await run(candidate)).toEqual({ kind: "captured", dataUrl: PNG });
+    }
+    for (const candidate of [
+      `data:image/png;base64,\v${twoPadBase64}`,
+      `data:image/png;base64,%ZZ${twoPadBase64}`,
+      `data:image/png;base64,${twoPadBase64.slice(0, -1)}`,
+      "data:image/png;base64,AQ=",
+    ]) {
+      expect(await run(candidate)).toEqual({ kind: "none" });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(accepted.length);
+  });
+
   it("rejects and cancels an oversized streamed response", async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
@@ -223,10 +264,18 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
   });
 
+  it("accepts an ICO bitmap at the pixel limit without counting its mask", () => {
+    expect(sourceDimensions(sourceIco(sourceIcoDib(1024, 1024)))).toEqual({
+      width: 256,
+      height: 256,
+    });
+  });
+
   it.each([
     ["GIF", "image/gif", sourceGif(4096, 4096)],
     ["JPEG", "image/jpeg", sourceJpeg(4096, 4096)],
     ["ICO with PNG", "image/x-icon", sourceIco(makeUnsafePng())],
+    ["ICO with DIB", "image/x-icon", sourceIco(sourceIcoDib(1024, 1025))],
     ["SVG", "image/svg+xml", Buffer.from('<svg width="1" height="1"/>')],
   ])("rejects unsafe or unsupported %s before rasterization", async (_label, mime, buffer) => {
     const { webContents, executeJavaScriptInIsolatedWorld } = makeWebContents();
