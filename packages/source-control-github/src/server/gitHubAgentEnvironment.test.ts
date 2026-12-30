@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -115,4 +116,64 @@ describe("GitHubAgentEnvironment", () => {
       ).toEqual({});
     }),
   );
+
+  it.effect("keeps the chosen login when a later git remote read times out", () => {
+    let gitTimesOut = false;
+    return Effect.gen(function* () {
+      const environmentFor = yield* GitHubAgentEnvironment.make;
+      const before = yield* environmentFor("/repo");
+      expect(before.GH_TOKEN?.label).toBe("github.com/work");
+      gitTimesOut = true;
+      const during = yield* environmentFor("/repo");
+      expect(during.GH_TOKEN?.label).toBe("github.com/work");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+              sourceControlHosts: {
+                github: { hosts: { "github.com": { enabled: true, account: "work" } } },
+              },
+            }),
+            process: {
+              run: (run) =>
+                gitTimesOut
+                  ? Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: run.operation,
+                        command: run.command,
+                        cwd: run.cwd,
+                        timeoutMs: 5_000,
+                      }),
+                    )
+                  : Effect.succeed(
+                      TestSourceControlHost.processOutput(
+                        run.args[0] === "remote"
+                          ? "origin\thttps://github.com/acme/web.git (fetch)\n"
+                          : "",
+                      ),
+                    ),
+            },
+          }),
+          Layer.succeed(
+            GitHubCredentials.GitHubCredentials,
+            GitHubCredentials.GitHubCredentials.of({
+              get: (host) =>
+                Effect.succeed({
+                  host,
+                  fingerprint: "fp",
+                  token: Redacted.make("work-token"),
+                  source: "gh",
+                  account: "work",
+                }),
+              saved: () => Effect.succeedNone,
+              fingerprint: () => Effect.succeed("fp"),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
 });
