@@ -21160,15 +21160,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
-    if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
+    const holdsQueue = command.type === "run.interrupt" && command.holdQueue === true;
+    if (command.type !== "thread.stop" && command.type !== "thread.workspace.move" && !holdsQueue) {
+      return dispatch;
+    }
     return dispatch.pipe(
       Effect.tap((result) => {
         if (result.replayed) return Effect.void;
         if (command.type === "thread.workspace.move") {
           return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
         }
-        rewindStarts.delete(command.threadId);
         captureStarts.delete(command.threadId);
+        if (holdsQueue) return Effect.void;
+        rewindStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
       }),
       Effect.uninterruptible,
