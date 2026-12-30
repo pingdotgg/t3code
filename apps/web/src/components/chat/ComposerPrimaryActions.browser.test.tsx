@@ -1,7 +1,8 @@
 import "~/index.css";
 
-import { createRef, type ComponentProps } from "react";
+import { createRef, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -230,4 +231,31 @@ it("previews the action the held modifier selects after paste resets shortcut st
 
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
+});
+
+it("does not stop the turn when a double-click on Send lands on the Stop that replaces it", async () => {
+  const props = setup();
+  const submit = vi.fn();
+  function Composer() {
+    const [draft, setDraft] = useState("follow-up");
+    return (
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+          setDraft("");
+        }}
+      >
+        <ComposerPrimaryActions {...props} hasSendableContent={draft !== ""} />
+      </form>
+    );
+  }
+  await using screen = await render(<Composer />);
+  await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
+  const stop = screen.getByRole("button", { name: "Stop generation" });
+  await expect.element(stop).toBeEnabled();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(props.onInterrupt).not.toHaveBeenCalled();
+  await userEvent.click(stop);
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
 });
