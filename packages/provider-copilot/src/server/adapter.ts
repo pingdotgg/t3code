@@ -35,6 +35,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -106,6 +107,7 @@ import { copilotUsageLimits } from "./usageLimits.ts";
 import { copilotUserSettings, type CopilotUserSettings } from "./userSettings.ts";
 
 const OPEN_TIMEOUT = "30 seconds";
+const SESSION_OPEN_TIMEOUT = "60 seconds";
 const MODELS_TIMEOUT = "10 seconds";
 const USAGE_INTERVAL_MS = 60_000;
 const INTERRUPT_TIMEOUT_MS = 10_000;
@@ -158,6 +160,17 @@ interface CopilotRequest {
     response: Omit<ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput, "requestId">,
   ) => boolean;
   readonly cancel: () => void;
+}
+
+/** A native session being created or resumed, while its caller holds the runtime's permit. */
+interface SessionOpening {
+  readonly key: symbol;
+  /** Ends the wait for Copilot early. */
+  readonly failed: Deferred.Deferred<never, CopilotSdkError>;
+  /** Requests Copilot made and those it has an answer to; the user can take any time. */
+  asked: number;
+  answered: number;
+  handle: Promise<CopilotSessionHandle> | undefined;
 }
 
 interface PendingRequest {
@@ -272,6 +285,8 @@ interface ThreadState {
   needsSave: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
+  /** Settles once a session whose opening was given up on is closed, so its id is free again. */
+  abandoned: Promise<void>;
   configKey: string;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
@@ -709,6 +724,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const inputs = yield* Queue.unbounded<RuntimeInput>();
       // Held while an input is handled or a turn changes, so their events never interleave.
       const permit = yield* Semaphore.make(1);
+      let opening: SessionOpening | null = null;
+      // Copilot can wait for an answer before a session opens, which holds `permit` meanwhile.
+      const openingPermit = yield* Semaphore.make(1);
       let lost = false;
 
       const hasRunningAgents = (state: ThreadState) => state.agents.size > 0;
@@ -867,9 +885,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
       });
 
+      const askedWhileOpening = (
+        { lane }: PendingRequest,
+        providerThreadId: OrchestrationV2ProviderThread["id"],
+      ) => lane.runId === null && lane.providerThreadId === providerThreadId;
+
       /** A background agent's question outlives the turn that started the agent. */
       const cancelTurnRequests = (turn: ActiveTurn) =>
-        cancelRequests(({ lane, agent }) => lane === turn.lane && agent?.background !== true);
+        cancelRequests(
+          (pending) =>
+            (pending.lane === turn.lane && pending.agent?.background !== true) ||
+            askedWhileOpening(pending, turn.input.providerThread.id),
+        );
 
       const retainedRequests = (turn: ActiveTurn) => {
         const ids = [...pendingRequests.values()].flatMap(({ lane, runtimeRequest }) =>
@@ -1063,22 +1090,24 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           .pipe(Effect.delay(delay), Effect.forkIn(scope), Effect.asVoid);
 
       const openRequest = Effect.fnUntraced(function* (
-        lane: CopilotLane,
-        startedAt: DateTime.Utc,
+        state: ThreadState,
+        /** Undefined while the session opens, when no turn can own the request yet. */
+        turnLane: CopilotLane | undefined,
         request: CopilotRequest,
         agent?: CopilotSubagent,
       ) {
         const { item } = request;
         if (item.type === "proposed_plan") {
+          if (turnLane === undefined) return request.cancel();
           const planId = yield* idAllocator.allocate.plan({
-            threadId: lane.threadId,
-            ...(lane.runId === null ? {} : { runId: lane.runId }),
+            threadId: turnLane.threadId,
+            ...(turnLane.runId === null ? {} : { runId: turnLane.runId }),
             driver: COPILOT_PROVIDER,
           });
           yield* projection.emitPlan(
-            lane,
+            turnLane,
             request.nativeRequestId,
-            startedAt,
+            state.turn?.startedAt ?? (yield* DateTime.now),
             { kind: "proposed_plan", markdown: item.markdown },
             planId,
           );
@@ -1088,10 +1117,21 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const now = yield* DateTime.now;
         const requestId = yield* idAllocator.allocate.runtimeRequest({
           driver: COPILOT_PROVIDER,
-          ...(lane.providerTurnId === null ? {} : { providerTurnId: lane.providerTurnId }),
+          ...(turnLane?.providerTurnId == null ? {} : { providerTurnId: turnLane.providerTurnId }),
           nativeRequestId: request.nativeRequestId,
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
+        const lane =
+          turnLane ??
+          makeLane({
+            key: request.nativeRequestId,
+            threadId: state.appThreadId,
+            runId: null,
+            rootNodeId: nodeId,
+            providerThreadId: state.providerThread.id,
+            providerTurnId: null,
+            ordinalBase: 0,
+          });
         const questions = item.type === "user_input_request";
         const runtimeRequest: OrchestrationV2RuntimeRequest = {
           id: requestId,
@@ -1747,14 +1787,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             const caller = agent?.lane ?? state.turn?.lane;
             if (caller) yield* projection.proposeEdit(caller, request.toolCallId, request.diff);
           }
-          if (lane !== undefined) {
-            return yield* openRequest(
-              lane,
-              state.turn?.startedAt ?? (yield* DateTime.now),
-              request,
-              agent,
-            );
-          }
+          if (lane !== undefined) return yield* openRequest(state, lane, request, agent);
           if (state.discarding) return request.cancel();
           return yield* holdForWake(state, input);
         }
@@ -1923,11 +1956,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       yield* Effect.sleep(LIVENESS_INTERVAL).pipe(
         Effect.andThen(
           Effect.suspend(() =>
-            !lost && [...threads.values()].some(isBusy)
+            !lost && (opening !== null || [...threads.values()].some(isBusy))
               ? copilotCall("ping", () => client.ping()).pipe(
                   // A runtime too busy to answer in time is still there.
                   Effect.timeoutOption("30 seconds"),
-                  Effect.catch((cause) => Queue.offer(inputs, { type: "lost", cause })),
+                  Effect.catch((cause) =>
+                    Effect.suspend(() =>
+                      opening === null ? Effect.void : Deferred.fail(opening.failed, cause),
+                    ).pipe(Effect.andThen(Queue.offer(inputs, { type: "lost", cause }))),
+                  ),
                 )
               : Effect.void,
           ),
@@ -1960,14 +1997,43 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       let requestCount = 0;
       const sessionOptions = (
         state: ThreadState,
-        sessionKey: symbol,
+        current: SessionOpening,
         selection: ModelSelection,
         config: SessionConfig,
         withheldServers: ReadonlyArray<string>,
         models: ReadonlyArray<CopilotModel>,
       ): CopilotSessionOptions => {
-        const push = (next: ThreadInput) =>
-          Queue.offerUnsafe(inputs, { type: "thread", state, session: sessionKey, input: next });
+        const enqueue = (next: ThreadInput) => {
+          // The next opening waits for this one to close, and holds the permit the queue needs.
+          if (next.type === "request" && state.sessionKey !== current.key) {
+            next.request.cancel();
+            return;
+          }
+          Queue.offerUnsafe(inputs, { type: "thread", state, session: current.key, input: next });
+        };
+        const push = (next: ThreadInput) => {
+          if (
+            opening !== current ||
+            (next.type === "event" && !SETTLED_REQUEST_EVENTS.has(next.event.type))
+          ) {
+            enqueue(next);
+            return;
+          }
+          void runPromise(
+            openingPermit
+              .withPermit(
+                Effect.suspend(() => {
+                  if (opening !== current) return Effect.sync(() => enqueue(next));
+                  return next.type === "request"
+                    ? openRequest(state, undefined, next.request)
+                    : handleThreadInput(state, next);
+                }),
+              )
+              .pipe(
+                Effect.catchCause((cause) => Effect.logError("copilot.event-failed", { cause })),
+              ),
+          );
+        };
         const ask = <Answer>(
           nativeId: string | undefined,
           cancelled: Answer,
@@ -1980,6 +2046,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         ) =>
           new Promise<Answer>((resolve) => {
             requestCount += 1;
+            current.asked += 1;
             push({
               type: "request",
               request: {
@@ -1989,6 +2056,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 cancel: () => resolve(cancelled),
               },
             });
+          }).finally(() => {
+            current.answered += 1;
           });
 
         const isAttachment = (file: string) => {
@@ -2293,6 +2362,22 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
       });
 
+      /** Fails once Copilot has had the whole limit without waiting for the user. */
+      const openingStalled = Effect.fnUntraced(function* (current: SessionOpening) {
+        let answered: number;
+        do {
+          answered = current.answered;
+          yield* Effect.sleep(SESSION_OPEN_TIMEOUT);
+        } while (current.asked > answered);
+        const cause = new CopilotSdkError({
+          operation: "session.open",
+          reason: "session_open_stalled",
+        });
+        // Only ending the process frees a session it never finished opening.
+        yield* Queue.offer(inputs, { type: "lost", cause });
+        return yield* cause;
+      });
+
       /** The thread's native session under the current settings, loading it when it is not. */
       const load = Effect.fn("CopilotAdapter.load")(function* (
         state: ThreadState,
@@ -2365,24 +2450,37 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         state.sessionKey = sessionKey;
         state.companyRules = Deferred.makeUnsafe();
         yield* reportStartupPhase(state.created ? "resume" : "launch");
+        const current: SessionOpening = {
+          key: sessionKey,
+          failed: yield* Deferred.make<never, CopilotSdkError>(),
+          asked: 0,
+          answered: 0,
+          handle: undefined,
+        };
+        const openHandle = (call: () => Promise<CopilotSessionHandle>) => {
+          current.handle = state.abandoned.then(call);
+          return current.handle;
+        };
         const openNative = (user: CopilotUserSettings) => {
           const nativeOptions = sessionOptions(
             state,
-            sessionKey,
+            current,
             selection,
             { ...config, user },
             withheld,
             models,
           );
           const create = copilotCall("session.create", () =>
-            client.createSession({ ...nativeOptions, sessionId: state.nativeId }),
+            openHandle(() => client.createSession({ ...nativeOptions, sessionId: state.nativeId })),
           );
           return state.created
             ? copilotCall("session.resume", () =>
-                client.resumeSession(state.nativeId, {
-                  ...nativeOptions,
-                  suppressResumeEvent: true,
-                }),
+                openHandle(() =>
+                  client.resumeSession(state.nativeId, {
+                    ...nativeOptions,
+                    suppressResumeEvent: true,
+                  }),
+                ),
               ).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "session_missing" && neverRan,
@@ -2394,12 +2492,34 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               )
             : create;
         };
+        opening = current;
         const session = yield* openNative(config.user).pipe(
           Effect.catchIf(
             (error) => config.user.sandbox !== undefined && refusesSandbox(error),
             () => openNative({ ...config.user, sandbox: undefined }),
           ),
-          Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
+          Effect.raceFirst(Deferred.await(current.failed)),
+          Effect.raceFirst(openingStalled(current)),
+          Effect.onExit((exit) =>
+            openingPermit.withPermit(
+              Effect.gen(function* () {
+                opening = null;
+                if (Exit.isFailure(exit)) {
+                  state.sessionKey = Symbol("abandoned");
+                  // Copilot can still finish opening it, for example once its request is cancelled.
+                  if (current.handle !== undefined) {
+                    state.abandoned = current.handle
+                      .then((late) => late.disconnect())
+                      .catch(() => {});
+                  }
+                  yield* cancelRequests((pending) =>
+                    askedWhileOpening(pending, state.providerThread.id),
+                  );
+                }
+                yield* reportStartupPhase(undefined);
+              }),
+            ),
+          ),
         );
         state.rules = config.user.rules;
         const agent = state.created ? null : undefined;
@@ -2549,6 +2669,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             needsSave: !created,
             session: null,
             sessionKey: Symbol(nativeId),
+            abandoned: Promise.resolve(),
             configKey: "",
             rules: undefined,
             companyModel: undefined,
@@ -3165,7 +3286,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           ),
         respondToRuntimeRequest: Effect.fn("CopilotAdapter.respondToRuntimeRequest")(
           function* (response: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput) {
-            yield* permit.withPermit(
+            const early =
+              opening !== null && pendingRequests.get(response.requestId)?.lane.runId === null;
+            yield* (early ? openingPermit : permit).withPermit(
               Effect.gen(function* () {
                 const pending = pendingRequests.get(response.requestId);
                 if (pending === undefined) {
