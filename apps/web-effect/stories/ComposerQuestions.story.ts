@@ -53,6 +53,7 @@ import { APPS_WEB_DRAFT_IMAGE_PREFIX } from "../testkit/fixtures/AppsWebDrafts.t
 import { COMPOSER_DRAFTS_KEY } from "../src/components/composer/composerDraftFile.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
+import { refusal } from "../testkit/server/Commands.ts";
 
 import {
   advertiseFileLimit,
@@ -1085,6 +1086,38 @@ it.effect("a dismissed question's typed answer goes back to the thread's draft [
     assert.strictEqual(yield* editorValue, "Use MySQL");
     assert.strictEqual(yield* threadDraftText, "Use MySQL");
   }).pipe(Effect.provide(appAsking)),
+);
+
+// The server refuses the dismissal, so the question stays open after the option's pause.
+const sentCommandTypes: Array<string> = [];
+const appRefusingDismissal = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })] },
+    threads: { timelines: { "thread-1": appAskingTimeline } },
+    commands: {
+      decide: (command) => {
+        sentCommandTypes.push(command.type);
+        return command.type === "thread.user-input.dismiss"
+          ? Effect.fail(refusal(command, "busy", "dispatch"))
+          : Effect.void;
+      },
+    },
+  },
+});
+
+it.effect("an option picked just before Dismiss is not sent after the pause, as apps/web", () =>
+  Effect.gen(function* () {
+    sentCommandTypes.length = 0;
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
+    yield* play.click(option("SQLite"));
+    yield* play.click(HtmlLocator.role("button", { name: "Dismiss question without answering" }));
+    yield* TestClock.adjust("200 millis");
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
+    assert.include(sentCommandTypes, "thread.user-input.dismiss");
+    assert.notInclude(sentCommandTypes, "runtime-request.respond");
+  }).pipe(Effect.provide(appRefusingDismissal)),
 );
 
 const appAskingBesideAnother = threadApp({

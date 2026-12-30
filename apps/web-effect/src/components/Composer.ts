@@ -10261,7 +10261,10 @@ export const ComposerNoDeps = ComposerDef.make({
       const question = $.props.pendingQuestion;
       return question == null || !question.dismissible || $.props.answeringQuestion === true
         ? $.model
-        : $.emit(ComposerEvents.DismissedQuestion({ requestId: question.requestId }));
+        : // apps/web: a picked option's pause ends with the dismissal, even one the server refuses.
+          $.emit(ComposerEvents.DismissedQuestion({ requestId: question.requestId })).run(
+            Command.interrupt(WaitBeforeAdvance),
+          );
     },
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
     PressedQuestionFileLink: ($, link) => $.emit(ComposerEvents.RequestedOpenFileLink(link)),
