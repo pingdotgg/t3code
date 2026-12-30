@@ -786,11 +786,22 @@ export function workflowPausedBeat(
   if (status !== "paused") return null;
   const failed = beatsOf(rows).findLast((beat) => beat.status === "failed");
   if (failed === undefined) return null;
-  const wentOn = rows.some((row) =>
-    row.kind === "together"
-      ? row.beats.some((beat) => beat !== failed && beat.startMs >= failed.endMs)
-      : row !== failed && row.startMs >= failed.endMs,
+  const failedRow = rows.findLastIndex((row) =>
+    row.kind === "together" ? row.beats.includes(failed) : row === failed,
   );
+  const sameRow = rows[failedRow];
+  const wentOn =
+    (sameRow?.kind === "together" &&
+      sameRow.beats
+        .slice(sameRow.beats.lastIndexOf(failed) + 1)
+        .some((beat) => beat.startMs >= failed.endMs && beat.startMs > failed.startMs)) ||
+    rows
+      .slice(failedRow + 1)
+      .some((row) =>
+        row.kind === "together"
+          ? row.beats.some((beat) => beat.startMs >= failed.endMs)
+          : row.startMs >= failed.endMs,
+      );
   return wentOn ? null : failed;
 }
 

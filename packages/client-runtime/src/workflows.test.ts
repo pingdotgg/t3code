@@ -373,6 +373,97 @@ describe("buildWorkflowTimeline", () => {
       "pause",
     );
   });
+
+  it("keeps a paused failure attached when earlier or sibling steps share its millisecond", () => {
+    const sameMsAfterQuick = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("prep", "step", at(0), at(0)),
+          step("publish", "step", at(0), at(0), { status: "failed", detail: "bad input" }),
+        ],
+      }),
+    );
+    expect(workflowPausedBeat(sameMsAfterQuick, "paused")?.name).toBe("publish");
+    expect(
+      workflowFlowFocus({ rows: sameMsAfterQuick, status: "paused", ended: false, questions: [] }),
+    ).toBe("step:publish");
+
+    const sameMsCaught = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("lint", "step", at(0), at(0), { status: "failed", detail: "bad" }),
+          step("cleanup", "step", at(0), at(0)),
+        ],
+      }),
+    );
+    expect(workflowPausedBeat(sameMsCaught, "paused")).toBeNull();
+
+    const sameMsTogetherBefore = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("outer", "agent", at(0, 0), at(0, 5)),
+          step("fast-ok", "agent", at(0, 1), at(0, 1)),
+          step("fast-fail", "step", at(0, 1), at(0, 1), { status: "failed", detail: "boom" }),
+        ],
+      }),
+    );
+    expect(sameMsTogetherBefore.map((row) => row.kind)).toEqual(["together"]);
+    expect(workflowPausedBeat(sameMsTogetherBefore, "paused")?.name).toBe("fast-fail");
+
+    const sameMsTogetherSibling = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("outer", "agent", at(0, 0), at(0, 5)),
+          step("fast-fail", "step", at(0, 1), at(0, 1), { status: "failed", detail: "boom" }),
+          step("sibling", "agent", at(0, 1), at(0, 3)),
+        ],
+      }),
+    );
+    expect(sameMsTogetherSibling.map((row) => row.kind)).toEqual(["together"]);
+    expect(workflowPausedBeat(sameMsTogetherSibling, "paused")?.name).toBe("fast-fail");
+
+    const togetherCaughtLater = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("outer", "agent", at(0, 0), at(0, 5)),
+          step("fast-fail", "step", at(0, 1), at(0, 1), { status: "failed", detail: "boom" }),
+          step("recover", "agent", at(0, 2), at(0, 3)),
+        ],
+      }),
+    );
+    expect(togetherCaughtLater.map((row) => row.kind)).toEqual(["together"]);
+    expect(workflowPausedBeat(togetherCaughtLater, "paused")).toBeNull();
+
+    const togetherCaughtAtEnd = buildWorkflowFeed(
+      buildWorkflowTimeline({
+        run: run("r", { startedAt: at(0) }),
+        children: [],
+        nowMs: Date.parse(at(1)),
+        steps: [
+          step("outer", "agent", at(0, 0), at(0, 5)),
+          step("slow-fail", "agent", at(0, 1), at(0, 2), { status: "failed", detail: "boom" }),
+          step("recover", "agent", at(0, 2), at(0, 3)),
+        ],
+      }),
+    );
+    expect(togetherCaughtAtEnd.map((row) => row.kind)).toEqual(["together"]);
+    expect(workflowPausedBeat(togetherCaughtAtEnd, "paused")).toBeNull();
+  });
 });
 
 describe("workflowRunChildren", () => {
