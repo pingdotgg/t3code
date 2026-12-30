@@ -1137,7 +1137,13 @@ function WorkflowTimeline({
               </span>
               {working ? (
                 <span className="text-xs text-info-foreground">
-                  {gt`${{ count: running }} running`}
+                  {gt`${plural(
+                    { count: running },
+                    {
+                      one: gtPart`${{ count: running }} running`,
+                      other: gtPart`${{ count: running }} running`,
+                    },
+                  )}`}
                 </span>
               ) : null}
               <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
