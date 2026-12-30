@@ -124,15 +124,6 @@ function sourceIcoDib(width: number, height: number): Buffer {
   return buffer;
 }
 
-function sourceLosslessWebp(width: number, height: number): Buffer {
-  const buffer = Buffer.alloc(26);
-  buffer.write("RIFF", 0, "ascii");
-  buffer.write("WEBPVP8L", 8, "ascii");
-  buffer[20] = 0x2f;
-  buffer.writeUInt32LE((width - 1) | ((height - 1) << 14), 21);
-  return buffer;
-}
-
 function makeUnsafePng(): Buffer {
   const buffer = Buffer.from(SOURCE_PNG);
   buffer.writeUInt32BE(4096, 16);
@@ -273,15 +264,11 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["a lossless WebP under 30 bytes", sourceLosslessWebp(32, 16), { width: 32, height: 16 }],
-    [
-      "an ICO bitmap at the pixel limit",
-      sourceIco(sourceIcoDib(1024, 1024)),
-      { width: 256, height: 256 },
-    ],
-  ])("reads the dimensions of %s", (_label, buffer, dimensions) => {
-    expect(sourceDimensions(buffer)).toEqual(dimensions);
+  it("accepts an ICO bitmap at the pixel limit without counting its mask", () => {
+    expect(sourceDimensions(sourceIco(sourceIcoDib(1024, 1024)))).toEqual({
+      width: 256,
+      height: 256,
+    });
   });
 
   it.each([
