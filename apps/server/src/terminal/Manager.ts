@@ -5317,65 +5317,69 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
-  const run = Effect.fn("terminal.run")(function* ({
-    command,
-    ...location
-  }: Parameters<TerminalManager["Service"]["run"]>[0]): Effect.fn.Return<string, TerminalError> {
-    const { threadId } = location;
-    const terminalId = `${COMMAND_TERMINAL_PREFIX}${NodeCrypto.randomUUID()}`;
-    // Looked up under the lock: a close in between would report a running command as never started.
-    const session = yield* withThreadLock(
-      threadId,
-      openLocked({
-        ...location,
-        terminalId,
-        command,
-        // `git log` in a pager would never exit.
-        env: { PAGER: "cat", GIT_PAGER: "cat" },
-      }).pipe(Effect.andThen(requireSession(threadId, terminalId))),
-    );
-    const live = liveHistories.get(session.history);
-    const ended = live ? Deferred.await(live) : Effect.void;
-    const exitStatus = () => {
-      if (session.startupError !== null) return session.startupError;
-      if (session.exitSignal) return `[signal ${session.exitSignal}]`;
-      return session.exitCode === null ? "[stopped]" : `[exit ${session.exitCode}]`;
-    };
-    const finishInBackground = ended.pipe(
-      Effect.andThen(() => {
-        session.history.append(`\n${exitStatus()}\n`);
-        return close({ threadId, terminalId });
-      }),
-      Effect.ignore,
-      Effect.forkIn(workerScope),
-    );
+  const run = Effect.fn("terminal.run")(
+    function* ({
+      command,
+      ...location
+    }: Parameters<TerminalManager["Service"]["run"]>[0]): Effect.fn.Return<string, TerminalError> {
+      const { threadId } = location;
+      const terminalId = `${COMMAND_TERMINAL_PREFIX}${NodeCrypto.randomUUID()}`;
+      // Looked up under the lock: a close in between would report a running command as never started.
+      const session = yield* withThreadLock(
+        threadId,
+        openLocked({
+          ...location,
+          terminalId,
+          command,
+          // `git log` in a pager would never exit.
+          env: { PAGER: "cat", GIT_PAGER: "cat" },
+        }).pipe(Effect.andThen(requireSession(threadId, terminalId))),
+      );
+      const live = liveHistories.get(session.history);
+      const ended = live ? Deferred.await(live) : Effect.void;
+      const exitStatus = () => {
+        if (session.startupError !== null) return session.startupError;
+        if (session.exitSignal) return `[signal ${session.exitSignal}]`;
+        return session.exitCode === null ? "[stopped]" : `[exit ${session.exitCode}]`;
+      };
+      const finishInBackground = ended.pipe(
+        Effect.andThen(() => {
+          session.history.append(`\n${exitStatus()}\n`);
+          return close({ threadId, terminalId });
+        }),
+        Effect.ignore,
+        Effect.forkIn(workerScope),
+      );
+      yield* ended.pipe(
+        Effect.timeoutOption(COMMAND_WAIT),
+        Effect.interruptible,
+        Effect.onInterrupt(() => finishInBackground),
+      );
+      const { pid } = session;
+      const { history } = snapshotHistory(session, false, COMMAND_OUTPUT_MAX_BYTES);
+      const omitted = session.history.appendedLength > history.length;
+      const log = `\`${historyPath(threadId, terminalId)}\``;
+      const transcript = [
+        `$ ${command}`,
+        omitted && "[earlier output omitted]",
+        terminalOutputPlainText(history).trimEnd(),
+        pid === null && (session.exitSignal || session.exitCode !== 0) && exitStatus(),
+      ];
+      const block = serializeCodeBlockToMarkdown(
+        transcript.filter(Boolean).join("\n"),
+        "console",
+      ).trimEnd();
+      if (pid === null) {
+        yield* withThreadLock(threadId, closeSession(threadId, terminalId, !omitted));
+        return omitted ? `${block}\n\nMore of its output is in ${log}.` : block;
+      }
+      yield* persistHistory(threadId, terminalId, session.history);
+      yield* finishInBackground;
+      return `${block}\n\nStill running as process ${pid}, outside any sandbox of yours. Its output continues in ${log}, ending with a line such as \`[exit 0]\`. Nothing else will tell you when it ends. Stop it if it should not continue.`;
+    },
     // The command outlives a dropped request, so its terminal still needs closing.
-    yield* ended.pipe(
-      Effect.timeoutOption(COMMAND_WAIT),
-      Effect.onInterrupt(() => finishInBackground),
-    );
-    const { pid } = session;
-    const { history } = snapshotHistory(session, false, COMMAND_OUTPUT_MAX_BYTES);
-    const omitted = session.history.appendedLength > history.length;
-    const log = `\`${historyPath(threadId, terminalId)}\``;
-    const transcript = [
-      `$ ${command}`,
-      omitted && "[earlier output omitted]",
-      terminalOutputPlainText(history).trimEnd(),
-      pid === null && (session.exitSignal || session.exitCode !== 0) && exitStatus(),
-    ];
-    const block = serializeCodeBlockToMarkdown(
-      transcript.filter(Boolean).join("\n"),
-      "console",
-    ).trimEnd();
-    if (pid === null) {
-      yield* withThreadLock(threadId, closeSession(threadId, terminalId, !omitted));
-      return omitted ? `${block}\n\nMore of its output is in ${log}.` : block;
-    }
-    yield* persistHistory(threadId, terminalId, session.history);
-    yield* finishInBackground;
-    return `${block}\n\nStill running as process ${pid}, outside any sandbox of yours. Its output continues in ${log}, ending with a line such as \`[exit 0]\`. Nothing else will tell you when it ends. Stop it if it should not continue.`;
-  });
+    Effect.uninterruptible,
+  );
 
   const closeOnSettle = Effect.fn("terminal.closeOnSettle")(function* (input: {
     readonly threadId: string;

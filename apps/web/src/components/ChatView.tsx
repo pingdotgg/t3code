@@ -88,7 +88,12 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -283,7 +288,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId } from "~/lib/utils";
+import { newMessageId, randomUUID } from "~/lib/utils";
 import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
@@ -3734,6 +3739,7 @@ export default function ChatView(props: ChatViewProps) {
     setOptimisticUserMessages((existing) =>
       existing.map((message) => (message.id === messageId ? { ...message, text } : message)),
     );
+    let commandId = CommandId.make(randomUUID());
     const send = async (): Promise<void> => {
       // Another message may have used the armed session while the command ran.
       const freshContext =
@@ -3741,6 +3747,7 @@ export default function ChatView(props: ChatViewProps) {
       const sent = await startThreadTurn({
         environmentId,
         input: {
+          commandId,
           threadId,
           message: { messageId, role: "user", text, attachments: [] },
           runtimeMode,
@@ -3754,6 +3761,9 @@ export default function ChatView(props: ChatViewProps) {
         if (freshContext) disarmFreshSession(routeThreadKey, freshArm);
         return;
       }
+      // The same id cannot start a second run if only the reply was lost, but stays rejected once
+      // the server has refused it.
+      if (!isAtomCommandOutcomeUnknown(sent)) commandId = CommandId.make(randomUUID());
       const failed = toastManager.add({
         type: "error",
         title: gt`The command ran, but its output was not sent.`,

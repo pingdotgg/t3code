@@ -1780,6 +1780,22 @@ it.layer(
     }),
   );
 
+  it.effect("closes a command's terminal when its request is dropped during startup", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const started = yield* nextEvent(manager, "started");
+      const closed = yield* nextEvent(manager, "closed");
+      const running = yield* Effect.forkChild(
+        manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
+      );
+      yield* started;
+      yield* Fiber.interrupt(running);
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+      yield* closed;
+      expect(yield* manager.listMetadata).toEqual([]);
+    }),
+  );
+
   it.effect("hands a slow command over with a log that outlives its terminal", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();

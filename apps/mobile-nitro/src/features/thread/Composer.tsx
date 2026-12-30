@@ -1403,14 +1403,14 @@ export const Composer = memo(function Composer(props: {
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+        if (isAtomCommandOutcomeUnknown(result)) {
+          // An alert, because this composer may be closed by now and nothing else shows the command.
+          void showAlert(m(shellCommandUnconfirmed(shellCommand)), "");
+          return;
+        }
         // In front of newer text, the command would run that text too.
-        if (!mayHaveRun && readComposerDraft(draftKey).text === "") restoreDraft(text, records);
-        setError(
-          mayHaveRun
-            ? m(shellCommandUnconfirmed(shellCommand))
-            : atomCommandFailureMessage(result, m),
-        );
+        if (readComposerDraft(draftKey).text === "") restoreDraft(text, records);
+        setError(atomCommandFailureMessage(result, m));
         return;
       }
       text = result.value;
