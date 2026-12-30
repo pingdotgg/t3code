@@ -390,14 +390,13 @@ it.effect("send answers the question a thread waits on instead of queuing behind
               : { sequence: 7 },
       });
     });
-    const send = (message: string, ...flags: ReadonlyArray<string>) =>
+    const send = (...args: ReadonlyArray<string>) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "send",
         threadId,
-        message,
+        ...args,
         "--base-dir",
         baseDir,
-        ...flags,
       ]).pipe(withSession);
     const fixed = {
       id: "color",
@@ -471,10 +470,15 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
 
     requestIds = [];
-    yield* send("Start over", "--fresh");
+    yield* send("--wait=false", "--json", "yes");
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_thread_send",
-      args: { threadId, message: "Start over", mode: "queue", freshContext: true },
+      args: { threadId, message: "yes", mode: "queue" },
+    });
+    yield* send("--fresh", "no");
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_send",
+      args: { threadId, message: "no", mode: "queue", freshContext: true },
     });
   }).pipe(
     Effect.scoped,
