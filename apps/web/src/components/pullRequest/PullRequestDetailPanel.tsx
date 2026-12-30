@@ -1760,13 +1760,16 @@ export function PullRequestDetailPanel({
     />
   );
 
-  // The summary renders every comment; these change with every query state, and a new handler
-  // would re-render that whole tree. They are only called from events.
+  // The tabs render every comment and diff file; these change with every query state or header
+  // fold, and a new handler would re-render those whole trees. They are only called after commit.
   const settleRevealStable = useStableCallback(settleReveal);
   const startFixFindingStable = useStableCallback(startFixFinding);
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
   const openFileInCodeStable = useStableCallback(openFileInCode);
+  const openCommitStable = useStableCallback(openCommit);
+  const selectCodeCommitStable = useStableCallback(selectCodeCommit);
+  const addSelectionToAgentStable = useStableCallback(addSelectionToAgent);
 
   if (detailQuery.isPending && !detail) {
     return (
@@ -2517,14 +2520,14 @@ export function PullRequestDetailPanel({
                   <PullRequestTimelineTab
                     scrollerRef={scrollerRefs.timeline}
                     revealUrl={tab === "timeline" ? revealUrl : undefined}
-                    onRevealSettled={settleReveal}
+                    onRevealSettled={settleRevealStable}
                     detail={detail}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
                     order={timelineOrder}
-                    onOpenCommit={openCommit}
-                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                    onOpenCommit={openCommitStable}
+                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                     onRefresh={refreshDetail}
                   />
                 )}
@@ -2551,23 +2554,23 @@ export function PullRequestDetailPanel({
                 >
                   <PullRequestCodeTab
                     scrollerRef={scrollerRefs.code}
-                    onAddToAgentSelection={addSelectionToAgent}
+                    onAddToAgentSelection={addSelectionToAgentStable}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
                     selectedCommitOid={selectedCodeCommitOid}
-                    onSelectedCommitChange={selectCodeCommit}
+                    onSelectedCommitChange={selectCodeCommitStable}
                     pendingFinding={handoff}
                     fixFindingLabel={handoffLabels.fixFinding}
-                    {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
-                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                    {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
+                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                     onRefresh={refreshDetail}
                     refreshToken={refreshToken}
                     backgroundRefreshToken={turnRefresh ?? 0}
                     revealRequest={codeRevealRequest}
                     revealUrl={tab === "code" ? revealUrl : undefined}
-                    onRevealSettled={settleReveal}
+                    onRevealSettled={settleRevealStable}
                   />
                 </Suspense>
               </div>
