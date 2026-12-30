@@ -1426,9 +1426,11 @@ function resolveRemoteReleaseDownloadUrl(
   if (archiveVersion === "") {
     return { downloadBaseUrl: "", downloadQuery: "", shownBaseUrl };
   }
-  if (URL.parse(baseUrl) === null) {
-    // Keep a malformed T3CODE_RELEASE_BASE_URL from throwing an untyped defect during SSH launch;
-    // the remote fetch reports a clean download error with the redacted mirror URL instead.
+  const parsed = URL.parse(baseUrl);
+  if (parsed === null || !parsed.href.startsWith(`${parsed.protocol}//`)) {
+    // Keep a malformed or scheme-less T3CODE_RELEASE_BASE_URL (such as host:port/path, which
+    // URL.parse treats as an opaque path where pathname assignment is a no-op) from throwing or
+    // dropping the release version during SSH launch.
     const hashIndex = baseUrl.indexOf("#");
     const withoutHash = hashIndex === -1 ? baseUrl : baseUrl.slice(0, hashIndex);
     const queryIndex = withoutHash.indexOf("?");
@@ -1436,10 +1438,10 @@ function resolveRemoteReleaseDownloadUrl(
       /\/+$/u,
       "",
     );
-    const downloadQuery = queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
+    const rawQuery = queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
     return {
       downloadBaseUrl: `${rawPath}/v${archiveVersion}`,
-      downloadQuery,
+      downloadQuery: rawQuery === "?" ? "" : rawQuery,
       shownBaseUrl,
     };
   }

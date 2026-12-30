@@ -247,14 +247,32 @@ describe("ssh tunnel scripts", () => {
         `/download/v${ARCHIVE.archiveVersion}/SHA256SUMS?token=secret-abc&sig=1%2B2`,
         `/download/v${ARCHIVE.archiveVersion}/${archiveName}?token=secret-abc&sig=1%2B2`,
       ]);
-      // A malformed mirror URL still generates a runner script instead of throwing a defect.
-      assert.include(
-        SshTunnel.buildRemoteT3RunnerScript({
-          ...ARCHIVE,
+      // Malformed and scheme-less host:port mirror URLs still preserve the version segment and
+      // query string without throwing a defect or silently dropping /v<version> on opaque paths.
+      for (const fallbackCase of [
+        {
           releaseBaseUrl: "not-a-url?token=secret-abc",
-        }),
-        `T3_RELEASE_DOWNLOAD_BASE_URL='not-a-url/v${ARCHIVE.archiveVersion}'`,
-      );
+          downloadBaseUrl: `not-a-url/v${ARCHIVE.archiveVersion}`,
+          downloadQuery: "?token=secret-abc",
+        },
+        {
+          releaseBaseUrl: "mirror.corp:8080/t3",
+          downloadBaseUrl: `mirror.corp:8080/t3/v${ARCHIVE.archiveVersion}`,
+          downloadQuery: "",
+        },
+        {
+          releaseBaseUrl: "mirror.corp:8080/t3/?token=secret-abc#frag",
+          downloadBaseUrl: `mirror.corp:8080/t3/v${ARCHIVE.archiveVersion}`,
+          downloadQuery: "?token=secret-abc",
+        },
+      ]) {
+        const script = SshTunnel.buildRemoteT3RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: fallbackCase.releaseBaseUrl,
+        });
+        assert.include(script, `T3_RELEASE_DOWNLOAD_BASE_URL='${fallbackCase.downloadBaseUrl}'`);
+        assert.include(script, `T3_RELEASE_DOWNLOAD_QUERY='${fallbackCase.downloadQuery}'`);
+      }
     } finally {
       server?.closeAllConnections();
       if (server) {
