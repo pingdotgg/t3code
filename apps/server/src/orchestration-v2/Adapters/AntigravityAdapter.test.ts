@@ -675,12 +675,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     },
   });
 
-  const awaitPromptSettled = () =>
-    agy.harness.awaitEventOf(
-      "turn_item.updated",
-      (e) => e.turnItem.type === "assistant_message" && e.turnItem.status === "completed",
-      "prompt settled",
-    );
+  const awaitPromptSettled = () => Queue.take(agy.promptCallbacks);
 
   return {
     ...agy,
@@ -2899,7 +2894,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       yield* agy.awaitPromptSettled();
       assert.equal(agy.harness.subagents().at(-1)?.status, duringPrompt ? "idle" : "running");
       if (!duringPrompt) {
+        yield* agy.send(u.msg("Still waiting for the researcher."));
+        yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("10 minutes");
+        // `turn` streaming mode shows the reply only once it closes.
+        const waiting = agy.harness.turnItems(turn).findLast((i) => i.type === "assistant_message");
+        assert.include(waiting?.text, "Still waiting for the researcher.");
+        assert.equal(waiting?.streaming, false);
         yield* report;
         yield* agy.send(u.msg("The researcher found it."));
         yield* agy.send(AGY_USAGE);
@@ -4085,6 +4086,70 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.equal(agy.controller().cancels(), 0);
       assert.equal(agy.spawnCount(), 1);
       assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #41467 a reply stayed open, and hidden in `turn` streaming mode, until its timer fired
+  it.effect("closes each reply while the agent's chained schedule timers hold the turn open", () =>
+    Effect.gen(function* () {
+      const timer = (toolCallId: string) =>
+        ({
+          toolCallId,
+          kind: "other",
+          title: "Run schedule",
+          rawInput: { DurationSeconds: 840, Prompt: "Check.", TimerCondition: "never" },
+        }) as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          agentVersion: "1.5.32",
+          holdsFirstPrompt: true,
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...timer("timer_1"), status: "in_progress" },
+          ],
+        },
+      );
+      const turn = yield* agy.thread.startTurn("turn 1");
+      const replies = () =>
+        agy.harness
+          .turnItems(turn)
+          .flatMap((i) => (i.type === "assistant_message" ? [[i.text, i.streaming, i.phase]] : []));
+      // The timer's own update is handled after the reply end sent before it.
+      const fire = (toolCallId: string) =>
+        Effect.andThen(
+          agy.send({
+            sessionUpdate: "tool_call_update",
+            ...timer(toolCallId),
+            status: "completed",
+          }),
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.nativeItemRef?.nativeId === toolCallId &&
+              e.turnItem.status === "completed",
+          ),
+        );
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* fire("timer_1");
+      const first = ["I'll render once the fetch finishes.", false, undefined];
+      assert.deepEqual(replies(), [first]);
+
+      yield* agy.send({ sessionUpdate: "tool_call", ...timer("timer_2"), status: "in_progress" });
+      yield* agy.send(u.msg("Still at 58%, checking again."));
+      yield* agy.send(AGY_USAGE);
+      yield* fire("timer_2");
+      assert.deepEqual(replies(), [first, ["Still at 58%, checking again.", false, undefined]]);
+      assert.lengthOf(agy.harness.terminals(), 0);
+
+      // A steer still marks the closed reply as the answer, without a second copy.
+      yield* turn.steer("Stop checking");
+      assert.deepEqual(replies(), [
+        first,
+        ["Still at 58%, checking again.", false, "final_answer"],
+      ]);
     }).pipe(Effect.provide(layerSession)),
   );
 

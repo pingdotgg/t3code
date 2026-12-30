@@ -8437,6 +8437,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
                 yield* reconcileOutlivingSubagents(context);
+                // Background work can hold the turn open for hours, and `turn` streaming mode
+                // delivers a reply only once it closes.
+                const reply = context.assistant.current;
+                if (
+                  reply !== null &&
+                  hasDeferredBackgroundWork(context) &&
+                  (reply.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(reply.text))
+                ) {
+                  yield* closeTextStream(context, "assistant");
+                }
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
