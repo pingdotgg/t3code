@@ -2038,7 +2038,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      for (const name of ["older", "selected"]) {
+      for (const name of ["notice", "older", "selected"]) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -2048,6 +2048,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           messageId: MessageId.make(`${threadId}:${name}`),
           text: `Queued ${name}.`,
           attachments: [],
+          ...(name === "notice"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "server" as const,
+                notification: {
+                  source: { kind: "system" as const },
+                  outcome: "completed" as const,
+                  summary: "Automatic notice",
+                },
+              }
+            : {}),
           dispatchMode: { type: "queue_after_active" },
         });
       }

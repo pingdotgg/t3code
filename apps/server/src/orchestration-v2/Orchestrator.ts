@@ -2975,6 +2975,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Queue positions only order messages within their lane, so a Send now made while the last run's
+  // checkpoint is captured is kept here to start ahead of older automatic deliveries.
+  const captureStarts = new Map<ThreadId, RunId>();
+  const nextRunToStart = (projection: Parameters<typeof nextQueuedRun>[0]) =>
+    projection.runs.find(
+      (run) =>
+        run.id === captureStarts.get(projection.thread.id) &&
+        run.status === "queued" &&
+        run.queueHeld !== true,
+    ) ?? nextQueuedRun(projection);
+
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
@@ -2987,7 +2998,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const queuedRun =
       queuedRunId === undefined
-        ? nextQueuedRun(projection)
+        ? nextRunToStart(projection)
         : projection.runs.find((run) => run.id === queuedRunId && run.status === "queued");
     if (queuedRun === undefined) return;
     // A steer that fell back to the queue keeps its user item, hidden while the
@@ -3291,9 +3302,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
-        projection.runs.some(isActiveRun)
+        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed")
       ) {
+        return;
+      }
+      // Nothing is stored as active here, so the active run only awaits its checkpoint capture.
+      if (projection.runs.some(isActiveRun)) {
+        if (options?.queuedRunId !== undefined) captureStarts.set(threadId, options.queuedRunId);
         return;
       }
 
@@ -3310,7 +3325,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextRunToStart(projection)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
@@ -21138,6 +21153,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
         }
         rewindStarts.delete(command.threadId);
+        captureStarts.delete(command.threadId);
         return worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
       }),
       Effect.uninterruptible,
