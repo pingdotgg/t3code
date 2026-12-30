@@ -253,12 +253,15 @@ it.live("copies selected CSV cells as rows and columns", () =>
       if (!node) throw new Error(`Cell ${row}:${column} is not on the page`);
       return node;
     };
+    // The worker sends the rows it has indexed, then every row once indexing ends: the last
+    // row's text is there only once the final page is drawn.
     yield* Effect.promise(() =>
       expectElement
-        .poll(() => container.querySelector('[data-preview-row="4"] [aria-colindex="3"]'), {
-          timeout: 20_000,
-        })
-        .not.toBeNull(),
+        .poll(
+          () => container.querySelector('[data-preview-row="4"] [aria-colindex="3"]')?.textContent,
+          { timeout: 20_000 },
+        )
+        .toBe("-5%"),
     );
     /** What Copy writes for the selection, or null when the browser copies itself. */
     const copy = (from: [Element, number], to: [Element, number]) => {
