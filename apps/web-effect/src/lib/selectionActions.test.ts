@@ -8,18 +8,17 @@ const space = {
   size: { width: 240, height: 36 },
 };
 
-it("puts Cite under where a mouse drag let go, and clear of it near the edge, as apps/web (#52849)", () => {
-  const at = (x: number, y: number) =>
-    resolveSelectionToolbarPosition({
-      ...space,
-      selection: { top: 300, bottom: 320 },
-      anchorLeft: 180,
-      release: { x, y },
-    });
-  // The first action sits under the cursor.
-  assert.deepStrictEqual(at(400, 310), { x: 400 - 16, y: 310 - 14 });
-  // Near the right edge the toolbar can't reach the cursor, so it drops just below it.
-  assert.deepStrictEqual(at(880, 310), { x: 900 - 8 - 240, y: 310 + 6 });
-  // Let go over the composer, below the timeline: it stays inside, above the cursor.
-  assert.deepStrictEqual(at(400, 680), { x: 384, y: 650 - 8 - 36 });
+it("opens Cite below the selected text, lined up with where a mouse drag let go, as apps/web (#67488)", () => {
+  const at = (selection: { top: number; bottom: number }, releaseX: number | null) =>
+    resolveSelectionToolbarPosition({ ...space, selection, anchorLeft: 180, releaseX });
+  // Below the selection, never over it, with its first action under the cursor's column.
+  assert.deepStrictEqual(at({ top: 300, bottom: 320 }, 400), { x: 400 - 16, y: 320 + 6 });
+  // Without a release point it lines up with the message's edge.
+  assert.deepStrictEqual(at({ top: 300, bottom: 320 }, null), { x: 180, y: 326 });
+  // Near the right edge it stays inside.
+  assert.deepStrictEqual(at({ top: 300, bottom: 320 }, 880), { x: 900 - 8 - 240, y: 326 });
+  // No room below: it goes above.
+  assert.deepStrictEqual(at({ top: 580, bottom: 630 }, 400), { x: 384, y: 580 - 6 - 36 });
+  // A selection that leaves no room on either side is overlapped at its bottom edge.
+  assert.deepStrictEqual(at({ top: 40, bottom: 700 }, 400), { x: 384, y: 650 - 8 - 36 });
 });
