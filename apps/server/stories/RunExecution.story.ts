@@ -900,6 +900,43 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect("[#69048] a run that fails on a database write ends its open tool calls", () => {
+    const t1 = Thread.ref("failed-write-tools");
+    const openTools = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.filter(
+        (item) =>
+          (item.type === "command_execution" || item.type === "dynamic_tool") &&
+          item.status === "running",
+      );
+    return story(
+      Story.runningTurn(t1, "build and read"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "read",
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { path: "notes.txt" },
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(openTools(p), 2);
+      }),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          openTools(p).map((item) => item.id),
+          [],
+        );
+      }),
+    );
+  });
+
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");
     const child = Thread.ref("failed-completion-child");
