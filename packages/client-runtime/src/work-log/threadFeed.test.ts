@@ -939,7 +939,12 @@ describe("buildThreadFeed", () => {
             type: "user_input_request",
             requestId,
             questions: [],
-            questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+            questionAnswer: {
+              requestId,
+              questionTextById: { color: "Which color?" },
+              answers: { color: "Blue" },
+              attachmentsByQuestionId: {},
+            },
           },
           "run-8",
           0,
@@ -953,7 +958,8 @@ describe("buildThreadFeed", () => {
           {
             ...userMessage(),
             messageId: MessageId.make(answerMessageId),
-            creationSource: "server",
+            text: "Which color?\nBlue",
+            creationSource: "web",
           },
           "run-10",
           3,
@@ -977,6 +983,12 @@ describe("buildThreadFeed", () => {
         },
       });
       expect(buildThreadFeed(rows.slice(1))[2]).not.toHaveProperty("answeredQuestion");
+      const edited = rows.map((row) =>
+        row.item.type === "user_message" && row.item.messageId === answerMessageId
+          ? { ...row, item: { ...row.item, text: "Which color?\nGreen" } }
+          : row,
+      );
+      expect(buildThreadFeed(edited)[3]).not.toHaveProperty("answeredQuestion");
     },
   );
 

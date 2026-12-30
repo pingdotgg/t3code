@@ -11,7 +11,7 @@ import {
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import { isUneditedQuestionReply, questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
@@ -571,6 +571,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // during the same run, which must not match again as its own message.
         const questions = new Map<string, FindPayload>();
         const answeredCards = new Map<number, RenderedDocument>();
+        const uneditedReply = new Map<number, (text: string) => boolean>();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const decoded = yield* decode(payload);
@@ -594,6 +595,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
               ].filter((text): text is string => Boolean(text)),
           );
+          const { questionAnswer, questions: asked } = item;
+          uneditedReply.set(payload.position, (text) =>
+            isUneditedQuestionReply(text, questionAnswer, asked),
+          );
           answeredCards.set(payload.position, {
             ...documentFor(decoded, 0),
             segments,
@@ -616,7 +621,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           if (
             card &&
             item.type === "user_message" &&
-            item.creationSource === "server" &&
+            uneditedReply.get(question.position)?.(item.text) &&
             item.runId !== null &&
             !(item.inputIntent === "queued_turn" && item.status === "pending")
           ) {

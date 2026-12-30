@@ -108,3 +108,17 @@ export function questionAnswerEntries(
     };
   });
 }
+
+/** Whether a reply still says what its question card shows. A queued reply can be edited before it is sent. */
+export function isUneditedQuestionReply(
+  text: string,
+  answer: UserInputAttachmentAnswerPayload,
+  questions: readonly OrchestrationV2UserInputQuestion[] | undefined,
+): boolean {
+  const replies = questionAnswerEntries(answer, questions).flatMap((entry) => {
+    const reply = entry.noneSelected ? "None selected" : entry.text.trim();
+    if (reply) return [`${entry.question}\n${reply}`];
+    return entry.attachments.length > 0 ? [entry.question] : [];
+  });
+  return composerContextProviderTextForDisplay(text).trim() === replies.join("\n\n").trim();
+}

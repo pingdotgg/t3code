@@ -3,7 +3,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
-import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import { isUneditedQuestionReply, questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 
 // Keep the message as the later run's navigation and search target, but show the
@@ -30,7 +30,12 @@ export function indexQuestionAnswers(rows: ReadonlyArray<OrchestrationV2Projecte
     if (!question || question.sourceThreadId !== row.sourceThreadId) continue;
     if (question.item.runId === item.runId) {
       hidden.add(row);
-    } else if (item.creationSource === "server" && item.runId !== null) {
+    } else if (
+      item.runId !== null &&
+      question.item.type === "user_input_request" &&
+      question.item.questionAnswer &&
+      isUneditedQuestionReply(item.text, question.item.questionAnswer, question.item.questions)
+    ) {
       hidden.add(question);
       late.set(row, question);
     }

@@ -318,7 +318,12 @@ describe("V2 thread find", () => {
         const requestId = RuntimeRequestId.make("choice");
         const later = RunId.make("later");
         yield* commit([run(threadId, later, 2)]);
-        const reply = item(`async-answer:${requestId}`, 2, "None selected", "user_message");
+        const reply = item(
+          `async-answer:${requestId}`,
+          2,
+          "Which areas?\nNone selected",
+          "user_message",
+        );
         if (reply.type !== "user_message") return assert.fail();
         yield* putItems([
           {
@@ -336,7 +341,7 @@ describe("V2 thread find", () => {
             ],
             questionAnswer: { requestId, answers: { q: [] }, attachmentsByQuestionId: {} },
           },
-          { ...reply, creationSource: "server", runId: later },
+          { ...reply, creationSource: "web", runId: later },
         ]);
         const english = { threadId, query: "None selected" };
         const german = { threadId, noneSelectedLabel: "Nichts ausgewählt" };

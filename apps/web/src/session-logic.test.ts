@@ -1057,7 +1057,12 @@ describe("native provider presentation in the v2 timeline", () => {
       type: "user_input_request",
       requestId,
       questions: [],
-      questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+      questionAnswer: {
+        requestId,
+        questionTextById: { color: "Which color?" },
+        answers: { color: "Blue" },
+        attachmentsByQuestionId: {},
+      },
     };
     const reply: OrchestrationV2TurnItem = {
       ...base,
