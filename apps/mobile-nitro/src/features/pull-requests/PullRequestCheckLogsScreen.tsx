@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts/pullRequest";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -102,13 +102,8 @@ export function PullRequestCheckLogsScreen() {
   const refreshError = data !== null ? queryError : null;
   const entry = selectPullRequestCheckLogEntry(data?.checks, currentCheck);
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
-  const plainLog =
-    entry?.log && entry.log.length > 0
-      ? terminalOutputSpans(pullRequestCheckLogText(entry.log), TERMINAL_PALETTES.light)
-          .map((span) => span.text)
-          .join("")
-      : "";
-  const copyableText = entry?.log ?? entry?.detail ?? "";
+  const plainLog = terminalOutputPlainText(pullRequestCheckLogText(entry?.log ?? ""));
+  const copyableText = plainLog || (entry?.detail ?? "");
   const status = checkStatus(currentCheck, m);
   const { openRerun, rerun } = usePullRequestRerun(params);
   const rerunning = openRerun !== null;

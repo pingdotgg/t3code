@@ -11,7 +11,11 @@ import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
   type PullRequestCheckStatus,
 } from "@t3tools/contracts/pullRequest";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  TERMINAL_PALETTES,
+  terminalOutputPlainText,
+  terminalOutputSpans,
+} from "@t3tools/shared/terminalOutput";
 import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { ScrollView, View } from "react-native";
@@ -101,7 +105,8 @@ export function PullRequestCheckLogsScreen({
   const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, currentCheck);
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
   const logText = entry?.log ?? "";
-  const copyableText = entry?.log ?? entry?.detail ?? "";
+  const copyableText =
+    terminalOutputPlainText(pullRequestCheckLogText(logText)) || (entry?.detail ?? "");
   const status = checkStatus(currentCheck, m);
   const spans = useMemo(
     () =>

@@ -12,7 +12,11 @@ import {
   type PullRequestRef,
 } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  TERMINAL_PALETTES,
+  terminalOutputPlainText,
+  terminalOutputSpans,
+} from "@t3tools/shared/terminalOutput";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -89,7 +93,8 @@ export function PullRequestCheckLogsSheet({
 
   const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, check);
   const logText = entry?.log ?? "";
-  const copyableText = entry?.log ?? entry?.detail ?? "";
+  const copyableText =
+    terminalOutputPlainText(pullRequestCheckLogText(logText)) || (entry?.detail ?? "");
   const showCopied = isCopied && copiedText === copyableText;
   const externalUrl = entry?.url ?? check?.url ?? null;
   const openOnHostText = openOnHostLabel(sourceControlClients.get(provider), resolve);
