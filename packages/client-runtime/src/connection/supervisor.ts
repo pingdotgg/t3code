@@ -218,10 +218,13 @@ type Replacement = Fiber.Fiber<
 class EstablishmentProgress {
   synchronizedRoutes = 0;
   preparingTarget: ConnectionTarget | undefined;
+  /** The route being tried, or undefined while no route is. */
+  target: ConnectionTarget | undefined;
 
   readonly record = (progress: ConnectionDriver.ConnectionDriverProgress) =>
     Effect.sync(() => {
       this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
+      this.target = "prepared" in progress ? progress.prepared.target : progress.target;
       if (progress.stage === "synchronizing") this.synchronizedRoutes += 1;
     });
 }
@@ -396,9 +399,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     (route) => route.target._tag === "RelayConnectionTarget",
   );
   const setupTimeout = msg`${{ host: target.label }} did not respond during connection setup.`;
-  const setupTimeoutDetail = usesRelay
-    ? translatableDetail(setupTimeout, RELAY_TIMEOUT_HINT)
-    : translatableDetail(setupTimeout);
   yield* annotateTarget(target);
 
   const connectivity = yield* Connectivity.Connectivity;
@@ -1683,6 +1683,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
     if (establishment._tag === "TimedOut") {
+      const stalled = setupProgress.target;
+      const stalledOnRelay =
+        stalled === undefined ? usesRelay : stalled._tag === "RelayConnectionTarget";
       return {
         _tag: "Failure",
         established: false,
@@ -1690,7 +1693,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         failure: {
           error: new ConnectionTransientError({
             reason: "timeout",
-            ...setupTimeoutDetail,
+            ...(stalledOnRelay
+              ? translatableDetail(setupTimeout, RELAY_TIMEOUT_HINT)
+              : translatableDetail(setupTimeout)),
           }),
           attemptSpan: Option.none(),
         },

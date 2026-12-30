@@ -130,3 +130,54 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
     expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
   }),
 );
+
+it.effect.each([
+  { stalled: LEARNED, blamesRelay: false },
+  { stalled: RELAY, blamesRelay: true },
+])("a setup timeout blames T3 Connect only while trying it: $blamesRelay", (testCase) =>
+  Effect.gen(function* () {
+    const opening = yield* Deferred.make<void>();
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: (_entry, reportProgress) =>
+            reportProgress({
+              stage: "opening",
+              prepared: {
+                environmentId,
+                label: "Host",
+                httpBaseUrl: "https://host.example.test",
+                socketUrl: "wss://host.example.test/ws",
+                httpAuthorization: null,
+                target: testCase.stalled,
+              },
+            }).pipe(
+              Effect.andThen(Deferred.succeed(opening, undefined)),
+              Effect.andThen(Effect.never),
+            ),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () => Effect.succeed("unchecked"),
+        }),
+      ),
+    );
+
+    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+    yield* Deferred.await(opening);
+    yield* TestClock.adjust("5 minutes");
+
+    const { lastFailure } = yield* SubscriptionRef.get(supervisor.state);
+    expect(lastFailure?.message).toContain("did not respond during connection setup.");
+    expect(lastFailure?.message.includes("T3 Connect")).toBe(testCase.blamesRelay);
+  }),
+);
