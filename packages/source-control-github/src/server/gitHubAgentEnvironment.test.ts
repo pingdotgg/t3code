@@ -117,15 +117,21 @@ describe("GitHubAgentEnvironment", () => {
     }),
   );
 
-  it.effect("keeps the chosen login when a later git remote read times out", () => {
-    let gitTimesOut = false;
+  // regression: #69097 a lookup that timed out read as "no login chosen", so Claude refused the turn
+  it.effect("keeps the checkout's login when a later lookup times out", () => {
+    let timedOut: "none" | "git" | "gh" = "none";
     return Effect.gen(function* () {
       const environmentFor = yield* GitHubAgentEnvironment.make;
-      const before = yield* environmentFor("/repo");
-      expect(before.GH_TOKEN?.label).toBe("github.com/work");
-      gitTimesOut = true;
-      const during = yield* environmentFor("/repo");
-      expect(during.GH_TOKEN?.label).toBe("github.com/work");
+      const accounts: Record<string, string | undefined> = {};
+      for (const lookup of ["none", "git", "gh"] as const) {
+        timedOut = lookup;
+        accounts[lookup] = (yield* environmentFor("/repo")).GH_TOKEN?.label;
+      }
+      expect(accounts).toEqual({
+        none: "github.com/work",
+        git: "github.com/work",
+        gh: "github.com/work",
+      });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -137,7 +143,7 @@ describe("GitHubAgentEnvironment", () => {
             }),
             process: {
               run: (run) =>
-                gitTimesOut
+                timedOut === "git"
                   ? Effect.fail(
                       new VcsProcessTimeoutError({
                         operation: run.operation,
@@ -146,26 +152,37 @@ describe("GitHubAgentEnvironment", () => {
                         timeoutMs: 5_000,
                       }),
                     )
-                  : Effect.succeed(
-                      TestSourceControlHost.processOutput(
+                  : Effect.succeed({
+                      exitCode: ChildProcessSpawner.ExitCode(0),
+                      stdout:
                         run.args[0] === "remote"
                           ? "origin\thttps://github.com/acme/web.git (fetch)\n"
                           : "",
-                      ),
-                    ),
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    }),
             },
           }),
           Layer.succeed(
             GitHubCredentials.GitHubCredentials,
             GitHubCredentials.GitHubCredentials.of({
               get: (host) =>
-                Effect.succeed({
-                  host,
-                  fingerprint: "fp",
-                  token: Redacted.make("work-token"),
-                  source: "gh",
-                  account: "work",
-                }),
+                timedOut === "gh"
+                  ? Effect.fail(
+                      new GitHubCredentials.GitHubCliTimeoutError({
+                        host,
+                        timeoutMs: 10_000,
+                        cause: "timed out",
+                      }),
+                    )
+                  : Effect.succeed({
+                      host,
+                      fingerprint: "fp",
+                      token: Redacted.make("work-token"),
+                      source: "gh",
+                      account: "work",
+                    }),
               saved: () => Effect.succeedNone,
               fingerprint: () => Effect.succeed("fp"),
               invalidate: () => Effect.void,
