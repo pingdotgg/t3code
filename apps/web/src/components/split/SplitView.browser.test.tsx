@@ -370,3 +370,43 @@ it("opens a picked thread as a split pane inside a thread pop-out, not in the ma
   expect(threadPopoutWindow(mainRef)).toBe(popoutWindow);
   expect(popout.querySelector(`[aria-label="Message ${main.title}"]`)).not.toBeNull();
 });
+
+it("opens Workflows, Issues and Pull Requests as panes beside a thread without crashing", async () => {
+  await page.viewport(1600, 900);
+  using _environment = installFakeEnvironment([main, side]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  resetSplitViewStoreForTests();
+  useSplitViewStore.getState().syncFromRoute({
+    kind: "thread",
+    environmentId: ENVIRONMENT_ID,
+    threadId: main.id,
+  });
+  for (const page of ["workflows", "issues", "pull-requests"] as const) {
+    useSplitViewStore.getState().openBeside({ kind: "utility", page });
+  }
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${main.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  // The pages read their route's search; in a pane beside a thread that route isn't current.
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("navigation", { name: "Workflows breadcrumb" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: /Something went wrong/ }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText(/Invariant failed/)).not.toBeInTheDocument();
+  expect(
+    flattenSplitPanes(useSplitViewStore.getState().columns).map(
+      (pane) => paneCurrentTarget(pane)?.kind,
+    ),
+  ).toEqual(["thread", "utility", "utility", "utility"]);
+});

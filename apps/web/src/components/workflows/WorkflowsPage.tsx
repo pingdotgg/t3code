@@ -2,7 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useMatch, useNavigate, useRouter } from "@tanstack/react-router";
+import { workflowsSearchFromUrl } from "./workflowsSearch.logic";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
@@ -61,7 +62,10 @@ export interface WorkflowsSearch extends WorkflowPaneState {
 }
 
 export function WorkflowsPage({ embedded = false }: { readonly embedded?: boolean } = {}) {
-  const search = useSearch({ from: "/_chat/workflows" });
+  // Also shown as a split pane beside another route, where its own search is empty.
+  const search =
+    useMatch({ from: "/_chat/workflows", shouldThrow: false })?.search ??
+    workflowsSearchFromUrl({});
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();

@@ -37,7 +37,8 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useMatch, useNavigate } from "@tanstack/react-router";
+import { pullRequestsSearchFromUrl } from "./pullRequestsSearch.logic";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -216,7 +217,10 @@ function usePendingListEntries(
 export function PullRequestsPage({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const gt = useGT();
   const resolve = useMessages();
-  const search = useSearch({ from: "/_chat/pull-requests" });
+  // Also shown as a split pane beside another route, where its own search is empty.
+  const search =
+    useMatch({ from: "/_chat/pull-requests", shouldThrow: false })?.search ??
+    pullRequestsSearchFromUrl({});
   const sort = search.sort ?? "ready";
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
