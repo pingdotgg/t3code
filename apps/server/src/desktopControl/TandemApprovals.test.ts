@@ -27,6 +27,8 @@ const SendToolkit = Toolkit.make(
   Tool.make("t3_messaging_send", {
     parameters: Schema.Struct({ text: Schema.String }),
     success: Schema.Struct({ sent: Schema.Boolean }),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
   }),
 );
 const caller: McpInvocationContext.McpInvocationScope = {
@@ -55,17 +57,23 @@ it.effect("keeps a sending tool from running until the session says it is approv
   Effect.gen(function* () {
     const sent = yield* Ref.make(0);
     const verdict = yield* Ref.make<TandemApprovals.Verdict>("refused");
+    const undone = yield* Ref.make(0);
     const approvals = yield* TandemApprovals.TandemApprovals;
     yield* approvals.serve({
       check: ({ threadId, action, tool }) => {
         assert.deepStrictEqual([threadId, action, tool], [THREAD, "send", "t3_messaging_send"]);
         return Ref.get(verdict);
       },
+      undone: () => Ref.update(undone, (count) => count + 1),
       declined: () => Effect.void,
     });
     const handlers = McpToolAccess.toLayer(SendToolkit, {
-      t3_messaging_send: McpToolAccess.reads(() =>
-        Ref.update(sent, (count) => count + 1).pipe(Effect.as({ sent: true })),
+      t3_messaging_send: McpToolAccess.reads(({ text }) =>
+        text === "Nobody"
+          ? Effect.fail(
+              new OrchestratorMcpFailure({ code: "invalid_request", message: "No such contact." }),
+            )
+          : Ref.update(sent, (count) => count + 1).pipe(Effect.as({ sent: true })),
       ),
     });
     yield* Effect.gen(function* () {
@@ -77,6 +85,9 @@ it.effect("keeps a sending tool from running until the session says it is approv
       yield* Ref.set(verdict, "approved");
       yield* call;
       assert.strictEqual(yield* Ref.get(sent), 1);
+      assert.strictEqual(yield* Ref.get(undone), 0);
+      yield* server.callTool({ name: "t3_messaging_send", arguments: { text: "Nobody" } });
+      assert.strictEqual(yield* Ref.get(undone), 1);
     }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
       Effect.provideService(McpSchema.McpServerClient, client),
@@ -127,6 +138,7 @@ it.effect("checks a send to a linked machine, and only the settings that change 
         Ref.update(checked, (all) => [...all, `${tool}: ${action}`]).pipe(
           Effect.as("refused" as const),
         ),
+      undone: () => Effect.void,
       declined: () => Effect.void,
     });
     yield* Effect.gen(function* () {

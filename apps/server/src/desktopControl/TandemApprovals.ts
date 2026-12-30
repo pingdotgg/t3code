@@ -122,6 +122,7 @@ export const refusal = (verdict: Verdict): string | undefined =>
 
 interface Answers {
   readonly check: (call: StepCall) => Effect.Effect<Verdict>;
+  readonly undone: (call: StepCall) => Effect.Effect<void>;
   readonly declined: (approvalId: string) => Effect.Effect<void>;
 }
 
@@ -131,6 +132,8 @@ export class TandemApprovals extends Context.Service<
     /** The session answers the checks from now on. */
     readonly serve: (answers: Answers) => Effect.Effect<void>;
     readonly check: (call: StepCall) => Effect.Effect<Verdict>;
+    /** A call that was approved failed, so its step was not done. */
+    readonly undone: (call: StepCall) => Effect.Effect<void>;
     /** The user said no to an approval without a word: they closed the window it stood beside. */
     readonly declined: (approvalId: string) => Effect.Effect<void>;
     /** A version of an approval is on screen. */
@@ -143,6 +146,7 @@ export class TandemApprovals extends Context.Service<
 const make = Effect.gen(function* () {
   const session = yield* Ref.make<Answers>({
     check: () => Effect.succeed("free"),
+    undone: () => Effect.void,
     declined: () => Effect.void,
   });
   const sightings = yield* Ref.make<
@@ -153,6 +157,9 @@ const make = Effect.gen(function* () {
     serve: Effect.fn("TandemApprovals.serve")((answers) => Ref.set(session, answers)),
     check: Effect.fn("TandemApprovals.check")((call) =>
       Effect.flatMap(Ref.get(session), ({ check }) => check(call)),
+    ),
+    undone: Effect.fn("TandemApprovals.undone")((call) =>
+      Effect.flatMap(Ref.get(session), ({ undone }) => undone(call)),
     ),
     declined: Effect.fn("TandemApprovals.declined")((approvalId) =>
       Effect.flatMap(Ref.get(session), ({ declined }) => declined(approvalId)),

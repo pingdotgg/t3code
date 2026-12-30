@@ -1950,19 +1950,22 @@ const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(functio
             tool === TandemApprovals.SETTINGS_UPDATE ? yield* currentSettings : undefined,
           );
           if (scope?.thread !== undefined && action !== undefined) {
-            const refused = TandemApprovals.refusal(
-              yield* approvals.check({
-                threadId: scope.thread.threadId,
-                action,
-                tool,
-                input: payload,
-              }),
-            );
+            const step = { threadId: scope.thread.threadId, action, tool, input: payload };
+            const verdict = yield* approvals.check(step);
+            const refused = TandemApprovals.refusal(verdict);
             if (refused !== undefined) {
               return new McpSchema.CallToolResult({
                 isError: true,
                 content: [{ type: "text", text: refused }],
               });
+            }
+            if (verdict === "approved") {
+              return yield* options.handle(payload).pipe(
+                Effect.tap((result) =>
+                  "isError" in result && result.isError ? approvals.undone(step) : Effect.void,
+                ),
+                Effect.tapError(() => approvals.undone(step)),
+              );
             }
           }
           return yield* options.handle(payload);

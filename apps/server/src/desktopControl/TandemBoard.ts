@@ -44,8 +44,8 @@ export interface SessionState {
   readonly work: ReadonlyMap<string, BubbleWork>;
   readonly nextBubble: number;
   readonly nextApproval: number;
-  /** When a step was last done, whichever bubble did it. */
-  readonly done: ReadonlyArray<Pick<Records.Step, "action" | "to"> & { readonly at: number }>;
+  /** The steps that were taken, whichever bubble took them. */
+  readonly done: ReadonlyArray<Records.Taken>;
   /** The request being said now, and the bubble it started. */
   readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
   /** The last spoken yes that approved something, by the end of its words: it approves nothing else. */
@@ -371,35 +371,26 @@ export const declined = (state: SessionState, approvalId: string): SessionState 
   return state;
 };
 
-const sameEnd = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-const doneAt = (state: SessionState, step: Records.Step) =>
-  state.done.findLast(({ action, to }) => action === step.action && sameEnd(to, step.to))?.at ??
-  -Infinity;
+const using = (
+  state: SessionState,
+  bubbleId: string,
+  use: (now: Records.Used) => Records.Used | undefined,
+): SessionState => {
+  const next = use({ records: (state.work.get(bubbleId) ?? NO_WORK).approvals, done: state.done });
+  return next ? { ...withApprovals(state, bubbleId, next.records), done: next.done } : state;
+};
 
 /** The bubble took the steps it was approved for: those of one kind, or whatever is left. */
 export const did = (
   state: SessionState,
-  bubbleId: string,
+  id: string,
   at: number,
   action?: TandemIrreversibleAction,
-): SessionState => {
-  const { approvals } = state.work.get(bubbleId) ?? NO_WORK;
-  const taken = approvals.filter(
-    ({ approval, done }) =>
-      approval.approved !== undefined &&
-      (action === undefined ? done === undefined : approval.action === action),
-  );
-  if (taken.length === 0) return state;
-  const marked = approvals.map((one) => (taken.includes(one) ? { ...one, done: at } : one));
-  return {
-    ...withApprovals(state, bubbleId, marked),
-    done: [
-      ...state.done.slice(-50),
-      ...taken.map(({ approval }) => ({ action: approval.action, to: approval.to, at })),
-    ],
-  };
-};
+) => using(state, id, (now) => Records.take(now, id, at, action));
+
+/** The last step of this kind that the bubble took failed. */
+export const undone = (state: SessionState, id: string, action: TandemIrreversibleAction) =>
+  using(state, id, (now) => Records.untake(now, id, action));
 
 const askFor = (
   state: SessionState,
@@ -459,8 +450,9 @@ const has = (
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
   const last = Records.lastApproved(approvals, step.action, exactly ? step : undefined);
-  const isNew = last?.done !== undefined && ground !== undefined && ground.said > last.done;
-  return last !== undefined && !isNew;
+  const isUnused = last && Records.isSince(last, Records.doneAt(state, last.approval, bubbleId));
+  if (!isUnused) return false;
+  return last.done == null || ground === undefined || ground.said <= last.done;
 };
 
 /** A clear instruction approves its own step. The same one is read in several answers. */
@@ -472,7 +464,7 @@ const askedClearly = (
   context: ApplyContext,
 ): Applied => {
   if (step === undefined) return applied;
-  const ground = context.ground(step.words, doneAt(applied.state, step));
+  const ground = context.ground(step.words, Records.doneAt(applied.state, step));
   if (has(applied.state, bubbleId, step, ground, false)) return applied;
   const heard = withApprovals(
     applied.state,
@@ -589,7 +581,8 @@ const applyAction = (
       const bubble = bubbleOf(state, action.bubbleId);
       if (bubble === undefined) return unchanged;
       const { instruction } = turn;
-      const ground = instruction && context.ground(instruction.words, doneAt(state, action));
+      const ground =
+        instruction && context.ground(instruction.words, Records.doneAt(state, action));
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
         : { state: askFor(state, bubble.id, action, turn.beside), effects: [] };
@@ -600,7 +593,7 @@ const applyAction = (
       const approvals = state.work.get(bubble.id)?.approvals ?? NO_APPROVALS;
       if (action.via === "instruction") {
         const step = turn.step ?? approvals.findLast(Records.isPending)?.approval;
-        const ground = step && context.ground(action.words, doneAt(state, step));
+        const ground = step && context.ground(action.words, Records.doneAt(state, step));
         // No words for it that are new enough, so the question stays.
         if (ground === undefined) return unchanged;
         const { unsettled, stale } = context;
@@ -611,7 +604,7 @@ const applyAction = (
       const open = Records.asking(approvals);
       // The next question only comes up once this one is answered.
       if (open === undefined || !shown.has(open.approval.id)) return unchanged;
-      const ground = context.ground(action.words, doneAt(state, open.approval));
+      const ground = context.ground(action.words, Records.doneAt(state, open.approval));
       if (ground === undefined) return unchanged;
       const { yes } = state;
       if (yes && ground.words <= yes.words && decisionId !== yes.decisionId) return unchanged;
@@ -886,11 +879,14 @@ export const unreadable = (state: SessionState): SessionState =>
     state,
   );
 
-/** The user stopped everything: no approval, question or waiting word of any bubble is left. */
-export const stopped = (state: SessionState): SessionState => ({
-  ...state.board.bubbles.reduce((next, { id, state: now }) => {
+/** No approval, question or waiting word of any bubble is left. Those `unsure` may still work. */
+export const stopped = (
+  state: SessionState,
+  unsure: ReadonlySet<ThreadId | null>,
+): SessionState => ({
+  ...state.board.bubbles.reduce((next, { id, state: now, threadId }) => {
     const bare = withApprovals(next, id, NO_APPROVALS);
-    return now === "landed" || now === "promoted"
+    return now === "landed" || now === "promoted" || unsure.has(threadId)
       ? bare
       : withBubble(landed(bare, id, "Stopped"), id, {}, { pending: [] });
   }, state),
@@ -905,8 +901,9 @@ export const isUnanswered = (
 ) =>
   bubbleOf(state, bubbleId) !== undefined &&
   !(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
-    ({ approval }) => approval.action === action,
-  );
+    (one) => one.approval.action === action && Records.isPending(one),
+  ) &&
+  mayDo(state, bubbleId, action) !== "approved";
 
 /** Whether a bubble may take a step of this kind that can't be undone. */
 export const mayDo = (
@@ -914,7 +911,10 @@ export const mayDo = (
   bubbleId: string,
   action: TandemIrreversibleAction,
   stoppedAt = -Infinity,
-) => Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, stoppedAt);
+) =>
+  Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, (step) =>
+    Math.max(stoppedAt, Records.doneAt(state, step, bubbleId)),
+  );
 
 /** The bubble waits for an answer from the user. */
 export const needsUser = (state: SessionState, bubble: TandemBubble): SessionState =>

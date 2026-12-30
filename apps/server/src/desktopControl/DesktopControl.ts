@@ -1286,11 +1286,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? placed
       : undefined;
   });
-  const screenTurns = yield* TandemTurns.make(
-    helper,
-    Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false),
-  );
-  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason) {
+  const isLive = Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false);
+  const screenTurns = yield* TandemTurns.make(helper, isLive);
+  const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason, live: boolean) {
     const session = Option.getOrUndefined(liveSession);
     const bubbles = session === undefined ? [] : yield* session.workingThreads;
     const threads = new Set([
@@ -1304,7 +1302,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         threadId === undefined
           ? Effect.void
           : stopThread(threadId, reason, bubbles.includes(threadId)),
-      { discard: true },
+      { discard: true, concurrency: live ? "unbounded" : 1 },
     );
     // Side by side: the session can wait for a decision to end, and Stop never does.
     yield* Effect.all([session?.stop ?? Effect.void, stopThreads], {
@@ -1312,7 +1310,17 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       discard: true,
     });
   });
-  yield* helper.stops.pipe(Stream.runForEach(onStop), Effect.forkScoped);
+  yield* helper.stops.pipe(
+    Stream.runForEach((reason) =>
+      Effect.flatMap(isLive, (live) =>
+        // Each counts as it comes, though ending a turn can take as long as its provider does.
+        live
+          ? Effect.forkIn(onStop(reason, true), layerScope, { startImmediately: true })
+          : onStop(reason, false),
+      ),
+    ),
+    Effect.forkScoped,
+  );
 
   // While desktop control is on, the helper runs, so the pill and its shortcuts are always there.
   const wanted = settings.getSettings.pipe(

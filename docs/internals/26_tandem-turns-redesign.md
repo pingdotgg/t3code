@@ -257,11 +257,16 @@ before the handler):
   one answer names both, or adds to the bubble's work along with it. Anything else is asked about
   after it, and a yes only reaches a question that was on the board.
 - **A yes has to be said after the last Stop, and after that step was last done** (the same kind of
-  action to the same recipient, whichever bubble did it). The approval quotes the user's words, and
-  the session looks up when they were spoken. When everything the decision read is newer than that
-  moment, there is no old yes to mistake for this one, so it counts without a quote as well.
-  Otherwise an approval with no quote, a reworded one or an older one becomes the question. It is
-  never dropped, and no list of words decides it, so it works in any language.
+  action to the same recipient, or the deletion of the same thing, whichever bubble did it). The
+  approval quotes the user's words, and the session looks up when they were spoken. When everything
+  the decision read is newer than that moment, there is no old yes to mistake for this one, so it
+  counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
+  question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
+  be of older words that are gone; before either, a first request may be misquoted. It is never
+  dropped, and no list of words decides it, so it works in any language.
+- **The check on a step compares as well,** so two bubbles that were approved with the same yes
+  can't both take it. A step counts as done when its call is let through, and no longer once the
+  call failed. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
@@ -277,7 +282,10 @@ before the handler):
   decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
   then the turn itself, or the next one would start. That goes for every bubble, as a finished one
   can have a turn queued, but not for one that became a normal thread. Questions on screen go too.
-  The pill's Stop and the session's are the same path. Words said before it are done with on either
+  The pill's Stop and the session's are the same path. Nothing waits for a cancel to end, so one that
+  hangs holds up neither the next Stop nor the board. A bubble whose turns can't be read shows
+  "Stopped" only once its turn has ended. A step that a stopped bubble still tries is refused, and
+  nobody is asked about it until the bubble is back at work. Words said before it are done with on either
   path, also the last ones, which speech recognition brings after it: no model reads them again. The
   call and the fallback's chat still remember them, are told of Stop, and decide themselves what to
   start, add or steer after it. The call hears of it as a report on a bubble; with none on the board
@@ -310,6 +318,7 @@ version he saw is sent, then the sent message is edited to add the change, or a 
 it can't be edited, with no second yes. So the helper reports when each version is on screen, and the
 session matches that to when the yes was spoken. Hearing runs behind speech, so the helper also says
 how long it had been quiet (`quietMs`), and the time a yes was spoken is not the time it arrived.
+Words the Mac hears again after a dropped call keep the age of their audio.
 Details like this are left to the orchestrator in the moment.
 
 **A bubble's question.** The voice answers approvals only. A provider's own question card in a

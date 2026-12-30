@@ -139,8 +139,15 @@ export class TandemBubbles extends Context.Service<
       /** What the bubble works on from now, where that changed. */
       readonly goal?: string;
     }) => Effect.Effect<void, TandemBubbleError>;
-    /** Ends every turn the bubble has, also those that wait; nothing once it is a normal thread. */
-    readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /**
+     * Finds every turn the bubble has now, also those that wait; none once it is a normal thread.
+     * `cancel` ends them, and can take as long as the provider does. Not `known`: they could not be
+     * read, so it only tries to end the one at work.
+     */
+    readonly interrupt: (
+      threadId: ThreadId,
+      reason: string,
+    ) => Effect.Effect<{ readonly known: boolean; readonly cancel: Effect.Effect<void> }>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
     /** Stops the bubble's work and puts its thread away; nothing once it is a normal thread. */
@@ -191,30 +198,43 @@ const make = Effect.gen(function* () {
 
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
-      const shell = yield* shellOf(threadId);
-      if (shell === null || !isBubbleThread(shell)) return;
+      const read = yield* threads.getThreadShell(threadId).pipe(Effect.option);
+      const shell = Option.getOrNull(read);
+      if (shell === null || !isBubbleThread(shell)) {
+        return { known: Option.isSome(read), cancel: Effect.void };
+      }
       const { projectId } = shell;
-      const { runs } = yield* threads
+      const cancelRun = Effect.fnUntraced(function* (runId?: RunId) {
+        const commandId = yield* uniqueId("stop");
+        yield* threads
+          .interruptThread({
+            projectId,
+            threadId,
+            commandId,
+            reason,
+            ...(runId === undefined ? {} : { runId }),
+          })
+          .pipe(warn("stop", threadId));
+      });
+      const found = yield* threads
         .getThreadRecords(threadId, ["runs"], {
           runStatuses: ["queued", ...ThreadManagementService.ACTIVE_RUN_STATUSES],
         })
-        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+        .pipe(Effect.option);
+      if (Option.isNone(found)) return { known: false, cancel: cancelRun() };
+      const { runs } = found.value;
       const waits = (status: string) => status === "queued";
       // Those that wait first, or the next would start as the turn before it ends. By their ids, so
       // a turn the user starts once this is a normal thread is not among them.
-      yield* Effect.forEach(
+      const cancel = Effect.forEach(
         [
           ...runs.filter(({ status }) => waits(status)),
           ...runs.filter(({ status }) => !waits(status)),
         ],
-        Effect.fnUntraced(function* ({ id: runId }) {
-          const commandId = yield* uniqueId("stop");
-          yield* threads
-            .interruptThread({ projectId, threadId, commandId, reason, runId })
-            .pipe(warn("stop", threadId));
-        }),
+        ({ id }) => cancelRun(id),
         { discard: true },
       );
+      return { known: true, cancel };
     },
   );
 
