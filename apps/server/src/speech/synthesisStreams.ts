@@ -10,7 +10,6 @@ import {
 } from "@t3tools/contracts/readAloud";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import type * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -43,8 +42,6 @@ import {
 const UNREAD_GRACE: Duration.Input = "30 seconds";
 // Players reconnect, such as Safari probing a byte range before the real request.
 const RECONNECT_GRACE: Duration.Input = "5 seconds";
-// Stop aborts timings and audio in either order. An earlier timing failure must not rule out a reconnect.
-const STOP_WINDOW_MS = 250;
 // Finished audio stays for players that re-request it after playing.
 const FINISHED_RETENTION: Duration.Input = "2 minutes";
 // A timings read answers by then even when nothing changed, so a lost client is not held.
@@ -79,8 +76,6 @@ type Job = {
   alignment?: Fiber.Fiber<void>;
   failed: boolean;
   readers: number;
-  timingReaders: number;
-  timingAbortUntil: number;
   everRead: boolean;
   idle: number;
 };
@@ -120,14 +115,13 @@ const make = Effect.gen(function* () {
   const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
   const aligner = yield* SpeechAligner.SpeechAligner;
   const random = yield* SecureRandom.SecureRandom;
-  const clock = yield* Clock.Clock;
   const scope = yield* Effect.scope;
   const jobs = new Map<string, Job>();
 
   const end = Effect.fnUntraced(function* (token: string, job: Job) {
     jobs.delete(token);
-    if (job.fiber) yield* Fiber.interrupt(job.fiber);
-    if (job.alignment) yield* Fiber.interrupt(job.alignment);
+    // Together, as synthesis can wait for its alignment to end.
+    yield* Fiber.interruptAll([job.fiber, job.alignment].filter((fiber) => fiber !== undefined));
   });
 
   const cancel = Effect.fn("SpeechSynthesisStreams.cancel")(function* (token: string) {
@@ -139,10 +133,7 @@ const make = Effect.gen(function* () {
   const expireWhenIdle = Effect.fnUntraced(function* (token: string, job: Job) {
     const generation = ++job.idle;
     const { done } = yield* SubscriptionRef.get(job.progress);
-    if (done || clock.currentTimeMillisUnsafe() >= job.timingAbortUntil)
-      yield* Effect.sleep(
-        done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE,
-      );
+    yield* Effect.sleep(done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE);
     if (job.idle !== generation || job.readers > 0) return;
     yield* end(token, job);
   });
@@ -170,8 +161,6 @@ const make = Effect.gen(function* () {
       }),
       failed: false,
       readers: 0,
-      timingReaders: 0,
-      timingAbortUntil: 0,
       everRead: false,
       idle: 0,
     };
@@ -381,7 +370,6 @@ const make = Effect.gen(function* () {
       const tracked = Effect.acquireRelease(
         Effect.sync(() => {
           job.readers++;
-          job.timingAbortUntil = 0;
           job.everRead = true;
           job.idle++;
         }),
@@ -421,8 +409,6 @@ const make = Effect.gen(function* () {
   ) {
     const job = jobs.get(token);
     if (!job) return { words: [], done: true };
-    job.timingReaders++;
-    job.timingAbortUntil = 0;
     yield* SubscriptionRef.changes(job.progress).pipe(
       Stream.filter(
         (progress) =>
@@ -432,14 +418,6 @@ const make = Effect.gen(function* () {
       ),
       Stream.runHead,
       Effect.timeoutOption(TIMINGS_WAIT),
-      Effect.onExit((exit) => {
-        job.timingReaders--;
-        if (!Exit.hasInterrupts(exit) || !job.everRead || job.timingReaders > 0) return Effect.void;
-        job.timingAbortUntil = clock.currentTimeMillisUnsafe() + STOP_WINDOW_MS;
-        return job.readers === 0
-          ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
-          : Effect.void;
-      }),
     );
     const { timed } = yield* SubscriptionRef.get(job.progress);
     return {
