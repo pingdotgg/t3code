@@ -1183,6 +1183,87 @@ it.effect("one yes lets one of two bubbles take the same step, and the other ask
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([
+  { words: "tell Sam I'm running late", answer: "approved" },
+  { words: "send Sam the invoice", answer: "refused" },
+  // Heard once more, under another id, it is still what the first one was sent on.
+  { words: "send Sam the invoice", again: true, answer: "refused" },
+  { words: undefined, answer: "refused" },
+])(
+  "one bubble's send uses up the words it was approved by, not another request for Sam: %o",
+  ({ words, again, answer }) =>
+    Effect.gen(function* () {
+      const { session, launched, hears, decides, step, approvals } = yield* texting;
+      const invoice = { ...SEND_SAM, what: "The invoice" };
+      const late = ThreadId.make("thread:Tell Sam");
+      yield* hears("c1", 2, "send Sam the invoice", { utterance: 2, final: true });
+      yield* decides(
+        "c1",
+        "d2",
+        2,
+        { kind: "approve", bubbleId: "b1", ...invoice },
+        {
+          kind: "approved",
+          bubbleId: "b1",
+          via: "instruction",
+          words: "send Sam the invoice",
+        },
+      );
+      yield* TestClock.adjust("8 seconds");
+      const next = again === true ? "send Sam the invoice" : "and tell Sam I'm running late";
+      yield* hears("c1", 3, next, { utterance: 3, final: true });
+      const approve: TandemAction = { kind: "approve", bubbleId: "b2", ...SEND_SAM };
+      const approved: TandemAction = {
+        kind: "approved",
+        bubbleId: "b2",
+        via: "instruction",
+        ...(words && { words }),
+      };
+      yield* decides("c1", "d3", 3, start("Tell Sam"));
+      yield* Queue.take(launched);
+      yield* session.boards.pipe(
+        Stream.filter(({ bubbles }) => bubbles[1]?.threadId === late),
+        Stream.runHead,
+      );
+      const also = approvals.check({
+        threadId: late,
+        action: "send",
+        tool: "t3_messaging_send",
+        input: {},
+      });
+      if (answer === "approved") {
+        // Whether the approval came before the other send or after it.
+        yield* decides("c1", "d4", 3, approve, approved);
+        assert.strictEqual(yield* step(), "approved");
+        assert.strictEqual(yield* also, "approved");
+        return;
+      }
+      assert.strictEqual(yield* step(), "approved");
+      yield* decides("c1", "d4", 3, approve, approved);
+      assert.isUndefined((yield* session.board).bubbles[1]!.approval?.approved);
+      assert.strictEqual(yield* also, "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a request that was said before another bubble's send can still be approved after it",
+  () =>
+    Effect.gen(function* () {
+      const { hears, decides, step, told } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+      yield* hears("c1", 3, "and tell Sam I'm late", { utterance: 3, final: true });
+      const quoting = (what: string, words: string): ReadonlyArray<TandemAction> => [
+        { kind: "approve", bubbleId: "b1", ...SEND_SAM, what },
+        { kind: "approved", bubbleId: "b1", via: "instruction", words },
+      ];
+      yield* decides("c1", "d2", 3, ...quoting("The invoice", "send it to Sam"));
+      assert.strictEqual(yield* step(), "approved");
+      assert.lengthOf(yield* told, 1);
+      yield* decides("c1", "d3", 3, ...quoting("Running late", "tell Sam I'm late"));
+      assert.deepStrictEqual(yield* told, [GIVEN]);
+    }).pipe(Effect.scoped),
+);
+
 it.effect("a typed yes counts at once, whatever the call is still hearing", () =>
   Effect.gen(function* () {
     const { session, hears, decides, fallback, told } = yield* texting;

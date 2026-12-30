@@ -93,12 +93,12 @@ export interface ApplyContext {
   /** Some of that was rewritten since, so an instruction in it was none. */
   readonly stale?: boolean;
   /**
-   * What an approval rests on, given the words it quotes and when its step was last done. Without
-   * it the approval can only be from before Stop or for what was already done.
+   * What an approval rests on, given the words it quotes and when its step was done. Without it the
+   * approval can only be from before Stop or for what was already done.
    */
   readonly ground: (
     quote: string | undefined,
-    doneAt: number,
+    uses: ReadonlyArray<Records.Use>,
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts as soon as its own words settled. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
@@ -450,7 +450,7 @@ const has = (
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
   const last = Records.lastApproved(approvals, step.action, exactly ? step : undefined);
-  const isUnused = last && Records.isSince(last, Records.doneAt(state, last.approval, bubbleId));
+  const isUnused = last && Records.isUnspent(last, Records.usesOf(state, last.approval, bubbleId));
   if (!isUnused) return false;
   return last.done == null || ground === undefined || ground.said <= last.done;
 };
@@ -464,7 +464,7 @@ const askedClearly = (
   context: ApplyContext,
 ): Applied => {
   if (step === undefined) return applied;
-  const ground = context.ground(step.words, Records.doneAt(applied.state, step));
+  const ground = context.ground(step.words, Records.usesOf(applied.state, step));
   if (has(applied.state, bubbleId, step, ground, false)) return applied;
   const heard = withApprovals(
     applied.state,
@@ -478,7 +478,7 @@ const askedClearly = (
     asked,
     bubbleId,
     "instruction",
-    { said: ground.said, unsettled: context.unsettled, stale: context.stale },
+    { ...ground, unsettled: context.unsettled, stale: context.stale },
     step,
   );
   if (told === undefined) return { state, effects: applied.effects };
@@ -582,7 +582,7 @@ const applyAction = (
       if (bubble === undefined) return unchanged;
       const { instruction } = turn;
       const ground =
-        instruction && context.ground(instruction.words, Records.doneAt(state, action));
+        instruction && context.ground(instruction.words, Records.usesOf(state, action));
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
         : { state: askFor(state, bubble.id, action, turn.beside), effects: [] };
@@ -593,23 +593,23 @@ const applyAction = (
       const approvals = state.work.get(bubble.id)?.approvals ?? NO_APPROVALS;
       if (action.via === "instruction") {
         const step = turn.step ?? approvals.findLast(Records.isPending)?.approval;
-        const ground = step && context.ground(action.words, Records.doneAt(state, step));
+        const ground = step && context.ground(action.words, Records.usesOf(state, step));
         // No words for it that are new enough, so the question stays.
         if (ground === undefined) return unchanged;
         const { unsettled, stale } = context;
-        const grounds = { said: ground.said, unsettled, stale };
+        const grounds = { ...ground, unsettled, stale };
         const given = approve(state, bubble.id, action.via, grounds, step);
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
       const open = Records.asking(approvals);
       // The next question only comes up once this one is answered.
       if (open === undefined || !shown.has(open.approval.id)) return unchanged;
-      const ground = context.ground(action.words, Records.doneAt(state, open.approval));
+      const ground = context.ground(action.words, Records.usesOf(state, open.approval));
       if (ground === undefined) return unchanged;
       const { yes } = state;
       if (yes && ground.words <= yes.words && decisionId !== yes.decisionId) return unchanged;
       const given = approve(state, bubble.id, action.via, {
-        said: ground.said,
+        ...ground,
         ...context.yes?.(ground),
       });
       return tellApproved(
@@ -912,8 +912,8 @@ export const mayDo = (
   action: TandemIrreversibleAction,
   stoppedAt = -Infinity,
 ) =>
-  Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, (step) =>
-    Math.max(stoppedAt, Records.doneAt(state, step, bubbleId)),
+  Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, stoppedAt, (step) =>
+    Records.usesOf(state, step, bubbleId),
   );
 
 /** The bubble waits for an answer from the user. */
