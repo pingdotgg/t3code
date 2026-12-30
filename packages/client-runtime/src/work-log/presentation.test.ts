@@ -357,4 +357,16 @@ describe("summarizeToolGroup follow-on clauses", () => {
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );
   });
+
+  it("lowercases a Turkish İ without leaving a combining dot", () => {
+    const turkish: M = (message, options) => {
+      const english = mSource(message, options);
+      return (
+        String(english) === "Searched code 1 time" ? "İçerik 1 kez arandı" : english
+      ) as typeof english;
+    };
+    expect(summarizeToolGroup(entries, turkish, "tr").summary).toBe(
+      "Ran 1 command and içerik 1 kez arandı",
+    );
+  });
 });

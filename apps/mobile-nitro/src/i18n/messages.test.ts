@@ -48,7 +48,7 @@ describe("mobile-nitro i18n (GT v12)", () => {
     );
   });
 
-  it.each(["de", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"])(
+  it.each(["de", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "tr", "zh"])(
     "shows an empty license search in %s",
     async (language) => {
       await applyLanguage(language, []);

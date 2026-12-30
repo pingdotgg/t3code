@@ -1171,7 +1171,8 @@ export function summarizeToolGroup(
   const sentenceLabels = labels.map((label, index) =>
     index === 0 || (isGerman && !lowercaseGermanLead.test(label))
       ? label
-      : label.charAt(0).toLowerCase() + label.slice(1),
+      : // "İ" lowercases to "i" plus a combining dot, which Turkish does not write.
+        label.charAt(0).toLowerCase().replace("\u0307", "") + label.slice(1),
   );
   const summary = joinClauses(sentenceLabels, resolve, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
