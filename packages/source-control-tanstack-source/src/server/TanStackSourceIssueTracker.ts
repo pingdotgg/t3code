@@ -290,7 +290,7 @@ export const make = Effect.gen(function* () {
             const folded = name.toLowerCase();
             const existing = byLower.get(folded);
             if (existing === undefined) byLower.set(folded, [name]);
-            else existing.push(name);
+            else if (!existing.includes(name)) existing.push(name);
           }
           if (wantedLabels.some((name) => !byLower.has(name))) {
             return { items: [], nextCursor: null };

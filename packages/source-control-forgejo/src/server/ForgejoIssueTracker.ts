@@ -86,9 +86,9 @@ const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
 const repoPath = (scope: string) => `repos/${scope.split("/").map(encodeURIComponent).join("/")}`;
 const orgPath = (scope: string) => `orgs/${encodeURIComponent(scope.split("/").at(-2) ?? "")}`;
 const issuePath = (scope: string, number: number) => `${repoPath(scope)}/issues/${number}`;
-const isNoOrg = (error: IssueTrackerError) =>
-  error.reason === "not-found" ||
-  (isForgejoCliError(error.cause) && error.cause.reason === "forbidden");
+const isOrgNotFound = (error: IssueTrackerError) => error.reason === "not-found";
+const isOrgForbidden = (error: IssueTrackerError) =>
+  isForgejoCliError(error.cause) && error.cause.reason === "forbidden";
 const dedupeLabels = <T extends { readonly name: string }>(rows: ReadonlyArray<T>) =>
   rows.filter((label, index) => rows.findIndex((other) => other.name === label.name) === index);
 
@@ -289,11 +289,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           return Effect.succeed({ rows, nextCursor: more ? String(page + 1) : null });
         }),
       );
-    // A personal owner answers 404 and a token without the organization scope 403: no org labels.
+    // A personal owner answers 404 (no org labels); a token without the organization scope answers
+    // 403, so org labels cannot be read and the scope's label list stays incomplete.
     const orgLabelsPage = (target: Target, operation: string, page: number, seen: number) =>
       readPage(target, operation, `${orgPath(target.scope)}/labels`, page, ForgejoLabel, {
         seen,
-      }).pipe(Effect.catchIf(isNoOrg, () => Effect.succeed({ rows: [], nextCursor: null })));
+      }).pipe(
+        Effect.map((result) => ({ ...result, incomplete: false })),
+        Effect.catchIf(isOrgNotFound, () =>
+          Effect.succeed({ rows: [], nextCursor: null, incomplete: false }),
+        ),
+        Effect.catchIf(isOrgForbidden, () =>
+          Effect.succeed({ rows: [], nextCursor: null, incomplete: true }),
+        ),
+      );
 
     const write = (
       target: Target,
@@ -409,6 +418,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       for (let page = 1; page <= MAX_PAGES; page++) {
         const next = yield* orgLabelsPage(target, operation, page, orgRows.length);
         orgRows.push(...next.rows);
+        if (next.incomplete) orgTruncated = true;
         if (next.nextCursor === null) break;
         if (page === MAX_PAGES) orgTruncated = true;
       }
@@ -438,7 +448,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
     /**
      * Forgejo's `labels` query parameter matches names case-sensitively on SQLite/PostgreSQL and
-     * ORs them. Expand each requested label to every case-variant spelling this scope carries.
+     * ANDs them. Narrow server-side only on unambiguous spellings; multi-spelling labels are left
+     * to the case-insensitive row filter so every spelling matches.
      */
     const resolveFilterLabels = Effect.fn("ForgejoIssueTracker.resolveFilterLabels")(function* (
       target: Target,
@@ -458,26 +469,23 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         const folded = name.toLowerCase();
         const existing = byLower.get(folded);
         if (existing === undefined) byLower.set(folded, [name]);
-        else existing.push(name);
+        else if (!existing.includes(name)) existing.push(name);
       }
       const queryLabels: string[] = [];
       const seen = new Set<string>();
       for (const label of labels) {
-        const matches = byLower.get(label.toLowerCase());
+        const folded = label.toLowerCase();
+        if (seen.has(folded)) continue;
+        seen.add(folded);
+        const matches = byLower.get(folded);
         if (matches !== undefined && matches.length > 0) {
-          for (const match of matches) {
-            if (!seen.has(match)) {
-              seen.add(match);
-              queryLabels.push(match);
-            }
+          if (matches.length === 1 && (!scope.truncated || matches[0] === label)) {
+            queryLabels.push(matches[0]!);
           }
           continue;
         }
         if (!scope.truncated) return { queryLabels: [], impossible: true };
-        if (!seen.has(label)) {
-          seen.add(label);
-          queryLabels.push(label);
-        }
+        queryLabels.push(label);
       }
       return { queryLabels, impossible: false };
     });
@@ -625,7 +633,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
             input.cursor === undefined && input.refresh === true,
           );
           if (resolved.impossible) return { items: [], nextCursor: null };
-          params.set("labels", resolved.queryLabels.join(","));
+          if (resolved.queryLabels.length > 0) {
+            params.set("labels", resolved.queryLabels.join(","));
+          }
         }
         const text = input.query?.trim() ?? "";
         if (text.length > 0) params.set("q", text);
@@ -662,7 +672,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         );
         const matches = rows
           .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
-          // Forgejo documents `labels` as matching any of them; every one is what was asked.
+          // Multi-spelling or host-ignored labels may be omitted from `labels=`, so every wanted label is checked here.
           .filter(
             (issue) =>
               !cursor.emittedKeys.has(issue.key) &&
@@ -894,7 +904,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
             repo.nextCursor === null && org.nextCursor === null
               ? Cache.set(cachedScopeLabels, labelCacheKey(input), {
                   names: dedupeLabels([...repo.rows, ...org.rows]).map((label) => label.name),
-                  truncated: false,
+                  truncated: org.incomplete,
                 })
               : Effect.void,
           ),

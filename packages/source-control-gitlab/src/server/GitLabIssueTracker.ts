@@ -545,7 +545,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
     /**
      * GitLab's `labels` query parameter matches titles case-sensitively on PostgreSQL and ANDs
-     * them. Map each requested label to the project's canonical spelling.
+     * them. Narrow server-side only on unambiguous spellings; multi-spelling labels are left to
+     * the case-insensitive row filter so every spelling matches.
      */
     const resolveFilterLabels = Effect.fn("GitLabIssueTracker.resolveFilterLabels")(function* (
       input: { readonly cwd: string; readonly host: string; readonly scope: string },
@@ -560,28 +561,28 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
       ).pipe(Effect.orElseSucceed(() => null));
       if (scope === null) return { queryLabels: labels, impossible: false };
-      const exact = new Set(scope.names);
-      const byLower = new Map<string, string>();
+      const byLower = new Map<string, string[]>();
       for (const name of scope.names) {
         const folded = name.toLowerCase();
-        if (!byLower.has(folded)) byLower.set(folded, name);
+        const existing = byLower.get(folded);
+        if (existing === undefined) byLower.set(folded, [name]);
+        else if (!existing.includes(name)) existing.push(name);
       }
       const queryLabels: string[] = [];
       const seen = new Set<string>();
       for (const label of labels) {
-        const matched = exact.has(label) ? label : byLower.get(label.toLowerCase());
-        if (matched !== undefined) {
-          if (!seen.has(matched)) {
-            seen.add(matched);
-            queryLabels.push(matched);
+        const folded = label.toLowerCase();
+        if (seen.has(folded)) continue;
+        seen.add(folded);
+        const matches = byLower.get(folded);
+        if (matches !== undefined && matches.length > 0) {
+          if (matches.length === 1 && (!scope.truncated || matches[0] === label)) {
+            queryLabels.push(matches[0]!);
           }
           continue;
         }
         if (!scope.truncated) return { queryLabels: [], impossible: true };
-        if (!seen.has(label)) {
-          seen.add(label);
-          queryLabels.push(label);
-        }
+        queryLabels.push(label);
       }
       return { queryLabels, impossible: false };
     });
@@ -600,6 +601,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
         const text = input.query?.trim() ?? "";
         const labels = input.labels ?? [];
+        const wantedLabels = labels.map((label) => label.toLowerCase());
         let queryLabels = labels;
         if (labels.length > 0) {
           const resolved = yield* resolveFilterLabels(
@@ -637,12 +639,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           decode: decodeIssueListJson,
         }).pipe(
           Effect.map((list) => ({
-            items:
-              alsoAssignedTo === null
-                ? list.items
-                : list.items.filter((issue) =>
-                    issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo),
-                  ),
+            items: list.items.filter(
+              (issue) =>
+                wantedLabels.every((label) =>
+                  issue.labels.some((carried) => carried.name.toLowerCase() === label),
+                ) &&
+                (alsoAssignedTo === null ||
+                  issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
+            ),
             nextCursor: list.rawCount < perPage ? null : String(page + 1),
           })),
         );

@@ -618,9 +618,29 @@ describe("ForgejoIssueTracker", () => {
     () =>
       Effect.gen(function* () {
         const paths: string[] = [];
+        const issues = [
+          {
+            ...ISSUE,
+            number: 42,
+            labels: [
+              { id: 3, name: "bug", color: "d73a4a" },
+              { id: 4, name: "p1", color: "ffffff" },
+            ],
+          },
+          {
+            ...ISSUE,
+            number: 44,
+            labels: [
+              { id: 9, name: "Bug", color: "ff0000" },
+              { id: 4, name: "p1", color: "ffffff" },
+            ],
+          },
+          { ...ISSUE, number: 45, labels: [{ id: 3, name: "bug", color: "d73a4a" }] },
+          { ...ISSUE, number: 46, labels: [{ id: 4, name: "p1", color: "ffffff" }] },
+        ];
         const api = yield* tracker((input) => {
           paths.push(input.path);
-          const [route] = input.path.split("?");
+          const [route, query = ""] = input.path.split("?");
           if (route === "repos/acme/web/labels") {
             return {
               stdout: encode([
@@ -639,27 +659,18 @@ describe("ForgejoIssueTracker", () => {
           if (route === "repos/acme/web/assignees") {
             return { stdout: encode([{ login: "theo" }]) };
           }
-          return {
-            stdout: encode([
-              {
-                ...ISSUE,
-                number: 42,
-                labels: [
-                  { id: 3, name: "bug", color: "d73a4a" },
-                  { id: 4, name: "p1", color: "ffffff" },
-                ],
-              },
-              {
-                ...ISSUE,
-                number: 44,
-                labels: [
-                  { id: 9, name: "Bug", color: "ff0000" },
-                  { id: 4, name: "p1", color: "ffffff" },
-                ],
-              },
-              { ...ISSUE, number: 45, labels: [{ id: 3, name: "bug", color: "d73a4a" }] },
-            ]),
-          };
+          // Forgejo resolves each comma-separated name case-sensitively and ANDs them.
+          const wanted = new URLSearchParams(query)
+            .get("labels")
+            ?.split(",")
+            .filter((name) => name.length > 0);
+          const filtered =
+            wanted === undefined
+              ? issues
+              : issues.filter((issue) =>
+                  wanted.every((name) => issue.labels.some((label) => label.name === name)),
+                );
+          return { stdout: encode(filtered) };
         });
         const base = {
           cwd: "/w",
@@ -675,10 +686,19 @@ describe("ForgejoIssueTracker", () => {
         yield* api.listCandidates!({ cwd: "/w", host: "forgejo.test:3000", scope: "acme/web" });
         paths.length = 0;
 
+        // Only the unambiguous spelling `p1` is sent server-side; `Bug`/`bug` is matched on rows.
         const both = yield* api.listIssues({ ...base, labels: ["Bug", "P1"] });
         expect(both.items.map((item) => item.key)).toEqual(["42", "44"]);
         expect(paths).toEqual([
-          "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&labels=bug%2CBug%2Cp1&limit=50&page=1",
+          "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&labels=p1&limit=50&page=1",
+        ]);
+
+        // When every requested label has multiple spellings, omit `labels=` completely.
+        paths.length = 0;
+        const onlyAmbiguous = yield* api.listIssues({ ...base, labels: ["Bug"] });
+        expect(onlyAmbiguous.items.map((item) => item.key)).toEqual(["42", "44", "45"]);
+        expect(paths).toEqual([
+          "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&limit=50&page=1",
         ]);
 
         // A label absent from the full scope list short-circuits without hitting /issues.
@@ -733,15 +753,22 @@ describe("ForgejoIssueTracker", () => {
   );
 
   it.effect(
-    "treats a personal owner (404) or a token without org scope (403) as no org labels",
+    "treats a personal owner (404) as complete and a forbidden org read (403) as incomplete",
     () =>
       Effect.gen(function* () {
         for (const [reason, httpStatus] of [
           ["not-found", 404],
           ["forbidden", 403],
         ] as const) {
+          const paths: string[] = [];
+          const issues = [
+            { ...ISSUE, number: 50, labels: [{ id: 9, name: "org-bug", color: "ff0000" }] },
+            { ...ISSUE, number: 51, labels: [{ id: 3, name: "bug", color: "d73a4a" }] },
+            { ...ISSUE, number: 52, labels: [{ id: 10, name: "Bug", color: "ff0000" }] },
+          ];
           const api = yield* tracker((input) => {
-            const [route] = input.path.split("?");
+            paths.push(input.path);
+            const [route, query = ""] = input.path.split("?");
             if (route === "orgs/alice/labels") {
               return new ForgejoCli.ForgejoCliError({
                 command: "fj",
@@ -757,7 +784,19 @@ describe("ForgejoIssueTracker", () => {
             if (input.path === "repos/alice/web/assignees") {
               return { stdout: encode([{ login: "alice" }]) };
             }
-            return { stdout: "[]" };
+            const wanted = new URLSearchParams(query)
+              .get("labels")
+              ?.split(",")
+              .filter((name) => name.length > 0);
+            return {
+              stdout: encode(
+                wanted === undefined
+                  ? issues
+                  : issues.filter((issue) =>
+                      wanted.every((name) => issue.labels.some((label) => label.name === name)),
+                    ),
+              ),
+            };
           });
           const candidates = yield* api.listCandidates!({
             cwd: "/w",
@@ -767,6 +806,37 @@ describe("ForgejoIssueTracker", () => {
           expect(candidates.labels.map((label) => label.name)).toEqual(["bug"]);
           expect(candidates.assignees.map((user) => user.login)).toEqual(["alice"]);
           expect(candidates.truncated).toBe(false);
+
+          const base = {
+            cwd: "/w",
+            host: "forgejo.test",
+            scope: "alice/web",
+            state: "open",
+            involvement: "all",
+            sort: "updated",
+            limit: 50,
+          } as const;
+          paths.length = 0;
+          const orgLabeled = yield* api.listIssues({ ...base, labels: ["org-bug"] });
+          if (httpStatus === 403) {
+            // Forbidden org read keeps scope labels incomplete, so org-labeled issues are still fetched.
+            expect(orgLabeled.items.map((item) => item.key)).toEqual(["50"]);
+            expect(paths).toEqual([
+              "repos/alice/web/issues?type=issues&state=open&sort=recentupdate&labels=org-bug&limit=50&page=1",
+            ]);
+            // Differing-case filter doesn't rewrite `Bug` to `bug` while org labels are unreadable.
+            paths.length = 0;
+            const mixedCase = yield* api.listIssues({ ...base, labels: ["Bug"] });
+            expect(mixedCase.items.map((item) => item.key)).toEqual(["51", "52"]);
+            expect(paths).toEqual([
+              "repos/alice/web/issues?type=issues&state=open&sort=recentupdate&limit=50&page=1",
+            ]);
+          } else {
+            // Personal owner 404 proves no org labels exist, so an unseen label short-circuits.
+            expect(orgLabeled).toEqual({ items: [], nextCursor: null });
+            expect(paths).toEqual([]);
+          }
+
           const error = yield* Effect.flip(
             api.update!({
               cwd: "/w",
