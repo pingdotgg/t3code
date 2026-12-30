@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { sameChangeRequestRoute } from "@t3tools/client-runtime/change-request-routes";
 import {
   EnvironmentId,
   ProjectId,
@@ -238,6 +239,11 @@ export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
   const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
+}
+
+/** Opens Arrange threads in Chats, or in Settings when Chats is in the overflow. */
+export function openThreadArrangement(): void {
+  openTabDetail(hasTab("Chats") ? "Chats" : "SettingsTab", "ThreadArrangement");
 }
 
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
@@ -584,9 +590,7 @@ export function openAppLink(link: AppLink): void {
         [],
         (route) =>
           route.name === "PullRequest" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).repository === link.repository &&
-          routeParams(route).number === link.number,
+          sameChangeRequestRoute("PullRequest", routeParams(route), params),
       );
       return;
     }
@@ -610,10 +614,7 @@ export function openAppLink(link: AppLink): void {
         { name: "Issue", params },
         [],
         (route) =>
-          route.name === "Issue" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).scope === link.scope &&
-          routeParams(route).issueKey === link.issueKey,
+          route.name === "Issue" && sameChangeRequestRoute("Issue", routeParams(route), params),
       );
       return;
     }
