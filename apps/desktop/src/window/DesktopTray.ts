@@ -19,6 +19,7 @@ import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { linuxTrayIconRegistered } from "./LinuxTrayHost.ts";
+import { watchWindowsTaskbarTheme } from "./WindowsTaskbarTheme.ts";
 
 export class DesktopTray extends Context.Service<
   DesktopTray,
@@ -30,12 +31,21 @@ export class DesktopTray extends Context.Service<
 
 const { logWarning } = makeComponentLogger("desktop-tray");
 
-const followPanelColor = (tray: Electron.Tray, onDarkPanel: string, onLightPanel: string) =>
+const followPanelColor = (
+  tray: Electron.Tray,
+  platform: NodeJS.Platform,
+  onDarkPanel: string,
+  onLightPanel: string,
+) =>
   Effect.try({
-    try: () =>
-      watchLinuxColorScheme((_scheme, prefersLight) => {
-        if (!tray.isDestroyed()) tray.setImage(prefersLight ? onLightPanel : onDarkPanel);
-      }),
+    try: () => {
+      const apply = (isLight: boolean) => {
+        if (!tray.isDestroyed()) tray.setImage(isLight ? onLightPanel : onDarkPanel);
+      };
+      return platform === "win32"
+        ? watchWindowsTaskbarTheme(apply)
+        : watchLinuxColorScheme((_scheme, prefersLight) => apply(prefersLight));
+    },
     catch: () => null,
   }).pipe(Effect.orElseSucceed(() => null));
 
@@ -102,19 +112,16 @@ export const make = Effect.gen(function* () {
 
   const applyEnabled = Effect.gen(function* () {
     if (tray !== null || environment.platform === "darwin") return;
-    const isWindows = environment.platform === "win32";
-    const [icon, onLightPanel] = isWindows
-      ? [(yield* assets.iconPaths).ico, Option.none<string>()]
-      : yield* Effect.all([
-          assets.resolveResourcePath("tray/on-dark-panel.png"),
-          assets.resolveResourcePath("tray/on-light-panel.png"),
-        ]);
+    const extension = environment.platform === "win32" ? "ico" : "png";
+    const [onDarkPanel, onLightPanel] = yield* Effect.all([
+      assets.resolveResourcePath(`tray/on-dark-panel.${extension}`),
+      assets.resolveResourcePath(`tray/on-light-panel.${extension}`),
+    ]);
     // Tray icons need a real image; a missing or undecodable asset leaves the
     // feature off so window close keeps its normal quit behavior.
     const created = yield* Effect.sync(() => {
-      const iconPath = Option.getOrNull(icon);
+      const iconPath = Option.getOrNull(onDarkPanel);
       if (iconPath === null) return null;
-      if (isWindows) return new Electron.Tray(iconPath);
       const image = Electron.nativeImage.createFromPath(iconPath);
       return image.isEmpty() ? null : new Electron.Tray(image);
     });
@@ -128,8 +135,13 @@ export const make = Effect.gen(function* () {
     applyContextMenu(tray);
     tray.on("click", activate);
     yield* Ref.set(state.closeToTray, true);
-    if (Option.isSome(icon) && Option.isSome(onLightPanel)) {
-      panelColorWatcher = yield* followPanelColor(created, icon.value, onLightPanel.value);
+    if (Option.isSome(onDarkPanel) && Option.isSome(onLightPanel)) {
+      panelColorWatcher = yield* followPanelColor(
+        created,
+        environment.platform,
+        onDarkPanel.value,
+        onLightPanel.value,
+      );
     }
   }).pipe(
     Effect.catchCause((cause) =>

@@ -72,7 +72,3 @@ Android artwork is instead rendered from the same Icon Composer SVG sources by
   artwork (blueprint grid and annotations; night sky and clouds). Production uses a solid color.
 
 Rerun the export after changing a layer SVG.
-
-## Linux tray mark
-
-`apps/desktop/resources/tray/on-dark-panel.png` (white) and `on-light-panel.png` (black) are 64×64 transparent renders of `prod/app-icon.icon/Assets/text.svg`, with the mark 58px wide, centered, and outlined by 3px in the opposite color. Linux hosts draw tray bitmaps without recoloring them, so both colors ship. The outline blends into the matching panel and keeps the mark readable when a light desktop has a dark panel, as in Breeze Twilight. Windows keeps using the full-color ICO in its tray. Replace both files after changing the mark.
