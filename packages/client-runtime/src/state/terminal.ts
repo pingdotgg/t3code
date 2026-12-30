@@ -28,7 +28,7 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "./runtime.ts";
-import { claimProjectScriptLaunch, type ProjectScriptLaunch } from "./projectScriptLaunch.ts";
+import { holdProjectScriptLaunch, type ProjectScriptLaunch } from "./projectScriptLaunch.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
@@ -650,8 +650,9 @@ export function createTerminalSession(
   const makeAttached = (input: TerminalAttachInput) =>
     Atom.make((get) => {
       const registry = get.registry;
+      // A quick reattach finds its own earlier hold still there, so it adds one instead of claiming.
       if (initialInputPending && options.initialScript) {
-        releaseLaunch = claimProjectScriptLaunch({
+        releaseLaunch = holdProjectScriptLaunch({
           environmentId,
           threadId,
           script: options.initialScript,

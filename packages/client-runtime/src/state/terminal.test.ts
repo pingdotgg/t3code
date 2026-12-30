@@ -381,6 +381,15 @@ it("lets a project script launch again once its launch settles, however that end
   abandon((session, leaveSession) => {
     leaveSession();
     session.flush();
+    // A reconnect inside the double-click interval resumes the launch and its guard.
+    const leaveAgain = session.mount(session.attached);
+    leaveAgain();
+    session.flush();
+    const leaveResumed = session.mount(session.attached);
+    vi.advanceTimersByTime(500);
+    expect(isProjectScriptLaunching(launch)).toBe(true);
+    leaveResumed();
+    session.flush();
   });
   abandon((session) => session.emit({ status: "error", version: 1 }));
 });
