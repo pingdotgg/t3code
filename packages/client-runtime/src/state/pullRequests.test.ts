@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -614,8 +615,10 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   );
 });
 
-it.effect("a finished turn rereads open and opened pull requests, not a list's merged rows", () =>
+it.effect("a list's merged rows are read again on demand or with age, not after each turn", () =>
   Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
     const environmentId = EnvironmentId.make("environment");
     const projectId = ProjectId.make("project");
     const target = new PrimaryConnectionTarget({
@@ -624,18 +627,35 @@ it.effect("a finished turn rereads open and opened pull requests, not a list's m
       httpBaseUrl: "https://environment.example.test",
       wsBaseUrl: "wss://environment.example.test",
     });
-    const reads = yield* Queue.unbounded<number>();
+    const reads = yield* Queue.unbounded<string>();
     const refreshLog = yield* SubscriptionRef.make(EMPTY_PULL_REQUEST_REFRESH_LOG);
-    let body = "Old";
+    let title = "Old";
+    const pullRequests = {
+      merged: { number: 1, state: "merged", checks: [{ status: "success" }] },
+      opened: { number: 2, state: "merged", checks: [{ status: "success" }] },
+      open: { number: 3, state: "open", checks: [{ status: "success" }] },
+      awaitingApproval: { number: 4, state: "merged", checks: [{ status: "action-required" }] },
+      withoutChecks: { number: 5, state: "merged", checks: [] },
+    };
+    // Like a socket, never answers while the query atom still builds.
+    const answer = <A>(read: string, value: () => A) =>
+      Queue.offer(reads, read).pipe(
+        Effect.andThen(Effect.promise(() => Promise.resolve())),
+        Effect.map(value),
+      );
     const session = {
       initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
       client: {
         [WS_METHODS.pullRequestsDetail]: ({ number }: PullRequestRef) =>
-          Queue.offer(reads, number).pipe(
-            // Like a socket, never answers while the query atom still builds.
-            Effect.andThen(Effect.promise(() => Promise.resolve())),
-            Effect.as({ number, body, state: number === 3 ? "open" : "merged", checks: [] }),
-          ),
+          answer(`detail ${number}`, () => ({
+            ...Object.values(pullRequests).find((pullRequest) => pullRequest.number === number),
+            title,
+          })),
+        [WS_METHODS.pullRequestsChecks]: ({ number }: PullRequestRef) =>
+          answer(`checks ${number}`, () => ({
+            state: "merged",
+            checks: [{ status: "success" }],
+          })),
       },
     };
     const supervisor = {
@@ -673,32 +693,67 @@ it.effect("a finished turn rereads open and opened pull requests, not a list's m
         ),
       ),
     );
-    const registry = AtomRegistry.make();
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) task();
+        });
+        return () => {
+          cancelled = true;
+        };
+      },
+    });
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const of = (number: number) => ({
       environmentId,
       input: { projectId, host: "github.com", repository: "acme/web", number, allowStale: false },
     });
-    const mergedRow = atoms.listedDetail(of(1));
-    const openedRow = atoms.listedDetail(of(2));
-    const opened = atoms.detail(of(2));
-    const openRow = atoms.listedDetail(of(3));
     const settled = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
       AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
-    for (const atom of [mergedRow, openedRow, opened, openRow]) {
+    const rows = Object.values(pullRequests).map(({ number }) => atoms.listedDetail(of(number)));
+    const mergedRow = rows[0]!;
+    const openedRow = rows[1]!;
+    const opened = atoms.detail(of(2));
+    const recoveredChecks = atoms.listedChecks(of(5));
+    for (const atom of [...rows, opened, atoms.listedChecks(of(1)), recoveredChecks])
       registry.mount(atom);
-      yield* settled(atom);
-    }
-    expect(yield* Queue.takeAll(reads)).toEqual([1, 2, 3]);
+    yield* Effect.forEach([...rows, opened, recoveredChecks], settled);
+    expect((yield* Queue.takeAll(reads)).toSorted()).toEqual([
+      "checks 1",
+      "checks 5",
+      "detail 1",
+      "detail 2",
+      "detail 3",
+      "detail 4",
+      "detail 5",
+    ]);
 
-    body = "Edited by the agent";
+    // Drain the microtask removal of the queries the merged rows let go of.
+    yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+
+    title = "Renamed by the agent";
     yield* SubscriptionRef.update(refreshLog, (log) =>
       appendPullRequestRefreshLog(log, { revision: 1, reason: "turn", scope: { projectId } }),
     );
-    // The merged row was mounted first, so a read of it would come first.
-    expect([yield* Queue.take(reads), yield* Queue.take(reads)]).toEqual([2, 3]);
-    expect((yield* settled(opened)).body).toBe(body);
-    expect((yield* settled(openedRow)).body).toBe(body);
-    expect(yield* Queue.size(reads)).toBe(0);
+    const afterTurn = yield* Queue.takeN(reads, 3);
+    expect(afterTurn.toSorted()).toEqual(["detail 2", "detail 3", "detail 4"]);
+    expect((yield* settled(opened)).title).toBe(title);
+    expect((yield* settled(openedRow)).title).toBe(title);
+    expect((yield* settled(mergedRow)).title).toBe("Old");
+    expect((yield* settled(recoveredChecks))?.checks).toHaveLength(1);
+    expect(yield* Queue.clear(reads)).toEqual([]);
+
+    // Resting on the row reads the live detail beside it.
+    const leave = registry.mount(atoms.detail(of(1)));
+    expect(yield* Queue.take(reads)).toBe("detail 1");
+    yield* settled(atoms.detail(of(1)));
+    expect((yield* settled(mergedRow)).title).toBe(title);
+    leave();
+
+    title = "Renamed again";
+    vi.advanceTimersByTime(30 * 60_000);
+    while ((yield* Queue.take(reads)) !== "detail 1");
+    expect((yield* settled(mergedRow)).title).toBe(title);
   }),
 );
