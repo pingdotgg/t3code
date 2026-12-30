@@ -250,21 +250,19 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void runAtomCommand(
-        appAtomRegistry,
-        relayEnvironmentDiscovery.refreshAfterMutation,
-        undefined,
-      );
       return;
     }
     if (isAtomCommandInterrupted(result)) return;

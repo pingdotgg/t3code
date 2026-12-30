@@ -10,6 +10,7 @@ import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 export type AppLink =
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
+  | { readonly kind: "wrapped" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
   | { readonly kind: "new-chat"; readonly promptSearch?: string }
@@ -88,7 +89,11 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
-  | { readonly name: "AccessClient"; readonly clientKey: string }
+  | {
+      readonly name: "AccessClient";
+      readonly clientKey: string;
+      readonly everywhere?: boolean;
+    }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
@@ -101,15 +106,31 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
-        | "AccessEnvironment"
+        | "AccessPermissions"
         | "AccessClient"
         | "PairingLink"
+        | "LinkEnvironment"
+        | "LinkedEnvironments"
+        | "EnvironmentRoute"
+        | "EnvironmentDiagnosis"
         | "AddEnvironment"
         | "ServerSettings"
+        | "TextSetting"
         | "ProviderEnvironments"
         | "Provider"
+        | "ProviderModels"
+        | "CustomModel"
+        | "CustomModelOption"
+        | "CustomModelChoice"
+        | "CustomModelCopy"
         | "ProviderSecret"
+        | "ProviderSessions"
         | "ProviderVariable"
+        | "UsageSource"
+        | "UsageSourceForm"
+        | "TextGenerator"
+        | "TextGeneratorForm"
+        | "TextGeneratorModels"
         | "AddProvider"
         | "AddProviderEnvironments"
         | "AddProviderAgent"
@@ -118,6 +139,10 @@ export type SettingsLinkScreen =
         | "AddProviderVariable"
         | "AddProviderSignIn"
         | "SourceControlProvider"
+        | "SourceControlHost"
+        | "IssueTrackerOverview"
+        | "SourceControlCredential"
+        | "WritingInstructions"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
@@ -174,6 +199,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   diagnostics: { name: "Diagnostics" },
   "open-source-licenses": { name: "Licenses" },
   legal: { name: "Legal" },
+  diffs: { name: "Diffs" },
   labs: { name: "Labs" },
   archive: { name: "Archive" },
 };
@@ -239,6 +265,8 @@ export function parseAppLink(href: string): AppLink | null {
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
     }
+    case "wrapped":
+      return segments.length === 1 ? { kind: "wrapped" } : null;
     case "workflows": {
       if (segments.length === 1) return { kind: "workflows" };
       const environmentId = decode(segments[1]);

@@ -15,6 +15,7 @@ import type {
   PreviewAutomationSelectResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationSnapshotStage,
   PreviewAutomationTypeInput,
   PreviewAutomationUploadInput,
@@ -38,6 +39,7 @@ const SCREENSHOT_TIMEOUT_MS = 3_000;
 // Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
 const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
+const FRAME_TEXT_PROBE_MS = 500;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
 export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowserOperationError>()(
@@ -50,7 +52,7 @@ export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowse
   },
 ) {}
 
-const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
+export const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
 
 export const toOperationError = (
   cause: unknown,
@@ -210,6 +212,14 @@ const targetPoint = async (
 };
 
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
+const RESOURCE_TIMINGS_SCRIPT = `[...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(
+  (timing) => ({
+    url: timing.name,
+    initiator: timing.initiatorType,
+    status: timing.responseStatus,
+    endedAt: performance.timeOrigin + timing.startTime + timing.duration,
+  }),
+)`;
 
 const MASKED_VALUE = "••••••••";
 
@@ -316,6 +326,59 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
     timer = setTimeout(() => resolve(undefined), limitMs);
   });
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * What the page requested before Playwright listened, which CDP does not replay: its resource
+ * timings minus the `recorded` requests. A request under way at that moment appears once it ends.
+ */
+export const earlierRequests = async (
+  page: Page,
+  recorded: ReadonlyArray<PreviewAutomationNetworkEntry>,
+): Promise<ReadonlyArray<PreviewAutomationNetworkEntry> | undefined> => {
+  const timings = await answered(
+    page.evaluate(RESOURCE_TIMINGS_SCRIPT) as Promise<
+      ReadonlyArray<{ url: string; initiator: string; status: number; endedAt: number }>
+    >,
+  );
+  const messages = timings && (await answered(page.consoleMessages({ filter: "all" })));
+  if (!messages) return undefined;
+  const withoutHash = (url: string) => url.replace(/#.*/s, "");
+  const seen = new Map<string, number>();
+  for (const { url } of recorded) seen.set(withoutHash(url), (seen.get(withoutHash(url)) ?? 0) + 1);
+  // A timing hides why a request failed and the status of a cross-origin one; Chromium logs both.
+  const failures = new Map<string, { status: number | null; errorText?: string }>();
+  for (const message of messages) {
+    const [, errorText, status] =
+      /^Failed to load resource: (?:(net::\w+)|the server responded with a status of (\d+))/.exec(
+        message.text(),
+      ) ?? [];
+    const url = withoutHash(message.location().url);
+    if (errorText) failures.set(url, { status: null, errorText });
+    else if (status) failures.set(url, { status: Number(status) });
+  }
+  const earlier: Array<PreviewAutomationNetworkEntry> = [];
+  // Newest first, so the recorded requests for a URL stand for its latest timings.
+  for (const { url, initiator, status, endedAt } of timings.toReversed()) {
+    if (!/^https?:/.test(url)) continue;
+    const key = withoutHash(url);
+    const count = seen.get(key) ?? 0;
+    if (count > 0) {
+      seen.set(key, count - 1);
+      continue;
+    }
+    const failure = status === 0 ? failures.get(key) : undefined;
+    earlier.push({
+      url,
+      // A timing does not tell the method of a request a script made.
+      method: /^(?:fetch|xmlhttprequest|beacon)$/.test(initiator) ? "unknown" : "GET",
+      status: failure?.status ?? (status || null),
+      failed: failure?.errorText !== undefined,
+      ...(failure?.errorText === undefined ? {} : { errorText: failure.errorText }),
+      timestamp: new Date(endedAt).toISOString(),
+    });
+  }
+  return earlier.reverse();
 };
 
 /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
@@ -455,7 +518,7 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
 
 // Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
 const TREE_LINE =
-  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|checked(?:=mixed)?|disabled|expanded|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
 
 /** Preserve roles and attributes so refs work; unquoted /.../ names can make matches cross boundaries. */
 const maskTree = (tree: string, dotted: RegExp) =>
@@ -472,6 +535,88 @@ const maskTree = (tree: string, dotted: RegExp) =>
       );
     })
     .join("\n");
+
+type FrameElement = {
+  readonly offsetWidth: number;
+  readonly offsetHeight: number;
+  readonly clientLeft: number;
+  readonly clientTop: number;
+  getBoundingClientRect(): { readonly width: number; readonly height: number };
+};
+
+// Serialized into the page's main world, so it must not reference module scope.
+const frameContentOffset = (element: unknown) => {
+  const iframe = element as FrameElement;
+  const style = (
+    globalThis as unknown as {
+      getComputedStyle: (element: unknown) => {
+        readonly paddingLeft: string;
+        readonly paddingTop: string;
+      };
+    }
+  ).getComputedStyle(iframe);
+  const rect = iframe.getBoundingClientRect();
+  const scaleX = rect.width / iframe.offsetWidth || 1;
+  const scaleY = rect.height / iframe.offsetHeight || 1;
+  return {
+    x: (iframe.clientLeft + Number.parseFloat(style.paddingLeft)) * scaleX,
+    y: (iframe.clientTop + Number.parseFloat(style.paddingTop)) * scaleY,
+    scaleX,
+    scaleY,
+  };
+};
+
+const TREE_BOX = / \[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/;
+
+/** Playwright measures boxes from their own frame's corner; clicks by coordinates use the page's viewport. */
+const withViewportBoxes = async (page: Page, tree: string) => {
+  if (page.frames().length === 1) return tree;
+  const lines = await Promise.all(
+    tree.split("\n").map(async (line) => {
+      const node = TREE_LINE.exec(line);
+      const attributes = node?.[3] ?? "";
+      const box = TREE_BOX.exec(attributes)?.slice(1).map(Number);
+      if (!node || !box) return { line };
+      const ref =
+        /^\s*- iframe$/.test(node[1]!) && node[4] === ":" && /\[ref=(\w+)\]/.exec(attributes);
+      const content = ref
+        ? await page.locator(`aria-ref=${ref[1]}`).evaluate(frameContentOffset, undefined, {
+            timeout: 2_000,
+          })
+        : undefined;
+      const start = node[1]!.length + (node[2]?.length ?? 0);
+      return { line, box, attributes, start, content };
+    }),
+  );
+  const enclosing: Array<{ indent: number; x: number; y: number; scaleX: number; scaleY: number }> =
+    [];
+  return lines
+    .map(({ line, box, attributes, start, content }) => {
+      const indent = line.search(/\S/);
+      while (enclosing.length > 0 && indent <= enclosing.at(-1)!.indent) enclosing.pop();
+      if (!box) return line;
+      const frame = enclosing.at(-1) ?? { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+      const [left, top, width, height] = box as [number, number, number, number];
+      const x = frame.x + left * frame.scaleX;
+      const y = frame.y + top * frame.scaleY;
+      if (content) {
+        enclosing.push({
+          indent,
+          x: x + content.x * frame.scaleX,
+          y: y + content.y * frame.scaleY,
+          scaleX: frame.scaleX * content.scaleX,
+          scaleY: frame.scaleY * content.scaleY,
+        });
+      }
+      const shifted = [x, y, width * frame.scaleX, height * frame.scaleY].map(Math.round);
+      return (
+        line.slice(0, start) +
+        attributes.replace(TREE_BOX, ` [box=${shifted.join(",")}]`) +
+        line.slice(start + attributes.length)
+      );
+    })
+    .join("\n");
+};
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
 const pngSize = (base64: string) => {
@@ -741,12 +886,15 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+type SnapshotParts = "all" | "metadata" | "pixels";
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-  metadataOnly: boolean,
+  parts: SnapshotParts,
 ) => {
+  const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -763,6 +911,20 @@ const capture = async (
       else running.set(stage, count);
     }
   };
+  if (parts === "pixels") {
+    // Returns no refs, so the ones the agent already holds stay valid.
+    const state = refsFor(input.page);
+    const { generation } = state;
+    const [url, data] = await Promise.all([
+      track("page state", () => input.page.evaluate("location.href") as Promise<string>),
+      track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
+    ]);
+    if (state.generation !== generation) throw pageChanged();
+    return {
+      url: withoutDataPayload(url),
+      screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
+    };
+  }
   const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
@@ -807,7 +969,10 @@ const capture = async (
       timeout: Math.max(1, deadline - Date.now() - 2_000),
     }),
   );
-  const after = await track("frames", () => read(before));
+  const [after, viewportTree] = await Promise.all([
+    track("frames", () => read(before)),
+    track("frames", () => withViewportBoxes(input.page, tree)),
+  ]);
   // A value that changed meanwhile may be in the tree under neither reading.
   if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
     throw pageChanged();
@@ -829,7 +994,7 @@ const capture = async (
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
-  const redacted = withoutTreeDataPayloads(tree);
+  const redacted = withoutTreeDataPayloads(viewportTree);
   const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
@@ -857,7 +1022,7 @@ const capture = async (
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
+const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -867,11 +1032,11 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, parts)
       : Promise.reject(cause),
   );
   try {
@@ -884,12 +1049,31 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
 };
 
 export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+  runSnapshot(input, "all") as Promise<PreviewAutomationSnapshot>;
 
 export const snapshotMetadata = (input: SnapshotInput) =>
-  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+  runSnapshot(input, "metadata") as Promise<PreviewAutomationSnapshotMetadata>;
 
-/** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
+/** The page's URL and uncapped PNG; costs the same however large the document is. */
+export const snapshotPixels = (input: SnapshotInput) =>
+  runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>;
+
+/** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
+export const orDialog = async <A, B>(
+  page: Page,
+  work: Promise<A>,
+  onDialog: () => B,
+): Promise<A | B> => {
+  const { promise: opened, resolve } = Promise.withResolvers<void>();
+  const listener = () => resolve();
+  page.once("dialog", listener);
+  try {
+    return await Promise.race([work, opened.then(onDialog)]);
+  } finally {
+    page.off("dialog", listener);
+  }
+};
+
 export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
@@ -948,17 +1132,7 @@ const clickTarget = async (
     locator === null
       ? page.mouse.click(point.x, point.y, options)
       : locator.click({ ...options, timeout: timeout() });
-  let onDialog = Function.constVoid;
-  const dialogOpened = new Promise<"dialog">((resolve) => {
-    onDialog = () => resolve("dialog");
-    page.once("dialog", onDialog);
-  });
-  try {
-    if ((await Promise.race([clicked, dialogOpened])) === "dialog")
-      void clicked.catch(Function.constVoid);
-  } finally {
-    page.off("dialog", onDialog);
-  }
+  await orDialog(page, clicked, Function.constVoid);
   return point;
 };
 
@@ -1496,15 +1670,16 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
 
 /** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
 export const evaluate = async (
+  page: Page,
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
+  let abandoned = false;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      timedOut = true;
+      abandoned = true;
       // Stops a busy script; an awaited promise is abandoned and settles unread.
       void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
       reject(
@@ -1543,12 +1718,19 @@ export const evaluate = async (
       failure?.exception?.className === "SyntaxError" &&
       failure.scriptId !== undefined &&
       failure.stackTrace === undefined;
-    return unparsed && !timedOut && input.expression.includes("await")
+    return unparsed && !abandoned && input.expression.includes("await")
       ? runEvaluation({ ...params, replMode: true })
       : classic;
   });
   void evaluation.catch(Function.constVoid);
-  const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
+  // A dialog also ends the deadline: stopping the script would discard what it does with the answer.
+  const result = await orDialog(page, Promise.race([evaluation, expired]), () => {
+    abandoned = true;
+    throw new BrowserControlInterrupted({
+      message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+      reason: "dialogPending",
+    });
+  }).finally(() => clearTimeout(timer));
   if (result.exceptionDetails) {
     const { exception, text } = result.exceptionDetails;
     // A thrown string, boolean or null has a value but no description.
@@ -1571,6 +1753,39 @@ export const evaluate = async (
   return value;
 };
 
+const frameHasText = (frame: Frame, text: string) =>
+  frame
+    .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
+    .then((found) => found === true);
+
+// A document can't tell that the <iframe> around it is hidden, and innerText then still returns its text.
+const isFrameVisible = async (page: Page, frame: Frame) => {
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
+    await using element = await current.frameElement();
+    if (!(await element.isVisible())) return false;
+    current = current.parentFrame();
+  }
+  return true;
+};
+
+// A navigation can destroy a context mid-check; that counts as not yet.
+const showsText = async (page: Page, text: string) => {
+  if (await frameHasText(page.mainFrame(), text).catch(() => false)) return true;
+  const found = await Promise.all(
+    page
+      .frames()
+      .filter((frame) => frame !== page.mainFrame())
+      .map((frame) =>
+        // A frame that never answers must not keep the other conditions from being checked again.
+        answered(
+          frameHasText(frame, text).then((has) => has && isFrameVisible(page, frame)),
+          FRAME_TEXT_PROBE_MS,
+        ),
+      ),
+  );
+  return found.includes(true);
+};
+
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
@@ -1578,13 +1793,7 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
   if (text !== undefined) {
-    // A navigation can destroy the context mid-check; that counts as not yet.
-    checks.push(() =>
-      page
-        .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
-        .then((found) => found === true)
-        .catch(() => false),
-    );
+    checks.push(() => showsText(page, text));
   }
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   // `count()` and `evaluate()` take no timeout; a stalled check would hold the tab's control queue.

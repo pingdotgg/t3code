@@ -837,6 +837,47 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("saves a merged link once when the host reports another address", () =>
+    Effect.gen(function* () {
+      const linkUrl = (number: number) => `http://127.0.0.1:3000/owner/repository/pulls/${number}`;
+      const subpathUrl = "http://127.0.0.1:3000/gitea/owner/repository/pulls/6";
+      const linkedThread = (id: string, number: number) =>
+        makeSyncThread(id, {
+          pullRequests: [makeLink(number, null, { host: "127.0.0.1:3000", url: linkUrl(number) })],
+        });
+      const fixture = yield* makeHarness({
+        threads: [linkedThread("other-host", 5), linkedThread("subpath", 6)],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("forgejo"),
+              url: input.number === 5 ? "http://forgejo:3000/owner/repository/pulls/5" : subpathUrl,
+              state: "merged",
+              mergedAt: "2026-08-27T00:00:00.000Z",
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* sweepAgain(fixture, reactor);
+
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const savedLink = (id: string) =>
+          projections
+            .getThread(ThreadId.make(id))
+            .pipe(
+              Effect.map(({ pullRequests }) =>
+                pullRequests?.map((link) => [link.url, link.snapshot?.state]),
+              ),
+            );
+        assert.deepStrictEqual(yield* savedLink("other-host"), [[linkUrl(5), "merged"]]);
+        assert.deepStrictEqual(yield* savedLink("subpath"), [[subpathUrl, "merged"]]);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("keeps existing snapshots and continues when the host fails", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({
@@ -1076,6 +1117,43 @@ describe("PullRequestSyncReactor", () => {
       output:
         "!3 Fix the thing (feature)\n https://gitlab.com/owner/repository/-/merge_requests/3\n",
       linked: [3],
+    },
+    {
+      name: "a create that unsets a token for the command",
+      input: "env -u GITHUB_TOKEN gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a token read by a command",
+      input: "GH_TOKEN=$(gh auth token --user work) gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after reading the signed-in user",
+      input: "gh api user -q .login && gh pr create --fill",
+      output: "octocat\nhttps://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a hidden create after printing the signed-in user's website",
+      input: "gh api user --jq .blog && gh pr create --fill >/dev/null",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a hidden create after filtering a captured account response",
+      input:
+        'profile=$(\n  gh api user\n)\njq -r .blog <<< "$profile" && gh pr create --fill >/dev/null',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create alongside a gh api endpoint under user",
+      input: "gh api user/repos && gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
     },
     {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
