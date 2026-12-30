@@ -5,11 +5,11 @@ ObjC.import("CoreGraphics");
 ObjC.import("unistd");
 ObjC.import("stdlib");
 
-// Don't prompt for Input Monitoring. SnapShot also works with just Screen Recording.
+// AppKit requires Accessibility for global key events. Check without prompting.
 function monitorModifiers(observe) {
   try {
-    ObjC.bindFunction("CGPreflightListenEventAccess", ["bool", []]);
-    if (!$.CGPreflightListenEventAccess()) return null;
+    ObjC.import("ApplicationServices");
+    if (!$.AXIsProcessTrusted()) return null;
     // Keep typing and modifier changes in event order even if callbacks arrive late.
     // Only the event kind and modifier flags matter. Never read key codes or characters.
     return $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(
@@ -26,6 +26,8 @@ function run(argv) {
   const both = Number(argv[0]) | Number(argv[1]);
   const flags = () => $.CGEventSourceFlagsState(0);
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  // Subscribe before sampling so a release during setup can't block the next shortcut.
+  const monitor = monitorModifiers(observe);
   let active = false;
   // A hold already in progress at startup or used for typing must end before we can capture.
   let blocked = (flags() & both) !== 0;
@@ -37,8 +39,6 @@ function run(argv) {
     active = held === both;
   }
 
-  // A short overlap can fall entirely between polls when macOS throttles background timers.
-  const monitor = monitorModifiers(observe);
   const polling = !monitor || monitor.isNil();
   let lastKeyDowns = keyDowns();
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(polling ? 0.02 : 1, true, () => {
