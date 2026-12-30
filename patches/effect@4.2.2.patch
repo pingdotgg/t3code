@@ -2882,6 +2882,19 @@ index 631d0b6..95cfd84 100644
            editable: isEditable(event.composedPath()[0] ?? target),
            ...selectionOf(target)
          };
+diff --git a/dist/ui/kit/Dialog.js b/dist/ui/kit/Dialog.js
+index 8c40073..5bf3943 100644
+--- a/dist/ui/kit/Dialog.js
++++ b/dist/ui/kit/Dialog.js
+@@ -589,7 +589,7 @@ const TrackDialog = /*#__PURE__*/Mount.makeStream("TrackDialog", {
+     if (event.defaultPrevented || !current.open) return;
+     const target = event.target;
+     if (event.key === "Escape") {
+-      if (!topmost("escape-key", event) || composing(event)) return;
++      if (!topmost("escape-key", event) || composing(event) || event.repeat) return;
+       if (target !== null && inOtherLayer(stack, node, target)) return;
+       event.preventDefault();
+       send(DialogMessage.PressedEscape());
 diff --git a/dist/ui/kit/Switch.d.ts b/dist/ui/kit/Switch.d.ts
 index 904e558..579bd8f 100644
 --- a/dist/ui/kit/Switch.d.ts
@@ -4908,18 +4921,6 @@ index 0000000..54b2ca8
 +    }
 +  }
 +}, Effect.scoped)
-diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
-index e0689ee..166f59d 100644
---- a/src/ai/internal/mcpProtocol.ts
-+++ b/src/ai/internal/mcpProtocol.ts
-@@ -525,6 +525,7 @@ export interface HandlerInstallationContext {
-     readonly resources: boolean
-     readonly prompts: boolean
-     readonly skills: boolean
-+    readonly events: boolean
-   }>
- }
- 
 diff --git a/src/ai/internal/mcpProtocol/v2026_07_28.ts b/src/ai/internal/mcpProtocol/v2026_07_28.ts
 index 71c736d..ed953f1 100644
 --- a/src/ai/internal/mcpProtocol/v2026_07_28.ts
@@ -5138,6 +5139,18 @@ index 71c736d..ed953f1 100644
    handlerRpcs,
    makeHandlers,
    toReverseClient: () => ({
+diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
+index e0689ee..166f59d 100644
+--- a/src/ai/internal/mcpProtocol.ts
++++ b/src/ai/internal/mcpProtocol.ts
+@@ -525,6 +525,7 @@ export interface HandlerInstallationContext {
+     readonly resources: boolean
+     readonly prompts: boolean
+     readonly skills: boolean
++    readonly events: boolean
+   }>
+ }
+ 
 diff --git a/src/ai/internal/mcpRuntime.ts b/src/ai/internal/mcpRuntime.ts
 index e5b70d6..217339f 100644
 --- a/src/ai/internal/mcpRuntime.ts
@@ -6516,6 +6529,20 @@ index 56602da..46ef096 100644
          editable: isEditable(event.composedPath()[0] ?? target),
          ...selectionOf(target)
        }
+diff --git a/src/ui/kit/Dialog.ts b/src/ui/kit/Dialog.ts
+index 7aa5d89..14459cb 100644
+--- a/src/ui/kit/Dialog.ts
++++ b/src/ui/kit/Dialog.ts
+@@ -751,7 +751,8 @@ const TrackDialog = Mount.makeStream(
+         if (event.defaultPrevented || !current.open) return
+         const target = event.target as Node | null
+         if (event.key === "Escape") {
+-          if (!topmost("escape-key", event) || composing(event)) return
++          // A nested popup may have closed on the first keydown of this same press.
++          if (!topmost("escape-key", event) || composing(event) || event.repeat) return
+           if (target !== null && inOtherLayer(stack, node, target)) return
+           event.preventDefault()
+           send(DialogMessage.PressedEscape())
 diff --git a/src/ui/kit/Switch.ts b/src/ui/kit/Switch.ts
 index 980d1d0..669f6b4 100644
 --- a/src/ui/kit/Switch.ts
