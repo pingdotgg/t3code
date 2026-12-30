@@ -1266,6 +1266,25 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
+it.effect("a spoken yes uses up the request it answered, also for other content", () =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* hears("c1", 2, "maybe send it to Sam", { utterance: 2, final: true });
+    yield* decides("c1", "d2", 2, ask("The invoice"));
+    yield* hears("c1", 3, "yes", { utterance: 3, final: true });
+    yield* decides("c1", "d3", 3, yes());
+    assert.lengthOf(yield* told, 1);
+    assert.strictEqual(yield* step(), "approved");
+    yield* decides("c1", "d4", 3, ask("The March invoice"), {
+      kind: "approved",
+      bubbleId: "b1",
+      via: "instruction",
+      words: "send it to Sam",
+    });
+    assert.deepStrictEqual(yield* told, []);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a typed yes counts at once, whatever the call is still hearing", () =>
   Effect.gen(function* () {
     const { session, hears, decides, fallback, told } = yield* texting;
