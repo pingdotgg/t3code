@@ -3864,6 +3864,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               sequence: eventStamp.sequence,
               snapshot: snapshot(session),
             });
+            // Loading the native binding blocks for several milliseconds. Do it while the shell
+            // starts, so the first key's echo does not wait for it.
+            if (options.canonicalInput === undefined && ptyProcess.fd !== undefined) {
+              readCanonicalInput(ptyProcess.fd);
+            }
             // Publish startup before draining any events replayed during subscription.
             eventsActivated = true;
             sessionStarted.openUnsafe();
