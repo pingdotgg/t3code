@@ -182,6 +182,15 @@ it.effect(
       yield* play.press("1");
       yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
       yield* play.expect(questions).toBeFocused();
+      // Enter leaves the filter for the list; holding it must not answer the armed question.
+      yield* play.press("/");
+      yield* play.expect(HtmlLocator.role("searchbox", { name: "Filter questions" })).toBeFocused();
+      yield* play.press("Enter");
+      yield* play.expect(questions).toBeFocused();
+      yield* play.press("Enter", { repeat: true });
+      yield* play.press("Enter", { repeat: true });
+      yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
+      assert.deepStrictEqual(workflows.answers, []);
       yield* play.press("Enter");
       // Answered, Needs you moves on to the next question.
       yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
