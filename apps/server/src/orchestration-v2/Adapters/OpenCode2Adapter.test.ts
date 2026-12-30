@@ -2264,6 +2264,73 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["prompt", "command"] as const)(
+    "stops a run whose %s arrives after Stop cut off its sending",
+    (kind) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["late-arrival"]);
+        const sending = yield* Deferred.make<void>();
+        const lateRunStopped = yield* Deferred.make<void>();
+        const inboxID = kind === "command" ? "msg_command" : turnNativeId(1, yield* DateTime.now);
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        let holdSend = true;
+        let interrupts = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...(kind === "command" ? commandSeq("quick") : promptSeq()),
+            ...interruptSeq(SESSION, false),
+            ev(
+              "session.inbox.enqueued",
+              {
+                sessionID: SESSION,
+                inboxID,
+                item: { type: "user", delivery: "steer", payload: { text: "hi" } },
+              },
+              "late-arrival",
+            ),
+            execStart(),
+            ...interruptSeq(),
+            ...activeSeq(),
+            ...promptSeq(),
+            execInt(),
+            execStart(),
+            execOk(),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) => {
+              if (path.endsWith("/interrupt") && ++interrupts === 2) {
+                return Deferred.succeed(lateRunStopped, undefined).pipe(Effect.asVoid);
+              }
+              return holdSend && path === `/api/session/${SESSION}/${kind}`
+                ? Deferred.succeed(sending, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void;
+            },
+          },
+        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        const starting = yield* thread
+          .startTurn(kind === "command" ? "/quick" : "hi")
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(sending);
+        const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
+        // This Stop reaches OpenCode before the send is aborted.
+        const stop = yield* harness.session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(stop));
+        yield* Fiber.interrupt(starting);
+        assert.equal((yield* harness.awaitEventOf("turn.terminal")).status, "interrupted");
+        holdSend = false;
+        gate.release("late-arrival");
+        yield* Deferred.await(lateRunStopped);
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.lengthOf(offers, 0);
+      }),
+  );
+
   it.effect("checks server after prompt 502 and reports still-stopping on next turn", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([

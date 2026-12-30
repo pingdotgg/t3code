@@ -227,6 +227,8 @@ interface ActiveTurn {
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
   stoppedJobs: Set<string> | undefined;
   unsent: boolean;
+  /** The send was aborted before OpenCode answered, so it may or may not have arrived. */
+  sendAborted: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
   /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
@@ -333,6 +335,10 @@ interface ThreadState {
   unsettled: boolean;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
+  /** Prompt ID of a turn Stop ended while its aborted send could still reach OpenCode. */
+  stoppedSend: string | undefined;
+  /** T3's own prompt that OpenCode queued last. */
+  queuedPrompt: string | undefined;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
@@ -1158,6 +1164,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       model: undefined,
       unsettled: false,
       unsettledStarted: false,
+      stoppedSend: undefined,
+      queuedPrompt: undefined,
       starts: 0,
       directory,
       directoryInvalidation: undefined,
@@ -2083,6 +2091,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stopRequests: 0,
       stoppedJobs: undefined,
       unsent: false,
+      sendAborted: false,
       promptId: undefined,
       awaitingFirstMessage: false,
       goalShowStarts: undefined,
@@ -3977,6 +3986,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
+      // A command's prompt gets OpenCode's own ID, but its request stays open while it runs.
+      const command = commandStarts.has(state.sessionId);
+      if (
+        state.stoppedSend !== undefined &&
+        state.reports.size === 0 &&
+        (command || (state.queuedPrompt === state.stoppedSend && state.externalPrompts.size === 0))
+      ) {
+        state.stoppedSend = undefined;
+        if (command) state.externalPrompts.clear();
+        markUnsettled(state);
+        return yield* client.session
+          .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+          .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+      }
       const { delivered, stopped } = yield* takeReports(state);
       if (stopped) return;
       const route = state.providerThread.appThreadId;
@@ -4686,6 +4709,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.active === undefined
       ) {
         state.subagent.queued ??= event.data.inboxID;
+      }
+      if (event.type === "session.inbox.enqueued" && isOwnPrompt(event.data.inboxID)) {
+        state.queuedPrompt = event.data.inboxID;
       }
       if (event.type === "session.inbox.enqueued" && event.data.item.type === "synthetic") {
         return yield* onReport(state, event.data.inboxID, event.data.item.payload);
@@ -5535,6 +5561,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, { status: "interrupted" });
     });
 
+    // Once a run has started, its own events end the turn.
+    const finishAbortedSend = (state: ThreadState, turn: ActiveTurn) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          if (state.active !== turn || busy.has(state.sessionId)) return;
+          markUnsettled(state);
+          state.stoppedSend = turn.promptId;
+          yield* finishTurn(state, { status: "interrupted" });
+        }),
+      );
+
     // Background reports can wake sessions into history being cut; rollback must wait for them too.
     const ensureQuiet = Effect.fnUntraced(function* (
       sessionId: string,
@@ -6217,6 +6254,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         });
       }
       state.active = turn;
+      state.stoppedSend = undefined;
       state.sessionScopedBackground = false;
       yield* emitProviderTurn(turn, providerTurn);
       state.providerThread = {
@@ -6922,6 +6960,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (started === undefined) return;
           const { state, sessionId, turn, promptId } = started;
           yield* submit(sessionId, turnInput, state, turn, promptId).pipe(
+            Effect.onInterrupt(() =>
+              Effect.suspend(() => {
+                if (turn.unsent) return Effect.void;
+                turn.sendAborted = true;
+                // A Stop that arrived first found nothing running and could not end the turn.
+                return turn.stopRequests > 0 && !turn.interruptConfirmed
+                  ? finishAbortedSend(state, turn)
+                  : Effect.void;
+              }),
+            ),
             // Forget externally deleted sessions so the next turn recreates them with handoff.
             Effect.catchTags({
               SessionNotFoundError: () =>
@@ -7196,6 +7244,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (!reply.value.interrupted && state.active === turn && turn.unsent) {
             return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
+          }
+          if (!reply.value.interrupted && turn.sendAborted) {
+            yield* finishAbortedSend(state, turn);
           }
           // OpenCode can drop a run without an end event, such as when its disk is full.
           // Before the run's start is seen, an idle session may still be about to run the prompt.
