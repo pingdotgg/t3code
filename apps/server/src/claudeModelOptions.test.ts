@@ -29,6 +29,9 @@ describe("compileClaudeModelSelection", () => {
       effort: "max",
       settings: { fastMode: true },
     });
+    expect(compileClaudeModelSelection(selection("claude-opus-4-6", [])).apiModelId).toBe(
+      "claude-opus-4-6",
+    );
   });
 
   it("runs Ultracode at the chosen effort and reads the old Ultracode effort as xhigh", () => {
