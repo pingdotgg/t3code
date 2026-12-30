@@ -31,7 +31,7 @@ import {
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
 import { type MessageResolver } from "../../i18n/messages";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useWordLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
 
 function linkedAtLabel(
@@ -66,7 +66,7 @@ function T3ConnectEnvironmentRow(props: {
   const { environment } = props;
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useWordLocale();
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>

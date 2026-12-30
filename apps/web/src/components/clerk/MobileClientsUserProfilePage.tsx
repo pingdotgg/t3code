@@ -4,7 +4,7 @@ import { SmartphoneIcon } from "lucide-react";
 
 import { useManagedRelayDevices } from "../../cloud/managedRelayState";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useWordLocale } from "../../i18n/I18nProvider";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -42,7 +42,7 @@ function MobileClientStatusBadge({
 function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = useWordLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <ClerkUserProfileRow icon={<SmartphoneIcon className="size-4" />}>

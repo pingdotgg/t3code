@@ -13,7 +13,7 @@ import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useFormattingLocale } from "../i18n/I18nProvider";
+import { useFormattingLocale, useWordLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -45,6 +45,7 @@ function startOfLocalDay(ms: number) {
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const wordLocale = useWordLocale();
   const id = useId();
   const navigate = useNavigate();
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
@@ -134,7 +135,7 @@ export function CustomSnoozeDialog() {
                             />
                           }
                         >
-                          {date.toLocaleDateString(locale, {
+                          {date.toLocaleDateString(wordLocale, {
                             calendar: "gregory",
                             month: "short",
                             day: "numeric",
