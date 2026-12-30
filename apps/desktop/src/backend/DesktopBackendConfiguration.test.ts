@@ -445,7 +445,7 @@ describe("DesktopBackendConfiguration", () => {
             "env",
             "-u",
             "SHELL",
-            `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
+            `PATH=${resolvedPath}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin`,
             `T3CODE_HOME=${t3Home}`,
             `${linuxAppRoot}/t3`,
             "--bootstrap-fd",
@@ -534,6 +534,36 @@ describe("DesktopBackendConfiguration", () => {
         }),
     );
   });
+
+  it.effect(
+    "resolveWsl keeps probed Node and user PATH ahead of system fallbacks in mounted mode",
+    () =>
+      withPackagedWslHarness(
+        {
+          archiveHash: "b".repeat(64),
+          wsl: () => ({
+            prepareRuntime: () => ({ ok: false, reason: "archive is corrupt" }),
+            ensureNodePty: () => ({
+              ok: true,
+              nodePath: "/home/test/.nvm/versions/node/v24.0.0/bin/node",
+              resolvedPath:
+                "/home/test/.local/bin:/home/test/.nvm/versions/node/v24.0.0/bin:/usr/bin:/bin",
+              t3Home: null,
+            }),
+          }),
+        },
+        () =>
+          Effect.gen(function* () {
+            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+
+            assert.include(
+              config.args,
+              "PATH=/home/test/.nvm/versions/node/v24.0.0/bin:/home/test/.local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin",
+            );
+          }),
+      ),
+  );
 
   it.effect("resolveWsl runs no wsl.exe once WSL is uninstalled while Desktop is open", () => {
     const wslLaunches: Array<string> = [];
