@@ -84,7 +84,7 @@ import {
   GUEST_UPLOAD_HEADER_BYTES,
   guestHostImageType,
   type GuestUpload,
-  matchesImageSignature,
+  matchesReplyImageSignature,
   repliesShowImage,
 } from "./guestAttachments.ts";
 
@@ -910,7 +910,7 @@ const make = Effect.gen(function* () {
       Effect.scoped,
       Effect.mapError(() => unavailable),
     );
-    if (Option.isNone(header) || !matchesImageSignature(mimeType, header.value)) {
+    if (Option.isNone(header) || !matchesReplyImageSignature(mimeType, header.value)) {
       return yield* unavailable;
     }
     return { path, mimeType };

@@ -11,6 +11,12 @@ type AttachmentImageProps = ComponentProps<"img"> & {
 // Keep import expressions outside hooks until React Compiler supports them.
 const loadImageDecoder = () => import("../files/decodeImagePreview");
 
+/** HEIC and TIFF, which most browsers cannot show themselves. */
+export const isDecodedImage = (name: string, mimeType = "") =>
+  isHeicImageFile({ name, type: mimeType }) ||
+  /\.tiff?$/i.test(name) ||
+  /^image\/tiff$/i.test(mimeType);
+
 export function AttachmentImage({
   name,
   mimeType,
@@ -18,11 +24,7 @@ export function AttachmentImage({
   onDecodeError,
   ...props
 }: AttachmentImageProps) {
-  const fallback =
-    isHeicImageFile({ name, type: mimeType ?? "" }) ||
-    /\.tiff?$/i.test(name) ||
-    /^image\/tiff$/i.test(mimeType ?? "");
-  return fallback ? (
+  return isDecodedImage(name, mimeType) ? (
     <DecodedImage
       key={JSON.stringify([props.src, allowLargeFile])}
       {...props}

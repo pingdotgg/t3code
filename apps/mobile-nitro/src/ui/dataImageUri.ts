@@ -1,3 +1,5 @@
+import { workBreaks } from "@t3tools/shared/tiffPng";
+
 const INLINE_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
 const DATA_URL = /^data:([^,]*),(.*)$/is;
 const BASE64_PARAM = /;base64(?:;|$)/i;
@@ -89,4 +91,33 @@ export function decodeInlineSvgDataUrl(url: string): string | null {
   const bytes = decodeDataImageUri(url);
   if (bytes === null) return null;
   return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+const BASE64_CODES = Uint8Array.from(BASE64_ALPHABET, (letter) => letter.charCodeAt(0));
+
+/**
+ * A PNG as a data URL, for native image views that take a URL and not bytes. JavaScript shares
+ * the interface's thread here, so a large picture is encoded in pieces with breaks between them.
+ */
+export async function pngDataUrl(bytes: Uint8Array): Promise<string> {
+  const takeBreak = workBreaks();
+  const parts = ["data:image/png;base64,"];
+  // A multiple of three bytes, so only the last piece is padded.
+  const piece = 3 * 2048;
+  const codes = new Uint8Array((piece / 3) * 4);
+  for (let from = 0; from < bytes.length; from += piece) {
+    const end = Math.min(from + piece, bytes.length);
+    let to = 0;
+    for (let index = from; index < end; index += 3) {
+      const triple =
+        (bytes[index]! << 16) | ((bytes[index + 1] ?? 0) << 8) | (bytes[index + 2] ?? 0);
+      codes[to++] = BASE64_CODES[triple >> 18]!;
+      codes[to++] = BASE64_CODES[(triple >> 12) & 63]!;
+      codes[to++] = index + 1 < end ? BASE64_CODES[(triple >> 6) & 63]! : 61;
+      codes[to++] = index + 2 < end ? BASE64_CODES[triple & 63]! : 61;
+    }
+    parts.push(String.fromCharCode(...codes.subarray(0, to)));
+    await takeBreak();
+  }
+  return parts.join("");
 }

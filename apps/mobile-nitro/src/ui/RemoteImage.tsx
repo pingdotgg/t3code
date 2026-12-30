@@ -1,4 +1,6 @@
 import { memo } from "react";
+import { androidDrawableImageBytes } from "@t3tools/client-runtime/tiff-preview";
+import { Platform } from "nitro-ui-core";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -43,7 +45,9 @@ function imageStyle(radius: number) {
 export async function downloadImage(url: string): Promise<ArrayBuffer> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-  return response.arrayBuffer();
+  const bytes = await response.arrayBuffer();
+  // Android has no TIFF decoder.
+  return Platform.OS === "android" ? androidDrawableImageBytes(bytes) : bytes;
 }
 
 export function imageLoaderFor(url: string): ImageLoader {

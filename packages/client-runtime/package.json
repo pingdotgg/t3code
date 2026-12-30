@@ -155,6 +155,7 @@
     "./markdown-images": "./src/markdownImages.ts",
     "./notebook-images": "./src/notebookImages.ts",
     "./media-reference": "./src/mediaReference.ts",
+    "./tiff-preview": "./src/tiffPreview.ts",
     "./media-source": "./src/mediaSource.ts",
     "./media-actions": "./src/mediaActions.ts",
     "./errors": "./src/errors/index.ts",

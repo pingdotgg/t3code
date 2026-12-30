@@ -11,6 +11,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { drawsTiffAsPng } from "@t3tools/client-runtime/tiff-preview";
 import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
@@ -83,6 +84,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { drawableImageUrl, useConvertedImageUrls } from "../../ui/tiffPreviews.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
@@ -827,8 +829,9 @@ interface InlineAssetEntry {
 }
 
 /**
- * Only mounted when a message has inline local/workspace images inside lists, blockquotes, or tables.
- * Resolves signed server URLs and rewrites those destinations before handing the markdown to native.
+ * Only mounted when a message has inline images inside lists, blockquotes, or tables that the
+ * native view cannot load as written: local/workspace images, which need a signed server URL, and
+ * on Android a TIFF. Rewrites those destinations before handing the markdown to native.
  */
 function InlineResolvedMarkdown(props: {
   readonly mathScrollKey: string | undefined;
@@ -836,6 +839,8 @@ function InlineResolvedMarkdown(props: {
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
+  /** Inline images at ordinary URLs that Android has to convert, by destination. */
+  readonly directTiffs: ReadonlyMap<string, string>;
   readonly onLinkPress: (url: string) => void;
   readonly onCite?: MessageMarkdownProps["onCite"];
   readonly linkMenusJson: string;
@@ -862,9 +867,48 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
-    [props.text, signedByHref],
+  // The native view fetches these itself, and Android cannot decode a TIFF among them.
+  const { directTiffs } = props;
+  const urlByHref = useMemo(
+    () => (directTiffs.size === 0 ? signedByHref : new Map([...directTiffs, ...signedByHref])),
+    [directTiffs, signedByHref],
+  );
+  const convertible = Platform.OS === "android";
+  const converted = useConvertedImageUrls(convertible ? [...urlByHref.values()] : NO_URLS);
+  const { rewrittenText, sourceByDrawn } = useMemo(() => {
+    if (!convertible)
+      return {
+        rewrittenText: rewriteInlineMarkdownImageUrls(props.text, urlByHref),
+        sourceByDrawn: NO_DIRECT_TIFFS,
+      };
+    const drawnByHref = new Map<string, string>();
+    // A tap reports the URL the view drew; previews and sharing need the file's own.
+    const sources = new Map<string, string>();
+    for (const [href, url] of urlByHref) {
+      const png = drawableImageUrl(converted, url) ?? url;
+      // Numbered, so two files with the same pixels stay apart; native drops the fragment.
+      const drawn = png === url ? url : `${png}#${sources.size}`;
+      drawnByHref.set(href, drawn);
+      if (drawn !== url) sources.set(drawn, url);
+    }
+    return {
+      rewrittenText: rewriteInlineMarkdownImageUrls(props.text, drawnByHref),
+      sourceByDrawn: sources,
+    };
+  }, [convertible, props.text, urlByHref, converted]);
+  const { onImagePress } = props;
+  const openImage = useCallback(
+    (url: string) => onImagePress(sourceByDrawn.get(url) ?? url),
+    [onImagePress, sourceByDrawn],
+  );
+  // The same file can also stand alone in the reply, where it loads and opens by its own URL.
+  const { renderImage } = props;
+  const renderSourceImage = useCallback(
+    (image: MarkdownImage, index: number) => {
+      const source = sourceByDrawn.get(image.url);
+      return renderImage(source === undefined ? image : { ...image, url: source }, index);
+    },
+    [renderImage, sourceByDrawn],
   );
 
   return (
@@ -890,8 +934,8 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
-        renderImage={props.renderImage}
+        onImagePress={openImage}
+        renderImage={renderSourceImage}
       />
     </>
   );
@@ -913,9 +957,13 @@ interface MessageMarkdownProps {
   readonly workspaceRoot?: string | null;
 }
 
+const NO_DIRECT_TIFFS: ReadonlyMap<string, string> = new Map();
+const NO_URLS: ReadonlyArray<string> = [];
+
 const EMPTY_MEDIA_STATE = {
   gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
   inlineAssets: [] as ReadonlyArray<InlineAssetEntry>,
+  directTiffs: NO_DIRECT_TIFFS,
   videoLinks: null,
 };
 
@@ -1012,11 +1060,12 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
-  const { gallery, inlineAssets, videoLinks } = useMemo(() => {
+  const { gallery, inlineAssets, directTiffs, videoLinks } = useMemo(() => {
     if (!text.includes("![")) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
+    const nestedTiffs = new Map<string, string>();
     const videos = new Map<
       string,
       Extract<ResolvedMessageMedia, { kind: "direct-video" | "environment-video" }>
@@ -1044,6 +1093,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
               resource: resolved.forgeResource,
               srcFragment: "",
             });
+          } else if (
+            resolved.kind === "direct-image" &&
+            drawsTiffAsPng(resolved.uri, Platform.OS)
+          ) {
+            nestedTiffs.set(href, resolved.uri);
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
             images.push({ url: href, alt: "" });
@@ -1054,6 +1108,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return {
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
+      directTiffs: nestedTiffs.size > 0 ? nestedTiffs : NO_DIRECT_TIFFS,
       videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
   }, [text, mediaContext]);
@@ -1192,7 +1247,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         : undefined,
     [threadRef.environmentId, sourceThreadId, sourceItemId],
   );
-  if (inlineAssets.length > 0) {
+  if (inlineAssets.length > 0 || directTiffs.size > 0) {
     return (
       <InlineResolvedMarkdown
         mathScrollKey={mathScrollKey}
@@ -1200,6 +1255,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
+        directTiffs={directTiffs}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onCite={props.onCite}

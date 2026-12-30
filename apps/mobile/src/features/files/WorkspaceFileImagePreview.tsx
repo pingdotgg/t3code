@@ -4,6 +4,7 @@ import { Image, Pressable, View } from "react-native";
 
 import { useBarOverlap, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
+import { drawableUri, useConvertedImageUris } from "../../lib/tiffPreviews";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { PresentationSource } from "../../components/ui/NativePresentation";
@@ -23,7 +24,9 @@ function ResolvedWorkspaceFileImagePreview(props: {
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const sourceIdentifier = useId();
   const mediaActions = useMediaActions(props.actionsSource);
-  const imageSource = { uri: props.uri, cache: "force-cache" as const };
+  // Null when Android cannot read the TIFF: the image view then reports the file's own failure.
+  const drawUri = drawableUri(useConvertedImageUris([props.uri]), props.uri);
+  const imageSource = { uri: drawUri ?? props.uri, cache: "force-cache" as const };
 
   return (
     <View
@@ -52,7 +55,7 @@ function ResolvedWorkspaceFileImagePreview(props: {
           <PresentationSource identifier={sourceIdentifier} style={{ flex: 1 }}>
             <Image
               accessible={false}
-              source={imageSource}
+              source={drawUri === undefined ? undefined : imageSource}
               className="h-full w-full"
               resizeMode="contain"
               onLoadStart={() => setLoadError(null)}

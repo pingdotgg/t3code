@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import {
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
@@ -16,6 +17,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import {
   createContext,
+  Fragment,
   memo,
   use,
   useState,
@@ -35,6 +37,7 @@ import { cn } from "../../lib/utils";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { readProject, readThreadShell } from "../../state/entities";
+import { AttachmentImage, isDecodedImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -237,6 +240,10 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
  */
 export function ChatMarkdownImage(props: {
   readonly src: string | null;
+  /** The file's type, when `src` does not end in its name. */
+  readonly mimeType?: string | undefined;
+  /** Equal revisions are the same bytes, whatever their URLs. */
+  readonly fileRevision?: string | undefined;
   readonly sourceFailed?: boolean | undefined;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string;
@@ -256,18 +263,24 @@ export function ChatMarkdownImage(props: {
   const gt = useGT();
   const m = useMessages();
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedRevision, setLoadedRevision] = useState<string>();
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = props.src ?? loadedSrc;
   const failed = props.sourceFailed === true || (src !== null && failedSrc === src);
-  const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
+  const mimeType = props.mimeType ?? mediaMimeType(src ?? "") ?? undefined;
+  const decoded = isDecodedImage("", mimeType);
   // Cached images are complete before `onLoad` can fire.
-  const markLoadedIfComplete = (image: HTMLImageElement | null) => {
+  const attachImage = (image: HTMLImageElement | null, imageSrc: string) => {
     if (!image) return;
-    if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    if (image.complete && image.naturalWidth > 0)
+      // A decoded picture's own URL is a blob, not the file's.
+      setLoadedSrc(decoded ? imageSrc : image.currentSrc || image.src);
     markdownImageItems.set(image, {
       src,
       name: props.alt.trim() || "image",
       actionsSource: props.actionsSource,
+      // Only a type the URL cannot show: the gallery may swap in a linked original of another type.
+      ...(props.mimeType ? { mimeType: props.mimeType } : {}),
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
     });
     return cancelDetachedImage(image);
@@ -275,6 +288,7 @@ export function ChatMarkdownImage(props: {
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
+      setLoadedRevision(props.fileRevision);
       setFailedSrc(null);
     },
     onError: () => {
@@ -282,29 +296,61 @@ export function ChatMarkdownImage(props: {
       setLoadedSrc(null);
     },
   });
+  const renderImage = (imageSrc: string, decoding = false) => (
+    <MediaActions source={props.actionsSource}>
+      <AttachmentImage
+        {...props.imageProps}
+        name=""
+        mimeType={mimeType}
+        ref={(image) => attachImage(image, imageSrc)}
+        src={imageSrc}
+        alt={props.alt}
+        data-markdown-copy={props.copyMarkdown}
+        decoding="async"
+        loading="lazy"
+        className={cn(
+          CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
+          props.className,
+          props.onImageExpand && "cursor-zoom-in",
+          // Lazy loading needs a hidden picture to have a size.
+          decoding && [CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME, "invisible absolute"],
+        )}
+        style={props.style}
+        {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
+        {...imageEvents(imageSrc)}
+      />
+    </MediaActions>
+  );
 
-  if (settled) {
+  if (src !== null && !failed && decoded) {
+    // Keyed by URL: a decoded picture lives as long as its element, so the last one stays on
+    // screen while an edited file decodes, and for good when only the URL was signed again.
+    const unchanged = loadedRevision !== undefined && loadedRevision === props.fileRevision;
+    const sources =
+      loadedSrc === null || loadedSrc === src ? [src] : unchanged ? [loadedSrc] : [loadedSrc, src];
     return (
-      <MediaActions source={props.actionsSource}>
-        <img
-          {...props.imageProps}
-          ref={markLoadedIfComplete}
-          src={src}
-          alt={props.alt}
-          data-markdown-copy={props.copyMarkdown}
-          decoding="async"
-          loading="lazy"
-          className={cn(
-            CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME,
-            props.className,
-            props.onImageExpand && "cursor-zoom-in",
-          )}
-          style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
-          {...imageEvents(src)}
-        />
-      </MediaActions>
+      <>
+        {sources.map((imageSrc) => (
+          <Fragment key={imageSrc}>{renderImage(imageSrc, imageSrc !== loadedSrc)}</Fragment>
+        ))}
+        {loadedSrc === null && props.standalone ? (
+          <MediaActions source={props.actionsSource}>
+            <span
+              role="status"
+              aria-label={gt`Loading image`}
+              className={cn(
+                CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
+                CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME,
+              )}
+              style={props.frameStyle ?? props.style}
+            />
+          </MediaActions>
+        ) : null}
+      </>
     );
+  }
+  if (src !== null && !failed && (!props.standalone || loadedSrc !== null)) {
+    return renderImage(src);
   }
   if (!props.standalone) {
     return failed ? (
@@ -345,7 +391,7 @@ export function ChatMarkdownImage(props: {
           </span>
         ) : src !== null ? (
           <img
-            ref={markLoadedIfComplete}
+            ref={(image) => attachImage(image, src)}
             src={src}
             alt={props.alt}
             decoding="async"
@@ -593,6 +639,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     <ChatMarkdownImage
       key={JSON.stringify([props.environmentId, props.resource, props.srcFragment])}
       src={src}
+      fileRevision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
       sourceFailed={unavailable}
       unavailableDetail={unavailableDetail}
       alt={props.alt}

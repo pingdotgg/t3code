@@ -154,6 +154,10 @@ vi.mock("../components/MediaActionsMenu", () => ({
 vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ sharing: false, actions: [] }),
 }));
+vi.mock("./tiffPreviews", () => ({
+  useConvertedImageUris: () => new Map(),
+  drawableUri: (_converted: unknown, uri: string) => uri,
+}));
 vi.mock("./videoAudioSession", () => ({
   useMediaAudioSessionHold() {},
   useFullscreenVideoOpen: () => false,

@@ -15,6 +15,7 @@ import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { drawableUri, useConvertedImageUris } from "../../lib/tiffPreviews";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
@@ -156,8 +157,17 @@ export function ThreadMarkdownImageView(props: {
           sourceHeight: sourceSize.height,
           availableWidth,
         });
+  const convertedUris = useConvertedImageUris(
+    [props.format === "svg" ? null : props.uri],
+    props.cacheKey,
+  );
+  const drawUri =
+    props.uri === null || props.format === "svg"
+      ? props.uri
+      : drawableUri(convertedUris, props.uri);
   const failed =
     props.unavailable ||
+    (props.uri !== null && drawUri === null) ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
@@ -218,10 +228,13 @@ export function ThreadMarkdownImageView(props: {
               >
                 {props.format === "svg" ? (
                   <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                ) : drawUri === undefined ? (
+                  <ThreadMarkdownImageLoading />
                 ) : (
                   <ThreadMarkdownImageRequest
-                    uri={props.uri}
-                    cacheKey={props.cacheKey}
+                    uri={drawUri ?? props.uri}
+                    // A converted picture is its own file, which the original's key must not name.
+                    cacheKey={drawUri === props.uri ? props.cacheKey : undefined}
                     onLoad={(size) =>
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
