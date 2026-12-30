@@ -154,6 +154,36 @@ describe("resolveEnvironmentNameEdit", () => {
     ).toBe(`a${"x".repeat(61)}ab`);
   });
 
+  it("uses selection to disambiguate repeated text when replacement matches multiple offsets", () => {
+    const text = `${"ab".repeat(31)}a`;
+    const proposedText = `${"ab".repeat(32)}a`;
+    expect(
+      resolveEnvironmentNameEdit({
+        text,
+        proposedText,
+        replacement: "ab",
+        selection: { start: 62, end: 62 },
+      }),
+    ).toBe(`${text.slice(0, 62)}aa`);
+    expect(
+      resolveEnvironmentNameEdit({
+        text,
+        proposedText,
+        replacement: "ab",
+        selection: { start: 0, end: 0 },
+      }),
+    ).toBe(`a${text}`);
+    // Autocorrect replacing a word ending at the caret uses the closest replacement range.
+    expect(
+      resolveEnvironmentNameEdit({
+        text,
+        proposedText,
+        replacement: "abab",
+        selection: { start: 62, end: 62 },
+      }),
+    ).toBe(`${text.slice(0, 62)}aa`);
+  });
+
   it("still allows deleting characters from an already-overlong initial hostname", () => {
     const overlong = "a".repeat(70);
     expect(resolveEnvironmentNameEdit({ text: overlong, proposedText: "a".repeat(69) })).toBe(

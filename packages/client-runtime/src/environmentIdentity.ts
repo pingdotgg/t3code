@@ -89,36 +89,9 @@ function snapSuffixCp(
   return cp;
 }
 
-function findReplacementRange(
-  text: string,
-  proposedText: string,
-  replacement: string,
-  characters: readonly string[],
-  offsets: readonly number[],
-): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
-  const deleted = text.length + replacement.length - proposedText.length;
-  if (deleted < 0 || deleted > text.length) return null;
-  const maxKeep = text.length - deleted;
-  const maxStart = commonPrefixLength(text, proposedText, maxKeep);
-  const minStart = maxKeep - commonSuffixLength(text, proposedText, maxKeep);
-  let fallback: number | null = null;
-  for (let start = minStart; start <= maxStart; start += 1) {
-    if (!proposedText.startsWith(replacement, start)) continue;
-    if (
-      isGraphemeBoundary(characters, offsets, start) &&
-      isGraphemeBoundary(characters, offsets, start + deleted)
-    ) {
-      return { rawStart: start, rawSuffixStart: start + deleted };
-    }
-    if (fallback === null) fallback = start;
-  }
-  return fallback === null ? null : { rawStart: fallback, rawSuffixStart: fallback + deleted };
-}
-
-function findSelectionRange(
-  text: string,
-  proposedText: string,
+function normalizeSelection(
   selection: { readonly start: number; readonly end: number },
+  textLength: number,
 ): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
   const rawStart = Math.min(selection.start, selection.end);
   const rawSuffixStart = Math.max(selection.start, selection.end);
@@ -126,10 +99,66 @@ function findSelectionRange(
     !Number.isInteger(rawStart) ||
     !Number.isInteger(rawSuffixStart) ||
     rawStart < 0 ||
-    rawSuffixStart > text.length
+    rawSuffixStart > textLength
   ) {
     return null;
   }
+  return { rawStart, rawSuffixStart };
+}
+
+function findReplacementRange(
+  text: string,
+  proposedText: string,
+  replacement: string,
+  characters: readonly string[],
+  offsets: readonly number[],
+  selection?: { readonly start: number; readonly end: number },
+): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
+  const deleted = text.length + replacement.length - proposedText.length;
+  if (deleted < 0 || deleted > text.length) return null;
+  const maxKeep = text.length - deleted;
+  const maxStart = commonPrefixLength(text, proposedText, maxKeep);
+  const minStart = maxKeep - commonSuffixLength(text, proposedText, maxKeep);
+  const hint = selection === undefined ? null : normalizeSelection(selection, text.length);
+  let bestBoundary: number | null = null;
+  let bestBoundaryDistance = Infinity;
+  let bestFallback: number | null = null;
+  let bestFallbackDistance = Infinity;
+  for (let start = minStart; start <= maxStart; start += 1) {
+    if (!proposedText.startsWith(replacement, start)) continue;
+    const distance =
+      hint === null
+        ? 0
+        : Math.abs(start - hint.rawStart) + Math.abs(start + deleted - hint.rawSuffixStart);
+    if (
+      isGraphemeBoundary(characters, offsets, start) &&
+      isGraphemeBoundary(characters, offsets, start + deleted)
+    ) {
+      if (hint === null) return { rawStart: start, rawSuffixStart: start + deleted };
+      if (distance < bestBoundaryDistance) {
+        bestBoundary = start;
+        bestBoundaryDistance = distance;
+      }
+      continue;
+    }
+    if (distance < bestFallbackDistance) {
+      bestFallback = start;
+      bestFallbackDistance = distance;
+    }
+  }
+  const chosen = bestBoundary ?? bestFallback;
+  return chosen === null ? null : { rawStart: chosen, rawSuffixStart: chosen + deleted };
+}
+
+function findSelectionRange(
+  text: string,
+  proposedText: string,
+  selection: { readonly start: number; readonly end: number },
+  replacement: string | undefined,
+): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
+  const normalized = normalizeSelection(selection, text.length);
+  if (normalized === null) return null;
+  const { rawStart, rawSuffixStart } = normalized;
   const suffixLength = text.length - rawSuffixStart;
   if (
     rawStart + suffixLength > proposedText.length ||
@@ -138,7 +167,14 @@ function findSelectionRange(
   ) {
     return null;
   }
-  return { rawStart, rawSuffixStart };
+  if (
+    replacement !== undefined &&
+    (proposedText.length - rawStart - suffixLength !== replacement.length ||
+      !proposedText.startsWith(replacement, rawStart))
+  ) {
+    return null;
+  }
+  return normalized;
 }
 
 /**
@@ -150,7 +186,7 @@ export function resolveEnvironmentNameEdit(edit: {
   readonly proposedText: string;
   /** What the edit inserts. Missing when an edit ends a composition or comes from onChangeText. */
   readonly replacement?: string;
-  /** UTF-16 selection in `text` before the edit, when `replacement` is unavailable. */
+  /** UTF-16 selection in `text` before the edit; disambiguates repeated text when `replacement` matches multiple offsets. */
   readonly selection?: { readonly start: number; readonly end: number };
 }): string {
   const { text, proposedText, replacement, selection } = edit;
@@ -167,10 +203,12 @@ export function resolveEnvironmentNameEdit(edit: {
   }
 
   const range =
-    (replacement !== undefined
-      ? findReplacementRange(text, proposedText, replacement, characters, offsets)
+    (selection !== undefined
+      ? findSelectionRange(text, proposedText, selection, replacement)
       : null) ??
-    (selection !== undefined ? findSelectionRange(text, proposedText, selection) : null);
+    (replacement !== undefined
+      ? findReplacementRange(text, proposedText, replacement, characters, offsets, selection)
+      : null);
 
   let start: number;
   let end: number;
