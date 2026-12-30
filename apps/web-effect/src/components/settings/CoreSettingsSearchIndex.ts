@@ -819,6 +819,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
       msg(
         "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
       ),
+      msg("Balanced"),
+      msg("Performance"),
+      msg("Battery saver"),
+      msg({ context: "background activity power profile" })`Advanced`,
     ],
   },
   {
