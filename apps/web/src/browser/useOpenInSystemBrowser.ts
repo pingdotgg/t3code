@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
+import { isMachineLocalUrlHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg, useMessages } from "gt-react";
 
@@ -70,14 +70,15 @@ export function useOpenInSystemBrowser(
           msg`localhost:${{ port }} runs on another machine, and port forwarding isn't available for it right now.`,
         ),
       );
-    if (!isElectron) {
-      // No forward on the web: use the environment's own private address, or refuse.
+    if (!isElectron || (!forwardable && locality !== "local" && tunnelsLoopback)) {
+      // No forward: use the environment's own private address, or refuse.
       let reachable: string;
       try {
         reachable = resolveReachableExternalServerUrl(environmentId, url);
       } catch {
         throw unreachable();
       }
+      if (isElectron && isMachineLocalUrlHost(new URL(reachable).hostname)) throw unreachable();
       await api.shell.openExternal(reachable);
       return;
     }
@@ -85,7 +86,6 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(url);
       return;
     }
-    if (!forwardable) throw unreachable();
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     const forward = await forwardPort(environmentId, port, m);
     await api.shell.openExternal(forwardedUrl(forward, url));

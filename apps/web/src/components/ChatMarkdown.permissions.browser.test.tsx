@@ -1,16 +1,25 @@
-import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  terminalOperate: true,
+  preparedConnection: null as {
+    httpBaseUrl: string;
+    target?: { _tag: string; connectionId?: string };
+  } | null,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -44,9 +53,12 @@ vi.mock(import("../state/session"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
-    (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
+    (scope === AuthTerminalOperateScope
+      ? state.terminalOperate
+      : scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
     ...(await original()),
+    readPreparedConnection: () => state.preparedConnection as never,
     readEnvironmentScope,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
@@ -138,6 +150,7 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
+import { ToastProvider } from "./ui/toast";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),
@@ -164,6 +177,8 @@ const serverConfig = {
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.terminalOperate = true;
+  state.preparedConnection = null;
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -189,7 +204,11 @@ function setup() {
 }
 
 async function renderMarkdown(text: string) {
-  const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);
+  const screen = await render(
+    <ToastProvider timeout={0}>
+      <ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />
+    </ToastProvider>,
+  );
   const anchor = () => screen.container.querySelector("a")!;
   return Object.assign(screen, {
     anchor,
@@ -329,3 +348,57 @@ it("opens an IPv6 loopback link in the system browser through a forward", async 
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://[::1]:5173/docs?x=1#top");
 });
+
+it("falls back to a remote private address on desktop when port forwarding is not granted", async () => {
+  using _setup = setup();
+  state.terminalOperate = false;
+  state.preparedConnection = {
+    httpBaseUrl: "http://192.168.1.25:3773",
+    target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
+  };
+  await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  try {
+    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+  } finally {
+    window.removeEventListener("click", stopNavigation);
+  }
+  await vi.waitFor(() =>
+    expect(state.openExternal).toHaveBeenCalledWith("http://192.168.1.25:3000/docs?x=1#top"),
+  );
+});
+
+it.each([
+  {
+    label: "SSH loopback tunnel",
+    connection: {
+      httpBaseUrl: "http://127.0.0.1:43123",
+      target: { _tag: "SshConnectionTarget" },
+    },
+  },
+  {
+    label: "relay host",
+    connection: {
+      httpBaseUrl: "https://remote.connect.t3.codes",
+      target: { _tag: "RelayConnectionTarget" },
+    },
+  },
+])(
+  "refuses to open remote localhost on desktop without forwarding over a $label",
+  async ({ connection }) => {
+    using _setup = setup();
+    state.terminalOperate = false;
+    state.preparedConnection = connection;
+    await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
+    const stopNavigation = (event: Event) => event.preventDefault();
+    window.addEventListener("click", stopNavigation);
+    try {
+      await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+    } finally {
+      window.removeEventListener("click", stopNavigation);
+    }
+    await expect.element(page.getByText("Unable to open in browser")).toBeVisible();
+    expect(state.openExternal).not.toHaveBeenCalled();
+  },
+);
