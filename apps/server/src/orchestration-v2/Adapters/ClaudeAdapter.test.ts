@@ -13228,6 +13228,64 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69463 Claude streams a nested subagent's steps only as task_progress
+  it.effect("shows a nested subagent's progress steps in its own chat", () =>
+    Effect.gen(function* () {
+      const OUTER_TOOL = "toolu-steps-outer";
+      const NESTED_TASK = "task-steps-nested";
+      const NESTED_TOOL = "toolu-steps-nested";
+      const h = yield* makeClaudeHarness();
+
+      yield* h.startTurn("Run the nested check.");
+      yield* h.claude.emitAll([
+        subagentStarted({
+          taskId: "task-steps-outer",
+          toolUseId: OUTER_TOOL,
+          isBackgrounded: false,
+        }),
+        F.assistantToolUse(
+          {
+            id: NESTED_TOOL,
+            name: "Agent",
+            input: { description: "Nested check", prompt: "Run the echoes" },
+          },
+          { parentToolUseId: OUTER_TOOL },
+        ),
+        subagentStarted({
+          taskId: NESTED_TASK,
+          toolUseId: NESTED_TOOL,
+          description: "Nested check",
+          isBackgrounded: false,
+          spawnDepth: 2,
+          prompt: "Run the echoes",
+        }),
+      ]);
+      for (const description of ["Running Echo one", "Running Echo two"]) {
+        yield* h.claude.emitAndWait(
+          F.taskProgress({ taskId: NESTED_TASK, toolUseId: NESTED_TOOL, description }),
+        );
+      }
+      yield* h.harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.progress === "Running Echo two",
+      );
+      yield* h.finishTurn("Done.");
+
+      const nested = h.harness
+        .eventsOf("subagent.updated")
+        .find((e) => e.subagent.nativeTaskRef?.nativeId === NESTED_TASK)?.subagent;
+      assert.isString(nested?.childThreadId);
+      const chat = JSON.stringify(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .map((e) => e.turnItem)
+          .filter((item) => item.threadId === nested?.childThreadId),
+      );
+      assert.include(chat, "Echo one");
+      assert.include(chat, "Echo two");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #63692 nested launches waited for the next wake and took the root's identity
   it.effect("shows a nested subagent launched while the root is idle as its owner's", () =>
     Effect.gen(function* () {
