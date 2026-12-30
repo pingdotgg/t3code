@@ -10386,13 +10386,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         ["dev-server", false, false],
         [WAKE_TASK_ID, false, false],
       ]);
+      yield* h.claude.emitAndWait(backgroundWaitCall(["never-listed"]));
       const guessed = yield* awaitTasks({
         providerThread: h.providerThread,
         taskIds: ["never-listed"],
         awaited: true,
-      }).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* h.claude.emit(backgroundWaitCall(["never-listed"]));
-      assert.deepStrictEqual(yield* Fiber.join(guessed), {
+      });
+      assert.deepStrictEqual(guessed, {
         matched: [],
         unmatchedKind: "never_listed",
       });
@@ -10416,13 +10416,6 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       read: [],
       unread: [roster([WAKE_TASK_ID])],
       matched: [WAKE_TASK_ID],
-    },
-    {
-      name: "refuses an unknown task when the wait frame arrived first",
-      taskIds: ["never-started"],
-      read: [backgroundWaitCall(["never-started"])],
-      unread: [],
-      matched: [],
     },
     {
       name: "holds a partial match until the stream delivers the other task",
