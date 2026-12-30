@@ -1,5 +1,9 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopThreadNotification,
+  DesktopThreadNotificationEvent,
+} from "@t3tools/contracts/ipc";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -83,6 +87,8 @@ vi.mock(import("../state/projects"), async (original) => {
 });
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
+  isClientSettingsHydrated: () => true,
+  subscribeClientSettingsHydration: () => () => undefined,
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
@@ -102,7 +108,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
-import { useRightPanelStore } from "../rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -233,8 +239,9 @@ function setup() {
   state.inApp = false;
   state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  const unfiltered = { sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] };
+  useUiStateStore.setState(unfiltered);
+  stack.defer(() => useUiStateStore.setState(unfiltered));
   registry.set(environmentIdsAtom, ["one", "two"]);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
@@ -333,6 +340,130 @@ it.each(["hasPendingApprovals"] as const)(
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
+
+it("uses native Windows completion notifications without a persistent browser banner", async () => {
+  await using app = setup();
+  const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
+    async () => true,
+  );
+  const revealWindow = vi.fn(async () => undefined);
+  const close = vi.fn(async () => undefined);
+  let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "win32",
+    getLocalEnvironmentEnabled: () => true,
+    threadNotifications: {
+      show,
+      close,
+      setReady: async () => undefined,
+      onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => {
+        emit = listener;
+        return () => undefined;
+      },
+    },
+    revealWindow,
+    onNotificationBadgeClear: () => () => undefined,
+  });
+  state.shells.set("one", sideChat(thread.latestTurn));
+  app.start();
+  using _timers = fakeTimers();
+  const completed = sideChat({
+    turnId: "turn",
+    state: "completed",
+    completedAt: "2026-09-13T07:00:01.000Z",
+  });
+  state.shells.set("one", completed);
+  await vi.runOnlyPendingTimersAsync();
+  expect(show).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: "one",
+      threadId: "side-chat",
+      sideChatParentId: "parent",
+      title: "Thread completed",
+      body: "Side question",
+    }),
+  );
+  expect(TestNotification.sent).toEqual([]);
+  const shown = show.mock.calls[0]![0];
+  const parent = { environmentId: shown.environmentId, threadId: ThreadId.make("parent") };
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => useRightPanelStore.getState().removeThread(parent));
+
+  // A saved remote can load before the primary environment and its threads.
+  app.setEnvironmentIds(["two"]);
+  close.mockClear();
+  const clicked = { ...shown, id: "c815595b-7739-4ff0-aef9-ec101a341639" };
+  emit!({ type: "restore", notifications: [clicked] });
+  emit!({ type: "activated", target: clicked });
+  expect(revealWindow).toHaveBeenCalledTimes(1);
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: parent,
+  });
+  expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, parent)?.id).toBe(
+    "thread:side-chat",
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  const retained = { ...shown, id: "36dd0c75-70bf-4123-a79f-53444c5b3ab7" };
+  emit!({ type: "restore", notifications: [retained] });
+  state.shells.set("one", { status: "empty", snapshot: Option.none() });
+  app.setEnvironmentIds(["two", "one"]);
+  state.shells.set("one", completed);
+  expect(close).not.toHaveBeenCalled();
+  app.setEnvironmentIds(["two"]);
+  expect(close).toHaveBeenCalledWith(retained.id);
+  emit!({ type: "failed", notification: retained });
+  expect(TestNotification.sent).toEqual([]);
+});
+
+it("falls back to a tracked browser notification when native delivery fails", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
+  const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
+    async () => true,
+  );
+  const close = vi.fn(async () => undefined);
+  using _bridge = stubGlobal("desktopBridge", {
+    getClientPlatform: () => "win32",
+    threadNotifications: {
+      show,
+      close,
+      setReady: async () => undefined,
+      onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => {
+        emit = listener;
+        return () => undefined;
+      },
+    },
+    onNotificationBadgeClear: () => () => undefined,
+    revealWindow: async () => undefined,
+  });
+  app.start();
+  state.badge.mockClear();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+  const shown = show.mock.calls[0]![0];
+  expect(TestNotification.sent).toHaveLength(0);
+  emit!({ type: "failed", notification: shown });
+  emit!({ type: "failed", notification: shown });
+  expect(TestNotification.sent).toHaveLength(1);
+  const notification = TestNotification.sent[0]!;
+  expect(notification.title).toBe("Approval needed");
+  expect(notification.options).toMatchObject({
+    body: "Test thread",
+    tag: expect.stringContaining(shown.tag),
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(state.badge.mock.calls).not.toContainEqual([0]);
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledWith(shown.id);
+  expect(notification.close).not.toHaveBeenCalled();
+  state.mode = "off";
+  app.changeSettings();
+  expect(notification.close).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
 
 it("presents a single completion when a connected monitor finishes its run with a final wake", async () => {
   await using app = setup();
@@ -565,6 +696,22 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   expect(titles()).toEqual(["Thread completed"]);
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("stays quiet for environments hidden in the sidebar", async () => {
+  await using app = setup();
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("two")] });
+  app.start();
+
+  state.shells.set("two", shell({ title: "Hidden", hasPendingApprovals: true }));
+  state.shells.set("one", shell({ title: "Visible", hasPendingApprovals: true }));
+
+  await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(0));
+  expect(TestNotification.sent.map(({ options }) => options.body)).toEqual(["Visible"]);
+
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("one")] });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });
