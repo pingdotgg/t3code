@@ -1343,7 +1343,7 @@ it("extends a selection to the start of a checkbox on the first line", async () 
   const { editor } = screen;
   await focusAt(editor, "end");
   window.getSelection()!.modify("extend", "backward", "documentboundary");
-  await expect.poll(() => window.getSelection()!.toString()).toBe("first task");
+  await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("first task"));
 });
 
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
