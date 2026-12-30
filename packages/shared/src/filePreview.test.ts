@@ -128,6 +128,17 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name, mimeType: "application/zip" })).toBe("archive");
   });
 
+  it.each([
+    ["letterhead.ott", "odt", "application/vnd.oasis.opendocument.text-template"],
+    ["budget.OTS", "ods", "application/vnd.oasis.opendocument.spreadsheet-template"],
+    ["pitch.otp", "odp", "application/vnd.oasis.opendocument.presentation-template"],
+  ])("opens the OpenDocument template %s as its plain format", (name, kind, mimeType) => {
+    expect(filePreviewKind({ name })).toBe(kind);
+    expect(filePreviewKind({ name: "download", mimeType })).toBe(kind);
+    expect(isWorkspacePreviewEntryPath(name)).toBe(true);
+    expect(hostPreviewMimeTypeFromExtension(name.slice(name.lastIndexOf(".")))).toBe(mimeType);
+  });
+
   it.each(["photo.heic", "photo.jfif", "spinner.apng"])(
     "recognizes image preview path %s",
     (path) => {
