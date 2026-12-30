@@ -158,6 +158,10 @@ export const recentText = (
 ) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
 
 /** A request the thread gets long after it was said, because no model's answer could be read. */
+/** For the pill's thread, with the first message after a Stop. */
+export const STOPPED_SINCE =
+  "[I pressed Stop after your last answer, so nothing you asked me before that is approved, and no yes from me here is for it.]";
+
 export const lateRequest = (text: string, secondsAgo: number) =>
   `[Said ${ago(secondsAgo)}, and Tandem didn't finish deciding on it] ${text}`;
 

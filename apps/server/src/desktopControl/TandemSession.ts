@@ -44,6 +44,7 @@ import {
   leftBoard,
   recentText,
   STOPPED,
+  STOPPED_SINCE,
   spokeInstead,
   stoppedDuring,
   wantsApproval,
@@ -811,8 +812,10 @@ export const make = Effect.gen(function* () {
 
   const noteOn = Effect.fn("TandemSession.note")(function* (ids: ReadonlyArray<string>) {
     const cuts = yield* stop.cuts;
+    const during = ids.flatMap((id) => cuts.get(id)?.before ?? []).map(stoppedDuring);
+    const since = yield* thread.stopNote(ids);
     const notes = [
-      ...ids.flatMap((id) => cuts.get(id)?.before ?? []).map(stoppedDuring),
+      ...(during.length === 0 && since ? [STOPPED_SINCE] : during),
       (yield* handover.already(ids, (yield* SubscriptionRef.get(state)).board)) ?? [],
     ].flat();
     return notes.length === 0 ? undefined : notes.join("\n\n");
@@ -1061,7 +1064,8 @@ export const make = Effect.gen(function* () {
       yield* thread.stopped;
       yield* source.stop;
       yield* call.stop;
-      // The fallback reads it in its next question. The call takes news about a bubble only.
+      // The fallback reads it in its next question. This is for a call service that doesn't know
+      // `stopped` on a board frame yet; it takes news about a bubble only.
       if ((yield* call.live) !== undefined) {
         const all = (yield* SubscriptionRef.get(state)).board.bubbles;
         const working = all.find((one) => TandemBoardLogic.isOwned(one) && one.state !== "landed");
@@ -1077,6 +1081,7 @@ export const make = Effect.gen(function* () {
         // Again for what the decision before this one still sent.
         const unsure = new Set(yield* cancelAll);
         yield* edit((now) => TandemBoardLogic.stopped(now, unsure));
+        yield* call.tellStopped;
         yield* Ref.update(shownStop, (before) => Math.max(before, at));
       }).pipe(lock.withPermits(1));
     }),

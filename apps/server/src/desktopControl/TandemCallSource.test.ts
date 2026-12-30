@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  TandemCallClientFrame,
   TandemCallGrant,
   TandemCallRefusal,
   TandemCallServerFrame,
@@ -1323,6 +1324,33 @@ it.effect("the call hears of Stop, and what it quotes from before is a question"
     const { approval } = (yield* session.board).bubbles[0]!;
     assert.isTrue(approval !== undefined && approval.approved === undefined);
   }).pipe(Effect.scoped),
+);
+
+it.effect.each([{ bubbles: 0 }, { bubbles: 1 }])(
+  "the call is told of every Stop, once the board shows it: %o",
+  ({ bubbles }) =>
+    Effect.gen(function* () {
+      const { session, launched, line, joins, hears, decides } = yield* makeSession;
+      yield* joins("c1");
+      if (bubbles > 0) {
+        yield* hears("c1", 1, "open the dashboard", { final: true });
+        yield* decides("c1", "d1", 1, start("Open the dashboard"));
+        yield* Queue.take(launched);
+        yield* TestClock.adjust("1 milli");
+      }
+      for (const _ of [1, 2]) {
+        yield* session.stop;
+        yield* TestClock.adjust("1 milli");
+        const told: Array<TandemCallClientFrame> = [];
+        while (!told.some((frame) => frame.type === "board" && frame.stopped === true)) {
+          const next = yield* line("frame");
+          if ("frame" in next) told.push(next.frame);
+        }
+        const last = told.at(-1);
+        assert.isTrue(last?.type === "board" && Array.isArray(last.changed));
+        assert.isTrue(last?.type === "board" && Array.isArray(last.removed));
+      }
+    }).pipe(Effect.scoped),
 );
 
 it.effect("words rewritten across Stop approve nothing, on that call or on the next one", () =>

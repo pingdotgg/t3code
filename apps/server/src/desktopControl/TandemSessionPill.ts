@@ -148,8 +148,11 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     listen,
     /** An event the session left, with what it knows about its words. */
     passOn: Effect.fn("TandemSessionPill.passOn")(function* (event: PillEvent) {
-      if (event.kind !== "utterance" || !(yield* session.on)) return event;
-      const sessionNote = yield* session.note?.([event.id]) ?? Effect.undefined;
+      if ((event.kind !== "utterance" && event.kind !== "prompt") || !(yield* session.on)) {
+        return event;
+      }
+      const ids = event.kind === "utterance" ? [event.id] : [];
+      const sessionNote = yield* session.note?.(ids) ?? Effect.undefined;
       return { ...event, ...(sessionNote === undefined ? {} : { sessionNote }) };
     }),
     /** Whether the session took the event; what it leaves goes on as today. */

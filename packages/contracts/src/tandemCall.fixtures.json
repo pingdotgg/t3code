@@ -39,6 +39,7 @@
       "changed": [{ "id": "b-2", "goal": "Check Stripe payments", "state": "preparing" }],
       "removed": ["b-1"]
     },
+    { "type": "board", "changed": [], "removed": [], "stopped": true },
     { "type": "report", "bubbleId": "b-2", "text": "Two payments are incomplete" },
     { "type": "screen", "summary": "Stripe, Payments" },
     { "type": "listening", "state": "sleeping" },

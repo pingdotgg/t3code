@@ -476,3 +476,42 @@ it.effect("says so when the thread gets a request that nobody could read hours a
     assert.match(text, /^what's the weather\n\n\[.*5 hours ago.*\] summarize my email$/);
   }).pipe(Effect.scoped),
 );
+
+/** What the session tells the thread about a request that goes there. */
+const noteFor = (made: Effect.Success<typeof onThread>, id: string, text: string) =>
+  Effect.map(
+    made.pill.passOn(made.utterance(id, text)),
+    (event) => ("sessionNote" in event && event.sessionNote) || "",
+  );
+
+it.effect("the thread learns of Stop with the user's next message, in each version of it", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    assert.notInclude(yield* noteFor(made, "u1", "mail the notes to Kim"), "pressed Stop");
+    yield* made.session.stop;
+    assert.include(yield* noteFor(made, "u2", "yes"), "pressed Stop");
+    // The finished request replaces its draft.
+    assert.include(yield* noteFor(made, "u2", "yes please"), "pressed Stop");
+    assert.notInclude(yield* noteFor(made, "u3", "and Sam"), "pressed Stop");
+    yield* made.session.stop;
+    const typed = yield* made.pill.passOn({ kind: "prompt", text: "yes", generation: 3 });
+    assert.include("sessionNote" in typed ? typed.sessionNote : "", "pressed Stop");
+    assert.notInclude(yield* noteFor(made, "u4", "and Sam"), "pressed Stop");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a request nobody could decide on brings the thread the news of Stop", () =>
+  Effect.gen(function* () {
+    const made = yield* withPill;
+    yield* made.session.stop;
+    yield* made.says("u1", "yes send the notes");
+    const output = yield* made.session.outputs.pipe(
+      Stream.filter(({ kind }) => kind === "last-resort"),
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Queue.offer(made.events, { kind: "failed", reason: "no model" });
+    const last = Option.getOrUndefined(yield* Fiber.join(output));
+    assert.include(last?.kind === "last-resort" ? last.sessionNote : "", "pressed Stop");
+  }).pipe(Effect.scoped),
+);
