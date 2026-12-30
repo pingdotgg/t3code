@@ -1958,6 +1958,39 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("shows the latest streamed edit before the user answers the approval", () =>
+    Effect.gen(function* () {
+      const path = "/repo/math.ts";
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: Effect.fn("editApproval.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
+            );
+            for (const newText of ["partial", "proposed"]) {
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("edit", { content: [{ type: "diff", path, oldText: "original", newText }] }),
+              );
+            }
+            yield* ctrl.requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: { toolCallId: "edit", kind: "edit", title: "Edit math.ts" },
+              options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("edit");
+      const request = yield* turn.awaitRequest();
+      const item = acp.items().findLast((i) => i.type === "file_change");
+      assert.include(item?.diffStr, "+proposed");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      yield* turn.awaitTerminal();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("persists a bounded subset of streamed root and child tool updates", () =>
     Effect.gen(function* () {
       const file = `${"x = 1\n".repeat(800)}END_OF_FILE\n`;

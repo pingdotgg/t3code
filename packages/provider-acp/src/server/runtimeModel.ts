@@ -1,5 +1,4 @@
 import * as EffectAcpSchema from "effect-acp/compat";
-import * as Equal from "effect/Equal";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
@@ -898,11 +897,14 @@ export function mergeToolCallState(
   };
 }
 
-function visibleToolCallContent(content: unknown) {
-  if (!Array.isArray(content)) return [];
-  return content.filter(
-    (entry: unknown) => isRecord(entry) && (entry.type === "content" || entry.type === "diff"),
-  );
+function toolCallContentTexts(state: AcpToolCallState): string {
+  const content = state.data.content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((entry) =>
+      isRecord(entry) ? (toolCallContentText(entry as EffectAcpSchema.ToolCallContent) ?? "") : "",
+    )
+    .join("\u0000");
 }
 
 function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallState): boolean {
@@ -918,11 +920,7 @@ export function toolCallVisibleOutputChanged(
   return (
     previous.detail !== next.detail ||
     toolCallLocationsChanged(previous, next) ||
-    (previous.data.content !== next.data.content &&
-      !Equal.equals(
-        visibleToolCallContent(previous.data.content),
-        visibleToolCallContent(next.data.content),
-      )) ||
+    toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
     (previous.data.rawOutput !== next.data.rawOutput &&
       JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );

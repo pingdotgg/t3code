@@ -8808,6 +8808,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             params.sessionId === (yield* Ref.get(activeSessionId))
               ? context.tools.get(params.toolCall.toolCallId)
               : undefined;
+          // A streamed edit can pause between stored snapshots until the user answers.
+          if (tracked?.kind === "edit" && context.toolUpdatesSkipped.get(tracked.toolCallId)) {
+            context.toolUpdatesSkipped.set(tracked.toolCallId, TOOL_UPDATE_PERSIST_EVERY);
+            yield* emitTool(context, tracked);
+          }
           const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
           const approvalOptions = flavor.approvalOptions?.(params);
           const nativeRequestId = params.toolCall.toolCallId;

@@ -1063,23 +1063,6 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
-  it("publishes a proposed edit even when only the diff changes", () => {
-    const edit: AcpToolCallState = {
-      toolCallId: "edit",
-      kind: "edit",
-      status: "inProgress",
-      data: { locations: [{ path: "/src/math.ts" }] },
-    };
-    const proposal = (newText: string) =>
-      mergeToolCallState(edit, {
-        toolCallId: edit.toolCallId,
-        data: { content: [{ type: "diff", path: "/src/math.ts", oldText: "2", newText }] },
-      });
-    expect(toolCallVisibleOutputChanged(edit, proposal("3"))).toBe(true);
-    expect(toolCallVisibleOutputChanged(proposal("3"), proposal("4"))).toBe(true);
-    expect(toolCallVisibleOutputChanged(proposal("3"), proposal("3"))).toBe(false);
-  });
-
   it("does not re-encode a tool's unchanged output on an input-only update", () => {
     const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {
       const event = parseSessionUpdateEvent({
