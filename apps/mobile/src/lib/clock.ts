@@ -1,4 +1,4 @@
-import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
+import { deadlineStore, minuteTick, secondTick } from "@t3tools/client-runtime/clock";
 import { useState, useSyncExternalStore } from "react";
 
 /** Re-renders once when `deadlineMs` (epoch ms) is reached; `null` never passes. */
@@ -40,5 +40,14 @@ export function useNowMinuteMs(live = true): number {
       minuteTick.getSnapshot,
       minuteTick.getSnapshot,
     ),
+  );
+}
+
+/** Epoch ms floored to the second, advancing each second while `live`. */
+export function useNowSecondMs(live: boolean): number {
+  return useSyncExternalStore(
+    live ? secondTick.subscribe : holdMinute,
+    secondTick.getSnapshot,
+    secondTick.getSnapshot,
   );
 }
