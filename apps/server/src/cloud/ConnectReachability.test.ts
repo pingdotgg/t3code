@@ -87,7 +87,7 @@ const reachabilityLayer = (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
-    readonly edgeReachable?: boolean;
+    readonly probe?: (host: string) => true | string[];
     readonly runtimeConfig?: string;
     readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},
@@ -121,8 +121,8 @@ const reachabilityLayer = (
           ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
-        Layer.succeed(ConnectReachability.TcpConnector, () =>
-          Effect.succeed(options.edgeReachable ?? true),
+        Layer.succeed(ConnectReachability.TcpConnector, (host) =>
+          Effect.succeed(options.probe?.(host) ?? true),
         ),
         options.httpClient ??
           Layer.succeed(
@@ -560,7 +560,19 @@ describe("ConnectReachability tailscale and edge probes", () => {
     );
   const noRestart = () => Effect.succeed(false);
 
-  it.effect("names the exit node when the edge is unreachable", () =>
+  it.effect("accepts a connection to either region despite errors from the other", () =>
+    Effect.gen(function* () {
+      const result = yield* runCheck(
+        reachabilityLayer(Effect.die("unexpected HTTP request"), noRestart, {
+          connector: notConnected,
+          probe: (host) => host.startsWith("region2.") || ["ECONNREFUSED"],
+        }),
+      );
+      expect(result).toMatchObject({ cause: "connector_not_ready" });
+    }),
+  );
+
+  it.effect("reports both regions' errors once and names the exit node", () =>
     Effect.gen(function* () {
       const { counter, spawner } = countingSpawner();
       const result = yield* runCheck(
@@ -568,10 +580,15 @@ describe("ConnectReachability tailscale and edge probes", () => {
           connector: notConnected,
           spawner,
           resolveExecutable: tailscaleOnPath,
-          edgeReachable: false,
+          probe: (host) =>
+            host.startsWith("region1.") ? ["ENETUNREACH", "EACCES"] : ["EACCES", "ECONNREFUSED"],
         }),
       );
-      expect(result).toMatchObject({ cause: "edge_unreachable", hint: exitNodeHint });
+      expect(result).toMatchObject({
+        cause: "edge_unreachable",
+        reason: expect.stringContaining("(EACCES, ECONNREFUSED, ENETUNREACH)"),
+        hint: exitNodeHint,
+      });
       expect(counter.spawns).toBe(1);
     }),
   );
