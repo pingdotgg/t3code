@@ -1,4 +1,4 @@
-import { mSource, getMessages, msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -6,7 +6,7 @@ import {
   type ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { translatableError, errorI18nMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
@@ -336,7 +336,6 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     }
     return result.attachmentId;
   }
-  const m = yield* Effect.promise(() => getMessages());
   return yield* failUpload(
     job,
     result.step === "mint"
@@ -346,7 +345,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           ? msg("Not connected")
           : msg("This connection cannot upload attachments.")
         : result.error instanceof Error
-          ? msg`${{ reason: errorDisplayMessage(result.error, m) ?? result.error.message }}`
+          ? (errorI18nMessage(result.error)?.[0] ?? msg`${{ reason: result.error.message }}`)
           : msg("Upload failed"),
     result.attachmentId ?? undefined,
   ).pipe(
