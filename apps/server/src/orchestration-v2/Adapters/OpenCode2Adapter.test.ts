@@ -2265,14 +2265,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each(["prompt", "command"] as const)(
-    "stops a run whose %s arrives after Stop cut off its sending",
+    "after Stop cuts off a %s, stops only a run known to be its own",
     (kind) =>
       Effect.gen(function* () {
         const gate = makeProviderReplayGate(["late-arrival"]);
         const sending = yield* Deferred.make<void>();
         const lateRunStopped = yield* Deferred.make<void>();
-        const inboxID = kind === "command" ? "msg_command" : turnNativeId(1, yield* DateTime.now);
-        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const offered = yield* Deferred.make<void>();
+        // The command never arrives; another client's prompt starts the next run.
+        const inboxID =
+          kind === "command" ? "msg_other_client" : turnNativeId(1, yield* DateTime.now);
         let holdSend = true;
         let interrupts = 0;
         const { harness, thread } = yield* openResumed(
@@ -2289,12 +2291,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               "late-arrival",
             ),
             execStart(),
-            ...interruptSeq(),
-            ...activeSeq(),
-            ...promptSeq(),
-            execInt(),
-            execStart(),
-            execOk(),
+            ...(kind === "command"
+              ? []
+              : [
+                  ...interruptSeq(),
+                  ...activeSeq(),
+                  ...promptSeq(),
+                  execInt(),
+                  execStart(),
+                  execOk(),
+                ]),
           ],
           {
             replayGate: gate,
@@ -2307,7 +2313,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 : Effect.void;
             },
           },
-        ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+        ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
         const starting = yield* thread
           .startTurn(kind === "command" ? "/quick" : "hi")
           .pipe(Effect.forkScoped);
@@ -2325,9 +2331,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* harness.awaitEventOf("turn.terminal")).status, "interrupted");
         holdSend = false;
         gate.release("late-arrival");
+        if (kind === "command") {
+          yield* Deferred.await(offered);
+          assert.equal(interrupts, 1);
+          return;
+        }
         yield* Deferred.await(lateRunStopped);
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-        assert.lengthOf(offers, 0);
+        assert.isFalse(yield* Deferred.isDone(offered));
       }),
   );
 

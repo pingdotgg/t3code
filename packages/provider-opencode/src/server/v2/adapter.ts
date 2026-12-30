@@ -3986,15 +3986,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
-      // A command's prompt gets OpenCode's own ID, but its request stays open while it runs.
-      const command = commandStarts.has(state.sessionId);
+      // A late command is not stopped: OpenCode names its prompt, so it looks like another client's.
       if (
         state.stoppedSend !== undefined &&
+        state.queuedPrompt === state.stoppedSend &&
         state.reports.size === 0 &&
-        (command || (state.queuedPrompt === state.stoppedSend && state.externalPrompts.size === 0))
+        state.externalPrompts.size === 0
       ) {
         state.stoppedSend = undefined;
-        if (command) state.externalPrompts.clear();
         markUnsettled(state);
         return yield* client.session
           .interrupt({ sessionID: Session.ID.make(state.sessionId) })
