@@ -8,8 +8,11 @@
 - Only missing preferences default to Minimal. Unreadable consent means Off without a timestamp.
   Desktop sends nothing until the preferred shell answers. A working fallback PATH cannot establish consent.
 - Only `server.setTelemetryTier` changes host consent. Keep the saved tier and timestamp together.
-  Effective status, primary-host locks and pauses cap collection without becoming saved choices.
+  Locks and pauses cap collection without changing saved choices.
   Check consent before and after reading IDs on web and desktop, including for remote connections.
+- Until the primary host reports, [web and desktop](../../apps/web/src/lib/telemetryFleet.ts)
+  apply the last stored lock, if any. A remote host that connects first can receive client details
+  before a new Off lock takes effect or miss them until reconnect after that lock is removed.
 - Background sync only lowers. Skip offline, legacy, locked and read-only hosts. Never propagate
   defaults or overwrite a newer choice. Ties favor privacy. Try each choice once per host
   per connection. Retry failed writes after reconnect.
