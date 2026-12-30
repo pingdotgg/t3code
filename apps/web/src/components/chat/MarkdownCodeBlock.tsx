@@ -12,6 +12,7 @@ import {
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
+import type { ProjectScriptRunRequest } from "../../projectScripts";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
@@ -150,7 +151,7 @@ export function MarkdownCodeBlock({
   language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
-  onRunShellCommand?: ((command: string) => void) | undefined;
+  onRunShellCommand?: ((command: string, request?: ProjectScriptRunRequest) => void) | undefined;
   isStreaming: boolean;
   viewToggle?: ReactNode;
   canWrap?: boolean;
@@ -268,7 +269,7 @@ export function MarkdownCodeBlock({
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  onClick={() => onRunShellCommand(command)}
+                  onClick={(event) => onRunShellCommand(command, { repeat: event.detail > 1 })}
                   aria-label={gt`Run in terminal`}
                 />
               }

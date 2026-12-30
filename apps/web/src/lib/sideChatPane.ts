@@ -8,6 +8,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
+import type { ProjectScriptRunRequest } from "../projectScripts";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
@@ -31,7 +32,7 @@ export interface SideChatParentPanel {
   /** The thread whose panel shows the embedded one. */
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
-  readonly runShellCommand: (command: string) => void;
+  readonly runShellCommand: (command: string, request?: ProjectScriptRunRequest) => void;
 }
 
 /**

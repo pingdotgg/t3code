@@ -17,11 +17,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
 import { type SetStateAction } from "react";
+import { claimProjectScriptLaunch } from "@t3tools/client-runtime/state/project-script-launch";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { MAX_TERMINALS_PER_GROUP } from "../../types";
+import type { ProjectScriptRunRequest } from "../../projectScripts";
 import {
   selectThreadRightPanelState,
   type RightPanelSurface,
@@ -227,7 +229,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     storeCloseTerminal(activeThreadRef, terminalId);
     focusActiveDrawerTerminal(activeThreadRef);
   };
-  const runProjectScript = async (
+  const launchProjectScript = async (
     script: ProjectScript,
     options?: {
       cwd?: string;
@@ -237,6 +239,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       rememberAsLastInvoked?: boolean;
       shellHistory?: "preserve" | "suppress";
     },
+    commandSent?: () => void,
   ) => {
     if (!hasTerminalWriteAccess() || !activeThreadId || !activeProject || !activeThread) return;
     if (options?.rememberAsLastInvoked !== false) {
@@ -318,6 +321,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         reportFailure(squashAtomCommandFailure(writeResult));
       return;
     }
+    commandSent?.();
     if (
       script.autoOpenPreview &&
       script.previewUrl &&
@@ -341,9 +345,26 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       }
     }
   };
+  /**
+   * Runs a script once per request. The later clicks of a double click (`repeat`) and a request
+   * made while the same script is still launching in this thread start nothing.
+   */
+  const runProjectScript = async (
+    script: ProjectScript,
+    options?: Parameters<typeof launchProjectScript>[1] & ProjectScriptRunRequest,
+  ) => {
+    if (!activeThreadRef) return;
+    const release = options?.repeat
+      ? null
+      : claimProjectScriptLaunch({ ...activeThreadRef, script });
+    // Released once the command is sent: a preview that is slow to open must not block a rerun.
+    if (release) return launchProjectScript(script, options, release).finally(release);
+    // The ignored click took focus, or the pending request for it, from the launched terminal.
+    focusActiveDrawerTerminal(activeThreadRef);
+  };
   const runProjectScriptStable = useStableCallback(runProjectScript);
 
-  const runShellCommand = (command: string) => {
+  const runShellCommand = (command: string, request?: ProjectScriptRunRequest) => {
     void runProjectScript(
       {
         id: "chat-code-block",
@@ -352,7 +373,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         icon: "play",
         runOnWorktreeCreate: false,
       },
-      { rememberAsLastInvoked: false, shellHistory: "preserve" },
+      { ...request, rememberAsLastInvoked: false, shellHistory: "preserve" },
     );
   };
   const runShellCommandStable = useStableCallback(runShellCommand);

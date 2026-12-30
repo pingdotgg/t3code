@@ -15,7 +15,11 @@ import { ChevronDownIcon, DownloadIcon, PlusIcon, SettingsIcon, WrenchIcon } fro
 import React, { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
-import { commandForProjectScript, primaryProjectScript } from "~/projectScripts";
+import {
+  commandForProjectScript,
+  primaryProjectScript,
+  type ProjectScriptRunRequest,
+} from "~/projectScripts";
 import { textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { serverEnvironment } from "~/state/server";
@@ -65,7 +69,7 @@ interface ProjectScriptsControlProps {
   fileScripts?: ReadonlyArray<T3ProjectFileScript>;
   onActionsMenuOpen?: () => void;
   preferredScriptId?: string | null;
-  onRunScript?: ((script: ProjectScript) => void) | undefined;
+  onRunScript?: ((script: ProjectScript, request?: ProjectScriptRunRequest) => void) | undefined;
   onAddScript: (
     input: NewProjectScriptInput,
     onActionCreated?: (scriptId: string) => void,
@@ -290,7 +294,7 @@ export default function ProjectScriptsControl({
                 // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
                 data-toolbar-control=""
                 aria-disabled={!onRunScript || undefined}
-                onClick={() => onRunScript?.(primaryScript)}
+                onClick={(event) => onRunScript?.(primaryScript, { repeat: event.detail > 1 })}
               />
             }
             label={

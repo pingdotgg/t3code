@@ -3502,7 +3502,10 @@ export default function ChatView(props: ChatViewProps) {
       const scriptId = projectScriptIdFromCommand(command);
       if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
       const script = activeProjectScripts.find((entry) => entry.id === scriptId);
-      return script ? () => void runProjectScriptStable(script) : undefined;
+      if (!script) return undefined;
+      return ({ event }) => {
+        if (!event.repeat) void runProjectScriptStable(script);
+      };
     },
   });
 

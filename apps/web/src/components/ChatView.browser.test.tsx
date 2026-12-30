@@ -28,6 +28,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  TerminalOpenInput,
+  TerminalSessionSnapshot,
+  TerminalWriteInput,
+} from "@t3tools/contracts/terminal";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -1329,6 +1334,63 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+it("a double click on a project action's Run button starts it once", async () => {
+  const history = threadWithHistory("thread-run", 1);
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message" ? { ...item, text: "```bash\necho after\n```" } : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], {
+    settings: {
+      defaultProjectScripts: [
+        { id: "test", name: "Test", command: "npm test", icon: "test", runOnWorktreeCreate: false },
+      ],
+    },
+  });
+  const opens: TerminalOpenInput[] = [];
+  using _opens = answerRpc(WS_METHODS.terminalOpen, (input: TerminalOpenInput) => {
+    opens.push(input);
+    return Effect.succeed({
+      threadId: input.threadId,
+      terminalId: input.terminalId ?? "default",
+      cwd: input.cwd,
+      worktreePath: null,
+      status: "running",
+      pid: 1,
+      history: "",
+      exitCode: null,
+      exitSignal: null,
+      label: "Terminal 1",
+      updatedAt: "2026-03-17T19:12:28.000Z",
+    } satisfies TerminalSessionSnapshot);
+  });
+  const written: string[] = [];
+  using _writes = answerRpc(WS_METHODS.terminalWrite, (input: TerminalWriteInput) => {
+    written.push(input.data);
+    return Effect.void;
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    }),
+  );
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+
+  // The row's drag handle covers the button's leading edge.
+  await userEvent.dblClick(page.getByRole("button", { name: "Run Test" }), {
+    position: { x: 54, y: 16 },
+  });
+  // A thread's terminal opens run in order, so this one follows every open the double click made.
+  await userEvent.click(page.getByRole("button", { name: "Run in terminal" }));
+  await vi.waitFor(() => expect(written.join("")).toContain("echo after"));
+  expect(opens).toHaveLength(2);
+  expect(written.filter((data) => data.includes("npm test"))).toHaveLength(1);
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

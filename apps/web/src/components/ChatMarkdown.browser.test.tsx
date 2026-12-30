@@ -826,7 +826,7 @@ describe("ChatMarkdown streaming", () => {
 
     await rerender(message("```bash\necho hello\n```"));
     await act(async () => runButtons()[0]!.click());
-    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
+    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello", { repeat: false });
 
     for (const text of [
       "~~~bash\necho tilde\n~~~",
