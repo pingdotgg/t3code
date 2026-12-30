@@ -83,6 +83,14 @@ describe("estimateSerializedBytes", () => {
     for (const value of values) {
       expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
     }
+    const sharedEvent = {
+      type: "turn-item.updated",
+      payload: { id: "item-1", text: "hello\nworld\n".repeat(100) },
+    };
+    const first = { kind: "event", sequence: 1, event: sharedEvent };
+    const second = { kind: "event", sequence: 100, event: sharedEvent };
+    expect(estimateSerializedBytes(first)).toBe(Buffer.byteLength(JSON.stringify(first)));
+    expect(estimateSerializedBytes(second)).toBe(Buffer.byteLength(JSON.stringify(second)));
   });
 });
 
