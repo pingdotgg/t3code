@@ -492,7 +492,7 @@ function SidebarThreadTooltip({
 }
 
 function SnoozeMenuButton(props: {
-  prepare?: boolean | undefined;
+  prepare: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
@@ -507,7 +507,7 @@ function SnoozeMenuButton(props: {
   // Keep a native tab stop in every row. A reverse Tab or direct focus can
   // land on the button before the row has ever been hovered or focused.
   const transferFocus = useRef(false);
-  const ready = props.prepare !== false || open;
+  const ready = props.prepare || open;
   // Attach only to the prepared trigger so cold rows need no layout effect.
   const restoreFocus = (button: HTMLButtonElement | null) => {
     if (!button || !transferFocus.current) return;
@@ -555,10 +555,9 @@ function SnoozeMenuButton(props: {
       )}
     />
   );
-  if (!ready) return button;
   const trigger = (
     <SharedTooltipTrigger
-      render={<MenuTrigger render={button} />}
+      render={ready ? <MenuTrigger render={button} /> : button}
       label={onDismissWoke ? gt`Woke from snooze` : <T>Snooze thread</T>}
     >
       {onDismissWoke ? (
@@ -568,6 +567,7 @@ function SnoozeMenuButton(props: {
       )}
     </SharedTooltipTrigger>
   );
+  if (!ready) return trigger;
   const presets = open
     ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
       resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
@@ -1235,6 +1235,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
     if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    if (
       event.key === "F2" &&
       !isRenaming &&
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
@@ -1302,9 +1312,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   // Defer each menu root until the first interaction with its row. Keep it
   // mounted from then on so the menu owns the original press and key events.
-  const [actionsPrepared, setActionsPrepared] = useState(!props.deferGroupMenus);
-  // Growing the group must not replace a mounted trigger under keyboard focus.
-  if (!props.deferGroupMenus && !actionsPrepared) setActionsPrepared(true);
+  const [snoozePrepared, setSnoozePrepared] = useState(false);
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the
@@ -1339,15 +1347,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  // Eligibility can change under a stationary pointer. Remember interaction
-  // even when Snooze is unavailable so the next visible control has its icon.
-  const prepareActions = !actionsPrepared
-    ? (event: ReactPointerEvent | ReactFocusEvent) => {
-        if (!("pointerType" in event) || event.pointerType !== "touch") setActionsPrepared(true);
-      }
-    : undefined;
+  const prepareSnooze =
+    showSnoozeButton && !snoozePrepared
+      ? (event: ReactPointerEvent | ReactFocusEvent) => {
+          if (!("pointerType" in event) || event.pointerType !== "touch") setSnoozePrepared(true);
+        }
+      : undefined;
   const handleSnoozeOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) setActionsPrepared(true);
+    if (nextOpen) setSnoozePrepared(true);
     setSnoozeMenuOpen(nextOpen);
   };
   const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
@@ -2035,8 +2042,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
-              onFocusCapture={prepareActions}
-              onPointerOverCapture={prepareActions}
+              onFocusCapture={prepareSnooze}
+              onPointerOverCapture={prepareSnooze}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
@@ -2191,7 +2198,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
-                        prepare={actionsPrepared}
+                        prepare={snoozePrepared}
                         open={snoozeMenuOpen}
                         onOpenChange={handleSnoozeOpenChange}
                         onSnooze={handleSnoozePreset}
@@ -2218,7 +2225,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           </>
                         }
                       >
-                        {actionsPrepared ? <CheckIcon className="size-3" /> : null}
+                        <CheckIcon className="size-3" />
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
@@ -2265,6 +2272,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
             onClick={handleClick}
+            onFocusCapture={prepareSnooze}
+            onPointerOverCapture={prepareSnooze}
             onPointerEnter={intentPrefetch.onPointerEnter}
             onPointerLeave={intentPrefetch.onPointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}
@@ -2365,8 +2374,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
+                        prepare={snoozePrepared}
                         open={snoozeMenuOpen}
-                        onOpenChange={setSnoozeMenuOpen}
+                        onOpenChange={handleSnoozeOpenChange}
                         onSnooze={handleSnoozePreset}
                         timestampFormat={props.timestampFormat}
                         environmentId={thread.environmentId}

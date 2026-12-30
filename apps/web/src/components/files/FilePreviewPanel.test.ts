@@ -1267,6 +1267,26 @@ describe("document preview contents", () => {
     );
   });
 
+  it("starts an ODT sub-list again under a new item when Word marks it as continued", async () => {
+    // Word saves text:continue-numbering="true" on every sub-list, also on the first one of an item.
+    // The list in the text box shares the style and must not reset the count of the item around it.
+    const sublist = (...names: string[]) =>
+      `<text:list text:continue-numbering="true">${names.map((name) => `<text:list-item><text:p>${name}</text:p></text:list-item>`).join("")}</text:list>`;
+    const box =
+      '<draw:frame><draw:text-box><text:list text:style-name="LFO2" text:continue-numbering="true"><text:list-item><text:p>Boxed</text:p></text:list-item></text:list></draw:text-box></draw:frame>';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><text:list-style style:name="LFO2"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="i"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="LFO2"><text:list-item><text:p>One</text:p>${sublist("a", "b")}<text:p>Note${box}</text:p>${sublist("c")}</text:list-item><text:list-item><text:p>Two</text:p>${sublist("d")}</text:list-item></text:list><text:p>Break</text:p><text:list text:style-name="LFO2" text:continue-numbering="true"><text:list-item>${sublist("e")}</text:list-item><text:list-item><text:p>Three</text:p>${sublist("f")}</text:list-item></text:list></office:text></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html.replace("<ol><li><p>Boxed</p></li></ol>", "")).toBe(
+      '<ol><li><p>One</p><ol type="i"><li><p>a</p></li><li><p>b</p></li></ol><p>Note</p><ol start="3" type="i"><li><p>c</p></li></ol></li>' +
+        '<li><p>Two</p><ol type="i"><li><p>d</p></li></ol></li></ol><p>Break</p>' +
+        '<ol start="3"><ol start="2" type="i"><li><p>e</p></li></ol><li><p>Three</p><ol type="i"><li><p>f</p></li></ol></li></ol>',
+    );
+  });
+
   it("hides markers on an ODT list level whose number format is empty, but not on its sub-levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
@@ -1851,6 +1871,46 @@ describe("document preview contents", () => {
     const book = await openEpub(archive);
     expect(book.contents).toEqual([{ index: 0, title: "Proof of E=mc²" }]);
     expect((await book.page(1)).title).toBe("Area and π");
+  });
+
+  it("keeps the HTML labels Mermaid and draw.io put in an SVG in EPUB pages and pictures", async () => {
+    const label = (html: string) =>
+      `<foreignObject width="120" height="42"><div xmlns="http://www.w3.org/1999/xhtml">${html}</div></foreignObject>`;
+    const flowchart = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 42">${label('<p style="margin: 0">Show <br/>an error</p><script>alert(1)</script>')}${label('<input value="Field"/>')}<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><text>Artwork</text></switch></svg>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="flow.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file("flow.svg", flowchart)
+      .file(
+        "a.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="flow.svg" alt="Flow"/>${flowchart}</body></html>`,
+      );
+    const book = await openEpub(archive);
+    const { html, assets } = await book.page(0);
+    const picture = await (await fetch(assets[0]!)).text();
+    for (const url of assets) URL.revokeObjectURL(url);
+    expect(html).toContain('<div><p style="margin: 0">Show <br>an error</p></div></foreignObject>');
+    // The picture is its own XML document, so its HTML needs a namespace and closed tags.
+    const xhtml = 'xmlns="http://www.w3.org/1999/xhtml"';
+    expect(picture).toContain(
+      `<div ${xhtml}><p style="margin: 0" ${xhtml}>Show <br ${xhtml}/>an error</p></div></foreignObject>`,
+    );
+    // The preview writes a bare "disabled" on form controls, which would break the whole picture.
+    expect(html).toContain('<input value="Field" disabled>');
+    expect(picture).not.toContain("<input");
+    // Illustrator's private data comes before the artwork in a <switch>. Browsers must still skip it.
+    for (const markup of [html, picture]) {
+      expect(markup).toContain(
+        '<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"></foreignObject><text>Artwork</text></switch>',
+      );
+      expect(markup).not.toContain("alert");
+    }
   });
 
   it("leaves the metadata, description and style sheet of an inline SVG out of EPUB chapter titles", async () => {

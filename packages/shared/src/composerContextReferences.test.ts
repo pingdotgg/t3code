@@ -312,7 +312,7 @@ describe("provider projection", () => {
   });
 
   it("keeps skills named in a replied-to response from reading as invocations", () => {
-    const text = "My attempt to invoke $implement was blocked.";
+    const text = "My attempt to invoke $implement and $_greet was blocked.";
     const projected = projectComposerContextForProvider({
       text: `[${text}](t3-context://v1/response/response_m1) Try $diagnose instead`,
       records: [
@@ -340,7 +340,36 @@ describe("provider projection", () => {
     expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
       "diagnose",
     ]);
+    // Codex accepts names SKILL_MENTION_PATTERN does not match.
+    expect(projected).not.toContain("$_greet");
     expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
+  });
+
+  it("[#69157] keeps skills named in a review comment's quoted lines from reading as invocations", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[run.sh L3](t3-context://v1/review-comment/ctx_c)",
+      records: [
+        {
+          version: 1,
+          kind: "review-comment",
+          contextId: ctx("ctx_c"),
+          label: "run.sh L3",
+          sectionId: "file:run.sh",
+          sectionTitle: "File comment",
+          filePath: "run.sh",
+          startIndex: 2,
+          endIndex: 2,
+          rangeLabel: "L3",
+          text: "$review what does this line do?",
+          diff: "echo $greet",
+          fenceLanguage: "sh",
+        },
+      ],
+    });
+    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "review",
+    ]);
+    expect(projected).toContain("sh (T3 Code added the invisible U+2060");
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {

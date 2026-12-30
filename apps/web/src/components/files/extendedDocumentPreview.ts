@@ -232,6 +232,7 @@ async function odfHtml(
   symbol = false,
   caps = false,
   subLists = new Map<string, OdfSubEnds>(),
+  boxLists = new Map<string, OdfSubEnds>(),
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight(
@@ -314,7 +315,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists, boxLists)}`;
   }
   if (
     [
@@ -442,7 +443,9 @@ async function odfHtml(
       childDecorations,
       childSymbol,
       childCaps,
-      subLists,
+      // Writer counts the lists in text boxes and shapes apart from those in the body.
+      node.name.startsWith("draw:") ? boxLists : subLists,
+      boxLists,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -504,14 +507,17 @@ async function odfHtml(
   const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
   const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueNumbering = node.attrs["text:continue-numbering"];
+  // Word marks every sub-list as continued, so one counts on only from the lists under its own item.
+  const continuedSubList = continueNumbering === "true" && nextList[1] > 1;
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true"
+    (continueNumbering === "true" && !continuedSubList
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const carried = continueNumbering === "false" ? undefined : list[3]?.[nextList[1]];
+  const carried =
+    continueNumbering === "false" ? undefined : list[continuedSubList ? 2 : 3]?.[nextList[1]];
   const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
   const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =

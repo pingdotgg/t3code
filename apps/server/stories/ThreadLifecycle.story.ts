@@ -254,6 +254,38 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("a scheduled run with no reply keeps an unseen failure of the run before it", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-failure" });
+    const t1 = Thread.ref("quiet-run-keeps-failure");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:hosts") };
+    return story(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.visit(t1)),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      Story.turnStarts(t1, /check 1/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      Story.turnStarts(t1, /check 2/),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.equal(p.runs[1]?.status, "failed");
+        assert.deepEqual(shell.lastResultAt, p.runs[1]?.completedAt);
+      }),
+    );
+  });
+
   it.effect("settles past held automatic messages but preserves a held user queue", () => {
     const story = Story.make({ name: "lifecycle-settle-held-queue" });
     const t1 = Thread.ref("settle-held");
