@@ -1009,12 +1009,18 @@ const makeLaptop = (
       projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
       sink: Context.get(here, EventSink.EventSinkV2),
       call: (name: string, args: Record<string, unknown>, scope = parentScope) =>
-        server
-          .callTool({ name, arguments: args })
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.gen(function* () {
+          const afterSend = yield* Ref.make(Effect.void);
+          const result = yield* server.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...scope,
+              afterResponseSent: (work) => Ref.set(afterSend, work),
+            }),
             Effect.provideService(McpSchema.McpServerClient, mcpClient),
-          ),
+          );
+          if (!result.isError) yield* Effect.flatten(Ref.get(afterSend));
+          return result;
+        }),
     };
   });
 
