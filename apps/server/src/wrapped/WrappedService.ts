@@ -3,6 +3,7 @@ import {
   type WrappedModel,
   WrappedReadError,
 } from "@t3tools/contracts/wrapped";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
@@ -39,7 +40,7 @@ interface PromptRow {
   readonly threadId: string;
   readonly sentAt: string;
   readonly source: string | null;
-  readonly firstCharacter: string | null;
+  readonly opening: string | null;
   readonly runId: string | null;
   readonly driver: string | null;
   readonly model: string | null;
@@ -84,7 +85,8 @@ const make = Effect.gen(function* () {
       message.thread_id AS "threadId",
       message.created_at AS "sentAt",
       json_extract(message.payload_json, '$.creationSource') AS "source",
-      substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 1) AS "firstCharacter",
+      -- Past the 255 bytes a file name can have, so a path always shows its second slash.
+      substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
       COALESCE(run.provider, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
@@ -187,7 +189,7 @@ const make = Effect.gen(function* () {
     const models: WrappedModel[] = [];
     const modelIndexes = new Map<string, number>();
     const model = (driver: string | null, id: string | null) => {
-      const named = id === null ? null : resolveModel(id);
+      const named = id === null ? null : resolveModel(id, driver);
       if (!named) return undefined;
       const known = modelIndexes.get(named.name);
       if (known !== undefined) return known;
@@ -287,7 +289,7 @@ const make = Effect.gen(function* () {
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
         const typed =
-          row.firstCharacter !== "/" &&
+          !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
           (row.source !== "server" || row.runId === null);
         return {
@@ -322,6 +324,8 @@ const make = Effect.gen(function* () {
       ...(spend === undefined ? {} : { spend }),
       threads: Array.from(threads.keys()),
       models,
+      namesRetired: 1,
+      countsPaths: 1,
     } satisfies WrappedHistory;
   });
 
