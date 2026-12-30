@@ -144,7 +144,7 @@ type ProviderRetryItem = ProviderErrorItem & {
 };
 /** Suggestions outlive their sessions, so keep only the most recently updated threads. */
 const MAX_PROMPT_SUGGESTIONS = 256;
-/** Enough for every task a session still runs; only long-ended ones are forgotten. */
+/** Per provider thread, counting ended tasks; tasks still listed are kept beyond it. */
 const MAX_BACKGROUND_TASK_OWNERS = 256;
 const EXTENSION_STATUS_PERSIST_INTERVAL_MS = 1_000;
 const sameSessionExceptExtensionStatuses = (
@@ -508,26 +508,28 @@ function sessionScopedArtifactThreadId(
  * often after clearing the stored roster that had it.
  */
 function makeBackgroundTaskRuns() {
-  const ordinals = new Map<string, number>();
-  const keyOf = (providerThreadId: ProviderThreadId, taskId: string) =>
-    JSON.stringify([providerThreadId, taskId]);
+  const ordinalsByThread = new Map<ProviderThreadId, Map<string, number>>();
   return {
     remember: (providerThread: OrchestrationV2ProviderThread) => {
-      for (const { taskId } of providerThread.pendingBackgroundTasks ?? []) {
-        const key = keyOf(providerThread.id, taskId);
-        const ordinal = ordinals.get(key) ?? providerThread.lastRunOrdinal;
+      const tasks = providerThread.pendingBackgroundTasks ?? [];
+      if (tasks.length === 0) return;
+      const ordinals = ordinalsByThread.get(providerThread.id) ?? new Map<string, number>();
+      ordinalsByThread.set(providerThread.id, ordinals);
+      for (const { taskId } of tasks) {
+        const ordinal = ordinals.get(taskId) ?? providerThread.lastRunOrdinal;
         if (ordinal === null) continue;
-        // Reinserting keeps running tasks newest, so the cap drops ended ones first.
-        ordinals.delete(key);
-        ordinals.set(key, ordinal);
+        // Reinserting keeps listed tasks newest, so the cap drops only ended ones.
+        ordinals.delete(taskId);
+        ordinals.set(taskId, ordinal);
       }
-      for (const key of ordinals.keys()) {
-        if (ordinals.size <= MAX_BACKGROUND_TASK_OWNERS) break;
-        ordinals.delete(key);
+      const limit = Math.max(MAX_BACKGROUND_TASK_OWNERS, tasks.length);
+      for (const taskId of ordinals.keys()) {
+        if (ordinals.size <= limit) break;
+        ordinals.delete(taskId);
       }
     },
     ordinalOf: (providerThreadId: ProviderThreadId, taskId: string) =>
-      ordinals.get(keyOf(providerThreadId, taskId)),
+      ordinalsByThread.get(providerThreadId)?.get(taskId),
   };
 }
 
