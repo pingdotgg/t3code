@@ -85,8 +85,16 @@ const makeA = (
   descriptor: ExecutionEnvironmentDescriptor,
   secrets?: typeof ServerSecretStore.layer,
   httpClient?: Layer.Layer<HttpClient.HttpClient>,
+  tailscaleStatus?: Effect.Effect<string>,
 ) =>
-  layerLinkingEnvironment(descriptor, secrets, undefined, undefined, httpClient).pipe(
+  layerLinkingEnvironment(
+    descriptor,
+    secrets,
+    undefined,
+    undefined,
+    httpClient,
+    tailscaleStatus,
+  ).pipe(
     Layer.build,
     Effect.map((context) => ({
       links: Context.get(context, PeerLinks.PeerLinks),
@@ -591,6 +599,63 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(expired.code).toBe("capability_denied");
       expect(expired.message).toContain("expired");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("links over plain http to names under the tailnet's own MagicDNS suffix", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const statusReads = yield* Ref.make(0);
+      const a = yield* makeA(
+        laptop,
+        undefined,
+        undefined,
+        Ref.update(statusReads, (count) => count + 1).pipe(
+          Effect.as(
+            JSON.stringify({
+              BackendState: "Running",
+              CurrentTailnet: { MagicDNSEnabled: true, MagicDNSSuffix: "head.example.org" },
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.provideService(PeerNameLookup.Resolver, {
+          concurrent: 3,
+          lookup: () => Promise.resolve(LOOPBACK),
+        }),
+      );
+      const link = (url: string, alternateUrls: ReadonlyArray<string> = []) =>
+        b.auth.issuePairingCredential().pipe(
+          Effect.flatMap((pairing) =>
+            a.links.link({
+              url,
+              alternateUrls,
+              pairingCode: pairing.credential,
+              access: "auto",
+              expectedEnvironmentId: box.environmentId,
+            }),
+          ),
+        );
+
+      // A machine shared from another tailnet needs no lookup.
+      const shared = underName(b, "box.other-tailnet.ts.net");
+      expect((yield* link(shared)).urls).toEqual([shared]);
+      expect(yield* Ref.get(statusReads)).toBe(0);
+
+      for (const host of ["head.example.org", "nothead.example.org", "box.head.example.org.evil"]) {
+        const refused = yield* link(underName(b, host)).pipe(Effect.flip);
+        expect(refused.message).toContain("plain http");
+      }
+
+      // The tailnet encrypts it, so it wins over the LAN address and keeps its name and port.
+      yield* Ref.set(statusReads, 0);
+      const named = underName(b, "box.head.example.org");
+      const second = underName(b, "box-2.head.example.org");
+      const linked = yield* link(underName(b, "192.168.1.20"), [named, second]);
+      expect(linked.urls).toEqual([named, second]);
+      expect(yield* Ref.get(statusReads)).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

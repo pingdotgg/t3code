@@ -283,9 +283,27 @@ describe("tailscale", () => {
         running: null,
         stopped: false,
         magicDnsName: "desktop.tail.ts.net",
+        activeMagicDnsSuffix: null,
         tailnetIpv4Addresses: ["100.100.100.100"],
         httpsServeEnabled: null,
       });
+    }),
+  );
+
+  it.effect("only reports the active MagicDNS suffix while running with DNS enabled", () =>
+    Effect.gen(function* () {
+      const suffix = (state: string, enabled: boolean, domain = "Head.Example.org.") =>
+        parseTailscaleStatus(
+          JSON.stringify({
+            BackendState: state,
+            CurrentTailnet: { MagicDNSEnabled: enabled, MagicDNSSuffix: domain },
+          }),
+        ).pipe(Effect.map((status) => status.activeMagicDnsSuffix));
+
+      assert.equal(yield* suffix("Running", true), "head.example.org");
+      assert.isNull(yield* suffix("Stopped", true));
+      assert.isNull(yield* suffix("Running", false));
+      assert.isNull(yield* suffix("Running", true, "org"));
     }),
   );
 
