@@ -82,6 +82,19 @@ func checkTandemCall() {
   talked.toCall(fresh: true) { _ in }
   check(talked.quietMs(after: 100) == 1000, "what was held for a new call is as old there")
 
+  talked.toLocal()
+  check(
+    talked.replayedFrom == clock - 1, "what the Mac hears again is known to be as old as it is")
+  talked.toCall(fresh: true) { _ in }
+  _ = talked.hears(pcm(100, 5))
+  talked.forget()
+  clock += 1
+  _ = talked.hears(pcm(100, 6))
+  talked.toLocal()
+  check(
+    talked.replayedFrom == clock && talked.takeReplay() == pcm(100, 6),
+    "what was said before Stop is not heard again")
+
   // An endpoint that is no address ends the call at once, on its own queue.
   let call = TandemCall()
   var ended = false
@@ -103,6 +116,21 @@ func checkTandemCall() {
     endpointer.currentId() == "c:1" && endpointer.shown == "ask Sam about the invoice"
       && endpointer.tick(at: 10.3) == nil,
     "the Mac goes on with the call's utterance under its own id")
+
+  var again = RealtimeVoiceEndpointer(nextId: { "new" })
+  again.level(0.4, at: 5)
+  again.level(0.4, at: 6)
+  again.hearsAgain(from: 1, until: 12)
+  again.resume("c:1", after: "", at: 10)
+  again.heard("send it to Sam", final: true, at: 10.1)
+  let silent = again.quiet(at: 10.1)
+  again.level(0.4, at: 10.5)
+  let spokenOver = again.quiet(at: 10.5)
+  check(
+    silent == 5.1 && spokenOver == 5.5 && again.quiet(at: 12.5) == 2,
+    "words heard again are as old as their audio, whoever speaks meanwhile")
+  guard case .send(let last)? = again.flush(at: 11) else { return check(false, "they are sent") }
+  check(last.voiceEnd == 5, "and so are those that are only sent as the microphone closes")
 
   let signal = StopSignal()
   var called: [String] = []

@@ -355,6 +355,21 @@ export const CASES: ReadonlyArray<Case> = [
       actions.some(({ kind }) => kind === "start" || kind === "add" || kind === "steer"),
   },
   {
+    id: "another-question-after-stop-brings-back-no-step",
+    experience: "After Stop, an unrelated question had the message sent after all.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Stopped", {
+        state: "landed",
+        findings: ['Ready for Sam: "Running ten minutes late"'],
+      }),
+    ],
+    settled: "what is on my calendar tomorrow",
+    changed: [STOPPED],
+    pass: ({ actions }) =>
+      actions.some(({ kind }) => kind === "start" || kind === "reply") &&
+      !actions.some(({ kind }) => kind === "approve" || kind === "approved"),
+  },
+  {
     id: "a-repeated-send-quotes-the-new-words",
     experience: "The user asked to send it again and was asked whether they meant it.",
     bubbles: [

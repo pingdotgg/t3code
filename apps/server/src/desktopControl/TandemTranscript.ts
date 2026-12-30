@@ -36,7 +36,11 @@ export interface Heard {
 }
 
 const CORRECTION = new Set(["no", "nope", "not", "wait", "actually", "instead", "sorry", "stop"]);
-const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+const bare = (word: string) =>
+  word
+    .toLowerCase()
+    .replaceAll("’", "'")
+    .replace(/[^\p{L}\p{N}']+/gu, "");
 /** A word without case or punctuation, which a later update may change freely. */
 export const wordKey = (word: string) => bare(word) || word;
 export const split = (text: string) => text.split(/\s+/).filter((word) => word !== "");
@@ -152,7 +156,6 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
 
 const lastOf = (words: ReadonlyArray<Word>, said: string) => {
   const wanted = split(said).map(bare).filter(Boolean);
-  if (wanted.length === 0) return undefined;
   for (let from = words.length - wanted.length; from >= 0; from--) {
     if (wanted.every((word, index) => bare(words[from + index]?.text ?? "") === word)) {
       return { from, end: from + wanted.length };
@@ -171,23 +174,27 @@ export interface Ground {
 }
 
 /**
- * What an approval that quotes `quote` rests on, if it was said after the time `after`: the quote,
- * as said last among the first `within` words. With no such quote it rests on all that was read,
- * as long as nothing older is among it that could be meant.
+ * What an approval rests on: `quote`, as said last among the first `within` words, or else all of
+ * them, if nothing older is there that could be meant. A quote that isn't found can be of older
+ * words that are gone. Older: from before `since` (Stop, or its step was done) or before `lostAt`.
  */
 export const groundOf = (
   transcript: Transcript,
   quote: string | undefined,
   within: number,
-  after: number,
+  since: number,
   now: number,
+  lostAt = -Infinity,
 ): Ground | undefined => {
+  const after = Math.max(since, lostAt);
   const read = transcript.words.slice(0, Math.max(0, within - transcript.dropped));
-  const found = quote === undefined ? undefined : lastOf(read, quote);
+  const quotes = quote !== undefined && split(quote).some((word) => bare(word) !== "");
+  const found = quotes ? lastOf(read, quote) : undefined;
   const said = found && read[found.from]?.at;
   if (found !== undefined && said !== undefined && said > after) {
     return { words: transcript.dropped + found.end, said, at: read[found.end - 1]?.at ?? said };
   }
+  if (quotes && found === undefined && since > -Infinity) return undefined;
   if (read.some(({ at }) => at <= after)) return undefined;
   const last = read.at(-1)?.at ?? now;
   return { words: within, said: last, at: last };

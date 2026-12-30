@@ -26,8 +26,15 @@ export interface ApprovalRecord {
   };
   /** Once approved: when the words for it were said, so one from before Stop is known. */
   readonly said?: number;
-  /** When the bubble did it. The next time needs newer words. */
-  readonly done?: number;
+  /** When the bubble did it, null if it only tried. The next time needs newer words. */
+  readonly done?: number | null;
+}
+
+/** A bubble took the steps it had approvals for. */
+export interface Taken {
+  readonly bubbleId: string;
+  readonly at: number;
+  readonly steps: ReadonlyArray<Step>;
 }
 
 type Records = ReadonlyArray<ApprovalRecord>;
@@ -133,18 +140,82 @@ export const lastApproved = (
       (step === undefined || isFor(step)(record)),
   );
 
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Nobody receives a deletion, so it is known by what is deleted. */
+const sameEnd = (a: Step, b: Step) =>
+  a.action === b.action && (a.action === "delete" ? same(a.what, b.what) : same(a.to, b.to));
+
+/** When a step was last done, by whichever bubble or by any but `besides`. */
+export const doneAt = ({ done }: Pick<Used, "done">, step: Step, besides?: string) =>
+  done.findLast(
+    ({ bubbleId, steps }) => bubbleId !== besides && steps.some((one) => sameEnd(one, step)),
+  )?.at ?? -Infinity;
+
+/** The words for it are newer than the time after which they count. */
+export const isSince = ({ said = -Infinity }: ApprovalRecord, after: number) => said > after;
+
 /** Whether a step of this kind may be taken, or its approval waits for its words. */
 export const standing = (
   records: Records,
   action: TandemIrreversibleAction,
-  /** When the user last pressed Stop, which ends every approval given before. */
-  stoppedAt: number,
+  /** When the user last pressed Stop, or another bubble took that step: older words are used up. */
+  after: (step: Step) => number,
 ): "approved" | "hearing" | "refused" => {
   const own = records.filter(({ approval }) => approval.action === action);
-  if (own.some((record) => !isPending(record) && (record.said ?? -Infinity) > stoppedAt)) {
+  if (own.some((record) => !isPending(record) && isSince(record, after(record.approval)))) {
     return "approved";
   }
   return own.some(({ held }) => held !== undefined) ? "hearing" : "refused";
+};
+
+export interface Used {
+  readonly records: Records;
+  readonly done: ReadonlyArray<Taken>;
+}
+
+/** The bubble takes the steps it was approved for: those of one kind, or whatever it hasn't tried. */
+export const take = (
+  { records, done }: Used,
+  bubbleId: string,
+  at: number,
+  action?: TandemIrreversibleAction,
+): Used | undefined => {
+  const taken = records.filter(
+    (one) =>
+      !isPending(one) &&
+      (action === undefined ? one.done === undefined : one.approval.action === action),
+  );
+  if (taken.length === 0) return undefined;
+  return {
+    records: records.map((one) => (taken.includes(one) ? { ...one, done: at } : one)),
+    done: [
+      ...done.slice(-50),
+      { bubbleId, at, steps: taken.map(({ approval }) => stepOf(approval)) },
+    ],
+  };
+};
+
+/** What it last took of this kind failed, so that was not done. */
+export const untake = (
+  { records, done }: Used,
+  bubbleId: string,
+  action: TandemIrreversibleAction,
+): Used | undefined => {
+  const index = done.findLastIndex(
+    (one) => one.bubbleId === bubbleId && one.steps.some((step) => step.action === action),
+  );
+  const failed = done[index];
+  if (failed === undefined) return undefined;
+  const left = done.toSpliced(index, 1);
+  const own = { done: left.filter((one) => one.bubbleId === bubbleId) };
+  return {
+    records: records.map((one) => {
+      if (one.approval.action !== action || one.done !== failed.at) return one;
+      const before = doneAt(own, one.approval);
+      return { ...one, done: isSince(one, before) ? null : before };
+    }),
+    done: left,
+  };
 };
 
 /** Without the instructions still being heard that this one, for the same request, took over from. */

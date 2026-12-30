@@ -431,6 +431,22 @@ describe("applyDecision", () => {
     ]);
   });
 
+  it("knows a deletion by what is deleted, as nobody receives it", () => {
+    const step = (what: string) => ({ action: "delete" as const, what, to: "The Hub" });
+    const both = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Delete old-demo", clear: step("old-demo") },
+        { kind: "start", goal: "Delete test-app", clear: step("test-app") },
+        { kind: "start", goal: "Delete Old-Demo too", clear: step("Old-Demo") },
+      ]),
+      context(),
+    ).state;
+    const done = TandemBoard.did(both, "b1", 2, "delete");
+    expect(TandemBoard.mayDo(done, "b2", "delete")).toBe("approved");
+    expect(TandemBoard.mayDo(done, "b3", "delete")).toBe("refused");
+  });
+
   it("never ends the thread of a task it only points at", () => {
     const state = TandemBoard.taskNews(
       TandemBoard.emptyState("fallback"),

@@ -64,7 +64,7 @@ const makeSession = Effect.gen(function* () {
           launch: ({ goal }) =>
             Queue.offer(launched, goal).pipe(Effect.as(ThreadId.make(`thread:${goal}`))),
           send: ({ text }) => Queue.offer(sent, text).pipe(Effect.asVoid),
-          interrupt: () => Effect.void,
+          interrupt: () => Effect.succeed({ known: true, cancel: Effect.void }),
           end: () => Effect.void,
           events: Stream.fromQueue(threadEvents),
         }),
@@ -1129,17 +1129,58 @@ it.effect("asks the fallback about a refused step while the call's microphone is
   }).pipe(Effect.scoped),
 );
 
-it.effect("asks the fallback about a refused step after Stop, until the call hears more", () =>
+it.effect("asks nobody about a refused step after Stop, until the call puts it back to work", () =>
   Effect.gen(function* () {
-    const { session, hears, news, report, step } = yield* texting;
+    const { session, hears, decides, news, report, step } = yield* texting;
     yield* session.stop;
     yield* step();
-    const told = yield* Queue.takeAll(news);
-    assert.isTrue(told.some((text) => text.includes("has no approval")));
+    yield* none(news);
     assert.include((yield* report).text, "pressed Stop");
-    yield* hears("c1", 2, "and mail Kim", { utterance: 2 });
+    yield* hears("c1", 2, "keep going", { utterance: 2 });
+    yield* decides("c1", "d2", 2, { kind: "add", bubbleId: "b1", text: "Keep going" });
     yield* step();
     assert.include((yield* report).text, "has no approval");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("one yes lets one of two bubbles take the same step, and the other asks", () =>
+  Effect.gen(function* () {
+    const { session, launched, decides, step, approvals } = yield* texting;
+    const other = ThreadId.make("thread:Tell Sam");
+    yield* decides("c1", "d2", 1, ...clearly(), {
+      kind: "start",
+      goal: "Tell Sam",
+      clear: SEND_SAM,
+    });
+    yield* Queue.take(launched);
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles[1]?.threadId === other),
+      Stream.runHead,
+    );
+    const also = approvals.check({
+      threadId: other,
+      action: "send",
+      tool: "t3_messaging_send",
+      input: {},
+    });
+    yield* TestClock.adjust("1 milli");
+    assert.deepStrictEqual(yield* Effect.all([step(), also, step()]), [
+      "approved",
+      "refused",
+      "approved",
+    ]);
+    // The same words again are no new yes, so this one is the user's to answer.
+    yield* decides(
+      "c1",
+      "d3",
+      1,
+      { kind: "approve", bubbleId: "b2", ...SEND_SAM },
+      { kind: "approved", bubbleId: "b2", via: "instruction" },
+    );
+    const { approval } = (yield* session.board).bubbles[1]!;
+    assert.include(approval, SEND_SAM);
+    assert.isUndefined(approval?.approved);
+    assert.strictEqual(yield* also, "refused");
   }).pipe(Effect.scoped),
 );
 

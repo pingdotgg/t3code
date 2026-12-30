@@ -132,7 +132,10 @@ final class TandemCallAudio {
   private var sent = 0
   private var replay = Data()
   private var send: ((Data) -> Void)?
+  private var replayFrom: TimeInterval?
 
+  /// When the audio the Mac last had to hear again was first heard.
+  var replayedFrom: TimeInterval? { lock.withLock { replayFrom } }
   var goesToCall: Bool { lock.withLock { route == .call } }
   var isHeld: Bool { lock.withLock { route == .held } }
 
@@ -207,7 +210,10 @@ final class TandemCallAudio {
   /// The Mac hears from here on, and first what the call left.
   func toLocal() {
     lock.withLock {
-      if route != .local { replay = kept }
+      if route != .local {
+        replay = kept
+        replayFrom = kept.isEmpty ? nil : heard.first { $0.end > before }?.at
+      }
       kept = Data()
       route = .local
       send = nil
@@ -222,6 +228,7 @@ final class TandemCallAudio {
     }
   }
 
+  /// What was said so far is nobody's to hear.
   func forget() {
     lock.withLock {
       kept = Data()

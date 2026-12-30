@@ -5535,15 +5535,23 @@ const make = Effect.gen(function* () {
       // Tandem passes on the user's own request once finished, so the target treats it as typed there.
       const toAnother = target.thread.id !== parent?.thread.id;
       // A bubble passes something on only once the user approved it, which makes it theirs.
-      const approval =
-        toAnother && parent !== undefined && Option.isSome(approvals)
-          ? yield* approvals.value.check({
+      const step =
+        toAnother && parent !== undefined
+          ? {
               threadId: parent.thread.id,
-              action: "send",
+              action: "send" as const,
               tool: "t3_thread_send",
               input: { to: target.thread.title, message: input.message },
-            })
+            }
+          : undefined;
+      const approval =
+        step !== undefined && Option.isSome(approvals)
+          ? yield* approvals.value.check(step)
           : ("free" as const);
+      const notSent =
+        approval === "approved" && step !== undefined && Option.isSome(approvals)
+          ? approvals.value.undone(step)
+          : Effect.void;
       const refused = TandemApprovals.refusal(approval);
       if (refused !== undefined) return yield* failure("invalid_request", refused);
       const tandem =
@@ -5594,6 +5602,7 @@ const make = Effect.gen(function* () {
                     `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                   ),
           ),
+          Effect.tapError(() => notSent),
         );
       // The key alone names the send, so a replay under it would drop a different message unseen.
       // Compare with what the first send stored, not the message a user may since have edited;
@@ -5606,6 +5615,7 @@ const make = Effect.gen(function* () {
         sent?.type === "message.updated" &&
         sent.payload.text !== input.message
       ) {
+        yield* notSent;
         return yield* failure(
           "invalid_request",
           `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,

@@ -1476,6 +1476,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             yield* (yield* TandemApprovals.TandemApprovals).serve({
               check: () => Effect.succeed(verdict),
+              undone: () => Effect.void,
               declined: () => Effect.void,
             });
             yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });

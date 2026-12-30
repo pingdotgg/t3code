@@ -95,17 +95,16 @@ const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
+const REPLACEABLE: ReadonlySet<string> = new Set(["completed", "interrupted", "cancelled"]);
+
 /**
- * A correction ends the run it replaces as interrupted while the next one waits or already works.
- * Words that waited for a turn to start leave a cancelled run of their own once they joined it.
+ * Another run waits or already works: a correction, or a message the ended one had not read. Words
+ * that waited for a turn to start leave a cancelled run of their own once they joined it.
  */
 export const wasReplaced = (
   event: Extract<BubbleEvent, { readonly kind: "run" }>,
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
-) =>
-  (event.status === "interrupted" || event.status === "cancelled") &&
-  shell !== null &&
-  shell.latestRunId !== event.runId;
+) => REPLACEABLE.has(event.status) && shell !== null && shell.latestRunId !== event.runId;
 
 /** Whether a file change reaches past the folders a bubble may write in, given as each of their paths. */
 export const editsOutside = (
@@ -141,8 +140,15 @@ export class TandemBubbles extends Context.Service<
       /** What the bubble works on from now, where that changed. */
       readonly goal?: string;
     }) => Effect.Effect<void, TandemBubbleError>;
-    /** Ends every turn the bubble has, also those that wait; nothing once it is a normal thread. */
-    readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /**
+     * Finds every turn the bubble has now, also those that wait; none once it is a normal thread.
+     * `cancel` ends them, and can take as long as the provider does. Not `known`: they could not be
+     * read, so it only tries to end the one at work.
+     */
+    readonly interrupt: (
+      threadId: ThreadId,
+      reason: string,
+    ) => Effect.Effect<{ readonly known: boolean; readonly cancel: Effect.Effect<void> }>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
     /** Stops the bubble's work and puts its thread away; nothing once it is a normal thread. */
@@ -193,30 +199,43 @@ const make = Effect.gen(function* () {
 
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
-      const shell = yield* shellOf(threadId);
-      if (shell === null || !isBubbleThread(shell)) return;
+      const read = yield* threads.getThreadShell(threadId).pipe(Effect.option);
+      const shell = Option.getOrNull(read);
+      if (shell === null || !isBubbleThread(shell)) {
+        return { known: Option.isSome(read), cancel: Effect.void };
+      }
       const { projectId } = shell;
-      const { runs } = yield* threads
+      const cancelRun = Effect.fnUntraced(function* (runId?: RunId) {
+        const commandId = yield* uniqueId("stop");
+        yield* threads
+          .interruptThread({
+            projectId,
+            threadId,
+            commandId,
+            reason,
+            ...(runId === undefined ? {} : { runId }),
+          })
+          .pipe(warn("stop", threadId));
+      });
+      const found = yield* threads
         .getThreadRecords(threadId, ["runs"], {
           runStatuses: ["queued", ...ThreadManagementService.ACTIVE_RUN_STATUSES],
         })
-        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+        .pipe(Effect.option);
+      if (Option.isNone(found)) return { known: false, cancel: cancelRun() };
+      const { runs } = found.value;
       const waits = (status: string) => status === "queued";
       // Those that wait first, or the next would start as the turn before it ends. By their ids, so
       // a turn the user starts once this is a normal thread is not among them.
-      yield* Effect.forEach(
+      const cancel = Effect.forEach(
         [
           ...runs.filter(({ status }) => waits(status)),
           ...runs.filter(({ status }) => !waits(status)),
         ],
-        Effect.fnUntraced(function* ({ id: runId }) {
-          const commandId = yield* uniqueId("stop");
-          yield* threads
-            .interruptThread({ projectId, threadId, commandId, reason, runId })
-            .pipe(warn("stop", threadId));
-        }),
+        ({ id }) => cancelRun(id),
         { discard: true },
       );
+      return { known: true, cancel };
     },
   );
 
@@ -503,7 +522,7 @@ const make = Effect.gen(function* () {
       // It may have become a normal thread before the board heard.
       const shell = yield* shellOf(threadId);
       if (shell === null || !isBubbleThread(shell)) return;
-      yield* interrupt(threadId, reason);
+      yield* (yield* interrupt(threadId, reason)).cancel;
       yield* threads
         .dispatch({
           type: "thread.archive",
@@ -562,7 +581,7 @@ const make = Effect.gen(function* () {
         }
       }),
       Stream.filterEffect((event) =>
-        event.kind === "run" && (event.status === "interrupted" || event.status === "cancelled")
+        event.kind === "run" && REPLACEABLE.has(event.status)
           ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),
