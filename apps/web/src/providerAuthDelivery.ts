@@ -17,10 +17,8 @@ type ProviderAuthDelivery = DesktopProviderAuthCallbackDelivery;
  * will. Hosted web receives only the one-time code; the selected environment verifies and
  * stores tokens.
  */
-export function startProviderAuthDelivery(
-  deliver: (delivery: ProviderAuthDelivery) => void = deliverProviderAuthCallback,
-): void {
-  window.desktopBridge?.onProviderAuthCallback?.(deliver);
+export function startProviderAuthDelivery(): void {
+  window.desktopBridge?.onProviderAuthCallback?.(deliverProviderAuthCallback);
   if (!window.location.hash.startsWith("#codex-auth=")) return;
   const delivery = readCodexAuthDelivery(window.location.href);
   window.history.replaceState(
@@ -30,7 +28,7 @@ export function startProviderAuthDelivery(
   );
   if (!delivery) return;
 
-  deliver(delivery);
+  deliverProviderAuthCallback(delivery);
 }
 
 function deliverProviderAuthCallback(delivery: ProviderAuthDelivery): void {

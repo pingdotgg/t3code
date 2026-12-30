@@ -588,6 +588,10 @@ export const make = Effect.gen(function* () {
   const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+  const mainWindowLoaders = new WeakMap<
+    Electron.BrowserWindow,
+    (url: string) => Effect.Effect<void>
+  >();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
@@ -1286,6 +1290,8 @@ export const make = Effect.gen(function* () {
 
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
+    let rendererRecoveryFiber: Fiber.Fiber<void, never> | undefined;
+    let rendererRecoveryGeneration = 0;
     let rendererRecoveryTimestamps: number[] = [];
     const clearDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber === undefined) {
@@ -1295,6 +1301,15 @@ export const make = Effect.gen(function* () {
       developmentLoadRetryFiber = undefined;
       runFork(Fiber.interrupt(retryFiber));
     };
+    const clearRendererRecovery = () => {
+      rendererRecoveryGeneration += 1;
+      if (rendererRecoveryFiber === undefined) {
+        return;
+      }
+      const recoveryFiber = rendererRecoveryFiber;
+      rendererRecoveryFiber = undefined;
+      runFork(Fiber.interrupt(recoveryFiber));
+    };
     let currentLoadUrl = applicationUrl;
     const loadApplication = () => {
       if (window.isDestroyed()) {
@@ -1302,6 +1317,17 @@ export const make = Effect.gen(function* () {
       }
       void window.loadURL(currentLoadUrl).catch(() => undefined);
     };
+    const loadWindowUrl = Effect.fn("desktop.window.loadWindowUrl")(function* (url: string) {
+      if (window.isDestroyed()) {
+        return;
+      }
+      clearDevelopmentLoadRetry();
+      developmentLoadRetryIndex = 0;
+      clearRendererRecovery();
+      currentLoadUrl = url;
+      yield* Effect.promise(() => window.loadURL(url));
+    });
+    mainWindowLoaders.set(window, loadWindowUrl);
     const scheduleDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
         return undefined;
@@ -1339,9 +1365,25 @@ export const make = Effect.gen(function* () {
         return;
       }
       clearDevelopmentLoadRetry();
+      clearRendererRecovery();
       developmentLoadRetryIndex = 0;
       currentLoadUrl = applicationUrl;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
+    });
+    window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (!isMainFrame) {
+        return;
+      }
+      if (
+        environment.isDevelopment &&
+        !isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: url,
+        })
+      ) {
+        return;
+      }
+      currentLoadUrl = applicationUrl;
     });
     window.webContents.on(
       "did-fail-load",
@@ -1377,7 +1419,9 @@ export const make = Effect.gen(function* () {
         details.reason === "killed" ||
         details.reason === "abnormal-exit";
 
-      runFork(
+      clearRendererRecovery();
+      const recoveryGeneration = rendererRecoveryGeneration;
+      const recoveryFiber = runFork(
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
@@ -1405,16 +1449,22 @@ export const make = Effect.gen(function* () {
             recovering: shouldRecover,
             ...(shouldRecover ? { reloadInMs } : {}),
           });
-          if (!shouldRecover) {
+          if (!shouldRecover || recoveryGeneration !== rendererRecoveryGeneration) {
             return;
           }
           rendererRecoveryTimestamps.push(now + reloadInMs);
           yield* Effect.sleep(reloadInMs);
-          if (!window.isDestroyed()) {
+          if (!window.isDestroyed() && recoveryGeneration === rendererRecoveryGeneration) {
+            if (rendererRecoveryFiber === recoveryFiber) {
+              rendererRecoveryFiber = undefined;
+            }
             loadApplication();
           }
         }),
       );
+      if (recoverable && recoveryGeneration === rendererRecoveryGeneration) {
+        rendererRecoveryFiber = recoveryFiber;
+      }
     });
 
     const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];
@@ -1472,6 +1522,7 @@ export const make = Effect.gen(function* () {
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
+      clearRendererRecovery();
       clearBoundsPersist();
       if (remoteRequestHeaderOwner === window) {
         remoteRequestHeaderOwner = null;
@@ -1514,7 +1565,12 @@ export const make = Effect.gen(function* () {
           pendingAppUrl = null;
           return Effect.gen(function* () {
             if (existing.value.isDestroyed()) return;
-            yield* Effect.promise(() => existing.value.loadURL(url));
+            const loadUrl = mainWindowLoaders.get(existing.value);
+            if (loadUrl) {
+              yield* loadUrl(url);
+            } else {
+              yield* Effect.promise(() => existing.value.loadURL(url));
+            }
             if (!existing.value.isDestroyed()) yield* revealMain(existing.value);
           });
         }
