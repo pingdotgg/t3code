@@ -3,6 +3,7 @@ import {
   MessageId,
   NodeId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   TurnItemId,
@@ -48,6 +49,7 @@ function run(
     providerThreadId,
     userMessageId: MessageId.make(`message:${ordinal}`),
     activeAttemptId: RunAttemptId.make(`attempt:${ordinal}`),
+    rootNodeId: NodeId.make(`node:root:${ordinal}`),
     status: "completed",
     ...extra,
   } as OrchestrationV2Run;
@@ -181,6 +183,152 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
       attempts,
     }),
     [],
+  );
+});
+
+// regression: #69004 provider output can consume a note before the turn completes.
+it("uses root provider activity as delivery without losing unconsumed restart notes", () => {
+  const root = run(1, codexThread, { status: "cancelled", restartCancelledBackgroundWork: lost });
+  const fresh = [{ kind: "shell" as const, label: "sleep 600" }];
+  const resumed = run(2, codexThread, {
+    status: "cancelled",
+    restartContinuationOfRunId: root.id,
+    restartCancelledBackgroundWork: fresh,
+  });
+  const later = run(3, codexThread);
+  const resumedTurn = {
+    ...turnFor(resumed),
+    id: ProviderTurnId.make("turn:resumed"),
+    nodeId: resumed.rootNodeId!,
+    status: "cancelled" as const,
+  };
+  const activity = {
+    type: "command_execution",
+    providerTurnId: resumedTurn.id,
+    nodeId: NodeId.make("node:command"),
+    runId: resumed.id,
+    startedAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+    status: "completed",
+  } as OrchestrationV2TurnItem;
+  const attempts = [
+    { id: resumed.activeAttemptId!, runId: resumed.id, rootNodeId: resumed.rootNodeId! },
+  ];
+  const controls = [
+    { name: "root command", item: activity, turn: resumedTurn, delivered: true },
+    {
+      name: "child provider turn",
+      item: activity,
+      turn: { ...resumedTurn, nodeId: NodeId.make("node:child") },
+      delivered: false,
+    },
+    {
+      name: "other turn",
+      item: { ...activity, providerTurnId: ProviderTurnId.make("turn:old") },
+      turn: resumedTurn,
+      delivered: false,
+    },
+    {
+      name: "unstarted item",
+      item: { ...activity, startedAt: null },
+      turn: resumedTurn,
+      delivered: false,
+    },
+    {
+      name: "server notice",
+      item: { ...activity, type: "system_notice" },
+      turn: resumedTurn,
+      delivered: false,
+    },
+    {
+      name: "empty output",
+      item: { ...activity, type: "assistant_message", text: " " },
+      turn: resumedTurn,
+      delivered: false,
+    },
+    {
+      name: "async output",
+      item: {
+        ...activity,
+        type: "assistant_message",
+        text: "background result",
+        delivery: "async",
+      },
+      turn: resumedTurn,
+      delivered: false,
+    },
+    {
+      name: "assistant output",
+      item: { ...activity, type: "assistant_message", text: "I stopped the server." },
+      turn: resumedTurn,
+      delivered: true,
+    },
+    {
+      name: "dropped prompt",
+      item: activity,
+      turn: { ...resumedTurn, promptDropped: true as const },
+      delivered: false,
+    },
+    {
+      name: "deferred context",
+      item: activity,
+      turn: { ...resumedTurn, contextDeferred: true as const },
+      delivered: false,
+    },
+    {
+      name: "completed dropped prompt",
+      item: activity,
+      turn: { ...resumedTurn, status: "completed" as const, promptDropped: true as const },
+      delivered: false,
+    },
+    {
+      name: "completed deferred context",
+      item: activity,
+      turn: { ...resumedTurn, status: "completed" as const, contextDeferred: true as const },
+      delivered: false,
+    },
+  ];
+  for (const { name, item, turn, delivered } of controls) {
+    const turns = [{ ...turnFor(root), status: "cancelled" as const }, turn];
+    const items = [item as OrchestrationV2TurnItem];
+    assert.deepEqual(
+      restartContinuationNote(resumed, [root, resumed], turns, attempts, items).work,
+      delivered ? fresh : [...lost, ...fresh],
+      name,
+    );
+    assert.deepEqual(
+      pendingRestartCancelledBackgroundWork({
+        runs: [root, resumed, later],
+        providerTurns: turns,
+        attempts,
+        turnItems: items,
+        run: later,
+        compactionMessageIds: () => new Set(),
+      }),
+      delivered ? fresh : [...lost, ...fresh],
+      name,
+    );
+  }
+  // A replacement attempt does not undo delivery by the earlier interrupted attempt.
+  const steered = {
+    ...resumed,
+    activeAttemptId: RunAttemptId.make("attempt:replacement"),
+    rootNodeId: NodeId.make("node:replacement"),
+  };
+  assert.deepEqual(
+    restartContinuationNote(steered, [root, steered], [resumedTurn], attempts, [activity]).work,
+    fresh,
+  );
+  // Compactions do not deliver the earlier note on a later ordinary prompt.
+  assert.deepEqual(
+    pendingRestartCancelledBackgroundWork({
+      runs: [root, resumed, later],
+      providerTurns: [resumedTurn],
+      attempts,
+      turnItems: [activity],
+      run: later,
+      compactionMessageIds: () => new Set([resumed.userMessageId]),
+    }),
+    [...lost, ...fresh],
   );
 });
 

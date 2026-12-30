@@ -125,6 +125,8 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
+  restartNoteActivityRunIds,
+  RESTART_NOTE_ACTIVITY_TYPES,
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
@@ -2288,21 +2290,50 @@ export const layer: Layer.Layer<
           }
         }
       }
-      // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
-      const noteContinuation = isRestartNoteContinuation(
+      // Most threads owe no restart note; avoid loading historical output for those starts.
+      const compactionMessageIds = () => commandMessageIds;
+      const noteInput = {
+        runs: projection.runs,
+        providerTurns: projection.providerTurns,
+        attempts: projection.attempts,
+        compactionMessageIds,
+        run,
+      };
+      const pendingRestartWork = pendingRestartCancelledBackgroundWork(noteInput);
+      const pendingNoteContinuation = isRestartNoteContinuation(
         run,
         projection.runs,
         projection.providerTurns,
         projection.attempts,
       );
-      const compactionMessageIds = () => commandMessageIds;
-      const restartCancelledWork = pendingRestartCancelledBackgroundWork({
-        runs: projection.runs,
-        providerTurns: projection.providerTurns,
-        compactionMessageIds,
-        run,
-        attempts: projection.attempts,
-      });
+      const activityRunIds =
+        pendingNoteContinuation || pendingRestartWork.length > 0
+          ? restartNoteActivityRunIds(projection.runs)
+          : [];
+      const restartNoteActivity =
+        activityRunIds.length === 0
+          ? []
+          : (yield* projectionStore.getThreadRecords(projection.thread.id, ["turnItems"], {
+              turnItemRunIds: activityRunIds,
+              turnItemTypes: RESTART_NOTE_ACTIVITY_TYPES,
+            })).turnItems;
+      const noteContinuation =
+        restartNoteActivity.length === 0
+          ? pendingNoteContinuation
+          : isRestartNoteContinuation(
+              run,
+              projection.runs,
+              projection.providerTurns,
+              projection.attempts,
+              restartNoteActivity,
+            );
+      const restartCancelledWork =
+        restartNoteActivity.length === 0
+          ? pendingRestartWork
+          : pendingRestartCancelledBackgroundWork({
+              ...noteInput,
+              turnItems: restartNoteActivity,
+            });
       // The turn start context omits settled tasks, so read them only after a Stop disposed some.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);

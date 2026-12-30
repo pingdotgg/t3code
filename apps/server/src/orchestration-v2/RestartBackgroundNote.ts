@@ -23,7 +23,8 @@ import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
-type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId"> &
+  Partial<Pick<OrchestrationV2RunAttempt, "rootNodeId">>;
 
 const MAX_LABEL_LENGTH = 160;
 
@@ -837,49 +838,134 @@ export function isRestartContinuationSource(
     : source.status === "cancelled";
 }
 
+// Only provider output on the root turn proves that an unfinished prompt was consumed.
+export const RESTART_NOTE_ACTIVITY_TYPES = [
+  "assistant_message",
+  "reasoning",
+  "command_execution",
+  "dynamic_tool",
+  "file_change",
+  "file_search",
+  "web_search",
+  "proposed_plan",
+  "todo_list",
+  "user_input_request",
+  "approval_request",
+] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
+type NoteProviderTurn = Pick<ProviderTurnState, "runAttemptId" | "status" | "promptDropped"> &
+  Partial<Pick<OrchestrationV2ProviderTurn, "id" | "nodeId" | "contextDeferred">>;
+
+/** Runs which could have consumed an earlier note; callers can load just their provider output. */
+export function restartNoteActivityRunIds(runs: ReadonlyArray<OrchestrationV2Run>) {
+  const firstNoteByThread = new Map<string, OrchestrationV2Run>();
+  for (const run of runs) {
+    if (run.providerThreadId === null || !run.restartCancelledBackgroundWork?.length) continue;
+    const first = firstNoteByThread.get(run.providerThreadId);
+    if (first === undefined || runRanAfter(first, run))
+      firstNoteByThread.set(run.providerThreadId, run);
+  }
+  return runs
+    .filter((run) => {
+      if (
+        run.providerThreadId === null ||
+        run.status === "completed" ||
+        run.status === "rolled_back"
+      )
+        return false;
+      const first = firstNoteByThread.get(run.providerThreadId);
+      return first !== undefined && runRanAfter(run, first);
+    })
+    .map((run) => run.id);
+}
+
 /** Built once per call so long threads are read a bounded number of times, not once per run. */
 function continuationLookup(
   runs: ReadonlyArray<OrchestrationV2Run>,
-  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+  providerTurns: ReadonlyArray<NoteProviderTurn>,
   attempts: ReadonlyArray<Attempt>,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> = [],
 ) {
   const runsById = new Map<string, OrchestrationV2Run>();
   for (const run of runs) if (!runsById.has(run.id)) runsById.set(run.id, run);
-  const completedAttempts = new Set<string | null>();
+  const rootsByAttempt = new Map<
+    string,
+    { readonly runId: string; readonly rootNodeId: NodeId | null }
+  >();
+  for (const run of runs)
+    if (run.activeAttemptId !== null)
+      rootsByAttempt.set(run.activeAttemptId, { runId: run.id, rootNodeId: run.rootNodeId });
+  for (const attempt of attempts) {
+    const run = runsById.get(attempt.runId);
+    if (run !== undefined)
+      rootsByAttempt.set(attempt.id, {
+        runId: run.id,
+        rootNodeId:
+          attempt.rootNodeId ?? (run.activeAttemptId === attempt.id ? run.rootNodeId : null),
+      });
+  }
+  const activeTurns = new Map<string, Set<string>>();
+  for (const item of turnItems) {
+    if (
+      item.providerTurnId === null ||
+      item.runId === null ||
+      item.startedAt === null ||
+      !RESTART_NOTE_ACTIVITY_TYPES.some((type) => type === item.type) ||
+      (item.type === "assistant_message" &&
+        (item.delivery === "async" || item.text.trim() === "")) ||
+      (item.type === "reasoning" && item.text.trim() === "")
+    )
+      continue;
+    const activeRuns = activeTurns.get(item.providerTurnId) ?? new Set<string>();
+    activeRuns.add(item.runId);
+    activeTurns.set(item.providerTurnId, activeRuns);
+  }
+  const deliveredAttempts = new Set<string | null>();
   const cancelledAttempts = new Set<string | null>();
   for (const turn of providerTurns) {
-    if (turn.status === "completed") completedAttempts.add(turn.runAttemptId);
-    else if (turn.status === "cancelled") cancelledAttempts.add(turn.runAttemptId);
+    const root = turn.runAttemptId === null ? undefined : rootsByAttempt.get(turn.runAttemptId);
+    if (
+      isDeliveredProviderTurn(turn) &&
+      turn.contextDeferred !== true &&
+      (turn.status === "completed" ||
+        (root !== undefined &&
+          turn.id !== undefined &&
+          turn.nodeId === root.rootNodeId &&
+          activeTurns.get(turn.id)?.has(root.runId) === true))
+    )
+      deliveredAttempts.add(turn.runAttemptId);
+    if (turn.status === "cancelled") cancelledAttempts.add(turn.runAttemptId);
   }
-  const completedRuns = new Set<string>();
+  const deliveredRuns = new Set<string>();
   for (const attempt of attempts)
-    if (completedAttempts.has(attempt.id)) completedRuns.add(attempt.runId);
-  return { runsById, completedAttempts, cancelledAttempts, completedRuns };
+    if (deliveredAttempts.has(attempt.id)) deliveredRuns.add(attempt.runId);
+  return { runsById, deliveredAttempts, cancelledAttempts, deliveredRuns };
 }
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/** Running alone is not delivery; a completed turn or root provider output proves consumption. */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
-  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+  providerTurns: ReadonlyArray<NoteProviderTurn>,
   attempts: ReadonlyArray<Attempt>,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> = [],
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
-  return continuationNote(source, continuationLookup(runs, providerTurns, attempts));
+  return continuationNote(source, continuationLookup(runs, providerTurns, attempts, turnItems));
 }
 
 function continuationNote(
   source: OrchestrationV2Run,
-  { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
+  { runsById, deliveredAttempts, cancelledAttempts, deliveredRuns }: ContinuationLookup,
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
   const work = [current.restartCancelledBackgroundWork ?? []];
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
-    !completedRuns.has(current.id) &&
-    !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
+    !deliveredRuns.has(current.id) &&
+    !(current.activeAttemptId !== null && deliveredAttempts.has(current.activeAttemptId))
   ) {
     const previous = runsById.get(current.restartContinuationOfRunId);
     if (previous === undefined || visited.has(previous.id)) break;
@@ -896,12 +982,13 @@ function continuationNote(
 export function isRestartNoteContinuation(
   run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">,
   runs: ReadonlyArray<OrchestrationV2Run>,
-  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+  providerTurns: ReadonlyArray<NoteProviderTurn>,
   attempts: ReadonlyArray<Attempt>,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> = [],
 ): boolean {
   return (
     run.restartContinuationOfRunId !== undefined &&
-    isNoteContinuation(run, continuationLookup(runs, providerTurns, attempts))
+    isNoteContinuation(run, continuationLookup(runs, providerTurns, attempts, turnItems))
   );
 }
 
@@ -916,10 +1003,12 @@ function isNoteContinuation(
   return source !== undefined && continuationNote(source, lookup).work.length > 0;
 }
 
-/** Derive delivery from later completed turns on the same provider thread, excluding compactions, resumes, and rolled-back runs. */
+/** Derive delivery on the same provider thread, excluding compactions, resumes, and rolled-back runs. */
 export function pendingRestartCancelledBackgroundWork(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
-  readonly providerTurns: ReadonlyArray<ProviderTurnState>;
+  readonly providerTurns: ReadonlyArray<
+    NoteProviderTurn & Pick<ProviderTurnState, "providerThreadId">
+  >;
   /** Called only when an earlier run on the provider thread carries restart-note work. */
   readonly compactionMessageIds: () => ReadonlySet<string>;
   readonly run: Pick<
@@ -934,6 +1023,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
   >;
 
   readonly attempts: ReadonlyArray<Attempt>;
+  readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
 }): ReadonlyArray<Work> {
   if (input.run.providerThreadId === null || input.run.restartContinuationOfRunId !== undefined)
     return [];
@@ -948,9 +1038,19 @@ export function pendingRestartCancelledBackgroundWork(input: {
   const compactionMessageIds = input.compactionMessageIds();
   const isCompaction = (run: typeof input.run) => compactionMessageIds.has(run.userMessageId);
   if (isCompaction(input.run)) return [];
+  const lookup = continuationLookup(
+    input.runs,
+    input.providerTurns,
+    input.attempts,
+    input.turnItems,
+  );
   const deliveredAttemptIds = new Set(
     input.providerTurns
-      .filter((turn) => turn.providerThreadId === providerThreadId && turn.status === "completed")
+      .filter(
+        (turn) =>
+          turn.providerThreadId === providerThreadId &&
+          lookup.deliveredAttempts.has(turn.runAttemptId),
+      )
       .map((turn) => turn.runAttemptId),
   );
   // Earlier attempts may already have delivered the note; a steer's replacement attempt must not repeat it.
@@ -964,7 +1064,6 @@ export function pendingRestartCancelledBackgroundWork(input: {
   const deliveredRunIds = new Set<string>();
   for (const attempt of input.attempts)
     if (deliveredAttemptIds.has(attempt.id)) deliveredRunIds.add(attempt.runId);
-  let lookup: ContinuationLookup | undefined;
   // runRanAfter is a total order, so a source precedes some prompted run iff it precedes the latest one.
   let latestPrompted: OrchestrationV2Run | undefined;
   for (const candidate of sameThread) {
@@ -975,10 +1074,7 @@ export function pendingRestartCancelledBackgroundWork(input: {
       (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
-        isNoteContinuation(
-          candidate,
-          (lookup ??= continuationLookup(input.runs, input.providerTurns, input.attempts)),
-        )) &&
+        isNoteContinuation(candidate, lookup)) &&
       (latestPrompted === undefined || runRanAfter(candidate, latestPrompted))
     )
       latestPrompted = candidate;

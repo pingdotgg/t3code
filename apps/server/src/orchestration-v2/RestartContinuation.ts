@@ -34,6 +34,8 @@ import {
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
+  restartNoteActivityRunIds,
+  RESTART_NOTE_ACTIVITY_TYPES,
 } from "./RestartBackgroundNote.ts";
 
 const CONTINUE_PROMPT =
@@ -294,11 +296,20 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       )
     )
       return yield* skip("prompt-cache-expired");
+    const activityRunIds = restartNoteActivityRunIds(projection.runs);
+    const activity =
+      activityRunIds.length === 0
+        ? []
+        : (yield* threads.getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemRunIds: activityRunIds,
+            turnItemTypes: RESTART_NOTE_ACTIVITY_TYPES,
+          })).turnItems;
     const note = restartContinuationNote(
       source,
       projection.runs,
       projection.providerTurns,
       projection.attempts,
+      activity,
     );
     const noteText =
       note.work.length === 0

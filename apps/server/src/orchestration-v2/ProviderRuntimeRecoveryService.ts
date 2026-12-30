@@ -979,8 +979,12 @@ export const make = Effect.gen(function* () {
               candidate.status === "running" ||
               candidate.status === "waiting"),
         )) {
-          // Cut native subagents do not resume; record them for the continuation to restart.
-          if (run.status === "waiting") recordCancelledBackgroundItem(item);
+          // Include the current command even while its provider turn is still running.
+          if (
+            run.status === "waiting" ||
+            (run.status === "running" && item.type === "command_execution")
+          )
+            recordCancelledBackgroundItem(item);
           else if (item.type === "subagent" && item.origin === "provider_native")
             recordCancelledBackgroundItem(item);
           events.push({

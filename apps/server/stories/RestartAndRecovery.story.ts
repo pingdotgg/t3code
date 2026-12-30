@@ -29,6 +29,86 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  // regression: #69004 a second restart repeated handled work and lost the current command.
+  it.effect.each(["startup", "shutdown"] as const)(
+    "records only the open commands of a running turn on %s",
+    (trigger) => {
+      const thread = Thread.ref(`restart-running-command-${trigger}`);
+      return noContinueStory(
+        Story.runningTurn(thread, "run commands"),
+        Story.emit(
+          Provider.commandItem(thread, {
+            id: "finished-command",
+            command: "echo finished",
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.commandItem(thread, { id: "open-command", command: "sleep 600" })),
+        Story.reconcile(trigger),
+        Story.projection(thread, (p) => {
+          assert.equal(p.turnItems.find((item) => item.id === "open-command")?.status, "cancelled");
+          assert.deepEqual(
+            p.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.label),
+            ["sleep 600"],
+          );
+        }),
+        Story.reconcile("startup"),
+        Story.runs(thread, ["cancelled"]),
+        Story.projection(thread, (p) => {
+          assert.lengthOf(p.runs[0]?.restartCancelledBackgroundWork ?? [], 1);
+        }),
+      );
+    },
+  );
+
+  it.effect("replaces a delivered restart note with the newly interrupted command", () => {
+    const thread = Thread.ref("restart-current-command");
+    return autoContinueStory(
+      Story.runningTurn(thread, "start old-background"),
+      Story.emit(
+        Provider.backgroundTasks(thread, [
+          {
+            taskId: "old-background",
+            kind: "command",
+            description: "old-background",
+            awaited: true,
+          },
+        ]),
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /old-background/),
+      Story.emit(Provider.backgroundTasks(thread, [])),
+      Story.emit(
+        Provider.commandItem(thread, {
+          id: "old-restarted",
+          command: "old-background",
+          status: "completed",
+        }),
+      ),
+      Story.emit(Provider.commandItem(thread, { id: "new-command", command: "sleep 600" })),
+      Story.advance("1 second"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /- shell: sleep 600/),
+      Story.projection(thread, (p) => {
+        const text = p.messages.at(-1)?.text ?? "";
+        assert.notInclude(text, "- shell: old-background");
+        assert.include(text, "Before you repeat one that changes state");
+      }),
+      // No provider activity yet: another restart must retain this undelivered note once.
+      Story.advance("1 second"),
+      Story.reconcile("startup"),
+      Story.turnStarts(thread, /- shell: sleep 600/),
+      Story.projection(thread, (p) => {
+        const text = p.messages.at(-1)?.text ?? "";
+        assert.notInclude(text, "- shell: old-background");
+        assert.equal(text.split("- shell: sleep 600").length - 1, 1);
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "cancelled", "cancelled", "completed"]),
+    );
+  });
+
   // regression: #63041 the scheduled retry was refused because the dropped turn had ended
   it.effect(
     "starts a continuation again after its provider turn failed with a dropped prompt",
