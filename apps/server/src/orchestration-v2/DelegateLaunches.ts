@@ -868,14 +868,14 @@ const make = Effect.gen(function* () {
           if (pressure.blockedUntil > now) return false;
           if (request.newLaunch) {
             // Launches held up since their openings, such as by one checkout, can arrive together.
+            // Half the spacing allows for ordinary delay: the last one opening a little late must
+            // not cost this one an opening it is on time for.
             const apart = spacing(pressure.limit);
-            if (pressure.openedAt + apart > now) return false;
-            const opening = launch.launchedAt;
-            const openedAt = now < opening + apart ? opening : now;
+            if (now - pressure.openedAt < apart / 2) return false;
             held.pressure = {
               ...pressure,
-              openedAt,
-              nextAt: Math.max(pressure.nextAt, openedAt + apart),
+              openedAt: now,
+              nextAt: Math.max(pressure.nextAt, now + apart),
             };
           }
         }

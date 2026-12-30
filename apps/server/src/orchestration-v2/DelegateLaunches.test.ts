@@ -301,6 +301,31 @@ describe("DelegateLaunches", () => {
       yield* TestClock.adjust(1);
       yield* Fiber.join(again);
       assert.isTrue(yield* b!.valid);
+
+      // The first of two openings 2 seconds apart is held up for `late`. Is the second let in?
+      const secondOpens = Effect.fnUntraced(function* (
+        first: string,
+        second: string,
+        late: number,
+      ) {
+        const [one, two] = yield* Effect.forEach([first, second], (name) =>
+          launches.acquire(attempt(name), launch(name)).pipe(Effect.forkScoped),
+        );
+        yield* TestClock.adjust(2_000 + late);
+        assert.isTrue(yield* (yield* Fiber.join(one!)).valid);
+        yield* TestClock.adjust(2_000 - late);
+        const admission = yield* Fiber.join(two!);
+        return { admission, opens: yield* admission.valid };
+      });
+      // An ordinary start's delay does not cost the next launch its opening.
+      assert.isTrue((yield* secondOpens("d", "e", 100)).opens);
+      // A longer one does: the first opened only 1 ms ago.
+      const { admission, opens } = yield* secondOpens("f", "g", 1_999);
+      assert.isFalse(opens);
+      assert.deepEqual(yield* refusal(admission.retry), {
+        reason: "capacity",
+        retryAt: at(28_000),
+      });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
