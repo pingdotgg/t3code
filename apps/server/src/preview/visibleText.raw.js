@@ -42,8 +42,9 @@ function visibleText(maxNodes, roles) {
     ];
   }
 
-  function isMasked(style) {
+  function isMasked(element, style) {
     return (
+      element.matches("input[type=password]") ||
       (style.webkitTextSecurity && style.webkitTextSecurity !== "none") ||
       /text-security/i.test(style.fontFamily)
     );
@@ -64,9 +65,11 @@ function visibleText(maxNodes, roles) {
       if (!maskedLabels.has(label))
         maskedLabels.set(
           label,
-          [label, ...label.querySelectorAll("*")].some((el) => isMasked(getComputedStyle(el))),
+          [label, ...label.querySelectorAll("*")].filter((el) =>
+            isMasked(el, getComputedStyle(el)),
+          ),
         );
-      return maskedLabels.get(label);
+      return maskedLabels.get(label).some((el) => el !== element);
     });
   }
 
@@ -242,7 +245,8 @@ function visibleText(maxNodes, roles) {
     }
     if (node.matches("script,style,noscript,template,head,[aria-hidden=true],[inert]")) return;
     const style = getComputedStyle(node);
-    if (node.matches("input[type=password]") || isMasked(style)) {
+    const password = node.matches("input[type=password]");
+    if ((password && owner) || (!password && isMasked(node, style))) {
       // A control can inherit its accessible name or value from a masked descendant.
       mask(owner);
       return;
@@ -324,6 +328,15 @@ function visibleText(maxNodes, roles) {
         const parent = owner;
         owner = add(node, box, clip);
         if (parent) outer.set(owner, parent);
+        if (password) owner.password = true;
+        if (node.matches("input[type=number],input[type=range],[role=slider],[role=spinbutton]")) {
+          const hasBound = (attr, aria) => {
+            const raw = node.getAttribute(aria) ?? node.getAttribute(attr);
+            return raw !== null && raw.trim() !== "" && Number.isFinite(Number(raw));
+          };
+          owner.hasMin = node.matches("input[type=range]") || hasBound("min", "aria-valuemin");
+          owner.hasMax = node.matches("input[type=range]") || hasBound("max", "aria-valuemax");
+        }
         owner.button = node.matches("button,[role=button]");
         const link = node.closest("a[href],[role=link]");
         owner.labelledLink = !!link?.matches("[aria-label],[aria-labelledby]");

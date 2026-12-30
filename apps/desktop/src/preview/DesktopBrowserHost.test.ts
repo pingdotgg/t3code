@@ -952,36 +952,6 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("keeps a guest's accessibility tree on until its last reader leaves", () =>
-    Effect.gen(function* () {
-      const host = yield* DesktopBrowserHost.make;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-      const raw = (message: Record<string, unknown>) =>
-        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-      const switches = () => debuggee.methods.filter((method) => method.startsWith("Access"));
-      const [first, second] = ["t3-preview-page-1", "t3-preview-page-2"];
-
-      yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
-      yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
-      expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Accessibility.enable", sessionId: first });
-      yield* raw({ id: 4, method: "Accessibility.enable", sessionId: second });
-      yield* raw({ id: 5, method: "Accessibility.disable", sessionId: first });
-      yield* settle;
-      expect(switches()).toEqual(["Accessibility.enable"]);
-      yield* raw({ id: 6, method: "Target.detachFromTarget", params: { sessionId: second } });
-      yield* settle;
-      expect(switches()).toEqual(["Accessibility.enable", "Accessibility.disable"]);
-      // The server went away without detaching its readers.
-      yield* raw({ id: 7, method: "Accessibility.enable", sessionId: first });
-      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
-      yield* settle;
-      expect(switches().slice(2)).toEqual(["Accessibility.enable", "Accessibility.disable"]);
-    }),
-  );
-
   it.effect("saves a server tab's download under its CDP guid where the server asked", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

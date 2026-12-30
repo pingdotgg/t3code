@@ -629,6 +629,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.screenReaderWindowTitle !== DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle
       ? [gt`Screen reader window title`]
       : []),
+    ...(settings.streamedBrowserAccessibility !==
+    DEFAULT_UNIFIED_SETTINGS.streamedBrowserAccessibility
+      ? [gt`Streamed browser accessibility`]
+      : []),
     ...(settings.responseStreamingMode !== DEFAULT_UNIFIED_SETTINGS.responseStreamingMode
       ? [gt`Response streaming`]
       : []),
@@ -762,6 +766,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
+      streamedBrowserAccessibility: DEFAULT_UNIFIED_SETTINGS.streamedBrowserAccessibility,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
@@ -1671,6 +1676,7 @@ export function ChatSettingsPanel() {
       <SettingsSection {...subsection("screen-reader")}>
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />
+        <StreamedBrowserAccessibilityRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -1818,6 +1824,39 @@ function ScreenReaderWindowTitleRow() {
           checked={settings.screenReaderWindowTitle}
           onCheckedChange={(checked) => updateSettings({ screenReaderWindowTitle: checked })}
           aria-label={gt`Screen reader window title`}
+        />
+      }
+    />
+  );
+}
+
+function StreamedBrowserAccessibilityRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...setting("streamed-browser-accessibility")}
+      description={gt`Expose text and controls in streamed browser tabs to screen readers and magnifiers. Turn off when unused to avoid scanning pages in the background.`}
+      resetAction={
+        settings.streamedBrowserAccessibility !==
+        DEFAULT_UNIFIED_SETTINGS.streamedBrowserAccessibility ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset streamed browser accessibility to default`}
+            onClick={() =>
+              updateSettings({
+                streamedBrowserAccessibility: DEFAULT_UNIFIED_SETTINGS.streamedBrowserAccessibility,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          checked={settings.streamedBrowserAccessibility}
+          onCheckedChange={(checked) => updateSettings({ streamedBrowserAccessibility: checked })}
+          aria-label={gt`Streamed browser accessibility`}
         />
       }
     />

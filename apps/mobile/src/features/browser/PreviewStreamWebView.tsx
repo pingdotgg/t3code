@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -36,6 +37,7 @@ import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removePickerCacheFiles } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
+import { streamedBrowserAccessibilityAtom } from "../../state/preferences";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
 
@@ -185,6 +187,7 @@ function AuthorizedPreviewStream({
   ...props
 }: Omit<PreviewStreamConfiguration, "labels"> & NativeStreamBridge) {
   const gt = useGT();
+  const streamedBrowserAccessibility = useAtomValue(streamedBrowserAccessibilityAtom);
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
   // Wait for refreshed access, including cookie credentials with unchanged JSON.
@@ -199,6 +202,7 @@ function AuthorizedPreviewStream({
     threadId: props.threadId,
     tabId: props.tabId,
     interactive: props.interactive,
+    accessibility: streamedBrowserAccessibility,
     background: props.background,
     labels: {
       page: gt`Browser page`,

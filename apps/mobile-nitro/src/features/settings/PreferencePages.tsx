@@ -266,6 +266,21 @@ export function ChatScreen() {
           onChange={(streamingHapticsEnabled) => void savePreferences({ streamingHapticsEnabled })}
         />
       </GroupedSection>
+      <GroupedSection title={m(msg("Screen reader"))}>
+        <ToggleRow
+          title={m(msg("Streamed browser accessibility"))}
+          description={m(
+            msg(
+              "Expose text and controls in streamed browser tabs to screen readers and magnifiers. Turn off when unused to avoid scanning pages in the background.",
+            ),
+          )}
+          value={preferences.streamedBrowserAccessibility}
+          disabled={!preferencesLoaded}
+          onChange={(streamedBrowserAccessibility) =>
+            void savePreferences({ streamedBrowserAccessibility })
+          }
+        />
+      </GroupedSection>
     </SettingsPage>
   );
 }

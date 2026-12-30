@@ -203,6 +203,8 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
+  /** Unset means off; on, streamed browser tabs expose visible text and controls to assistive tech. */
+  readonly streamedBrowserAccessibility?: boolean;
   readonly threadSwipes?: ThreadSwipePreferences;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -333,6 +335,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     openThreadsAtLastUserMessage?: boolean;
+    streamedBrowserAccessibility?: boolean;
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
@@ -531,6 +534,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.openThreadsAtLastUserMessage === "boolean") {
     preferences.openThreadsAtLastUserMessage = parsed.openThreadsAtLastUserMessage;
+  }
+  if (typeof parsed.streamedBrowserAccessibility === "boolean") {
+    preferences.streamedBrowserAccessibility = parsed.streamedBrowserAccessibility;
   }
   if (isThreadSwipePreferences(parsed.threadSwipes)) {
     preferences.threadSwipes = parsed.threadSwipes;

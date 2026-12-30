@@ -107,11 +107,10 @@ const mutations = [
 ];
 
 it.effect.each([
-  { hasOperateScope: false, interactive: true, subscribe: true },
-  { hasOperateScope: true, interactive: true, subscribe: true },
-  { hasOperateScope: true, interactive: true, subscribe: false },
-  { hasOperateScope: true, interactive: false, subscribe: true },
-])("gates text and input (%s)", ({ hasOperateScope, interactive, subscribe }) =>
+  { hasOperateScope: false, interactive: true },
+  { hasOperateScope: true, interactive: true },
+  { hasOperateScope: true, interactive: false },
+])("streams frames and acks while gating page mutations (%s)", ({ hasOperateScope, interactive }) =>
   Effect.gen(function* () {
     const canOperate = hasOperateScope && interactive;
     const scopes = hasOperateScope
@@ -123,14 +122,7 @@ it.effect.each([
     const frame = new Uint8Array([255, 216, 255, 217]);
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
-    const page = { width: 1280, height: 800, nodes: [] };
-    const newest = { ...page, width: 1000 };
-    yield* Queue.offer(output, { _tag: "accessibility", page });
     yield* Queue.offerAll(output, [
-      { _tag: "accessibility", page: { ...page, width: 1200 } },
-      { _tag: "accessibility", page: "moving" },
-      { _tag: "accessibility", page: { ...page, width: 1100 } },
-      { _tag: "accessibility", page: newest },
       { _tag: "frame", data: frame, ack: Effect.void },
       { _tag: "frame", data: frame, ack: Effect.void },
     ]);
@@ -166,7 +158,7 @@ it.effect.each([
     const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
     const { ticket } = yield* issueMediaTicket(auth, scopes);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}${subscribe ? "&accessibility=1" : ""}`;
+    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => new WebSocket(`${origin}${resource}`)),
@@ -186,8 +178,6 @@ it.effect.each([
       if (data.byteLength === 0) return socket.send(JSON.stringify({ type: "ack" }));
       frames.push(data);
       if (frames.length === 2) return received.resolve();
-      // The clear is immediate. Of the snapshots waiting for this ack only the newest survives.
-      socket.send(JSON.stringify({ type: "accessibilityAck" }));
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
       socket.send(JSON.stringify({ type: "ack" }));
@@ -200,13 +190,6 @@ it.effect.each([
     expect(viewports).toEqual([
       { type: "frameCapSupported" },
       { type: "viewport", width: 1280, height: 800 },
-      ...(canOperate && subscribe
-        ? [
-            { type: "accessibility", page },
-            { type: "accessibility", page: "moving" },
-            { type: "accessibility", page: newest },
-          ]
-        : []),
     ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([
@@ -217,7 +200,6 @@ it.effect.each([
         maxHeight: 800,
         quality: 70,
         canOperate,
-        ...(canOperate && subscribe ? { accessibility: true } : {}),
       },
     ]);
   }),

@@ -140,7 +140,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     post({ type: "status", status });
   };
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
-  const reader = interactive ? createPreviewAccessibility(canvas, input, send) : null;
+  const reader =
+    interactive && configuration.accessibility
+      ? createPreviewAccessibility(canvas, input, send)
+      : null;
   const painter = createPreviewFramePainter(canvas, () => {
     reader?.painted();
     if (!streaming && !stopped) reportStatus("streaming");

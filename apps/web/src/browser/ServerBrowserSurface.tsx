@@ -43,6 +43,7 @@ import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/
 import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
@@ -231,6 +232,9 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const streamedBrowserAccessibility = useClientSettings(
+    (settings) => settings.streamedBrowserAccessibility,
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -549,9 +553,10 @@ export function ServerBrowserSurface(props: {
     )
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    const reader = inputRef.current
-      ? createPreviewAccessibility(canvas, inputRef.current, (message) => client.send(message))
-      : null;
+    const reader =
+      streamedBrowserAccessibility && inputRef.current
+        ? createPreviewAccessibility(canvas, inputRef.current, (message) => client.send(message))
+        : null;
     const painter = createPreviewFramePainter(canvas, () => {
       reader?.painted();
       if (hasFrameRef.current) return;
@@ -685,6 +690,7 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
+    streamedBrowserAccessibility,
     tabId,
     threadId,
     unavailable,

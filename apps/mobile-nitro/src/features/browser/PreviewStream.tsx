@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
@@ -22,6 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -148,6 +150,7 @@ function AuthorizedPreviewStream(
   },
 ) {
   const m = useMessages();
+  const streamedBrowserAccessibility = useAtomValue(preferencesAtom).streamedBrowserAccessibility;
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
   // Wait for refreshed access, including cookie credentials with unchanged JSON.
@@ -162,6 +165,7 @@ function AuthorizedPreviewStream(
     threadId: props.threadId,
     tabId: props.tabId,
     interactive: props.interactive,
+    accessibility: streamedBrowserAccessibility,
     background: props.background,
     labels: {
       page: m(msg("Browser page")),

@@ -22,6 +22,9 @@ interface Geometry {
   readonly lines: PreviewAccessibleNode["lines"];
   readonly nested?: boolean;
   readonly masked?: boolean;
+  readonly password?: boolean;
+  readonly hasMin?: boolean;
+  readonly hasMax?: boolean;
   readonly floating?: boolean;
   /** Loose page text rather than a control, heading or image. */
   readonly plain?: boolean;
@@ -32,7 +35,7 @@ interface Geometry {
 const readNode = async (
   session: CDPSession,
   objectId: string,
-  { box, lines, nested, masked, floating, plain, labelledLink }: Geometry,
+  { box, lines, nested, masked, password, hasMin, hasMax, floating, plain, labelledLink }: Geometry,
 ): Promise<PreviewAccessibleNode | null> => {
   if (masked) return null;
   if (plain) {
@@ -90,10 +93,14 @@ const readNode = async (
       ? Number(raw)
       : NaN;
   const now = number(value);
-  const min = number(property("valuemin"));
-  const max = number(property("valuemax"));
+  // Chromium fills omitted valuemin/valuemax with 0, so only read bounds present on the element.
+  const min = hasMin ? number(property("valuemin")) : NaN;
+  const max = hasMax ? number(property("valuemax")) : NaN;
+  const validRange = !Number.isFinite(min) || !Number.isFinite(max) || max > min;
+  // Password fields expose their accessible label and box so assistive tech can find them,
+  // but never read or transmit their value.
   const label =
-    field && (typeof value === "string" || typeof value === "number") && String(value)
+    !password && field && (typeof value === "string" || typeof value === "number") && String(value)
       ? String(value).slice(0, 2048)
       : name;
   // An unnamed control is still something to find and operate.
@@ -118,19 +125,20 @@ const readNode = async (
     ...(property("disabled") === true ? { disabled: true } : {}),
     ...(property("focused") === true ? { focused: true } : {}),
     ...(Number.isFinite(now) ? { value: now } : {}),
-    // Chromium reports 0 to 0 for a field without bounds.
-    ...(Number.isFinite(max - min) && max > min ? { min, max } : {}),
+    ...(validRange && Number.isFinite(min) ? { min } : {}),
+    ...(validRange && Number.isFinite(max) ? { max } : {}),
     lines: useBox ? [[...box, label.replace(/[\r\n]+/g, " ")]] : lines,
   };
 };
 
 let reads = 0;
 
-// Keep remote DOM handles in this viewer's CDP session. No Playwright aria-ref or focus changes.
-export async function readPreviewAccessibility(
-  session: CDPSession,
-  current = () => true,
-): Promise<PreviewAccessibility | null> {
+interface IsolatedWorldCache {
+  executionContextId: number | undefined;
+}
+
+async function resolveWorld(session: CDPSession, cache?: IsolatedWorldCache): Promise<number> {
+  if (cache?.executionContextId !== undefined) return cache.executionContextId;
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
@@ -138,10 +146,21 @@ export async function readPreviewAccessibility(
   });
   // Without Runtime.enable, a binding reaches only the worlds that exist when it is added.
   await session.send("Runtime.addBinding", { name: SCROLL_BINDING, executionContextName: WORLD });
+  if (cache) cache.executionContextId = executionContextId;
+  return executionContextId;
+}
+
+// Keep remote DOM handles in this viewer's CDP session. No Playwright aria-ref or focus changes.
+async function readPreviewAccessibility(
+  session: CDPSession,
+  current = () => true,
+  world?: IsolatedWorldCache,
+): Promise<PreviewAccessibility | null> {
   // Viewers of a desktop tab share its debugger, so releasing a group must free only this read's.
   const objectGroup = `t3-preview-visible-${++reads}`;
-  try {
-    const { result } = await session.send("Runtime.callFunctionOn", {
+  const invoke = async () => {
+    const executionContextId = await resolveWorld(session, world);
+    return session.send("Runtime.callFunctionOn", {
       executionContextId,
       objectGroup,
       functionDeclaration: visibleText,
@@ -150,7 +169,17 @@ export async function readPreviewAccessibility(
         { value: PreviewAccessibleRole.literals },
       ],
     });
-    const objectId = result.objectId;
+  };
+  try {
+    let response;
+    try {
+      response = await invoke();
+    } catch (error) {
+      if (world?.executionContextId === undefined) throw error;
+      world.executionContextId = undefined;
+      response = await invoke();
+    }
+    const objectId = response.result.objectId;
     if (!objectId) return null;
     const [elements, layout] = await Promise.all([
       session.send("Runtime.getProperties", { objectId, ownProperties: true }),
@@ -211,6 +240,7 @@ export function watchPreviewAccessibility(
   let failed = false;
   let cost = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const world: IsolatedWorldCache = { executionContextId: undefined };
   function schedule() {
     if (!active || blocked) return;
     dirty = true;
@@ -232,9 +262,14 @@ export function watchPreviewAccessibility(
     settling = false;
     // Navigation can destroy a context mid-read. Never keep stale labels on the new page.
     const started = performance.now();
-    const snapshot = await readPreviewAccessibility(session, () => before === generation).catch(
-      () => null,
-    );
+    const snapshot = await readPreviewAccessibility(
+      session,
+      () => before === generation,
+      world,
+    ).catch(() => {
+      world.executionContextId = undefined;
+      return null;
+    });
     cost = Math.min(500, performance.now() - started);
     if (before === generation) {
       const key = JSON.stringify(snapshot);
@@ -261,6 +296,7 @@ export function watchPreviewAccessibility(
   // that would lose a screen reader's place.
   function navigate({ frame }: { frame: { parentId?: string } }) {
     if (frame.parentId || !active) return;
+    world.executionContextId = undefined;
     invalidate();
     offset = undefined;
     moving = settling = false;
@@ -319,6 +355,7 @@ export function watchPreviewAccessibility(
     },
     stop() {
       active = false;
+      world.executionContextId = undefined;
       invalidate();
       session.off("Accessibility.nodesUpdated", schedule);
       session.off("Page.frameNavigated", navigate);
