@@ -2022,8 +2022,8 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
         const BOOL widthChanged = segment.frame.size.width != frame.size.width;
         segment.frame = frame;
         // The viewport updates below run before a quote's own layout pass, so its texts would be laid
-        // out at their old width first. EnrichedMarkdown.mm does the same.
-        if (widthChanged && [segment isKindOfClass:[ENRMContainerNodeView class]]) {
+        // out at their old width first. A pending sync lays the quote out itself.
+        if (widthChanged && !_needsSegmentViewportSync && [segment isKindOfClass:[ENRMContainerNodeView class]]) {
           [(ENRMContainerNodeView *)segment frameChildren];
         }
       } else if (_needsSegmentViewportSync) {
