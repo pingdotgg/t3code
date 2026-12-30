@@ -262,7 +262,7 @@ function AudioChip(props: AudioPreviewProps) {
             type="range"
             aria-label={gt`Recording playback position`}
             max={total}
-            step={0.01}
+            step="any"
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
