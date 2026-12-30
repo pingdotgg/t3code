@@ -4,9 +4,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
-import { checkDatabaseFile } from "./Migrations.ts";
+import { checkDatabaseFile, SQLITE_FULL } from "./Migrations.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
@@ -14,6 +15,13 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
   { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
+    if (
+      this.cause instanceof Error &&
+      "errcode" in this.cause &&
+      this.cause.errcode === SQLITE_FULL
+    ) {
+      return databaseDiskFullMessage(this.destinationPath);
+    }
     return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.`;
   }
 }
