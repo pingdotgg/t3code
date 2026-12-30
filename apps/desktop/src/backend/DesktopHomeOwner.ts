@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -46,26 +47,28 @@ const isProcessAlive = (pid: number): boolean => {
  * Whether a server holds the T3 home's ownership lock (an exclusive transaction on
  * `server-owner.sqlite`). A read-only read is refused with SQLITE_BUSY only while it is held.
  */
-const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(function* () {
-  const path = yield* Path.Path;
-  const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
-  const lockPath = path.join(stateDir, "server-owner.sqlite");
-  return yield* Effect.sync(() => {
-    try {
-      const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
+export const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(
+  function* () {
+    const path = yield* Path.Path;
+    const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+    const lockPath = path.join(stateDir, "server-owner.sqlite");
+    return yield* Effect.sync(() => {
       try {
-        db.exec("PRAGMA busy_timeout = 0");
-        db.prepare("SELECT count(*) FROM sqlite_master").get();
-        return false;
-      } finally {
-        db.close();
+        const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
+        try {
+          db.exec("PRAGMA busy_timeout = 0");
+          db.prepare("SELECT count(*) FROM sqlite_master").get();
+          return false;
+        } finally {
+          db.close();
+        }
+      } catch (cause) {
+        // Anything but SQLITE_BUSY (a missing file included) leaves the decision to the backend.
+        return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
       }
-    } catch (cause) {
-      // Anything but SQLITE_BUSY (a missing file included) leaves the decision to the backend.
-      return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
-    }
-  });
-});
+    });
+  },
+);
 
 // A quitting app's backend holds the lock until it exits, which can outlast the relaunch of an update.
 const HOME_OWNERSHIP_RELEASE_GRACE = Duration.sum(BACKEND_QUIT_STOP_TIMEOUT, Duration.seconds(3));
@@ -96,6 +99,26 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   return Option.flatMap(raw, decodeHomeOwner).pipe(
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
+});
+
+/**
+ * The live owner once it has recorded itself. A starting server takes the lock first and writes its
+ * record only when it serves HTTP, so a missing record under a held lock is given the grace to appear.
+ */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
+  const deadline =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  while (true) {
+    const owner = yield* readLiveHomeOwner();
+    if (
+      Option.isSome(owner) ||
+      (yield* Clock.currentTimeMillis) >= deadline ||
+      !(yield* isHomeOwnershipLocked())
+    ) {
+      return owner;
+    }
+    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+  }
 });
 
 const SSH_LAUNCH_LOCK_WAIT = Duration.seconds(10);
@@ -265,3 +288,19 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: strin
     },
   });
 };
+
+export const TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE = 0;
+
+/** Offers to open without a local server while the background service owns this T3 home. */
+export const serviceOwnedHomePrompt = (): Electron.MessageBoxOptions => ({
+  type: "warning",
+  message: m(msg("Turn off local environment?")),
+  detail: m(
+    msg(
+      "The background service is already running, so T3 Code can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
+    ),
+  ),
+  buttons: [m(msg("Turn off and open")), m(msg({ context: "button, quits the app" })`Quit`)],
+  defaultId: TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE,
+  cancelId: 1,
+});

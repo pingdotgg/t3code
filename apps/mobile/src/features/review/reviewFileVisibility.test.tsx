@@ -49,6 +49,7 @@ function visibility(
         sectionFiles: section,
         cachedExpandedFileIds: stored.expanded,
         cachedViewedFileIds: stored.viewed,
+        startsFolded: false,
       }),
     );
     return null;

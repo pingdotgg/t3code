@@ -24,6 +24,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -54,6 +55,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
+        Effect.andThen(WorkflowStepMessageMigration),
       ),
     );
     return yield* Effect.provide(
@@ -424,6 +426,8 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
       const selected = yield* store.mailNext([address]);
       assert.equal(selected?.signalId, "first");
       yield* TestClock.adjust(elapsed);
+      // A signal passed over by this wait may have expired since the last lookup.
+      assert.equal((yield* store.mailNext([address], new Set(["first"])))?.signalId, "second");
       const live = elapsed < 1000;
       assert.deepStrictEqual(
         {
@@ -656,6 +660,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
+        listQuestionPage: store.runsWhere({ kind: "review", before: "r2", limit: 1 }),
         counts: store.counts,
         unfinished: store.unfinished,
         untold: store.untold,

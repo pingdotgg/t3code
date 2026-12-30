@@ -144,42 +144,27 @@ describe("getLocalVoiceTranscriber", () => {
     expect(dictation.deleted).toEqual(["file:///voice.m4a"]);
   });
 
-  it.each(["cancel"] as const)(
-    "discards early audio without a late commit after %s",
-    async (ending) => {
-      const nativePrepare = Promise.withResolvers<string | null>();
-      mocks.prepare.mockReturnValue(nativePrepare.promise);
-      const dictation = createDictation();
-      await dictation.controller.start();
+  it("discards early audio without a late commit after cancel", async () => {
+    const nativePrepare = Promise.withResolvers<string | null>();
+    mocks.prepare.mockReturnValue(nativePrepare.promise);
+    const dictation = createDictation();
+    await dictation.controller.start();
 
-      let finishing: Promise<void> | undefined;
-      const cancelled = ending === "cancel" || ending === "cancel after stop";
-      if (ending.endsWith("after stop")) finishing = dictation.controller.stop();
-      if (cancelled) {
-        dictation.controller.cancel();
-      } else {
-        nativePrepare.reject(Object.assign(new Error("download failed"), { code: "Network" }));
-      }
-      await finishing;
-      await dictation.ended;
+    dictation.controller.cancel();
+    await dictation.ended;
 
-      const next = createDictation();
-      mocks.prepare.mockResolvedValue("sv-SE");
-      await next.controller.start();
-      expect(next.controller.currentState.phase).toBe("recording");
-      expect(dictation.deleted).toEqual(["file:///voice.m4a"]);
-      expect(mocks.transcribe).not.toHaveBeenCalled();
-      await next.controller.stop();
-      expect(next.commits).toEqual(["Hej världen."]);
-      nativePrepare.resolve("sv-SE");
+    const next = createDictation();
+    mocks.prepare.mockResolvedValue("sv-SE");
+    await next.controller.start();
+    expect(next.controller.currentState.phase).toBe("recording");
+    expect(dictation.deleted).toEqual(["file:///voice.m4a"]);
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+    await next.controller.stop();
+    expect(next.commits).toEqual(["Hej världen."]);
+    nativePrepare.resolve("sv-SE");
 
-      expect(dictation.commits).toEqual([]);
-      expect(dictation.recorder.stop).toHaveBeenCalled();
-      expect(dictation.controller.currentState).toMatchObject(
-        cancelled
-          ? { phase: "idle" }
-          : { phase: "error", error: "Voice transcription could not prepare this language." },
-      );
-    },
-  );
+    expect(dictation.commits).toEqual([]);
+    expect(dictation.recorder.stop).toHaveBeenCalled();
+    expect(dictation.controller.currentState).toMatchObject({ phase: "idle" });
+  });
 });
