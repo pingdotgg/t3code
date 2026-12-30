@@ -50,7 +50,7 @@ import {
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
+import { antigravitySessionMode, antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -312,15 +312,12 @@ const RUNTIME_MODES_WITHOUT_AUTO = [
   "full-access",
 ] as const;
 
-function antigravityRuntimeModes(
-  sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
-): ReadonlyArray<RuntimeMode> | undefined {
-  return parseSessionModeState(sessionSetupResult)?.availableModes.some(
-    (mode) => mode.id === "auto",
-  )
-    ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
-    : undefined;
-}
+const RUNTIME_MODES_WITH_AUTO = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
 
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
   settings: AntigravitySettings,
@@ -523,21 +520,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
-    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
-      if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
+    const changed = yield* SubscriptionRef.modifySome(metadata, (state) => {
+      if (state.draft.usageLimits?.needsUsageAccess) return [false, Option.none()] as const;
       // The address is read with usage access, so it goes with it.
-      const { email: _email, ...auth } = state.draft.auth;
+      const { email, ...auth } = state.draft.auth;
+      const supportedRuntimeModes =
+        email === undefined || email.toLowerCase() === state.runtimeModesEmail
+          ? state.draft.supportedRuntimeModes
+          : RUNTIME_MODES_WITHOUT_AUTO;
       return [
         true,
-        {
+        Option.some({
           ...state,
           runtimeModesEmail: undefined,
-          draft: { ...state.draft, auth, usageLimits: denied },
-        },
+          draft: { ...state.draft, auth, supportedRuntimeModes, usageLimits: denied },
+        }),
       ] as const;
     });
-    if (!changed) return;
-    yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
+    if (changed) yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
     yield* rememberRuntimeModes;
   });
 
@@ -700,7 +700,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
     session?: { readonly resumed?: boolean },
-    startup?: { readonly authRevision: number; readonly accountEmail: string | undefined },
+    startup?: {
+      readonly authRevision: number;
+      readonly accountEmail: string | undefined;
+      readonly observedEmail: string | undefined;
+    },
   ) {
     if (!settings.enabled) return;
     const before = yield* SubscriptionRef.get(metadata);
@@ -712,10 +716,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const offeredRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
     const startedEmail = (startup ? startup.accountEmail : before.draft.auth.email)?.toLowerCase();
     const readEmail = sessionEmail?.toLowerCase();
+    const observedEmail = startup?.observedEmail?.toLowerCase();
+    const switchedDuringStart =
+      observedEmail !== undefined && readEmail !== undefined && observedEmail !== readEmail;
+    const offeredRuntimeModes =
+      !switchedDuringStart &&
+      antigravitySessionMode("auto", parseSessionModeState(started.sessionSetupResult)) === "auto"
+        ? RUNTIME_MODES_WITH_AUTO
+        : undefined;
     const sessionIdentity = (state: AntigravityProviderState) => {
       const { draft } = state;
       const publishedEmail = draft.auth.email?.toLowerCase();
@@ -832,12 +843,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const startup = yield* SubscriptionRef.get(metadata).pipe(
       Effect.map(({ authRevision, draft }) => ({ authRevision, accountEmail: draft.auth.email })),
     );
+    const observedEmail = yield* readAccountEmail;
     const started = yield* start;
     yield* onSessionStarted(
       started,
       cwd,
       cwd === undefined ? undefined : { resumed: started.sessionId === resumeSessionId },
-      startup,
+      { ...startup, observedEmail },
     );
     return started;
   });
@@ -1012,9 +1024,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           };
         }),
       ),
-      Effect.andThen(rememberRuntimeModes),
-      Effect.andThen(republishUsage),
-      Effect.asVoid,
+      Effect.andThen(
+        Effect.all([republishUsage, rememberRuntimeModes], { concurrency: 2, discard: true }),
+      ),
     ),
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
