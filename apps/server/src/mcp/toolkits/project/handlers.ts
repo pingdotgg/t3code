@@ -60,7 +60,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -70,7 +69,6 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
-import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -625,6 +623,13 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A task or a workflow step belongs to its run on the linked machine, not to a group.
+      const launchGroup =
+        scope.threadGroups === true &&
+        input.delegatedFrom === undefined &&
+        input.workflowRun === undefined
+          ? scope.client?.launchGroup
+          : undefined;
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -657,6 +662,7 @@ const launchesThread = McpToolAccess.startsThreads(
             }),
         createdBy: "agent",
         creationSource: "mcp",
+        ...(launchGroup === undefined ? {} : { group: launchGroup }),
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
@@ -700,6 +706,12 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      // Tells the linked machine whether to keep its thread in the group. A replay answers for
+      // the thread as it is now, which the user may have moved since.
+      const resultMeta = yield* McpInvocationContext.ToolResultMeta;
+      if (resultMeta !== undefined && scope.client?.launchGroup !== undefined)
+        resultMeta[McpInvocationContext.LAUNCH_GROUP_HEADER] =
+          thread.group?.id === scope.client.launchGroup.id;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
@@ -729,8 +741,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     launchesThread,
     (input, environmentId, launched) =>
       Effect.gen(function* () {
-        const { scope, threads, caller } = yield* loadCaller();
-        const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+        const { scope, caller } = yield* loadCaller();
         if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
           yield* (yield* LaunchNotices.LaunchNotices).watch({
             callerId: caller.id,
@@ -740,28 +751,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runId: launched.runId,
             link: launched.link ?? null,
           });
-        // A task or a workflow step there belongs to its run here, not to a group.
-        if (
-          caller === undefined ||
-          Option.isNone(forwarding) ||
-          input.delegatedFrom !== undefined ||
-          input.workflowRun !== undefined
-        )
-          return withOutsideNext(scope, launched, environmentId);
-        // The machine there refuses while its Thread groups is off, and an older one has no such tool.
-        yield* SpawnGroup.groupSpawnedThread(
-          scope,
-          threads,
-          caller.id,
-          (group) =>
-            forwarding.value.call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
-              threadId: launched.threadId,
-              action: "group",
-              group,
-            }),
-          `${environmentId}:${launched.threadId}`,
-        );
-        return launched;
+        return withOutsideNext(scope, launched, environmentId);
       }).pipe(Effect.orElseSucceed(() => launched)),
   ),
   t3_thread_import: McpToolAccess.startsThreads(

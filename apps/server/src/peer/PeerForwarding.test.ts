@@ -68,6 +68,8 @@ const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
 
+const laptopGroup = { id: "group-ship", name: "Ship the importer" };
+
 /** What B's thread service was asked to do. */
 interface Seen {
   readonly sends: ReadonlyArray<ThreadManagement.ThreadManagementSendInput>;
@@ -121,6 +123,7 @@ const layerOrchestrationCore = (name: string) => {
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      threadGroupsEnabled: true,
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -313,6 +316,7 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
                   }),
                   projectId: input.projectId,
                   title: input.title,
+                  ...(input.group === undefined ? {} : { group: input.group }),
                   modelSelection: input.modelSelection ?? {
                     instanceId: ProviderInstanceId.make("codex"),
                     model: "gpt-5.4",
@@ -511,6 +515,10 @@ const seedLaptopThreads = Layer.effectDiscard(
     const shells = [
       liveThreadShell(ThreadId.make("thread:laptop-full"), { runtimeMode: "full-access" }),
       liveThreadShell(ThreadId.make("thread:laptop-other"), { runtimeMode: "full-access" }),
+      {
+        ...liveThreadShell(ThreadId.make("thread:laptop-grouped"), { runtimeMode: "full-access" }),
+        group: laptopGroup,
+      },
       liveThreadShell(ThreadId.make("thread:laptop-plan"), {
         runtimeMode: "full-access",
         interactionMode: "plan",
@@ -593,6 +601,7 @@ const makeLaptop = Effect.gen(function* () {
     },
     client: undefined,
     capabilities,
+    threadGroups: true,
     issuedAt: 1,
   });
   const call = (
@@ -956,6 +965,65 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           untilDelegatedWorkSettled: true,
         }),
       );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("starts a linked worker in its parent's group, with no call after the launch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b, seen } = yield* setupLinked("full-access");
+      yield* b.settings.updateSettings({ threadGroupsEnabled: true });
+      const launch = (caller: string, args: Record<string, unknown> = {}) =>
+        a.call(caller, "t3_thread_launch", {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Port the parser",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          message: "Port the parser.",
+          ...args,
+        });
+      const groupHere = (threadId: string) =>
+        a.call(threadId, "t3_thread_list", {}).pipe(
+          Effect.map(
+            (listed) =>
+              (
+                listed.structuredContent as {
+                  readonly threads: ReadonlyArray<{ threadId: string; group?: unknown }>;
+                }
+              ).threads.find((thread) => thread.threadId === threadId)?.group,
+          ),
+        );
+      expect((yield* launch("thread:laptop-grouped")).isError).toBe(false);
+      // The group arrives with the launch, so the thread's first event there already carries it.
+      expect((yield* Ref.get(seen)).launches.map((launched) => launched.group)).toEqual([
+        laptopGroup,
+      ]);
+      expect((yield* Ref.get(seen)).stops).toEqual([]);
+
+      // An ungrouped parent's launch names a new group, which the parent joins here.
+      expect((yield* launch("thread:laptop-full")).isError).toBe(false);
+      const made = (yield* Ref.get(seen)).launches[1]?.group;
+      expect(made?.name).toBe("thread:laptop-full");
+      expect(yield* groupHere("thread:laptop-full")).toEqual(made);
+      expect((yield* Ref.get(seen)).stops).toEqual([]);
+
+      // A machine with Thread groups off starts the thread ungrouped, and the parent stays so.
+      yield* b.settings.updateSettings({ threadGroupsEnabled: false });
+      expect((yield* launch("thread:laptop-other")).isError).toBe(false);
+      expect((yield* Ref.get(seen)).launches.at(-1)?.group).toBeUndefined();
+      expect(yield* groupHere("thread:laptop-other")).toBeUndefined();
+      yield* b.settings.updateSettings({ threadGroupsEnabled: true });
+
+      // A task there belongs to its run here, not to a group.
+      yield* launch("thread:laptop-grouped", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-grouped",
+          title: "Grouped",
+        },
+      });
+      expect((yield* Ref.get(seen)).launches.at(-1)?.group).toBeUndefined();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

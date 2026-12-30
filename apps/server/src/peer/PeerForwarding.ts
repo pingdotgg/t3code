@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptInput,
@@ -25,6 +25,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as SpawnGroup from "../mcp/spawnGroup.ts";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
@@ -32,6 +33,7 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -185,9 +187,11 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    questionCursor?: string,
+    options?: { readonly questionCursor?: string; readonly groupFor?: SpawnGroup.GroupFor },
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
+    // Asked as soon as the parent is read, so launches that find it ungrouped share one group.
+    const launchGroup = caller === undefined ? undefined : options?.groupFor?.(caller);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
@@ -215,10 +219,19 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
-      questionCursor,
+      questionCursor: options?.questionCursor,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(launchGroup === undefined
+        ? {}
+        : {
+            launchGroup: launchGroup(
+              typeof args.clientRequestId === "string"
+                ? `${environmentId}:${args.clientRequestId}`
+                : undefined,
+            ),
+          }),
       success: success as Schema.Decoder<A>,
     });
   });
@@ -266,7 +279,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      questionCursor,
+      questionCursor === undefined ? undefined : { questionCursor },
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -283,11 +296,56 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
+  /** `call` is generic over its tool, so a launch's result is read as the launch tool's. */
+  const launchedThreadId = (launched: unknown) =>
+    (launched as { readonly threadId: ThreadId }).threadId;
+
+  // A task or a workflow step there belongs to its run here, not to a group.
+  const groupsLaunch = (scope: Scope, toolName: string, params: unknown) => {
+    const launch = params as { readonly delegatedFrom?: unknown; readonly workflowRun?: unknown };
+    return (
+      toolName === "t3_thread_launch" &&
+      scope.threadGroups === true &&
+      scope.thread !== undefined &&
+      launch.delegatedFrom === undefined &&
+      launch.workflowRun === undefined
+    );
+  };
+
+  const launchGrouped = Effect.fn("PeerForwarding.launchGrouped")(function* <A>(
+    scope: Scope,
+    environmentId: EnvironmentId,
+    launch: (groupFor: SpawnGroup.GroupFor) => Effect.Effect<A, OrchestratorMcpFailure>,
+  ) {
+    const parentId = scope.thread?.threadId;
+    if (parentId === undefined) return yield* launch(() => undefined);
+    return yield* SpawnGroup.launchLinked(
+      threads,
+      parentId,
+      launch,
+      (launched, group) =>
+        call(scope, ThreadToolkit.tools.t3_thread_group, environmentId, {
+          threadId: launchedThreadId(launched),
+          ...(group === null ? { action: "ungroup" } : { action: "group", group }),
+        }),
+      (launched) => `${environmentId}:${launchedThreadId(launched)}`,
+    );
+  });
+
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
+      groupFor?: SpawnGroup.GroupFor,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        groupFor === undefined ? undefined : { groupFor },
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -301,9 +359,11 @@ const make = Effect.gen(function* () {
             }),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : newest === undefined
-        ? forwardTool(params)
-        : readNewestOrRetry(forwardTool, newest, params);
+      : groupsLaunch(scope, tool.name, params)
+        ? launchGrouped(scope, environmentId, (groupFor) => forwardTool(params, groupFor))
+        : newest === undefined
+          ? forwardTool(params)
+          : readNewestOrRetry(forwardTool, newest, params);
     return Effect.andThen(requireEnabled, forwarded);
   };
 

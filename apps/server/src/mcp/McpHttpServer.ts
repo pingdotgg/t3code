@@ -40,7 +40,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -348,6 +348,26 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+const decodeLaunchGroup = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadGroup));
+
+/** Records the group a linked environment's launch names; a malformed header only loses the group. */
+const withLaunchGroup = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.LAUNCH_GROUP_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  let decoded: Option.Option<ThreadGroup>;
+  try {
+    decoded = decodeLaunchGroup(decodeURIComponent(header));
+  } catch {
+    return invocation;
+  }
+  return Option.isNone(decoded)
+    ? invocation
+    : { ...invocation, client: { ...invocation.client, launchGroup: decoded.value } };
+};
+
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
 
@@ -548,7 +568,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
+      withLinkLabel(
+        yield* withReceiverLabel(withLaunchGroup(withSenderThread(invocation, request), request)),
+        request,
+      ),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
@@ -1645,13 +1668,20 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
+          const meta: Record<string, unknown> = {};
           const exit = yield* options
             .handle(payload)
             .pipe(
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
+              Effect.provideService(McpInvocationContext.ToolResultMeta, meta),
               Effect.exit,
             );
-          return (yield* Ref.get(request)) ?? (yield* exit);
+          const asked = yield* Ref.get(request);
+          if (asked !== undefined) return asked;
+          const result = yield* exit;
+          return Object.keys(meta).length === 0 || isInputRequired(result)
+            ? result
+            : new McpSchema.CallToolResult({ ...result, _meta: { ...result._meta, ...meta } });
         }),
       });
     }),

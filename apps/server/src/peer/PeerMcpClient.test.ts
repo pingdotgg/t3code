@@ -88,6 +88,7 @@ const layerFixedPeerLink = (
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
+  launchGroup?: PeerMcpClient.LaunchGroup,
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -106,6 +107,7 @@ const probeThrough = Effect.fn(function* (
     tool: "probe",
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+    ...(launchGroup === undefined ? {} : { launchGroup }),
     success: Result,
   });
 });
@@ -356,6 +358,7 @@ it.effect.each([
     name: "a peer no address answers as",
     answers: [],
     silent: true,
+    left: false,
     says: [
       /^Box did not answer at https:\/\/peer\.example, https:\/\/box\.example\. /,
       /the call did not run there/,
@@ -365,41 +368,55 @@ it.effect.each([
   {
     name: "a session that never starts",
     answers: ["drop"],
+    left: false,
     says: [/did not start a session/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a gateway error before the session starts",
     answers: [502],
+    left: false,
     says: [/answered HTTP 502 instead of T3 Code/, /The call did not run there/, /Retry once/],
   },
   {
     name: "a reply lost after the tool request left",
     answers: [200, 202, "drop"],
+    left: true,
     says: [/dropped before its reply arrived/, /may still have run there/, /Retry a read once/],
   },
   {
     name: "a tunnel timeout on the tool request",
     answers: [200, 202, 524],
+    left: true,
     says: [/answered HTTP 524 instead of T3 Code/, /may still have run there/, /Retry a read once/],
   },
 ] as const)("tells the agent what failed and whether to retry: $name", (failure) =>
   Effect.gen(function* () {
     const outcomes: Array<string | null> = [];
-    const probe = yield* probeThrough(answering(failure.answers), {
-      recordOutcome: (_environmentId, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
-      ...("silent" in failure
-        ? {
-            resolve: () =>
-              Effect.fail(
-                PeerLinks.LinkedPeerSilent.at({
-                  label: "Box",
-                  urls: ["https://peer.example", "https://box.example"],
-                }),
-              ),
-          }
-        : {}),
-    });
+    const steps: Array<PeerMcpClient.LaunchGroupStep> = [];
+    const probe = yield* probeThrough(
+      answering(failure.answers),
+      {
+        recordOutcome: (_environmentId, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
+        ...("silent" in failure
+          ? {
+              resolve: () =>
+                Effect.fail(
+                  PeerLinks.LinkedPeerSilent.at({
+                    label: "Box",
+                    urls: ["https://peer.example", "https://box.example"],
+                  }),
+                ),
+            }
+          : {}),
+      },
+      {
+        group: { id: "group", name: "Group" },
+        progress: (step) => Effect.sync(() => void steps.push(step)),
+      },
+    );
     const failed = yield* Effect.flip(probe);
+    // A launch's parent joins a new group only once its request left: before that, no thread started.
+    expect(steps).toEqual(failure.left ? ["sent"] : []);
     // Still the code RemoteDelegation follows again, unlike a revoked or expired link.
     expect(failed.code).toBe("orchestration_error");
     for (const said of failure.says) expect(failed.message).toMatch(said);

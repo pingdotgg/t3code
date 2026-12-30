@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2LinkedSender, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -33,6 +33,20 @@ export interface PeerCallLimits {
 }
 
 /**
+ * How far a launch that names a group got. `sent` comes as the tool request leaves: before it the
+ * peer cannot have started the thread, and with nothing after it the outcome is unknown. Then the
+ * peer's answer: the thread is in the group (`joined`) or is not (`notJoined`), or an older peer
+ * started it without reading the group (`older`).
+ */
+export type LaunchGroupStep = "sent" | "joined" | "notJoined" | "older";
+
+/** The group a `t3_thread_launch` starts its thread in, sent as `T3-Launch-Group`. */
+export interface LaunchGroup {
+  readonly group: ThreadGroup;
+  readonly progress: (step: LaunchGroupStep) => Effect.Effect<void>;
+}
+
+/**
  * Calls a linked environment's T3 MCP tools as this environment's outside
  * agent. Each call carries the calling agent's limits in `T3-Mode-Limit`, so
  * the peer enforces the narrower of those and the link's own access.
@@ -49,6 +63,7 @@ export class PeerMcpClient extends Context.Service<
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      readonly launchGroup?: LaunchGroup;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -62,6 +77,7 @@ const ToolCallResponse = Schema.Struct({
       ),
       structuredContent: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
+      _meta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
     }),
   ),
   error: Schema.optional(Schema.Struct({ code: Schema.Number, message: Schema.String })),
@@ -344,6 +360,13 @@ const make = Effect.gen(function* () {
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
             ...labelHeader,
+            ...(input.launchGroup === undefined
+              ? {}
+              : {
+                  [McpInvocationContext.LAUNCH_GROUP_HEADER]: encodeURIComponent(
+                    JSON.stringify(input.launchGroup.group).toWellFormed(),
+                  ),
+                }),
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
@@ -354,12 +377,19 @@ const make = Effect.gen(function* () {
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
+      const progress = input.launchGroup?.progress ?? (() => Effect.void);
+      yield* progress("sent");
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
-        const renewed = yield* openSession(resolved, limitHeader);
+        // The first request met no session, so nothing ran; without a new one nothing will.
+        const renewed = yield* openSession(resolved, limitHeader).pipe(
+          Effect.onError(() => progress("notJoined")),
+        );
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
+      // Any other answer below 500 is this peer refusing before a tool ran.
+      if (response.status !== 200 && response.status < 500) yield* progress("notJoined");
       if (response.status === 401) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
@@ -389,6 +419,7 @@ const make = Effect.gen(function* () {
         ),
       );
       if (body.error !== undefined) {
+        yield* progress("notJoined");
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
@@ -400,6 +431,14 @@ const make = Effect.gen(function* () {
         );
       }
       const text = body.result.content.map((part) => part.text ?? "").join("");
+      const joined = body.result._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER];
+      yield* progress(
+        joined === true
+          ? "joined"
+          : joined === false || body.result.isError === true
+            ? "notJoined"
+            : "older",
+      );
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
