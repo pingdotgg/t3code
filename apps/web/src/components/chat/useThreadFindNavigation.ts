@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { TimelineEntry } from "../../session-logic";
 import type { ThreadFindMatch } from "./threadFind";
 import { useThreadFindHighlights } from "./threadFindHighlights";
+import type { TimelineViewport } from "./timelineViewport";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
 const FIND_SCROLL_VIEWPORT_SELECTOR =
@@ -194,6 +195,7 @@ function revealThreadFindMatch(
 
 export function useThreadFindNavigation({
   container,
+  viewport,
   query,
   match,
   navigationId,
@@ -206,6 +208,7 @@ export function useThreadFindNavigation({
   deferredTurnKey = null,
 }: {
   container: HTMLElement | null;
+  viewport: TimelineViewport | null;
   query: string;
   match: ThreadFindMatch | null;
   navigationId: number;
@@ -227,10 +230,7 @@ export function useThreadFindNavigation({
 }) {
   const matchEntry = match && entries.find((entry) => entry.id === match.entryId);
   const lateReply = matchEntry?.kind === "message" ? matchEntry.message : undefined;
-  // Loading a late reply's question redraws the reply and adds rows above it, so reveal it again.
-  const matchKey = match
-    ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}:${lateReply?.answeredQuestion ? "card" : ""}`
-    : null;
+  const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
   const stateRef = useRef<RevealState>({
@@ -241,6 +241,17 @@ export function useThreadFindNavigation({
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
+  });
+  const requestedPagesRef = useRef<{
+    key: string | null;
+    pages: Set<string>;
+    /** The load of a late reply's question. It moves the reply, so its end reveals the match again. */
+    question?: "asked" | "loading" | "returning" | undefined;
+    /** The reader scrolled during that load, so their place is kept instead. */
+    reading?: boolean;
+  }>({
+    key: null,
+    pages: new Set(),
   });
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
@@ -275,27 +286,41 @@ export function useThreadFindNavigation({
       else position.top = rect.top;
     };
     container.addEventListener("scroll", onScroll, { passive: true });
-    return () => container.removeEventListener("scroll", onScroll);
-  }, [container]);
-  const requestedPagesRef = useRef<{
-    key: string | null;
-    pages: Set<string>;
-    /** The first entry when a late reply's question was asked for, until that page arrives. */
-    questionTop?: string | undefined;
-  }>({
-    key: null,
-    pages: new Set(),
-  });
+    // The list keeps no place of its own while find is open, and a scroll drops this anchor.
+    const holdPlace = () => {
+      const { question, reading } = requestedPagesRef.current;
+      if (reading && question !== "returning") listRef.current?.anchorVisibleContent();
+    };
+    const unsubscribe = viewport?.subscribe((navigation) => {
+      const requested = requestedPagesRef.current;
+      if (!requested.question || (navigation.source === "pointer" && !navigation.onScrollbar))
+        return;
+      requested.reading = true;
+      stateRef.current.revealedMatch = requested.key;
+      stateRef.current.pagingPosition = null;
+      holdPlace();
+    });
+    viewport?.scrollNode.addEventListener("scroll", holdPlace, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      viewport?.scrollNode.removeEventListener("scroll", holdPlace);
+      unsubscribe?.();
+    };
+  }, [container, listRef, viewport]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
-    if (requestedPagesRef.current.key !== matchKey)
-      requestedPagesRef.current = { key: matchKey, pages: new Set() };
-    if (!match || !listReady || !historyControls || historyControls.loading) return;
+    const selected = requestedPagesRef.current.key !== matchKey;
+    if (selected) requestedPagesRef.current = { key: matchKey, pages: new Set() };
+    if (!match || !listReady || !historyControls) return;
     // A loaded late reply still shows raw values until its question arrives.
     const requestId =
       matchEntry?.id.startsWith(LATE_REPLY_ID_PREFIX) && !lateReply?.answeredQuestion
         ? matchEntry.id.slice(LATE_REPLY_ID_PREFIX.length)
         : undefined;
+    if (historyControls.loading) {
+      if (selected && requestId !== undefined) requestedPagesRef.current.question = "loading";
+      return;
+    }
     const loaded =
       requestId === undefined
         ? rowIndex >= 0 || matchEntry != null
@@ -314,7 +339,7 @@ export function useThreadFindNavigation({
     const cursor = requestId ?? `${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
-    if (requestId !== undefined) requestedPagesRef.current.questionTop = entries[0]?.id;
+    if (requestId !== undefined) requestedPagesRef.current.question = "asked";
 
     historyControls.onLoadEarlier(
       requestId ?? match.entryId,
@@ -352,12 +377,16 @@ export function useThreadFindNavigation({
   // effects so it reuses the range they just resolved.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list to the active match after commit when rows or the loaded page change
   useEffect(() => {
-    const { questionTop } = requestedPagesRef.current;
-    if (questionTop !== undefined && questionTop !== entries[0]?.id) {
-      // The page may lack the question, and it moved the reply that was already revealed.
-      requestedPagesRef.current.questionTop = undefined;
-      stateRef.current.revealedMatch = null;
-      stateRef.current.activeRangeKey = null;
+    const requested = requestedPagesRef.current;
+    if (requested.question === "asked" && historyLoading) requested.question = "loading";
+    else if (requested.question === "loading" && !historyLoading) {
+      requested.question = historyError || requested.reading ? undefined : "returning";
+      requested.reading = false;
+      if (requested.question) {
+        stateRef.current.revealedMatch = null;
+        stateRef.current.activeRangeKey = null;
+        stateRef.current.pagingPosition = null;
+      }
     }
     const { activeRange, activeRangeKey } = stateRef.current;
     reveal(activeRangeKey === matchKey ? activeRange : null, {
