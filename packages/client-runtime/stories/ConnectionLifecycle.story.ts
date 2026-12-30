@@ -308,7 +308,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
       // A retry the user asked for goes on while the device is offline between two networks.
       Connection.setEndpoint(box, { httpDelay: null }),
-      Story.advance("1 hour"),
+      Story.advance("1 minute"),
       Story.Host.dropSockets(box, { code: 1012 }),
       Story.Client.awaitPhase(box, "backoff"),
       Story.Client.retryNow(box),

@@ -37,6 +37,8 @@ class T3WebSocketModule : Module() {
       }
     }
 
+    OnDestroy { dispatcher.cancelAll() }
+
     // React Native starts sockets on another thread, so the one to cancel may be yet to come.
     Function("cancelConnecting") { socketId: Int ->
       cancelled.add(socketId)

@@ -545,13 +545,14 @@ export const make = Effect.gen(function* () {
   const openWithHeadersOrTicket = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
     address: string,
-    networkChanged: Effect.Effect<void>,
+    network: Deferred.Deferred<void>,
     { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
     let first: RouteConnection | undefined;
+    let ticketOpens = false;
     // First, so that it signs and leaves at the moment it would without headers. "synchronizing"
     // gives the attempt more time, once per route. It is reported when the ticket is there, as
     // without headers, and not again for the socket that uses it.
@@ -568,8 +569,8 @@ export const make = Effect.gen(function* () {
     const socketScope = yield* Scope.fork(headerScope);
     const headerSocket = yield* Effect.gen(function* () {
       const prepared = yield* withHeaders;
-      // Counts as failed until it is ready, so an interruption at any point is remembered.
-      ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+      // Signing took longer than this socket may be late.
+      if (ticketOpens) return Option.none();
       const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
       first = { prepared, session };
       yield* reportProgress({ stage: "opening", prepared, session });
@@ -579,7 +580,7 @@ export const make = Effect.gen(function* () {
       // The address may be another machine's now, so a token that has not arrived stays here. The
       // ticket path sends none after its request.
       Effect.raceFirst(
-        networkChanged.pipe(
+        Deferred.await(network).pipe(
           Effect.andThen(Scope.close(socketScope, Exit.void)),
           Effect.as(Option.none()),
         ),
@@ -595,7 +596,11 @@ export const make = Effect.gen(function* () {
         Option.isNone(opened) ? Effect.succeedNone : opened.value.session.ready.pipe(inTime),
       ),
       Effect.catch(() => Effect.succeedNone),
-      Effect.flatMap((ready) => (Option.isNone(ready) ? Effect.void : Effect.never)),
+      Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
+      Effect.map((now) => {
+        // Leaving the network says nothing about the headers.
+        if (!Deferred.isDoneUnsafe(network)) ticketAddresses.set(address, now);
+      }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
     );
@@ -607,6 +612,7 @@ export const make = Effect.gen(function* () {
       if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
         ticketAddresses.delete(address);
       }
+      ticketOpens = true;
       const session = yield* sessions.connect(prepared);
       yield* reportProgress({ stage: "opening", prepared, session });
       yield* session.socketOpened;
@@ -661,12 +667,7 @@ export const make = Effect.gen(function* () {
           !Deferred.isDoneUnsafe(network) &&
           // There the socket with the ticket does not wait, so this one would be wasted.
           appState?.current() !== "background"
-            ? yield* openWithHeadersOrTicket(
-                reportProgress,
-                address,
-                Deferred.await(network),
-                socket,
-              )
+            ? yield* openWithHeadersOrTicket(reportProgress, address, network, socket)
             : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
