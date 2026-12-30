@@ -42,7 +42,8 @@ unavailable simply because no tab exists yet; opening a tab needs no user action
 Stop verification and explain the blocker only if the tools are absent or
 `preview_open` reports unavailable or fails.
 
-Navigate to the complete startup pairing URL once with
+Use a separate pairing URL for verification. Never open the user’s link.
+Navigate to your complete pairing URL once with
 `preview_navigate`, then use `preview_snapshot` and T3's interaction tools.
 If the token was consumed or expired, run `node apps/server/src/bin.ts pair`
 for a fresh one. Keep using the same tab.
@@ -57,6 +58,5 @@ the server, state, and panel available while the user inspects or iterates.
 An assistant turn ending is not teardown. Stop only processes you started,
 using retained terminal sessions or captured PIDs.
 
-When sharing is requested, start with `vp run dev --share` and give the user
-a fresh complete pairing URL that you have not consumed. Keep other credentials
-out of screenshots, commits, and replies.
+For sharing, follow [Working locally](../../../AGENTS.md#working-locally).
+Keep other credentials out of screenshots, commits, and replies.
