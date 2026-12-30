@@ -64,6 +64,7 @@ export class OpenCodeTextGenerationPromptRequestError extends Schema.TaggedError
   "OpenCodeTextGenerationPromptRequestError",
   {
     ...openCodePromptErrorContext,
+    modelRejected: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
@@ -290,6 +291,21 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               cause,
             }),
         }).pipe(
+          // OpenCode 1 answers a model its catalog lacks with a bare 500, so the catalog is asked.
+          Effect.catchTags({
+            OpenCodeTextGenerationPromptRequestError: (error) =>
+              OpenCodeRuntime.openCodeCatalogLacksModel(client, parsedModel).pipe(
+                Effect.flatMap((modelRejected) =>
+                  Effect.fail(
+                    new OpenCodeTextGenerationPromptRequestError({
+                      ...promptContext,
+                      modelRejected,
+                      cause: error.cause,
+                    }),
+                  ),
+                ),
+              ),
+          }),
           // Disconnecting the HTTP request does not stop work in a shared or external server.
           Effect.onInterrupt(() =>
             OpenCodeRuntime.runOpenCodeSdk("session.abort", (signal) =>
@@ -355,6 +371,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             new TextGenerationError({
               operation: cause.operation,
               detail: "OpenCode session.prompt request failed.",
+              modelRejected: cause.modelRejected,
               cause,
             }),
           ),

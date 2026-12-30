@@ -316,6 +316,25 @@ export const readOpenCodeCatalogModel = Effect.fnUntraced(function* (
   return entry;
 });
 
+/** True only when the catalog was read and lacks the model; a failed read says nothing. */
+export const openCodeCatalogLacksModel = Effect.fnUntraced(function* (
+  client: OpencodeClient,
+  model: ParsedOpenCodeModelSlug,
+) {
+  const response = yield* runOpenCodeSdk("provider.list", (signal) =>
+    client.provider.list(undefined, { signal }),
+  ).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (response?.data === undefined) return false;
+  return (
+    response.data.all.find((provider) => provider.id === model.providerID)?.models[
+      model.modelID
+    ] === undefined
+  );
+});
+
 export const resolveOpenCodeVariant = Effect.fnUntraced(function* (
   client: OpencodeClient,
   model: ParsedOpenCodeModelSlug | undefined,

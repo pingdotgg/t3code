@@ -430,6 +430,32 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration provider refus
   );
 });
 
+it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration failed prompt requests", (it) => {
+  it.effect.each([
+    { model: "openai/removed-model", modelRejected: true },
+    { model: "openai/gpt-5", modelRejected: false },
+  ])("reports modelRejected=$modelRejected when the request for $model fails", (request) =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        runtimeMock.state.promptRequestError = {
+          name: "UnknownError",
+          data: { message: "Unexpected server error. Check server logs for details." },
+        };
+
+        const error = yield* textGeneration
+          .generateCommitMessage({
+            ...DEFAULT_COMMIT_MESSAGE_INPUT,
+            modelSelection: { ...DEFAULT_TEST_MODEL_SELECTION, model: request.model },
+          })
+          .pipe(Effect.flip);
+
+        expect(error.detail).toBe("OpenCode session.prompt request failed.");
+        expect(error.modelRejected).toBe(request.modelRejected);
+      }),
+    ),
+  );
+});
+
 it.layer(layerOpenCodeTextGenerationExistingServerTest)(
   "OpenCodeTextGeneration with configured server URL",
   (it) => {

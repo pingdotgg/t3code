@@ -402,6 +402,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           );
 
           expect(error.detail).toBe(`Claude CLI command failed: ${apiError}`);
+          expect(error.modelRejected).toBe(true);
         }),
     );
   });

@@ -55,6 +55,7 @@ describe("isModelRefusal", () => {
     "The model `gpt-removed` does not exist or you do not have access to it.",
     'session construction failed: Model "gateway/team/large" is not available.',
     "Cannot use this model: removed-model. Available models: default",
+    "API Error: 400 Model blocked by guardrail: 4 endpoints excluded",
   ])("recognises %s", (message) => {
     expect(isModelRefusal(message)).toBe(true);
   });
