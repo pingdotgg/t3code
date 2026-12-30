@@ -101,6 +101,8 @@ export const FileBrowserModel = Schema.Struct({
   /** Open folders; each one's listing is a `ListDirectory` entry. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   search: Schema.String,
+  /** The search was emptied and hasn't answered since: its last matches belong to another search. */
+  searchCleared: Schema.Boolean,
   menu: Schema.NullOr(RowMenu),
   openWithOpen: Schema.Boolean,
   /** What the server can open files with; empty until its config arrives. */
@@ -163,6 +165,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   ScrolledTree: { offset: Schema.Number },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
+  AnsweredSearch: {},
   PressedEscapeInSearch: { repeat: Schema.Boolean },
   FailedDownload: { message: Schema.String, failed: Schema.Array(Schema.String) },
   SucceededDownload: {},
@@ -459,15 +462,23 @@ interface TreeData {
   readonly search: Listing;
 }
 
-const treeData = (queries: {
-  readonly dirs: ReadonlyArray<{
-    readonly args: { readonly directoryPath: string };
-    readonly result: Listing;
-  }>;
-  readonly search: Listing;
-}): TreeData => ({
+const treeData = (
+  queries: {
+    readonly dirs: ReadonlyArray<{
+      readonly args: { readonly directoryPath: string };
+      readonly result: Listing;
+    }>;
+    readonly search: Listing;
+  },
+  model: FileBrowserModel,
+): TreeData => ({
   listings: new Map(queries.dirs.map(({ args, result }) => [args.directoryPath, result])),
-  search: queries.search,
+  // The query keeps its last Success while new args wait, as apps/web's debounce does, except
+  // after a clear: typing again at once would bring back the matches of the search before it.
+  search:
+    model.searchCleared && AsyncResult.isWaiting(queries.search)
+      ? AsyncResult.initial(true)
+      : queries.search,
 });
 
 /** A folder's entries, folders first, once read; the last read while a new one loads. */
@@ -650,6 +661,10 @@ export const FileBrowserNoDeps = Html.component({
           ? undefined
           : { environmentId: props.environmentId, cwd: props.cwd, query };
       },
+      onChange: (result) =>
+        AsyncResult.isWaiting(result) || AsyncResult.isInitial(result)
+          ? undefined
+          : FileBrowserMessage.AnsweredSearch(),
     },
   },
   restore: false,
@@ -664,6 +679,7 @@ export const FileBrowserNoDeps = Html.component({
     return $.set({
       expanded: Object.fromEntries(readExpanded($.props).map((path) => [path, true])),
       search: "",
+      searchCleared: false,
       menu: null,
       openWithOpen: false,
       editors: [],
@@ -689,7 +705,7 @@ export const FileBrowserNoDeps = Html.component({
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     ChangedListings: ($, { listed, failed }) => {
-      const opened = foldersToOpen($.model, treeData($.queries), listed);
+      const opened = foldersToOpen($.model, treeData($.queries, $.model), listed);
       const expanded = {
         ...opened.expanded,
         ...Object.fromEntries(failed.map((path) => [path, false])),
@@ -721,10 +737,11 @@ export const FileBrowserNoDeps = Html.component({
         ...$.model.expanded,
         ...Object.fromEntries(ancestors.map((ancestor) => [ancestor, true])),
       };
-      const ready = entriesOf(treeData($.queries), parentOf(path)) !== undefined;
+      const ready = entriesOf(treeData($.queries, $.model), parentOf(path)) !== undefined;
       return $.evolve({
         expanded,
         search: "",
+        searchCleared: true,
         selection: [path],
         selectionAnchor: path,
         focusedPath: path,
@@ -735,7 +752,7 @@ export const FileBrowserNoDeps = Html.component({
         ...selectedFilesChanged(
           $.model.selection,
           [path],
-          visibleRows($.model, treeData($.queries)),
+          visibleRows($.model, treeData($.queries, $.model)),
         ),
       );
     },
@@ -770,7 +787,7 @@ export const FileBrowserNoDeps = Html.component({
         FileBrowserEvents.RequestedOpenFile({ path: projectPanelPath(path), preview: true }),
       ),
     PressedRow: ($, { path, kind, toggle, range }) => {
-      const rows = visibleRows($.model, treeData($.queries));
+      const rows = visibleRows($.model, treeData($.queries, $.model));
       // Until a row is picked, the open file's row shows selected, so a modified click starts
       // from it, as apps/web's tree holds it selected.
       const shown = projectEntryPath($.props.selectedPath).replace(/\/+$/, "");
@@ -802,7 +819,7 @@ export const FileBrowserNoDeps = Html.component({
           })
           .run(StampFilePress.make({ path, offset: $.model.offset }));
       }
-      if (searchResultsOf($.model, treeData($.queries)) !== null) {
+      if (searchResultsOf($.model, treeData($.queries, $.model)) !== null) {
         // A folder picked from search results opens in the tree, with its only-child folders.
         const ancestors = path
           .split("/")
@@ -813,7 +830,7 @@ export const FileBrowserNoDeps = Html.component({
         };
         const opening = { ...$.model.opening, [path]: MAX_FOLDERS_OPENED_WITH_PARENT };
         return selected
-          .evolve({ expanded, opening, search: "" })
+          .evolve({ expanded, opening, search: "", searchCleared: true })
           .run(saveExpanded($.props, expandedList(expanded)));
       }
       const changes = folderToggled($.model, path, $.model.expanded[path] !== true);
@@ -822,7 +839,7 @@ export const FileBrowserNoDeps = Html.component({
         .run(saveExpanded($.props, expandedList(changes.expanded)));
     },
     ToggledAllFolders: ($) => {
-      const data = treeData($.queries);
+      const data = treeData($.queries, $.model);
       if ($.model.expandAll || allFoldersExpanded($.model, data)) {
         return $.evolve({ expanded: {}, opening: {}, expandAll: false }).run(
           saveExpanded($.props, []),
@@ -837,11 +854,17 @@ export const FileBrowserNoDeps = Html.component({
       );
     },
     // The search replaces the rows the restored offset was for.
-    UpdatedSearch: ($, { value }) => $.evolve({ search: value, restoredOffset: 0 }),
+    UpdatedSearch: ($, { value }) =>
+      $.evolve({
+        search: value,
+        searchCleared: value.trim().length === 0 || $.model.searchCleared,
+        restoredOffset: 0,
+      }),
+    AnsweredSearch: ($) => ($.model.searchCleared ? $.evolve({ searchCleared: false }) : $),
     // apps/web: Escape clears a query; on an empty field it leaves the field.
     PressedEscapeInSearch: ($, { repeat }) =>
       $.model.search.length > 0 || repeat
-        ? $.evolve({ search: "" })
+        ? $.evolve({ search: "", searchCleared: true })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
     ElapsedDownloadWait: ($, { count }) =>
       $.model.downloads === 0 ? $ : $.send(Toast.Owner, downloadToast($.reads.i18n.locale, count)),
@@ -910,7 +933,7 @@ export const FileBrowserNoDeps = Html.component({
         const paths = downloadPaths(
           menu.path,
           $.model.selection,
-          visibleRows($.model, treeData($.queries)),
+          visibleRows($.model, treeData($.queries, $.model)),
         );
         const counted = step.evolve({ downloads: (downloads) => downloads + 1 });
         return (
@@ -963,7 +986,7 @@ export const FileBrowserNoDeps = Html.component({
         ? $.run(HtmlCommand.focus(TreeRow.at(path), () => Component.noop))
         : $.model,
     PressedTreeKey: ($, { key }) => {
-      const rows = visibleRows($.model, treeData($.queries));
+      const rows = visibleRows($.model, treeData($.queries, $.model));
       if (rows.length === 0) return $;
       const index = Math.max(
         0,
@@ -1068,7 +1091,7 @@ export const FileBrowserNoDeps = Html.component({
       onOpen: (id) => FileBrowserMessage.RequestedOpenTooltip({ id }),
       onClose: (id) => FileBrowserMessage.RequestedCloseTooltip({ id }),
     };
-    const data = treeData(h.queries);
+    const data = treeData(h.queries, model);
     const rows = visibleRows(model, data);
     const root = data.listings.get("");
     const rootEntries = entriesOf(data, "");
@@ -1201,8 +1224,11 @@ export const FileBrowserNoDeps = Html.component({
             menu,
             props.canOpenPreview === true,
             h.reads.canCopyFiles,
-            downloadPaths(menu.path, model.selection, visibleRows(model, treeData(h.queries)))
-              .length,
+            downloadPaths(
+              menu.path,
+              model.selection,
+              visibleRows(model, treeData(h.queries, model)),
+            ).length,
             m,
           );
     const menuIcon = (value: string) =>

@@ -3209,12 +3209,18 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       const submenu = $.model.submenu;
       if (isSearchMode(submenu)) {
         const search = searchStep($.props, submenu, value, $.model.searchOptions);
+        // A cleared content query drops its matches, so typing again at once can't show them
+        // under the next query, as apps/web.
+        const cleared = submenu === "contents" && value.trim().length === 0;
         const step = $.evolve({
           query: value,
           activeIndex: 0,
           activeItem: null,
           error: search.tooLong ? queryTooLongText(messagesFor($.reads.i18n.locale)) : null,
           searching: search.searching,
+          ...(cleared
+            ? { searchResults: [], searchTruncated: false, searchInvalidRegex: false }
+            : {}),
         });
         return search.command === null ? step : step.run(search.command);
       }
