@@ -1015,6 +1015,12 @@ describe("Pi skill references", () => {
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
       const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
+      const besideCode = await hook(
+        { text: "`echo $alpha now` and an open ` then\n\n```sh\necho $alpha\n```\n$beta it" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.include(besideCode?.text ?? "", "BETA_INSTRUCTIONS");
+      assert.notInclude(besideCode?.text ?? "", "ALPHA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
@@ -1063,6 +1069,10 @@ describe("Pi skill references", () => {
       "$missing",
       "Use ($alpha)",
       "Use the formula $alpha$ here.",
+      "Why does `echo $alpha now` fail?",
+      "Why does ``echo ` $alpha now`` fail?",
+      "This prints nothing:\n```sh\necho $alpha now\n```",
+      "Still typing:\n~~~\necho $alpha now",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }

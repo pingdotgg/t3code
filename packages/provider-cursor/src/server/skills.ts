@@ -11,6 +11,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  replaceSkillMentionsOutsideCode,
   SKILL_MENTION_PATTERN,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
@@ -504,8 +505,8 @@ export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): string {
-  return prompt.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
-    skillNames.has(name) ? `${prefix}/${name}` : match,
+  return replaceSkillMentionsOutsideCode(prompt, (name) =>
+    skillNames.has(name) ? `/${name}` : undefined,
   );
 }
 

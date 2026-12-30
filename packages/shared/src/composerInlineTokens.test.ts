@@ -5,7 +5,9 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  replaceSkillMentionsOutsideCode,
   restoreTrailingTokenSpace,
+  skillMentionsOutsideCode,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
@@ -410,6 +412,18 @@ describe("collectComposerInlineTokens", () => {
       expect(collectComposerInlineTokens(`${link} `)).toEqual([]);
       expect(composerFileLinksToPlainText(`${link} `)).toBe(`${link} `);
     }
+  });
+});
+
+describe("replaceSkillMentionsOutsideCode", () => {
+  it("[#69300] rewrites a named skill and leaves the same name in code alone", () => {
+    const code = "why `echo $review now` fails:\n```sh\n  echo $review now\n  echo €review\n```";
+    const slash = (name: string) => (name === "review" ? "/review" : undefined);
+    expect(replaceSkillMentionsOutsideCode(`$review ${code}\n$HOME and $review.`, slash)).toBe(
+      `/review ${code}\n$HOME and /review.`,
+    );
+    expect(replaceSkillMentionsOutsideCode(code, slash)).toBe(code);
+    expect(skillMentionsOutsideCode(code)).toEqual([]);
   });
 });
 

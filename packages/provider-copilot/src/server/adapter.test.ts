@@ -1079,9 +1079,12 @@ describe("CopilotAdapter", () => {
           copilot.session.skills = { review: "REVIEW INSTRUCTIONS" };
           yield* thread.turn("Please $review this");
           yield* thread.turn("Pay $unknown nothing");
+          const code = "Why does `echo $review now` fail?\n```sh\necho $review now\n```";
+          yield* thread.turn(code);
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.equal(sent[1]?.displayPrompt, "Please $review this");
           assert.equal(sent[2]?.prompt, "Pay $unknown nothing");
+          assert.equal(sent[3]?.prompt, code);
         }),
       ),
     );

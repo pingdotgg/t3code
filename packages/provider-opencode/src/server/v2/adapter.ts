@@ -85,7 +85,7 @@ import {
   splitsSurrogatePair,
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { skillNamesMentioned } from "@t3tools/shared/composerInlineTokens";
+import { skillMentionsOutsideCode } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -6398,7 +6398,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillNamesMentioned(userTextOfExpandedCitations(text));
+      const mentions = [
+        ...new Set(
+          skillMentionsOutsideCode(userTextOfExpandedCitations(text)).map((skill) => skill.value),
+        ),
+      ];
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {

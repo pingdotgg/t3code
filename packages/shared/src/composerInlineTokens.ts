@@ -337,9 +337,25 @@ function skillsOutsideCode(text: string, pattern: RegExp) {
   return excludeOverlappingRanges(skills, [...composerCodeBlockRanges(text), ...spans]);
 }
 
-/** The skills a message names with `$name`, each once, leaving out variables in its code. */
-export function skillNamesMentioned(text: string): string[] {
-  return [...new Set(skillsOutsideCode(text, SKILL_MENTION_PATTERN).map((skill) => skill.value))];
+/** Each `$name` a message names a skill with, leaving out variables in its code. */
+export function skillMentionsOutsideCode(text: string) {
+  return skillsOutsideCode(text, SKILL_MENTION_PATTERN);
+}
+
+/** Rewrites those mentions; `replace` returns the new mention, or `undefined` to keep it. */
+export function replaceSkillMentionsOutsideCode(
+  text: string,
+  replace: (name: string) => string | undefined,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const { value, start, end } of skillMentionsOutsideCode(text)) {
+    const replacement = replace(value);
+    if (replacement === undefined) continue;
+    result += text.slice(cursor, start) + replacement;
+    cursor = end;
+  }
+  return cursor === 0 ? text : result + text.slice(cursor);
 }
 
 export function collectComposerInlineTokens(
