@@ -6,7 +6,7 @@ import {
   isDarkThemeColor,
   themeAccentWithContrast,
 } from "@t3tools/shared/mobileTheme";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref, type ParsedThreadLinks } from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import { msg } from "gt-i18n";
 
@@ -82,7 +82,7 @@ export const threadLinkKey = (ref: ScopedThreadRef) =>
  * title, and a link to a thread nobody can name as plain text.
  */
 export function liveThreadLinkMarkdown(
-  markdown: string,
+  markdown: string | ParsedThreadLinks,
   environmentId: EnvironmentId,
   titles: ReadonlyMap<string, ThreadLinkTitle>,
   resolve: MessageResolver,
