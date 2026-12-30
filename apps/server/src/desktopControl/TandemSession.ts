@@ -613,7 +613,7 @@ export const make = Effect.gen(function* () {
     const toThread = words.final || words.draft === true;
     if (yield* thread.has(words.id)) {
       if (!isNew) return true;
-      if (toThread) yield* Effect.flatMap(spoken, thread.asked);
+      if (toThread && (yield* thread.give(words))) yield* Effect.flatMap(spoken, thread.asked);
       return false;
     }
     if (path !== "thread" && words.draft === true) return true;
@@ -635,10 +635,7 @@ export const make = Effect.gen(function* () {
     const echo = !words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance });
     if (board.path === "thread") {
       if (echo || !isNew) return true;
-      if (toThread) {
-        yield* thread.give(words.id);
-        yield* Effect.flatMap(spoken, thread.asked);
-      }
+      if (toThread && (yield* thread.give(words))) yield* Effect.flatMap(spoken, thread.asked);
       return false;
     }
     // A call that has ended can still have words on their way: they are the fallback's.
@@ -801,12 +798,10 @@ export const make = Effect.gen(function* () {
     const text = yield* thread.requestText(requests);
     const others = yield* Ref.get(othersWords);
     const cuts = yield* stop.cuts;
-    yield* thread.asked({
-      ids,
-      text,
-      otherAccount: ids.some((id) => others.has(id)),
-      cut: ids.flatMap((id) => cuts.get(id)?.before ?? [])[0],
-    });
+    for (const one of requests) {
+      const [otherAccount, cut] = [others.has(one.id), cuts.get(one.id)?.before];
+      yield* thread.asked({ ids: [one.id], text: one.text, at: one.at, otherAccount, cut });
+    }
     const sessionNote = yield* noteOn(ids);
     yield* PubSub.publish(outputs, {
       kind: "last-resort",

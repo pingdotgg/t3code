@@ -784,6 +784,24 @@ it.effect("every call that joins is told the thread's question with its answer, 
   }).pipe(Effect.scoped),
 );
 
+it.effect("a call that joins is told what a corrected yes answered, before the next question", () =>
+  Effect.gen(function* () {
+    const { asks, reported, told, hears, drops } = yield* threadThenCalls;
+    const mail = yield* asks("u1", "mail Kim the notes");
+    yield* reported("Send them to Kim?", mail);
+    yield* told("c1");
+    yield* hears("c1", 1, "yes");
+    yield* reported("Also text Sam?", mail);
+    yield* hears("c1", 2, "Yes.", { final: true });
+    yield* drops("c1");
+    const recent = yield* told("c2");
+    const places = ["Send them to Kim?", "Yes.", "Also text Sam?"].map((text) =>
+      recent.indexOf(text),
+    );
+    assert.isTrue(places[0]! >= 0 && places[0]! < places[1]! && places[1]! < places[2]!, recent);
+  }).pipe(Effect.scoped),
+);
+
 it.effect(
   "a call that joins, or joins again, is told no answer to a request from before Stop",
   () =>

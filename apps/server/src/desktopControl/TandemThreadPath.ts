@@ -22,6 +22,8 @@ export interface PillThread {
 interface Spoken {
   readonly ids: ReadonlyArray<string>;
   readonly text: string;
+  /** When it was said, if not now. */
+  readonly at?: number | undefined;
   /** Some of it was said before the TruSphere account changed, so the next call is not told. */
   readonly otherAccount?: boolean | undefined;
   /** What had been heard of it as the user pressed Stop. */
@@ -31,13 +33,16 @@ interface Spoken {
 interface Line extends Spoken {
   /** `since` is what the user said to the session after the thread had the pill. */
   readonly by: "user" | "tandem" | "since";
+  /** When its first version was said. */
   readonly at: number;
-  /** When its first version came. */
+  /** When the first one came that was for the thread, if this is. */
   readonly began: number;
 }
 
 /** What was said between the user and the thread, and since. */
-export interface ThreadLine extends Pick<Line, "by" | "text" | "cut"> {
+export interface ThreadLine extends Pick<Line, "text" | "cut"> {
+  /** `heard` is what the question holds itself, but said before the last of these lines. */
+  readonly by: Line["by"] | "heard";
   readonly secondsAgo: number;
 }
 
@@ -46,6 +51,11 @@ type Shown = ReadonlyMap<string, number>;
 
 const isShown = ({ by, ids, text }: Line, shown: Shown) =>
   by === "since" && ids.every((id) => (shown.get(id) ?? 0) >= split(text).length);
+/** Without what the question holds itself, unless the thread asked something after it. */
+const toTell = (lines: ReadonlyArray<Line>, shown: Shown) => {
+  const last = lines.findLastIndex(({ by }) => by === "tandem");
+  return lines.filter((line, index) => index < last || !isShown(line, shown));
+};
 const keyOf = ({ ids, text, at }: Line) => `${at}\n${ids.join()}\n${text}`;
 
 /** The lines a question doesn't hold itself. What was said since matters only to the thread's. */
@@ -56,17 +66,16 @@ const linesOf = (
 ): ReadonlyArray<ThreadLine> =>
   lines.every(({ by }) => by === "since")
     ? []
-    : lines
-        .filter((line) => !isShown(line, shown))
-        .map(({ by, text, at, cut }) => ({
-          by,
-          text,
-          secondsAgo: Math.round((now - at) / 1000),
-          ...(cut === undefined ? {} : { cut }),
-        }));
+    : toTell(lines, shown).map((line) => ({
+        by: isShown(line, shown) ? ("heard" as const) : line.by,
+        text: line.text,
+        secondsAgo: Math.round((now - line.at) / 1000),
+        ...(line.cut === undefined ? {} : { cut: line.cut }),
+      }));
 
 export const make = Effect.gen(function* () {
-  const given = yield* Ref.make<ReadonlyArray<string>>([]);
+  /** The newest version it was given of each utterance. */
+  const given = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const retries = yield* Ref.make(false);
   const pill = yield* Ref.make<PillThread>({
     isFree: Effect.succeed(true),
@@ -79,21 +88,30 @@ export const make = Effect.gen(function* () {
   const read = yield* Ref.make<ReadonlySet<string>>(new Set());
 
   const say = Effect.fnUntraced(function* (by: "user" | "since", spoken: Spoken) {
-    const at = yield* Clock.currentTimeMillis;
+    const now = yield* Clock.currentTimeMillis;
     yield* Ref.update(log, (all) => {
       const older = all.filter(({ ids }) => ids.some((id) => spoken.ids.includes(id)));
       if (older.some((line) => line.by === by && line.text === spoken.text)) return all;
       const otherAccount = spoken.otherAccount || older.some((line) => line.otherAccount);
-      const began = older.find((line) => line.by === by)?.began ?? at;
-      const others = all.filter((line) => !older.includes(line));
-      return [...others.slice(-KEPT), { ...spoken, by, at, began, otherAccount }];
+      const began = older.find((line) => line.by === by)?.began ?? now;
+      const [first] = older;
+      const line = { ...spoken, by, at: first?.at ?? spoken.at ?? now, began, otherAccount };
+      if (first === undefined) return [...all.slice(-KEPT), line];
+      // It keeps its place, or a yes would answer what was asked after it.
+      return all.flatMap((one) => (one === first ? [line] : older.includes(one) ? [] : [one]));
     });
   });
 
   return {
     /** Whether the thread was given any version of this utterance, so the rest is for it too. */
-    has: (id: string) => Effect.map(Ref.get(given), (ids) => ids.includes(id)),
-    give: (id: string) => Ref.update(given, (ids) => [...ids.slice(-KEPT), id]),
+    has: (id: string) => Effect.map(Ref.get(given), (all) => all.has(id)),
+    /** Whether that is no older than what it has: the helper can send an old draft again. */
+    give: ({ id, rev = 0 }: { readonly id: string; readonly rev?: number | undefined }) =>
+      Ref.modify(given, (all) => {
+        if (rev < (all.get(id) ?? rev)) return [false, all];
+        const others = [...all].filter(([one]) => one !== id);
+        return [true, new Map([...others.slice(-KEPT), [id, rev]])];
+      }),
     isFree: Effect.flatMap(Ref.get(pill), ({ isFree }) => isFree),
     joined: (thread: PillThread) => Ref.set(pill, thread),
     /** The user's request went to the thread. The helper can send it more than once. */
@@ -107,10 +125,11 @@ export const make = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(log, (all) => {
         const asked = all.filter(({ by }) => by === "user");
-        const first = asked.findLastIndex(({ began }) => began <= (requestedAt ?? at));
-        if (first === -1) return all;
+        const starts = asked.map(({ began }) => began).filter((one) => one <= (requestedAt ?? at));
+        if (starts.length === 0) return all;
         // Later requests can have joined the turn.
-        const otherAccount = asked.slice(first).some((line) => line.otherAccount);
+        const from = Math.max(...starts);
+        const otherAccount = asked.some((line) => line.began >= from && line.otherAccount);
         const line = { ids: [], by: "tandem" as const, text, at, began: at, otherAccount };
         return [...all.slice(-KEPT), line];
       });
@@ -125,7 +144,7 @@ export const make = Effect.gen(function* () {
       const known = fresh ? new Set<string>() : yield* Ref.get(read);
       yield* Ref.set(read, known);
       yield* Ref.set(held, lines.map(keyOf));
-      return lines.every((line) => known.has(keyOf(line)) || isShown(line, shown))
+      return toTell(lines, shown).every((line) => known.has(keyOf(line)))
         ? []
         : linesOf(lines, shown, yield* Clock.currentTimeMillis);
     }),
