@@ -434,17 +434,18 @@ export function isCurrentSubagentTask(
 ): boolean {
   const task = subagents?.find((subagent) => subagent.id === taskId);
   if (subagents === undefined || task === undefined || task.origin !== "app_owned") return false;
-  // It has not started, so the thread still has the model of the work before it.
-  if (task.status === "pending" || task.status === "idle") return false;
+  // Until a queued task starts, the thread still has the model of the work before it.
+  const started = subagents.filter(({ status }) => status !== "pending" && status !== "idle");
   const { childThreadId, remoteChild } = task;
   if (childThreadId !== null) {
-    return selectLatestSubagentsByChildThread(subagents).get(childThreadId)?.id === taskId;
+    return selectLatestSubagentsByChildThread(started).get(childThreadId)?.id === taskId;
   }
   return (
     remoteChild !== undefined &&
-    subagents.every(
+    started.includes(task) &&
+    started.every(
       (other) =>
-        other.id === taskId ||
+        other === task ||
         other.remoteChild?.threadId !== remoteChild.threadId ||
         other.remoteChild.environmentId !== remoteChild.environmentId ||
         isPreferredRemoteSubagent(task, other),
