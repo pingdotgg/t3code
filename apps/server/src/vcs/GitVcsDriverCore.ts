@@ -11804,6 +11804,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     yield* updateWorktreeSubmodules(worktreePath, options);
 
+    const preparingAhead = input.ahead === true;
+    if (fastCheckout && !preparingAhead) {
+      const root =
+        prefix.stdout.trim() === ""
+          ? input.cwd
+          : yield* readWorktreeRoot(input.cwd).pipe(Effect.orElseSucceed(() => null));
+      if (root) yield* checkoutCache.cloneIgnoredFromCheckout(root, worktreePath);
+    }
+
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
     // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so
     // it would race the setup script's and the agent's own git commands.
@@ -11943,7 +11952,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: folder };
+      const detached = { cwd, refName: commitSha, path: folder, ahead: true };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(

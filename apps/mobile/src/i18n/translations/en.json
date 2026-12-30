@@ -7868,7 +7868,7 @@
   "2817cd8f9d90912d": "Text generation",
   "e4ca6af30278cfd4": "New projects",
   "bc2c491bd598d957": "Submodules",
-  "a54b2471ccd887b8": "Speed up new worktrees by caching on macOS or preparing them while you type.",
+  "e6ca76f4cb94f60b": "Speed up new worktrees by caching on macOS and Linux or preparing them while you type.",
   "81123d7ce9c09580": "default model",
   "b3b8129336116e89": "fallback model",
   "d2d5df2ec7baf1cd": "thread titles",

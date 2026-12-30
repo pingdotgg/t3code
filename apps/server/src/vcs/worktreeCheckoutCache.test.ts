@@ -26,9 +26,11 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-// macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
 const testCloner = Effect.gen(function* () {
-  const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
+  const native =
+    (yield* HostProcess.Platform) === "darwin"
+      ? yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer))
+      : undefined;
   return (
     native ??
     ((source: string, destination: string) =>
@@ -75,10 +77,11 @@ const setup = Effect.gen(function* () {
     if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
     return delegate.spawn(command);
   });
-  const cloner = yield* testCloner;
+  const cloner = (yield* CheckoutCloner.CheckoutCloner) ?? (yield* testCloner);
   const cloneHooks = { count: 0, before: Effect.void };
   const clone: typeof cloner = (source, destination) =>
     Effect.suspend(() => {
+      if (!NodeFS.lstatSync(source).isDirectory()) return cloner(source, destination);
       cloneHooks.count++;
       return cloneHooks.before.pipe(Effect.andThen(cloner(source, destination)));
     });
@@ -157,8 +160,119 @@ const indexMatchesFiles = (worktreePath: string) => {
   return true;
 };
 
-// The feature is macOS-only; the fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
+  it.effect("uses the Linux cache only when cp can reflink on this volume", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const stock = yield* fixture.create("stock", "main", false);
+      const probe = NodeChildProcess.spawnSync("cp", [
+        "--reflink=always",
+        NodePath.join(stock, "README.md"),
+        NodePath.join(fixture.root, "probe"),
+      ]);
+      yield* fixture.build(stock);
+      if (probe.status !== 0) assert.deepStrictEqual(NodeFS.readdirSync(fixture.cacheDir), []);
+
+      const created = yield* fixture.create("linux");
+      assert.equal(fixture.checkedOutWithGit("linux"), probe.status !== 0);
+      assert.deepStrictEqual(snapshot(created), snapshot(stock));
+      assert.equal(sh(created, ["status", "--porcelain"]), "");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(CheckoutCloner.layer),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(layerTest),
+    ),
+  );
+
+  it.effect.each([false, true])(
+    "clones only ignored dependency and build folders (cached checkout: %s)",
+    (cached) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { repo } = fixture;
+        const write = (name: string, value: string) => {
+          const file = NodePath.join(repo, name);
+          NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+          NodeFS.writeFileSync(file, value);
+        };
+        write(".gitignore", "node_modules/\ntarget/\n.venv/\n.env\n.aws/\ndist/*\n");
+        write("apps/web/package.json", "{}");
+        sh(repo, ["add", "."]);
+        sh(repo, ["commit", "-qm", "workspace"]);
+        write("apps/web/node_modules/pkg/index.js", "installed");
+        write("target/debug/app", "built");
+        write(".env", "secret");
+        write(".aws/credentials", "secret");
+        write("build/local.txt", "untracked");
+        write("dist/.env", "ignored file only");
+        NodeFS.symlinkSync("target", NodePath.join(repo, ".venv"));
+
+        const stock = yield* fixture.create("stock", "main", false);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stock, "target")));
+        if (cached) yield* fixture.build(stock);
+        write("target/debug/app", "rebuilt");
+        const next = yield* fixture.create("next");
+        assert.equal(fixture.checkedOutWithGit("next"), !cached);
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(next, "target/debug/app"), "utf8"),
+          "rebuilt",
+        );
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(next, "apps/web/node_modules/pkg/index.js"), "utf8"),
+          "installed",
+        );
+        for (const name of [".env", ".aws", "build", "dist", ".venv"]) {
+          assert.isFalse(NodeFS.existsSync(NodePath.join(next, name)), name);
+        }
+        NodeFS.writeFileSync(NodePath.join(next, "target/debug/app"), "changed");
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(repo, "target/debug/app"), "utf8"),
+          "rebuilt",
+        );
+        assert.equal(sh(next, ["status", "--porcelain"]), "");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps hook installs and skips symlinked parents and folders the branch no longer ignores",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const { repo, root } = fixture;
+        const ignore = NodePath.join(repo, ".gitignore");
+        NodeFS.writeFileSync(
+          ignore,
+          "node_modules\n!/node_modules/\nbuild/\ntarget\ndist/*\n!dist/output\n",
+        );
+        NodeFS.symlinkSync(root, NodePath.join(repo, "pkg"));
+        sh(repo, ["add", "."]);
+        sh(repo, ["commit", "-qm", "destination"]);
+        sh(repo, ["branch", "destination"]);
+        NodeFS.unlinkSync(NodePath.join(repo, "pkg"));
+        NodeFS.mkdirSync(NodePath.join(repo, "pkg"));
+        NodeFS.writeFileSync(NodePath.join(repo, "pkg/manifest"), "tracked");
+        NodeFS.appendFileSync(ignore, "node_modules/\ndist/\n");
+        sh(repo, ["add", "-A"]);
+        sh(repo, ["commit", "-qm", "source"]);
+        for (const dir of ["pkg/node_modules", "node_modules", "build", "target", "dist"]) {
+          NodeFS.mkdirSync(NodePath.join(repo, dir), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(repo, dir, "output"), "source");
+        }
+        const hook = NodePath.join(repo, ".git/hooks/post-checkout");
+        NodeFS.writeFileSync(hook, "#!/bin/sh\nmkdir build && echo hook > build/output\n", {
+          mode: 0o755,
+        });
+        const next = yield* fixture.create("next", "destination");
+        assert.isFalse(NodeFS.existsSync(NodePath.join(root, "node_modules")));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(next, "node_modules")));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(next, "dist")));
+        assert.equal(NodeFS.readFileSync(NodePath.join(next, "build/output"), "utf8"), "hook\n");
+        assert.equal(NodeFS.readFileSync(NodePath.join(next, "target/output"), "utf8"), "source");
+        assert.equal(sh(next, ["status", "--porcelain"]), "");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
     (branch) =>

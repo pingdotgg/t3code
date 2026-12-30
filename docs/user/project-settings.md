@@ -34,7 +34,11 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 - **Submodules** (under Advanced): Defaults to recursive checkout; set to **Top level only** or **Skip** (or `"worktreeSubmodules"` in `t3.json`) for repos with heavy nested submodules.
 - **Sparse checkout**: Set `"worktreeSparsePatternsPath"` in `t3.json` to a repo-relative file of Git sparse-checkout patterns (non-cone syntax; requires Git 2.35+; enables `extensions.worktreeConfig`). Set Submodules to **Skip** if you don't want submodules initialized under excluded paths.
 - **Worktree location** (per machine): Set an absolute path (e.g. `D:\worktrees` or `~/worktrees`) to store new worktrees elsewhere. Existing worktrees stay where they are; cleanup covers both folders.
-- **Fast worktree checkout**: Enable **Settings → Worktrees → Fast worktree checkout** (under **Advanced** on web and desktop) to start new threads sooner. On Windows and Linux, the worktree is prepared while you type the first message, and deleted after five minutes if you don’t send. On a Mac (Git 2.42+), new worktrees are cloned via APFS copy-on-write from a local cache, except for cross-drive paths, sparse checkouts, or Git LFS/filter repos.
+- **Fast worktree checkout**: Turn this on under **Advanced** on web and desktop. On Windows and Linux, T3 Code prepares a worktree while you type your first message. If you don't send it within five minutes, T3 Code deletes the worktree.
+
+  With Git 2.42 or later, worktrees on the same volume share disk space with a cached checkout until you edit the files. This requires APFS on macOS or GNU `cp` with reflink support on Linux. Sparse checkouts and repos with filters like Git LFS use a regular checkout. Turn off fast checkout to delete the cache.
+
+  Even without a cached checkout, T3 Code can clone folders like `node_modules`, `.venv`, and `target` from the source checkout on the same volume. This includes nested projects. Both checkouts must ignore the whole folder. T3 Code skips existing folders and loose files like `.env`. Keep secrets outside cloned folders because T3 Code copies everything inside. Run setup again if dependencies or absolute paths differ.
 
 ### Storage cleanup
 

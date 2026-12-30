@@ -1056,7 +1056,7 @@ export function ServerSettingsScreen() {
                   managed("fastWorktreeCheckout") ??
                   m(
                     msg(
-                      "Speed up new worktrees by caching on macOS or preparing them while you type.",
+                      "Speed up new worktrees by caching on macOS and Linux or preparing them while you type.",
                     ),
                   )
                 }
