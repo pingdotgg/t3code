@@ -505,7 +505,8 @@ function draftWithInsertedContext(
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
-  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(draft.text, start)}${content.text}${/\s$/.test(content.text) || /^\s/.test(after) ? "" : trailingBoundary(draft.text, end)}`;
+  const replacement = `${/^\s/.test(content.text) ? "" : leadingBoundary(draft.text, start)}${content.text}`;
+  const insertion = `${replacement}${/\s$/.test(content.text) || /^\s/.test(after) ? "" : trailingBoundary(draft.text, end, { start, replacement })}`;
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -1640,7 +1641,8 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
-  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)}${trailingBoundary(target.text, target.end)}`;
+  const replacement = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)}`;
+  const value = `${replacement}${trailingBoundary(target.text, target.end, { start: target.start, replacement })}`;
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
   if (!assistantCitationDraftWithinLimit(text)) return false;
   insertComposerDraftText(draftKey, value, target);

@@ -421,6 +421,107 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
       text: ref,
     },
   );
+  // Replacing the opening delimiter leaves the trailing delimiter unpaired, so keep the separator.
+  expect(inlineContextReferenceReplacement("**bold**", { start: 0, end: 6 }, [image])).toEqual({
+    start: 0,
+    end: 6,
+    text: `${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("hi **bold**", { start: 3, end: 9 }, [image])).toEqual({
+    start: 3,
+    end: 9,
+    text: `${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("`code`", { start: 0, end: 5 }, [image])).toEqual({
+    start: 0,
+    end: 5,
+    text: `${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("~~strike~~", { start: 0, end: 8 }, [image])).toEqual({
+    start: 0,
+    end: 8,
+    text: `${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("hi **bold**", { start: 4, end: 9 }, [image])).toEqual({
+    start: 4,
+    end: 9,
+    text: ` ${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("hi**bold**", { start: 4, end: 8 }, [image])).toEqual({
+    start: 4,
+    end: 8,
+    text: ` ${ref} `,
+  });
+  expect(inlineContextReferenceReplacement("hi\n**bold**", { start: 0, end: 9 }, [image])).toEqual({
+    start: 0,
+    end: 9,
+    text: `${ref} `,
+  });
+  expect(
+    inlineContextReferenceReplacement("```md\n**foo\n```\n**bold**", { start: 11, end: 22 }, [
+      image,
+    ]),
+  ).toEqual({
+    start: 11,
+    end: 22,
+    text: ` ${ref} `,
+  });
+  expect(
+    inlineContextReferenceReplacement("```md **foo\n```\n**bold**", { start: 11, end: 22 }, [
+      image,
+    ]),
+  ).toEqual({
+    start: 11,
+    end: 22,
+    text: ` ${ref} `,
+  });
+  expect(
+    inlineContextReferenceReplacement("``` **a `x` b**\ncode\n```", { start: 8, end: 13 }, [image]),
+  ).toEqual({
+    start: 8,
+    end: 13,
+    text: `${ref} `,
+  });
+  expect(trailingBoundary("\n`a`", 3, { start: 0, replacement: "`b" })).toBe("");
+  expect(trailingBoundary("\n**bold**", 7, { start: 0, replacement: "```**x" })).toBe(" ");
+  // Caret insertions before non-closing delimiters must keep the separator so globs or openers are not paired.
+  expect(insertInlineContextReference("Move *.ts and *.tsx files", 14, image).prompt).toBe(
+    `Move *.ts and ${ref} *.tsx files`,
+  );
+  expect(insertInlineContextReference("**/x and **(b)** c", 9, image).prompt).toBe(
+    `**/x and ${ref} **(b)** c`,
+  );
+  // Formatting characters inside chip labels do not spoof or break surrounding Markdown delimiters.
+  const starImage = { kind: "image", contextId: "image_star", label: "a*b.png" } as const;
+  const starRef = formatInlineContextReference(starImage);
+  const boldThread = { kind: "thread", contextId: "thread_bold", label: "Fix **bold**" } as const;
+  const boldThreadRef = formatInlineContextReference(boldThread);
+  expect(insertInlineContextReference("**bold**", 6, starImage).prompt).toBe(`**bold ${starRef}**`);
+  expect(inlineContextReferenceReplacement("**bold**", { start: 0, end: 6 }, [boldThread])).toEqual(
+    {
+      start: 0,
+      end: 6,
+      text: `${boldThreadRef} `,
+    },
+  );
+  expect(
+    insertInlineContextReference(`**${boldThreadRef} bold**`, boldThreadRef.length + 7, image)
+      .prompt,
+  ).toBe(`**${boldThreadRef} bold ${ref}**`);
+  const backtickImage = { kind: "image", contextId: "img_1", label: "a`b.png" } as const;
+  const backtickRef = formatInlineContextReference(backtickImage);
+  expect(
+    insertInlineContextReference(`**${backtickRef} bold**\n\`bar\``, backtickRef.length + 7, image)
+      .prompt,
+  ).toBe(`**${backtickRef} bold ${ref}**\n\`bar\``);
+  expect(
+    trailingBoundary(`${backtickRef}\n**bold**\n\`bar\``, backtickRef.length + 7, {
+      start: backtickRef.length,
+      replacement: " **x",
+    }),
+  ).toBe("");
+  expect(trailingBoundary(`${backtickRef} \`*foo*\``, backtickRef.length + 6)).toBe(" ");
+  expect(trailingBoundary("hi**bold**", 8, { start: 4, replacement: ref })).toBe(" ");
   expect(insertInlineContextReference("**use `npm`**", 11, image).prompt).toBe(
     `**use \`npm\` ${ref}**`,
   );
@@ -462,6 +563,8 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     ["**bold**\uFFFC", 6],
     ["```md\n**bold**\n```", 12],
     ["```md\n**use `npm`**\n```", 17],
+    ["```**bold**\ncode\n```", 9],
+    ["~~~md `code`\n~~~", 11],
     ["**foo ` x `**", 6],
     ["**a *(b)* c**", 4],
     ["**a *`b`***", 4],
@@ -473,6 +576,8 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     ["**a****b**", 3],
     ["**a****b**", 5],
     ["***a** b*", 5],
+    ["Move *.ts and *.tsx files", 14],
+    ["**/x and **(b)** c", 9],
     ["hi **bold**", 11],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe(" ");
@@ -482,16 +587,22 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
 });
 
 it("keeps both file chips and inline styles when completing a file path before closing delimiters", () => {
-  for (const [draft, cursor, expectedText, expectedMark] of [
-    ["**bold @src**", 11, "**bold [app.ts](src/app.ts)**", "bold"],
-    ["*x @src*", 7, "*x [app.ts](src/app.ts)*", "italic"],
-    ["~~x @src~~", 8, "~~x [app.ts](src/app.ts)~~", "strike"],
-    ["**bold @src**-hi", 11, "**bold [app.ts](src/app.ts)**-hi", "bold"],
-    ["`x @src` hi", 7, "`x [app.ts](src/app.ts) ` hi", "code"],
+  for (const [draft, cursor, path, expectedText, expectedMark] of [
+    ["**bold @src**", 11, "src/app.ts", "**bold [app.ts](src/app.ts)**", "bold"],
+    ["**bold @a**", 9, "src/a*b.ts", "**bold [a\\*b.ts](./src/a*b.ts)**", "bold"],
+    ["*x @src*", 7, "src/app.ts", "*x [app.ts](src/app.ts)*", "italic"],
+    ["~~x @src~~", 8, "src/app.ts", "~~x [app.ts](src/app.ts)~~", "strike"],
+    ["**bold @src**-hi", 11, "src/app.ts", "**bold [app.ts](src/app.ts)**-hi", "bold"],
+    ["`x @src` hi", 7, "src/app.ts", "`x [app.ts](src/app.ts) ` hi", "code"],
   ] as const) {
     const trigger = detectComposerTrigger(draft, cursor);
     if (!trigger) throw new Error(`Expected trigger in ${draft}`);
-    const replacement = `${serializeComposerFileLink("src/app.ts")}${trailingBoundary(draft, trigger.rangeEnd, { code: false })}`;
+    const fileLink = serializeComposerFileLink(path);
+    const replacement = `${fileLink}${trailingBoundary(draft, trigger.rangeEnd, {
+      code: false,
+      start: trigger.rangeStart,
+      replacement: fileLink,
+    })}`;
     const result = replaceTextRange(draft, trigger.rangeStart, trigger.rangeEnd, replacement);
     expect(result.text, draft).toBe(expectedText);
     const [paragraph] = buildTiptapContent(result.text, () => null);
@@ -503,7 +614,7 @@ it("keeps both file chips and inline styles when completing a file path before c
     expect(content, draft).toContainEqual(
       expect.objectContaining({
         type: "composer-mention",
-        attrs: expect.objectContaining({ path: "src/app.ts" }),
+        attrs: expect.objectContaining({ path }),
         marks: [{ type: expectedMark }],
       }),
     );

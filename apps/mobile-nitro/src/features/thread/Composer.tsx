@@ -984,7 +984,8 @@ export const Composer = memo(function Composer(props: {
           if (latestDraftKey.current !== key) return;
           const current = draftRef.current;
           const position = current === captured ? at : current.length;
-          const text = `${leadingBoundary(current, position)}${reference}${trailingBoundary(current, position)}`;
+          const replacement = `${leadingBoundary(current, position)}${reference}`;
+          const text = `${replacement}${trailingBoundary(current, position, { replacement })}`;
           latestReplaceDraft.current(
             current.slice(0, position) + text + current.slice(position),
             position + text.length,
@@ -1036,7 +1037,8 @@ export const Composer = memo(function Composer(props: {
         if (references.length === 0 || latestDraftKey.current !== key) return;
         const current = draftRef.current;
         const position = current === removed ? caret : current.length;
-        const text = `${leadingBoundary(current, position)}${references.join(" ")}${trailingBoundary(current, position)}`;
+        const replacement = `${leadingBoundary(current, position)}${references.join(" ")}`;
+        const text = `${replacement}${trailingBoundary(current, position, { replacement })}`;
         latestReplaceDraft.current(
           current.slice(0, position) + text + current.slice(position),
           position + text.length,
@@ -1745,8 +1747,8 @@ export const Composer = memo(function Composer(props: {
     }
     const current = draftRef.current;
     const range = selection.current ?? { start: current.length, end: current.length };
-    const prefix = leadingBoundary(current, range.start);
-    const inserted = `${prefix}${serializeAssistantCitation(citation)}${trailingBoundary(current, range.end)}`;
+    const replacement = `${leadingBoundary(current, range.start)}${serializeAssistantCitation(citation)}`;
+    const inserted = `${replacement}${trailingBoundary(current, range.end, { start: range.start, replacement })}`;
     const next = current.slice(0, range.start) + inserted + current.slice(range.end);
     if (!assistantCitationDraftWithinLimit(next)) {
       void showAlert(

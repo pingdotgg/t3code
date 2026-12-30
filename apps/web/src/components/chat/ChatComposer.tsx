@@ -2721,7 +2721,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!trigger) return;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(snapshot.value, trigger.rangeEnd, { code: false })}`;
+      const fileLink = serializeComposerFileLink(item.path);
+      const replacement = `${fileLink}${trailingBoundary(snapshot.value, trigger.rangeEnd, {
+        code: false,
+        start: trigger.rangeStart,
+        replacement: fileLink,
+      })}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2884,9 +2889,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       const comment = buildPullRequestReferenceContext(item.pullRequest);
-      const replacement = `${formatInlineContextReference(
-        reviewCommentContextReference(comment),
-      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const reference = formatInlineContextReference(reviewCommentContextReference(comment));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, {
+        start: trigger.rangeStart,
+        replacement: reference,
+      })}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2908,7 +2915,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const shell = readThreadShell(item.thread);
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
-      const replacement = `${formatInlineContextReference(threadContextReference(record))}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const reference = formatInlineContextReference(threadContextReference(record));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, {
+        start: trigger.rangeStart,
+        replacement: reference,
+      })}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2944,7 +2955,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
-      const replacement = `${formatInlineContextReference(environmentContextReference(record))}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const reference = formatInlineContextReference(environmentContextReference(record));
+      const replacement = `${reference}${trailingBoundary(snapshot.value, trigger.rangeEnd, {
+        start: trigger.rangeStart,
+        replacement: reference,
+      })}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3747,7 +3762,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : continuesOnNewLine
         ? "\n"
         : "";
-    if (options?.ensureLeadingBoundary && text.endsWith(" ") && !trailingBoundary(prompt, cursor)) {
+    if (
+      options?.ensureLeadingBoundary &&
+      text.endsWith(" ") &&
+      !trailingBoundary(prompt, cursor, { replacement: `${boundary}${text.slice(0, -1)}` })
+    ) {
       text = text.slice(0, -1);
     }
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
@@ -3891,11 +3910,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       .join(" ");
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
-    const text = `${joined}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end, { code: false })}`;
+    const replacement = `${leadingBoundary(prompt, selection.start)}${joined}`;
+    const text = `${replacement}${
+      isLiteralPendingAnswer
+        ? " "
+        : trailingBoundary(prompt, selection.end, {
+            code: false,
+            start: selection.start,
+            replacement,
+          })
+    }`;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
-      `${leadingBoundary(prompt, selection.start)}${text}`,
+      text,
       options.focus === false ? { focusEditorAfterReplace: false } : undefined,
     );
     if (inserted && isComposerCollapsedMobile) expandMobileComposer();
@@ -4560,13 +4588,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .join(" ");
       const snapshot = readComposerSnapshotStable();
       const cursor = snapshot.expandedCursor;
-      const text = `${refs}${trailingBoundary(snapshot.value, cursor)}`;
+      const replacement = `${leadingBoundary(snapshot.value, cursor)}${refs}`;
+      const text = `${replacement}${trailingBoundary(snapshot.value, cursor, { replacement })}`;
       const inserted =
         canAnswer &&
         applyPromptReplacementStable(
           cursor,
           extendReplacementRangeForTrailingSpace(snapshot.value, cursor, text),
-          `${leadingBoundary(snapshot.value, cursor)}${text}`,
+          text,
         );
       if (!inserted) {
         toastManager.add({
