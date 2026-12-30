@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -28,6 +29,11 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 // a JSON object makes some models put a JSON string inside the "transcription" field.
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
+
+// A naming fallback may only use the thread's chosen model. A substitute can change accounts.
+export const RequireExactModel = Context.Reference<boolean>("t3/textGeneration/RequireExactModel", {
+  defaultValue: () => false,
+});
 
 export type Operation = keyof ProviderTextGeneration;
 

@@ -335,6 +335,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
+      if (fellBack && (yield* TextGenerationOperations.RequireExactModel)) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "The thread model is unavailable.",
+        });
+      }
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
         ...codexAppServerEnvironment(effectiveEnvironment),

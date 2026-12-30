@@ -61,26 +61,29 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       );
       const model = request.modelSelection.model;
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
-      if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
-        const modelState = started.sessionSetupResult.models;
+      const modelState = started.sessionSetupResult.models;
+      const currentModel = modelOption ? modelOption.currentValue : modelState?.currentModelId;
+      if (model.length > 0 && model !== "default" && currentModel !== model) {
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
         );
-        if (modelOption !== undefined) {
-          if (
-            isCustomModel ||
+        const available = modelOption
+          ? isCustomModel ||
             flattenSelectChoices(modelOption.options).some((choice) => choice.value === model)
-          ) {
-            yield* runtime.setConfigOption(modelOption.id, model, {
-              allowUnlistedValue: isCustomModel,
-            });
-          }
-        } else if (
-          modelState != null &&
-          modelState.currentModelId !== model &&
-          (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
-        ) {
+          : modelState != null &&
+            (isCustomModel ||
+              modelState.availableModels.some((choice) => choice.modelId === model));
+        if (modelOption && available) {
+          yield* runtime.setConfigOption(modelOption.id, model, {
+            allowUnlistedValue: isCustomModel,
+          });
+        } else if (available) {
           yield* runtime.setSessionModel(model);
+        } else if (yield* TextGenerationOperations.RequireExactModel) {
+          return yield* new TextGenerationError({
+            operation: request.operation,
+            detail: "The thread model is unavailable.",
+          });
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
