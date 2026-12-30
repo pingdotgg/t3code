@@ -59,7 +59,7 @@ export function coreServerStateFromConfig(config: ServerConfigValue): CoreServer
     settings: config.settings,
     keybindings: config.keybindings,
     keybindingsConfigPath: config.keybindingsConfigPath,
-    keybindingIssues: config.issues.map((issue) => issue.message),
+    keybindingIssues: config.issues,
     availableEditors: [...config.availableEditors],
     agentFeedback: capabilities.agentFeedback === true,
     fastWorktreeCheckout: capabilities.fastWorktreeCheckout === true,
