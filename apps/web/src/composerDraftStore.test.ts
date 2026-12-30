@@ -827,61 +827,39 @@ describe("composerDraftStore context persistence", () => {
     });
 
     it.each([
-      ["drops this tab's unchanged copy", null, false, undefined],
-      ["keeps what was typed in this tab", "edited here", false, "edited here"],
-      ["keeps a saved edit when a mode is picked", "edited here", true, "edited here"],
-    ])("%s of a new thread's draft the other tab sent", async (_name, edit, savedMode, kept) => {
+      ["drops an unchanged copy", "sent message", undefined, false, undefined],
+      ["keeps an edit saved before a reload", "sent message", "edited here", true, "edited here"],
+      ["keeps the same words typed after the send", "", "sent message", true, "sent message"],
+    ])("%s of a new thread's draft another tab sent", async (_name, copy, edit, reload, kept) => {
       const draftId = DraftId.make("two-tab-draft");
       const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
       const { uploader: sender, editor } = await openTabs((store) => {
         store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
         store.setPrompt(draftId, "sent message");
-        if (savedMode) store.setRuntimeMode(draftId, "approval-required");
       });
-      if (edit) editor.setPrompt(draftId, edit);
-      if (savedMode) await vi.advanceTimersByTimeAsync(300);
+      let tab = editor;
+      const type = async () => {
+        if (edit) tab.setPrompt(draftId, edit);
+        await vi.advanceTimersByTimeAsync(300);
+        if (reload) tab = (await openStore()).getState();
+      };
+      if (copy) await type();
       const sent = Promise.withResolvers<void>();
       sender.clearComposerContent(draftId, { keepSavedUntil: sent.promise });
       sent.resolve();
-      await sent.promise;
-      editor.markDraftThreadPromoting(draftId, threadRef);
-      editor.finalizePromotedDraftThread(draftId);
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()?.prompt).toBe(kept);
-    });
-
-    it("keeps newer text the other tab typed after sending this tab's draft", async () => {
-      const draftId = DraftId.make("two-tab-draft");
-      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
-      const { uploader: author, editor: sender } = await openTabs((store) => {
-        store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
-        store.setPrompt(draftId, "sent message");
-      });
-      sender.clearComposerContent(draftId);
-      sender.setPrompt(draftId, "newer text");
-      await vi.advanceTimersByTimeAsync(300);
-      for (const tab of [author, sender]) {
-        tab.markDraftThreadPromoting(draftId, threadRef);
-        tab.finalizePromotedDraftThread(draftId);
+      if (!copy) {
+        tab = (await openStore()).getState();
+        await type();
+        sender.setPrompt(threadRef, "");
         await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()?.prompt).toBe("newer text");
       }
-    });
-
-    it("keeps a follow-up that repeats the loaded draft this tab sent", async () => {
-      const draftId = DraftId.make("two-tab-draft");
-      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
-      const { editor: sender } = await openTabs((store) => {
-        store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
-        store.setPrompt(draftId, "continue");
-      });
-      sender.clearComposerContent(draftId);
-      await vi.advanceTimersByTimeAsync(300);
-      sender.setPrompt(draftId, "continue");
-      sender.markDraftThreadPromoting(draftId, threadRef);
-      sender.finalizePromotedDraftThread(draftId);
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()?.prompt).toBe("continue");
+      for (const store of [tab, sender]) {
+        store.markDraftThreadPromoting(draftId, threadRef);
+        store.finalizePromotedDraftThread(draftId);
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(savedDraft()?.prompt).toBe(kept);
     });
 
     // regression: #65246 every pause in typing wrote the pictures of all unsent drafts again
