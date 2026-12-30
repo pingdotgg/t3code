@@ -179,7 +179,9 @@ describe("findLatestTurnChangingFile", () => {
       path: "demo/math.ts",
     });
     expect(findLatestTurnChangingFile([older, newer], "math.ts")?.path).toBe("demo/math.ts");
-    expect(findLatestTurnChangingFile([older, newer], "./demo/math.ts")?.path).toBe("demo/math.ts");
+    expect(findLatestTurnChangingFile([older, newer], "./demo/./math.ts")?.path).toBe(
+      "demo/math.ts",
+    );
     expect(findLatestTurnChangingFile([older, newer], "lib/math.ts")).toBeNull();
     expect(
       findLatestTurnChangingFile([older, turn(["a/user.ts", "b/user.ts"])], "user.ts"),
@@ -221,7 +223,12 @@ describe("findLatestTurnChangingFile", () => {
 describe("withoutChangedFiles", () => {
   it("keeps the link of a missing file a turn changed, in the thread folder or a repository", () => {
     const file = (path: string) => ({ path, kind: "deleted", additions: 0, deletions: 1 });
-    const missing = new Set(["/work/src/old.ts:3", "~/repo/gone.md", "/work/planned.md"]);
+    const missing = new Set([
+      "/work/src/old.ts:3",
+      "/work/./src/./old.ts",
+      "~/repo/gone.md",
+      "/work/planned.md",
+    ]);
     const host = { cwd: "/work", homeDirectory: "/home/me", windowsDrivePaths: false };
     const summaries = [
       {

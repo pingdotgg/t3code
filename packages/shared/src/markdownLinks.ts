@@ -1665,5 +1665,7 @@ export function inlineCodeHostPath(
   const path = resolveMarkdownFileLink(candidate, cwd, cwd ?? homeDirectory, homeDirectory)
     ?.position.path;
   // Checking a network path makes a Windows host send its user's credentials there.
-  return path === undefined || isNetworkPath(path) ? null : path;
+  if (path === undefined || isNetworkPath(path)) return null;
+  // `/a/./b` is `/a/b`, which is how the files a turn changed are listed.
+  return path.replace(isWindowsDrivePath(path) ? /([\\/])(?:\.[\\/])+/g : /(\/)(?:\.\/)+/g, "$1");
 }
