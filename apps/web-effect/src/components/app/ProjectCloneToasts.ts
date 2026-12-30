@@ -14,6 +14,9 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { DraftId } from "../../routes.ts";
+import * as ComposerApi from "../../services/ComposerApi.ts";
+import { clearEmptyProjectDraftSessions } from "../sidebar/draftSessions.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   EnvironmentClone,
@@ -65,11 +68,14 @@ export const ProjectCloneToastsMessage = UiSchema.TaggedEnum({
   ReceivedClones: { clones: Schema.Array(EnvironmentClone) },
   ChoseAction: { project: ScopedProjectRef, choice: ProjectCloneChoice },
   FailedAction: { title: Schema.String, message: Schema.String },
+  RemovedProject: { draftIds: Schema.Array(DraftId) },
 });
 const Msg = ProjectCloneToastsMessage;
 
 export const ProjectCloneToastsEvents = UiSchema.TaggedEnum({
   RequestedOpenProject: { project: ScopedProjectRef },
+  /** The removed project's drafts that held nothing are gone; one on screen leaves for home. */
+  ClearedDrafts: { draftIds: Schema.Array(DraftId) },
 });
 
 /** App's toast buttons post here; the coordinator hears them through the service. */
@@ -115,11 +121,21 @@ class RunCloneAction extends Command.Service<RunCloneAction>()("t3/ProjectCloneT
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.service(ClonesService),
-      (service) =>
+      Effect.context<ClonesService | ComposerApi.ComposerApi>(),
+      (context) =>
         ({ project, action, failureTitle, fallbackMessage }) =>
-          (action === "remove" ? service.remove(project) : service.act(project, action)).pipe(
-            Effect.as(Component.noop),
+          Effect.gen(function* () {
+            const service = yield* ClonesService;
+            if (action !== "remove") {
+              yield* service.act(project, action);
+              return Component.noop;
+            }
+            yield* service.remove(project);
+            return Msg.RemovedProject({
+              draftIds: yield* clearEmptyProjectDraftSessions(project),
+            });
+          }).pipe(
+            Effect.provideContext(context),
             Effect.catch((error) =>
               Effect.succeed(
                 Msg.FailedAction({
@@ -295,6 +311,8 @@ export const ProjectCloneToasts = Html.component({
           }
         }
       },
+      RemovedProject: ($, { draftIds }) =>
+        draftIds.length === 0 ? $ : $.emit(ProjectCloneToastsEvents.ClearedDrafts({ draftIds })),
       FailedAction: ($, { title, message }) =>
         $.send(
           Toast.Owner,

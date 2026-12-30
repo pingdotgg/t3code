@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -10,10 +11,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
-import { AppRoute } from "../src/routes.ts";
+import { AppRoute, DraftId } from "../src/routes.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import type { PageStorage } from "../testkit/FakeBrowser.ts";
-import { makePlayApp, PlayServers, type PlayAppOptions } from "../testkit/PlayApp.ts";
+import { project } from "../testkit/FakeServer.ts";
+import {
+  makePlayApp,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+  type PlayAppOptions,
+} from "../testkit/PlayApp.ts";
 import { connectDevice } from "../testkit/server/Access.ts";
 
 const STUDIO = EnvironmentId.make("studio");
@@ -152,4 +159,91 @@ it.effect("the first look announces nothing, and a device that joins after it is
       }),
     ),
   ),
+);
+
+const GADGETS = ProjectId.make("proj-2");
+const failedClone: ProjectCloneSnapshot = {
+  projectId: GADGETS,
+  remoteUrl: "https://github.com/acme/gadgets.git",
+  destinationPath: "/workspace/gadgets",
+  repository: null,
+  phase: "failed",
+  stage: "receiving",
+  percent: null,
+  detail: null,
+  error: "Repository not found.",
+  startedAt: "2026-12-10T12:00:00.000Z",
+  endedAt: "2026-12-10T12:00:05.000Z",
+  sequence: 2,
+};
+const gadgetsDraft = (threadId: string) => ({
+  threadId,
+  environmentId: PRIMARY_ENVIRONMENT_ID,
+  projectId: GADGETS,
+  createdAt: "2026-12-10T12:00:00.000Z",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  envMode: "local",
+  startFromOrigin: false,
+  promotedTo: null,
+});
+const DRAFTS_KEY = "t3code:composer-drafts:v1";
+const storedDrafts = Effect.map(storedLocally, (storage) => {
+  const saved = JSON.parse(storage.local?.[DRAFTS_KEY] ?? "{}");
+  return {
+    threads: Object.keys(saved.state?.draftThreadsByThreadKey ?? {}),
+    prompts: saved.state?.draftsByThreadKey ?? {},
+  };
+});
+
+it.effect(
+  "Remove project on a failed clone's toast clears its empty drafts and leaves the open one, keeping a prompt, as apps/web (#68834)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.expect(Locator.text("Failed to clone gadgets", { exact: false })).toExist();
+      // The toast stays while its project's empty draft opens.
+      yield* router.push(AppRoute.Draft({ params: { draftId: DraftId.make("draft-empty") } }));
+      yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
+      assert.notMatch(router.location().url, /draft-empty/);
+      const drafts = yield* storedDrafts;
+      assert.notInclude(drafts.threads, "draft-empty");
+      assert.include(drafts.threads, "draft-kept");
+      assert.strictEqual(drafts.prompts["draft-kept"]?.prompt, "Plan the next project");
+    }).pipe(
+      Effect.provide(
+        app({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              projects: [
+                project({ id: "proj-1" }),
+                project({ id: "proj-2", title: "gadgets", workspaceRoot: "/workspace/gadgets" }),
+              ],
+            },
+            workspace: { clones: [failedClone] },
+          },
+          storage: {
+            local: {
+              [DRAFTS_KEY]: JSON.stringify({
+                version: 9,
+                state: {
+                  draftsByThreadKey: {
+                    "draft-kept": { prompt: "Plan the next project", attachments: [] },
+                  },
+                  draftThreadsByThreadKey: {
+                    "draft-empty": gadgetsDraft("thread-draft-empty"),
+                    "draft-kept": gadgetsDraft("thread-draft-kept"),
+                  },
+                  logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+                },
+              }),
+            },
+          },
+        }),
+      ),
+    ),
 );

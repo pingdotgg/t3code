@@ -1350,7 +1350,10 @@ export function AppView(
         ProjectCloneToasts(h, {
           key: "project-clone-toasts",
           props: { viewingProject: draftProjectOf(model.route) },
-          onEmit: (event) => AppMessage.RequestedNewThreadInProject({ project: event.project }),
+          onEmit: (event) =>
+            event._tag === "ClearedDrafts"
+              ? AppMessage.ClearedDrafts({ draftIds: event.draftIds })
+              : AppMessage.RequestedNewThreadInProject({ project: event.project }),
         }),
         AccessSettingSaves(h, { key: "access-setting-saves" }),
         AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),

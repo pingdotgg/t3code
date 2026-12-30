@@ -1,4 +1,5 @@
 import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
@@ -19,11 +20,13 @@ export interface WorkspaceOptions {
   readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
   /** Folders on the server's machine, by absolute path; any other path is missing. */
   readonly folders?: ReadonlyArray<string>;
+  /** The server's project clones; none unless set. */
+  readonly clones?: ReadonlyArray<ProjectCloneSnapshot>;
 }
 
 /**
  * The workspace as the server searches, reads and writes it by path. Every project shares the same files,
- * declares no worktree layout and has no task folders or clones.
+ * declares no worktree layout and has no task folders, and no clones unless `clones` names them.
  */
 export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
   const files: Record<string, string> = { ...options.files };
@@ -104,14 +107,16 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
   }));
   // No worktree layout, so a worktree launch needs no approval.
   answer(ctx.host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: [] }));
-  subscription(ctx.host, WS_METHODS.subscribeProjectClones, () => [[]]);
+  const clones = subscription(ctx.host, WS_METHODS.subscribeProjectClones, () => [
+    options.clones ?? [],
+  ]);
   const worktreeSetups = subscription(
     ctx.host,
     WS_METHODS.subscribeWorktreeSetup,
     ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
   );
   // `files` is the disk: a story writes to it as an agent would.
-  return { searches, reads, writes, worktreeSetups, files };
+  return { searches, reads, writes, worktreeSetups, clones, files };
 };
 
 export type FakeWorkspace = ReturnType<typeof install>;

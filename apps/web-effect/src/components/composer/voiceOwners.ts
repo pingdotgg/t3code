@@ -218,6 +218,11 @@ const make = () => {
         detached = { ...detached, owner: { ...detached.owner, ...update } };
         publish();
       }),
+    /** A dictation of draft `key` is recording, transcribing or cleaning up, here or detached. */
+    busy: (key: string) =>
+      Effect.sync(
+        () => current?.owner.key === key || detached?.owner.key === key || job?.key === key,
+      ),
     /** The detached dictation of `key` is still recording, so its returning composer takes it. */
     recordingDetached: (key: string) =>
       Effect.sync(() => detached?.owner.key === key && detached.owner.voice === "recording"),
