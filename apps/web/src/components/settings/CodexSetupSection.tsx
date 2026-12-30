@@ -412,8 +412,10 @@ function ManagedCodexSetup({
     setTransferFailed(false);
     setRequestedMethodId(methodId);
     const returnUrl = currentReturnUrl();
-    const { clientCallback, remoteWeb, primaryAuthEnvironmentId } =
-      readChatGptSignInRouting(environmentId);
+    const { clientCallback, remoteWeb, primaryAuthEnvironmentId } = readChatGptSignInRouting(
+      environmentId,
+      provider?.auth.status === "unauthenticated",
+    );
     if (primaryAuthEnvironmentId) {
       const attemptId = `${handoffId}:${++handoffSequence.current}`;
       await run(

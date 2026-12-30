@@ -35,18 +35,17 @@ export const prefersClientCallback = (local: boolean) =>
   !local || window.desktopBridge !== undefined;
 
 /**
- * How a ChatGPT account sign-in started now reaches the provider. The desktop shell catches that
- * callback itself, and a remote server can hand the sign-in to the primary environment. That
- * handoff lives only as long as the page that started it, so a desktop shell that can return
- * the callback to a reloaded or reopened window does not use it.
+ * Signing in on a remote stops its sessions before the browser opens; handing off to the primary
+ * does not, but ends with the page that started it. The desktop shell can return a callback to a
+ * reloaded page, so there a signed-out remote, with nothing to stop, signs in directly.
  */
-export function readChatGptSignInRouting(environmentId: EnvironmentId) {
+export function readChatGptSignInRouting(environmentId: EnvironmentId, signedOut: boolean) {
   const local = isLocalEnvironment(environmentId);
   const clientCallback = prefersClientCallback(local);
   const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
   const primaryAuthEnvironmentId =
     !local &&
-    window.desktopBridge?.onProviderAuthCallback === undefined &&
+    !(signedOut && window.desktopBridge?.onProviderAuthCallback !== undefined) &&
     primaryEnvironmentId !== null &&
     appAtomRegistry.get(environmentPresentations.presentationAtom(primaryEnvironmentId))?.connection
       .phase === "connected" &&
