@@ -38,6 +38,9 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
+Claude accounts signed in with a `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN`) show their
+limits after their first turn, and keep the last reading between turns.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
