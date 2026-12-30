@@ -104,6 +104,10 @@ interface PendingImport {
 }
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.make<ReadonlyArray<PendingImport>>([]).pipe(Atom.keepAlive);
+/** Drafts with files still being imported, which hold nothing yet but follow a moved thread. */
+export const attachmentImportKeysAtom = Atom.map(pendingImportsAtom, (imports) =>
+  imports.flatMap(({ key, kind }) => (kind === "other" ? [] : [key])),
+);
 const draftImportsPendingAtom = Atom.family((key: string) =>
   Atom.map(pendingImportsAtom, (imports) => imports.some((pending) => pending.key === key)),
 );
