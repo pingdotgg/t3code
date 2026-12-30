@@ -2358,6 +2358,9 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
   node?.scrollIntoView({ block: "nearest" });
 };
 
+// Results are at least 36px tall, so this covers the first screen before layout can tell.
+const isOnFirstScreen = (resultIndex: number) => resultIndex * 36 < window.innerHeight;
+
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
   thread: SidebarThreadSummary;
@@ -2404,6 +2407,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
     props.isHighlighted || props.isRouteActive,
   );
+  // A broad query mounts 50 results at once, so those below the fold start as their text and keep
+  // the rest once near. The button never remounts, so a press or drag on it survives.
+  const isNear = leaseLiveStatus || isOnFirstScreen(props.resultIndex);
+  const [showsDetails, setShowsDetails] = useState(isNear);
+  if (isNear && !showsDetails) setShowsDetails(true);
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const rowRef = (row: HTMLElement | null) => {
     setDragNodeRef(row);
@@ -2495,7 +2503,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             tabIndex={-1}
             aria-selected={props.isHighlighted}
             aria-current={accessibility.current}
-            aria-describedby={`${props.resultId}-pr`}
+            aria-describedby={props.searchQuery ? `${props.resultId}-pr` : undefined}
             aria-label={accessibility.label}
             {...dragListeners}
             onMouseMove={() => props.onHighlight(props.resultIndex)}
@@ -2530,7 +2538,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {showsDetails && props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}
@@ -2543,7 +2551,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             )}
           />
         ) : null}
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span
+          className={cn(
+            "flex min-w-0 flex-1 flex-col",
+            // The width of the missing icon and its gap.
+            !showsDetails && props.project && "ps-6.5",
+          )}
+        >
           <span className="flex min-w-0 items-center gap-2.5">
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
@@ -2563,17 +2577,21 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
               ) : null}
             </span>
-            <span id={`${props.resultId}-pr`} className="contents">
-              <ThreadSearchPullRequestNumber
-                thread={thread}
-                query={props.searchQuery}
-                enabled={leaseLiveStatus}
-                settled={props.isSettled}
-              />
-            </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
-              <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-            </span>
+            {props.searchQuery ? (
+              <span id={`${props.resultId}-pr`} className="contents">
+                <ThreadSearchPullRequestNumber
+                  thread={thread}
+                  query={props.searchQuery}
+                  enabled={leaseLiveStatus}
+                  settled={props.isSettled}
+                />
+              </span>
+            ) : null}
+            {showsDetails ? (
+              <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+                <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+              </span>
+            ) : null}
           </span>
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
