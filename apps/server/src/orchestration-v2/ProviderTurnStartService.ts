@@ -97,6 +97,7 @@ import {
   estimateTextTokens,
   compactionSinceUsage,
   contextUsageForHandoff,
+  storedModelContextWindow,
   historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -2552,7 +2553,13 @@ export const layer: Layer.Layer<
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
           sameNativeThread,
-          nativeModelSelection: measuredContext?.modelSelection,
+          nativeModel:
+            measuredContext?.usage.maxTokens === undefined
+              ? undefined
+              : {
+                  model: measuredContext.modelSelection.model,
+                  contextWindow: measuredContext.usage.maxTokens,
+                },
           handoffUsage,
           deliveredItemIds,
           isCovered,
@@ -3393,7 +3400,7 @@ export const layer: Layer.Layer<
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const {
         sameNativeThread,
-        nativeModelSelection,
+        nativeModel,
         handoffUsage,
         deliveredItemIds,
         acceptedAttempts,
@@ -4148,8 +4155,20 @@ export const layer: Layer.Layer<
         ),
         providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
         resume: manualResume && unsentResumeMessage === undefined,
-        ...(sameNativeThread && nativeModelSelection !== undefined
-          ? { nativeThreadModelSelection: nativeModelSelection }
+        ...(sameNativeThread &&
+        nativeModel !== undefined &&
+        nativeModel.model !== run.modelSelection.model
+          ? {
+              nativeThreadModelSwitch: {
+                fromModel: nativeModel.model,
+                fromContextWindow: nativeModel.contextWindow,
+                toContextWindow: storedModelContextWindow(
+                  projection,
+                  providerThread,
+                  run.modelSelection.model,
+                ),
+              },
+            }
           : {}),
         nativeThreadHasTurns:
           acceptedAttempts.some(

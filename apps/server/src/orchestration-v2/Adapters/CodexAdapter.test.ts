@@ -5016,10 +5016,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         },
       });
       yield* thread.turn("Continue.", { modelSelection: previous });
-      // Turn start reads the native thread's last model from stored runs.
+      // Turn start reads the native thread's last model and both windows from stored turns.
       const { terminal } = yield* thread.turn("Continue.", {
         modelSelection: selected,
-        nativeThreadModelSelection: previous,
+        nativeThreadModelSwitch: {
+          fromModel: previous.model,
+          fromContextWindow: 1_000_000,
+          toContextWindow: 272_000,
+        },
       });
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
@@ -5028,12 +5032,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   );
 
   // regression: #69024 the attribution keeps the limit class and reset that recovery needs
-  it.effect.each(["previous-model-limit", "plan-limit"] as const)(
-    "keeps usage-limit recovery when compaction fails after a model switch (%s)",
+  it.effect.each([
+    "previous-model-limit",
+    "plan-limit",
+    "same-window",
+    "unknown-window",
+    "session-window",
+  ] as const)(
+    "attributes a compaction limit after a model switch only to a larger previous model (%s)",
     (mode) =>
       Effect.gen(function* () {
         const previous = { ...CODEX_TEST_MODEL_SELECTION, model: "model-a" };
         const selected = { ...CODEX_TEST_MODEL_SELECTION, model: "model-b" };
+        let warmUp = mode === "session-window";
         let turns = 0;
         // No turn on the previous model runs here: its session was released before the switch.
         const { thread, controller } = yield* openCodexHarness({
@@ -5041,6 +5052,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
+                if (warmUp) {
+                  warmUp = false;
+                  const usage = {
+                    totalTokens: 10,
+                    inputTokens: 10,
+                    cachedInputTokens: 0,
+                    outputTokens: 0,
+                    reasoningOutputTokens: 0,
+                  };
+                  yield* controller.emitNotification("thread/tokenUsage/updated", {
+                    threadId,
+                    turnId,
+                    tokenUsage: { last: usage, total: usage, modelContextWindow: 272_000 },
+                  });
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  return;
+                }
                 turns += 1;
                 yield* controller.emitItem({
                   phase: "started",
@@ -5065,31 +5093,37 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             rateLimits: exhaustedAllowance,
           });
         }
+        // Another turn in this session reported the selected model's window.
+        if (mode === "session-window") yield* thread.turn("Warm up.", { modelSelection: selected });
+        const attributed = mode === "previous-model-limit" || mode === "session-window";
+        const nativeThreadModelSwitch = {
+          fromModel: previous.model,
+          fromContextWindow: 1_000_000,
+          toContextWindow:
+            // With equal windows Codex compacts with the selected model, so the limit is its own.
+            mode === "same-window"
+              ? 1_000_000
+              : mode === "previous-model-limit" || mode === "plan-limit"
+                ? 272_000
+                : undefined,
+        };
         for (const _attempt of [1, 2]) {
           const { terminal } = yield* thread.turn("Continue.", {
             modelSelection: selected,
-            nativeThreadModelSelection: previous,
+            nativeThreadModelSwitch,
           });
           assert.equal(terminal.status, "failed");
           if (terminal.status !== "failed") return;
           assert.equal(terminal.failure.class, "usage_limit");
           assert.isString(terminal.failure.resetAt);
-          if (mode === "plan-limit") {
-            assert.equal(terminal.failure.code, "usageLimitExceeded");
-            assert.notInclude(terminal.failure.message, previous.model);
-          } else {
+          if (attributed) {
             assert.equal(terminal.failure.code, CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE);
             assert.include(terminal.failure.message, previous.model);
+          } else {
+            assert.equal(terminal.failure.code, "usageLimitExceeded");
+            assert.notInclude(terminal.failure.message, previous.model);
           }
         }
-        // The same compaction failure on the model the native thread last ran is that model's own.
-        const { terminal } = yield* thread.turn("Continue.", {
-          modelSelection: previous,
-          nativeThreadModelSelection: previous,
-        });
-        assert.equal(terminal.status, "failed");
-        if (terminal.status !== "failed") return;
-        assert.equal(terminal.failure.code, "usageLimitExceeded");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

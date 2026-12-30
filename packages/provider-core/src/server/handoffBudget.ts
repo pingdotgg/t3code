@@ -73,6 +73,34 @@ export function latestNativeContextUsage(
   return latest;
 }
 
+/** The context window the thread's latest stored turn on `model` reported; read after a model switch only. */
+export function storedModelContextWindow(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
+  providerThread: OrchestrationV2ProviderThread,
+  model: string,
+) {
+  const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
+  const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  let latest: { maxTokens: number; reportedAt: string } | undefined;
+  for (const turn of projection.providerTurns) {
+    const usage = turn.tokenUsage;
+    if (
+      turn.providerThreadId !== providerThread.id ||
+      turn.runAttemptId === null ||
+      usage?.maxTokens == null ||
+      usage.maxTokens <= 0 ||
+      (latest && latest.reportedAt >= usage.updatedAt)
+    )
+      continue;
+    const attempt = attempts.get(turn.runAttemptId);
+    // Only a root turn's usage is the run's own model's.
+    if (attempt?.rootNodeId !== turn.nodeId) continue;
+    if (runs.get(attempt.runId)?.modelSelection.model !== model) continue;
+    latest = { maxTokens: usage.maxTokens, reportedAt: usage.updatedAt };
+  }
+  return latest?.maxTokens;
+}
+
 /** The `/compact` run that rewrote the native context after `reportedAt`, making that usage stale. */
 export function compactionSinceUsage<
   Run extends Pick<

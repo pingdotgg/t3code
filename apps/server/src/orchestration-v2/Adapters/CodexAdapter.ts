@@ -1620,8 +1620,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
   latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
-  /** The model the native thread last ran, when this turn's prompt asks for another one. */
-  readonly previousModel?: string;
+  /** Set when this turn's prompt asks for another model than the native thread last ran. */
+  readonly modelSwitch?: ProviderAdapter.ProviderAdapterTurnInput["nativeThreadModelSwitch"];
   /** A compaction that began before this turn's model replied and has not completed. */
   openingCompactionItemId?: string;
   readonly compactionStartUsage: Map<string, { readonly usedTokens: number } | null>;
@@ -3052,6 +3052,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const subagentSelections = new Map<string, Omit<ModelSelection, "instanceId">>();
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
+        // Codex reports a model's context window only with usage from a turn on that model.
+        const modelContextWindows = new Map<string, number>();
         const reroutedThreads = new Set<string>();
         const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
           const rerouted = reroutedTurnModels.get(nativeTurnId);
@@ -3625,15 +3627,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             driver: CODEX_PROVIDER,
             nativeTurnId: input.nativeTurnId,
           });
-          const model = input.turnInput.modelSelection.model;
           // Stored history, because Codex keeps that model with the native thread across sessions.
-          const previousModel = input.hasPrompt
-            ? input.turnInput.nativeThreadModelSelection?.model
-            : undefined;
+          const modelSwitch = input.hasPrompt ? input.turnInput.nativeThreadModelSwitch : undefined;
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
-            ...(previousModel === undefined || previousModel === model ? {} : { previousModel }),
+            ...(modelSwitch === undefined ? {} : { modelSwitch }),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -6598,6 +6597,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.tokenUsage,
               DateTime.formatIso(yield* DateTime.now),
             );
+            if (
+              tokenUsage.maxTokens != null &&
+              context.subagent === null &&
+              // A reroute or a compaction run by the previous model reports another model's window.
+              !reroutedTurnModels.has(payload.turnId) &&
+              context.openingCompactionItemId === undefined
+            ) {
+              modelContextWindows.set(context.input.modelSelection.model, tokenUsage.maxTokens);
+            }
             context.latestContextUsage = tokenUsage;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
@@ -8317,11 +8325,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             };
           }
+          const selectedModel = context.input.modelSelection.model;
+          const selectedWindow =
+            modelContextWindows.get(selectedModel) ?? context.modelSwitch?.toContextWindow;
           if (
             current.status === "failed" &&
             current.failure.class === "usage_limit" &&
-            context.previousModel !== undefined &&
+            context.modelSwitch !== undefined &&
             context.openingCompactionItemId !== undefined &&
+            // Codex compacts with the previous model only for a smaller window; for an equal or
+            // larger one, or one never reported, the selected model may have compacted for itself.
+            selectedWindow !== undefined &&
+            selectedWindow < context.modelSwitch.fromContextWindow &&
             !classifyCodexManagedError(current.failure.code)?.usageLimit &&
             // An exhausted plan window stops every model, so a fresh session would not help.
             activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) ===
@@ -8334,7 +8349,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 code: CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
                 // Bounded again: the sentence is added to a message that may already be at the cap.
                 message: makeProviderFailure({
-                  message: `The previous model, ${context.previousModel}, reached its usage limit while Codex compacted this conversation for ${context.input.modelSelection.model}. Send again to continue in a new Codex session.\n${current.failure.message}`,
+                  message: `The previous model, ${context.modelSwitch.fromModel}, reached its usage limit while Codex compacted this conversation for ${selectedModel}. Send again to continue in a new Codex session.\n${current.failure.message}`,
                 }).message,
               },
             };

@@ -32,6 +32,7 @@ import {
   limitCommandOutput,
   selectHistory,
   historicalMessage,
+  storedModelContextWindow,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
@@ -1217,5 +1218,40 @@ describe("handoff delivery", () => {
     assert.strictEqual(since("2026-01-01T00:00:59.000Z"), compaction);
     // The compaction's own report, or one from a later run that never completed.
     assert.isUndefined(since("2026-01-01T00:01:01.000Z"));
+  });
+
+  // regression: #69024 a model's window is known only from a stored turn on that model
+  it("reads a model's context window from the latest stored root turn on it", () => {
+    type Projection = Parameters<typeof storedModelContextWindow>[0];
+    const providerThread = { id: "provider-thread" } as Parameters<
+      typeof storedModelContextWindow
+    >[1];
+    const turn = (attempt: string, maxTokens: number | null, updatedAt: string, nodeId = "root") =>
+      ({
+        providerThreadId: "provider-thread",
+        runAttemptId: attempt,
+        nodeId,
+        tokenUsage: { usedTokens: 1, maxTokens, updatedAt },
+      }) as unknown as Projection["providerTurns"][number];
+    const projection = {
+      runs: [
+        { id: "run-a", modelSelection: { model: "model-a" } },
+        { id: "run-b", modelSelection: { model: "model-b" } },
+      ],
+      attempts: [
+        { id: "attempt-a", runId: "run-a", rootNodeId: "root" },
+        { id: "attempt-b", runId: "run-b", rootNodeId: "root" },
+      ],
+      providerTurns: [
+        turn("attempt-b", 272_000, "2026-01-01T00:00:01.000Z"),
+        turn("attempt-a", 1_000_000, "2026-01-01T00:00:02.000Z"),
+        // A subagent's usage and a report without a window say nothing about the run's model.
+        turn("attempt-b", 64_000, "2026-01-01T00:00:03.000Z", "child"),
+        turn("attempt-b", null, "2026-01-01T00:00:04.000Z"),
+      ],
+    } as unknown as Projection;
+    assert.equal(storedModelContextWindow(projection, providerThread, "model-b"), 272_000);
+    assert.equal(storedModelContextWindow(projection, providerThread, "model-a"), 1_000_000);
+    assert.isUndefined(storedModelContextWindow(projection, providerThread, "model-c"));
   });
 });
