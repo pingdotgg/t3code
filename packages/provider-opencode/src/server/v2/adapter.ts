@@ -1035,7 +1035,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const modelDirectories = new Map<string, string>([[directoryKey(session.cwd), session.cwd]]);
     const modelRefreshes = new Map<string, Deferred.Deferred<void>>();
     const modelStale = new Set<string>();
-    const listedModels = new Map<string, ReadonlySet<string>>();
+    // Folders listed by the current server process.
+    const listedDirectories = new Set<string>();
+    let modelsListed = Deferred.makeUnsafe<void>();
     // Until then a folder may still list only startup models; later, a missing model is really missing.
     const discoveryEnds = new Map<string, number>();
     const runModelRefresh = Effect.fnUntraced(function* (
@@ -1062,7 +1064,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               contextWindows.set(key, windows);
               modelVariants.set(key, variants);
-              listedModels.set(key, new Set(variants.keys()));
+              listedDirectories.add(key);
+              const listed = modelsListed;
+              modelsListed = Deferred.makeUnsafe<void>();
+              Deferred.doneUnsafe(listed, Effect.void);
             }),
           ),
           Effect.ignore({ log: true }),
@@ -1110,23 +1115,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     // OpenCode fails a prompt whose model it has not discovered yet, and no event marks the end of
     // discovery, so only the model being listed proves the prompt can run.
-    const awaitListedModel = Effect.fnUntraced(function* (
-      directory: string,
-      model: string,
-      abandoned: () => boolean,
-    ) {
+    const awaitListedModel = Effect.fnUntraced(function* (directory: string, model: string) {
       const key = directoryKey(directory);
-      const ready = () => abandoned() || listedModels.get(key)?.has(model) === true;
+      const ready = () => listedDirectories.has(key) && modelVariants.get(key)?.has(model) === true;
       if (ready()) return;
-      yield* readModels(directory);
-      const remaining = (discoveryEnds.get(key) ?? 0) - (yield* Clock.currentTimeMillis);
-      if (ready() || remaining <= 0) return;
-      // A model.updated refresh may have listed it meanwhile.
-      yield* Effect.suspend(() => (ready() ? Effect.void : readModels(directory))).pipe(
-        Effect.delay("250 millis"),
-        Effect.repeat({ until: ready }),
-        Effect.timeoutOption(remaining),
-      );
+      const now = yield* Clock.currentTimeMillis;
+      const remaining = (discoveryEnds.get(key) ?? now + MODEL_DISCOVERY_WINDOW_MS) - now;
+      if (remaining <= 0) return;
+      yield* Effect.gen(function* () {
+        if (!listedDirectories.has(key)) yield* readModels(directory);
+        while (!ready()) {
+          // Each model.updated lists again; the timed read covers an event that was missed.
+          yield* Deferred.await(modelsListed).pipe(
+            Effect.timeoutOrElse({ duration: "1 second", orElse: () => readModels(directory) }),
+          );
+        }
+      }).pipe(Effect.timeoutOption(remaining));
     });
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
@@ -5280,7 +5284,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       client = next.client;
       if (serverExited) {
         // The new process discovers its models again.
-        listedModels.clear();
+        listedDirectories.clear();
         discoveryEnds.clear();
       }
       nativeGoalSupport = supportsNativeGoals();
@@ -6522,16 +6526,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* readGoal(state).pipe(cutOff);
         return yield* finishControl;
       }
-      const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      yield* awaitListedModel(
-        location.directory,
-        turnInput.modelSelection.model,
-        () => state.active !== turn || turn.interrupted,
-      );
       if (bare && text === "/compact") {
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid, cutOff);
       }
+      const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
@@ -6891,6 +6890,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // held behind a reconnect.
           if (streamFailure !== undefined) {
             yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
+          }
+          // Before the turn is announced: Stop can cancel a start only until then.
+          if (
+            streamFailure === undefined &&
+            !isContinuation(turnInput) &&
+            !(supportsNativeGoals() && parseGoalCommand(turnInput.message)?.type === "show")
+          ) {
+            yield* awaitListedModel(
+              directoryOf(turnInput.runtimePolicy.cwd),
+              turnInput.modelSelection.model,
+            );
           }
           if (streamFailure !== undefined) {
             return yield* new ProviderAdapter.ProviderAdapterEventStreamError({

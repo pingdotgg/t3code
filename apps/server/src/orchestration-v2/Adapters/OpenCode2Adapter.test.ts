@@ -3543,8 +3543,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { type: "runtime_exit", status: "success" },
           out("event.subscribe"),
           ...activeSeq(),
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...dirModels(WORK),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
         ]);
@@ -3588,9 +3588,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
-            ...(server === "exited" ? activeSeq() : []),
+            ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-            ...(server === "exited" ? dirModels(WORK) : []),
             ...promptSeq(),
             execOk(),
           ],
@@ -5678,7 +5677,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #69424
-  it.effect.each(["model.updated", "turn-settlement"] as const)(
+  it.effect.each(["model.updated", "stop", "turn-settlement"] as const)(
     "holds a prompt only while its model may still be discovered: %s",
     (trigger) =>
       Effect.gen(function* () {
@@ -5709,19 +5708,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const listed = yield* Queue.unbounded<void>();
         const entries = [
           out("event.subscribe"),
-          ...req("model.list", "<any>", trigger === "model.updated" ? partial : dirResp([])),
+          ...req("model.list", "<any>", trigger === "turn-settlement" ? dirResp([]) : partial),
           ...(trigger === "turn-settlement"
             ? req("model.list", { "location[directory]": WORK }, partial)
             : []),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
           ...activeSeq(),
-          ...instructionsPut(SESSION),
-          ...req("model.list", { "location[directory]": WORK }, partial),
+          ...(trigger === "turn-settlement"
+            ? [...instructionsPut(SESSION), ...promptSeq(), step, ...dirModels(WORK), execOk()]
+            : req("model.list", { "location[directory]": WORK }, partial)),
           ...(trigger === "model.updated"
-            ? [mu(WORK), ...dirModels(WORK), mu("/work/unrelated"), ...promptSeq(), step]
-            : [...promptSeq(), step, ...dirModels(WORK)]),
-          execOk(),
+            ? [
+                mu(WORK),
+                ...dirModels(WORK),
+                mu("/work/unrelated"),
+                ...instructionsPut(SESSION),
+                ...promptSeq(),
+                step,
+                execOk(),
+              ]
+            : []),
         ];
         const harness = yield* openHarness(entries, {
           replayGate: gate,
@@ -5731,14 +5738,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const thread = yield* harness.ensureThread({
           existingProviderThread: baseProviderThread(yield* DateTime.now),
         });
-        yield* Queue.takeN(listed, trigger === "model.updated" ? 1 : 2);
+        yield* Queue.takeN(listed, trigger === "turn-settlement" ? 2 : 1);
         if (trigger === "turn-settlement") yield* TestClock.adjust("20 seconds");
         const turn = yield* thread.turn("hi").pipe(Effect.forkScoped);
-        yield* Queue.take(listed);
-        if (trigger === "model.updated") {
-          gate.release("discovered");
+        if (trigger !== "turn-settlement") {
+          yield* TestClock.adjust("1 second");
           yield* Queue.take(listed);
-          yield* TestClock.adjust("250 millis");
+          // The orchestrator cancels a start on Stop only while no provider turn is announced.
+          assert.lengthOf(harness.providerTurns(), 0);
+          if (trigger === "stop") return yield* Fiber.interrupt(turn);
+          gate.release("discovered");
         }
         yield* Fiber.join(turn);
         assert.equal(
@@ -6332,8 +6341,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             // One inventory for the thread, then one for its subagent.
             [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
           ),
-          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...dirModels(WORK),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
           execOk(),
         ],
