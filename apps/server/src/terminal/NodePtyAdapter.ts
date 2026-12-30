@@ -263,6 +263,17 @@ class NodePtyProcess implements PtyAdapter.PtyProcess {
       : undefined;
   }
 
+  get fd(): number | undefined {
+    // Destroying the socket closes the descriptor, and its number can then belong to another file.
+    return "fd" in this.process &&
+      typeof this.process.fd === "number" &&
+      "_socket" in this.process &&
+      this.process._socket instanceof NodeNet.Socket &&
+      !this.process._socket.destroyed
+      ? this.process.fd
+      : undefined;
+  }
+
   write(data: string | Buffer): void {
     this.process.write(data);
   }

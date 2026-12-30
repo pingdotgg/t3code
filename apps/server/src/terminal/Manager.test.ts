@@ -59,6 +59,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as TerminalManager from "./Manager.ts";
+import * as NodePtyAdapter from "./NodePtyAdapter.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -91,6 +92,8 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   readonly resizeCalls: Array<{ cols: number; rows: number }> = [];
   readonly killSignals: Array<string | undefined> = [];
   readonly pid: number;
+  device: string | undefined;
+  fd: number | undefined;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
   killed = false;
@@ -244,6 +247,7 @@ interface CreateManagerOptions {
   > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  loadKoffi?: Parameters<typeof TerminalManager.makeWithOptions>[0]["loadKoffi"];
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -299,6 +303,7 @@ const createManager = (
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
+        ...(options.loadKoffi !== undefined ? { loadKoffi: options.loadKoffi } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -1072,6 +1077,115 @@ it.layer(
         expect(process.writes).toEqual(["y\r", first, second, first]);
         expect(yield* Queue.size(probes)).toBe(0);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "holds a long line for a real terminal's startup script without starting stty",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-terminal-" });
+        const shell = path.join(baseDir, "startup-shell");
+        yield* fs.writeFileString(
+          shell,
+          '#!/bin/sh\nread answer\necho "answer=$answer"\nsleep 0.2\nstty -icanon -echo\necho "bytes=$(head -c 5005 | wc -c | tr -d " ")."\n',
+        );
+        yield* fs.chmod(shell, 0o755);
+        const commands: string[] = [];
+        const manager = yield* TerminalManager.makeWithOptions({
+          logsDir: path.join(baseDir, "logs"),
+          ptyAdapter: yield* PtyAdapter.PtyAdapter,
+          shellResolver: () => shell,
+          processTable: Effect.succeed([]),
+          foregroundProcessGroup: (pid) => Effect.succeed(pid),
+        }).pipe(
+          Effect.provideService(SpawnExecutableResolution, (command) => command),
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              commands.push(input.command);
+              return runner.run(input);
+            },
+          }),
+        );
+        let output = "";
+        const exited = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) => {
+          if (event.type === "output") output += event.data;
+          return event.type === "exited"
+            ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
+            : Effect.void;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        yield* manager.write({ ...target, data: "y\r" });
+        yield* manager.write({ ...target, data: "x".repeat(5_005) });
+        yield* Deferred.await(exited);
+
+        expect(output).toContain("answer=y");
+        expect(output).toContain("bytes=5005.");
+        expect(
+          commands.filter((command) => command === "stty"),
+          "input mode checks started stty",
+        ).toEqual([]);
+      }).pipe(Effect.provide(NodePtyAdapter.layer)),
+  );
+
+  it.effect.each([
+    {
+      name: "koffi cannot load",
+      loadKoffi: () => {
+        throw new Error("koffi is not installed");
+      },
+    },
+    { name: "the descriptor cannot be read", loadKoffi: undefined },
+  ])("asks stty for a new shell's input mode when $name", ({ loadKoffi }) =>
+    Effect.gen(function* () {
+      const probes: ReadonlyArray<string>[] = [];
+      const probed = yield* Queue.unbounded<void>();
+      const { manager, ptyAdapter } = yield* createManager(5, { loadKoffi }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.gen(function* () {
+              probes.push([input.command, ...input.args]);
+              yield* Queue.offer(probed, undefined);
+              return {
+                stdout: probes.length === 1 ? "isig icanon iexten" : "isig -icanon iexten",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+      );
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      process.device = "/dev/pts/7";
+      process.fd = -1;
+      const line = `echo ${"x".repeat(5_000)}\r`;
+      const pending = yield* manager
+        .write({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: line })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.take(probed);
+      expect(process.writes).toEqual([]);
+      process.emitData("Starting shell\n");
+      yield* TestClock.adjust("250 millis");
+      yield* Queue.take(probed);
+      yield* Fiber.join(pending);
+
+      expect(process.writes).toEqual([line]);
+      expect(probes).toEqual([
+        ["stty", "-F", "/dev/pts/7", "-a"],
+        ["stty", "-F", "/dev/pts/7", "-a"],
+      ]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
   it.effect("resumed attaches after close never respawn until the terminal is reopened", () =>
