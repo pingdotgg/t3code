@@ -2064,9 +2064,9 @@ export const layer: Layer.Layer<
         // A compaction during the cut turn can leave its request only in a summary.
         const unclear =
           items?.some((item) => item.type === "compaction" && item.runId === cut.run.id) ?? true;
-        const replies = (type: "assistant_message" | "reasoning") =>
+        const replyText = (runId: RunId, type: "assistant_message" | "reasoning") =>
           (items ?? [])
-            .flatMap((item) => (item.type === type && item.runId !== cut.run.id ? [item.text] : []))
+            .flatMap((item) => (item.type === type && item.runId === runId ? [item.text] : []))
             .join("");
         // As when the turn ends: an unknown answer resends the request rather than losing it.
         return yield* session
@@ -2075,7 +2075,9 @@ export const layer: Layer.Layer<
             nativeTurnId: cut.nativeTurnId,
             olderRequestTexts: texts.slice(0, lastCompleted),
             requestTexts: unclear ? [] : texts.slice(lastCompleted),
-            replyTexts: [replies("assistant_message"), replies("reasoning")],
+            replyTexts: sentRuns
+              .slice(lastCompleted)
+              .map(({ id }) => [replyText(id, "assistant_message"), replyText(id, "reasoning")]),
           })
           .pipe(Effect.orElseSucceed(() => false));
       });

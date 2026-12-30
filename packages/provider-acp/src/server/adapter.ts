@@ -13972,7 +13972,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   readonly nativeTurnId: string;
                   readonly olderRequestTexts?: ReadonlyArray<string>;
                   readonly requestTexts?: ReadonlyArray<string>;
-                  readonly replyTexts?: ReadonlyArray<string>;
+                  readonly replyTexts?: ReadonlyArray<readonly [answer: string, reasoning: string]>;
                 }) {
                   const squash = (text: string) => text.replace(/\s+/gu, " ").trim();
                   const sent = (turn.requestTexts ?? []).map(squash);
@@ -13991,7 +13991,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* runtime.drainEvents;
                   // A compacted history can hold the request in a summary.
                   if ((yield* Ref.get(compactionMarkers)).has(nativeId)) return true;
-                  const { messages, uncutUserText } = yield* Ref.get(snapshot);
+                  const { messages, reasoningIds, uncutUserText } = yield* Ref.get(snapshot);
                   const replayed = [...messages].flatMap(([key, message]) =>
                     message.role === "user"
                       ? [squash(unwrapLoadedUserMessage(message.text, uncutUserText.get(key)))]
@@ -14001,17 +14001,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (messages.size === 0) return sent.length > 0;
                   // Otherwise only a replay that ends at an earlier request proves this one is missing.
                   const last = replayed.at(-1);
+                  if (!last || !sent.includes(last)) return true;
                   const spoken = [...messages.values()];
-                  const replies = spoken
-                    .slice(spoken.findLastIndex((message) => message.role === "user") + 1)
-                    .map((message) => message.text.replace(/\s+/gu, ""));
-                  const known = (turn.replyTexts ?? []).map((text) => text.replace(/\s+/gu, ""));
+                  const reply = spoken.slice(
+                    spoken.findLastIndex((message) => message.role === "user") + 1,
+                  );
+                  const [answer, reasoning] = turn.replyTexts?.[sent.lastIndexOf(last)] ?? ["", ""];
+                  const replayedExactly = (stored: string, isReasoning: boolean) =>
+                    reply
+                      .flatMap(({ id, text }) =>
+                        reasoningIds.has(id) === isReasoning ? [text] : [],
+                      )
+                      .join("")
+                      .replace(/\s+/gu, "") === stored.replace(/\s+/gu, "");
                   return (
-                    !last ||
-                    !sent.includes(last) ||
-                    // Text T3 never received as a reply can be a summary that holds the request.
-                    replies.some((reply) => !known.some((text) => text.includes(reply))) ||
-                    (replies.length === 0 && Boolean(known[0])) ||
+                    // Any difference from the reply T3 stored can be a summary that holds the request.
+                    !replayedExactly(answer, false) ||
+                    !replayedExactly(reasoning, true) ||
                     // An earlier request can contain the same words.
                     replayed.some(
                       (text) =>

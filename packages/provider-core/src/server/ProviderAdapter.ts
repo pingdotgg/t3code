@@ -992,8 +992,8 @@ export interface ProviderAdapterSessionRuntime {
     readonly olderRequestTexts?: ReadonlyArray<string>;
     /** What this provider thread was sent from its last completed run on, less what it dropped, ending with this turn's request; empty after a Stop. */
     readonly requestTexts?: ReadonlyArray<string>;
-    /** What the agent said to those requests: its joined answers, then its joined reasoning. */
-    readonly replyTexts?: ReadonlyArray<string>;
+    /** The stored answer and reasoning for each of `requestTexts`. */
+    readonly replyTexts?: ReadonlyArray<readonly [answer: string, reasoning: string]>;
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
