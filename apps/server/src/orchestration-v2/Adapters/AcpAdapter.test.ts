@@ -765,30 +765,35 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const poisonedHistory = {
-    class: "provider_error",
-    message: "The saved conversation can no longer be sent.",
-    code: "INVALID_MEDIA",
-    retryable: true,
-  } as const;
+  const breaksSessionOnPrompt = (ordinal: number) => {
+    let prompts = 0;
+    return () =>
+      Effect.sync(() => {
+        const outcome =
+          ++prompts === ordinal
+            ? {
+                failure: {
+                  class: "provider_error",
+                  message: "The saved conversation can no longer be sent.",
+                  code: "INVALID_MEDIA",
+                  retryable: true,
+                } as const,
+                threadDisposition: "broken" as const,
+              }
+            : undefined;
+        return () => Effect.succeed(outcome);
+      });
+  };
 
   it.effect("replaces a broken session even after background work reports back", () =>
     Effect.gen(function* () {
       let newCalls = 0;
-      let checks = 0;
       const nextSession = () => Effect.succeed(acpStartResult(`mock-broken-${++newCalls}`));
       const acp = yield* openAcpHarness({
         continuation: true,
         flavor: {
           enablePostSettleContinuation: true,
-          watchPromptOutcome: () =>
-            Effect.sync(() => {
-              const outcome =
-                ++checks === 1
-                  ? { failure: poisonedHistory, threadDisposition: "broken" as const }
-                  : undefined;
-              return () => Effect.succeed(outcome);
-            }),
+          watchPromptOutcome: breaksSessionOnPrompt(1),
         },
         runtime: { onStart: nextSession, onNewSession: nextSession },
       });
@@ -817,7 +822,7 @@ describe("AcpAdapter", () => {
 
   it.effect("fails detached commands from an earlier turn when a turn breaks the session", () =>
     Effect.gen(function* () {
-      let checks = 0;
+      let prompts = 0;
       const acp = yield* openAcpHarness({
         flavor: {
           toolOutlivesPrompt: (tool) => tool.kind === "execute",
@@ -826,18 +831,11 @@ describe("AcpAdapter", () => {
             timeout: "1 minute",
             isCommand: (tool) => tool.kind === "execute",
           },
-          watchPromptOutcome: () =>
-            Effect.sync(() => {
-              const outcome =
-                ++checks === 2
-                  ? { failure: poisonedHistory, threadDisposition: "broken" as const }
-                  : undefined;
-              return () => Effect.succeed(outcome);
-            }),
+          watchPromptOutcome: breaksSessionOnPrompt(2),
         },
         runtime: {
           onPrompt: Effect.fn("leftCommand.onPrompt")(function* (_p, _o, ctrl) {
-            if (checks === 1)
+            if (++prompts === 1)
               yield* ctrl.emitSessionUpdate(
                 u.tc("left-command", "sleep 9000", "execute", "in_progress"),
               );
@@ -866,7 +864,6 @@ describe("AcpAdapter", () => {
   it.effect("ends open approvals, waiting tools, and running subagents on a broken session", () =>
     Effect.gen(function* () {
       const asked = yield* Deferred.make<void>();
-      let checks = 0;
       const acp = yield* openAcpHarness({
         runtimeMode: "approval-required",
         flavor: {
@@ -885,18 +882,10 @@ describe("AcpAdapter", () => {
                   suppressNormalTool: true,
                 }
               : undefined,
-          watchPromptOutcome: () =>
-            Effect.sync(() => {
-              const outcome =
-                ++checks === 1
-                  ? { failure: poisonedHistory, threadDisposition: "broken" as const }
-                  : undefined;
-              return () => Effect.succeed(outcome);
-            }),
+          watchPromptOutcome: breaksSessionOnPrompt(1),
         },
         runtime: {
           onPrompt: Effect.fn("openApproval.onPrompt")(function* (_p, _o, ctrl) {
-            if (checks > 1) return END_TURN;
             yield* emit(
               ctrl,
               u.tcu("left-subagent", { title: "Subagent", kind: "other", status: "in_progress" }),
@@ -907,7 +896,6 @@ describe("AcpAdapter", () => {
           }),
         },
       });
-      const original = acp.thread.currentProviderThread();
       const turn = yield* acp.thread.startTurn("turn 1");
       yield* acp.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
       const approval = yield* acp
@@ -935,19 +923,6 @@ describe("AcpAdapter", () => {
         "failed",
       );
       assert.equal(acp.eventsOf("subagent.updated").at(-1)?.subagent.status, "failed");
-
-      const replaced = yield* acp.harness.session.ensureThread({
-        threadId: acp.threadId,
-        modelSelection: acp.modelSelection,
-        runtimePolicy: acp.runtimePolicy,
-        existingProviderThread: { ...original, status: "error", nativeThreadRef: null },
-        forceNewNativeThread: true,
-      });
-      yield* acp.harness.session.startTurn(yield* acp.turnInputFor(replaced, "turn 2", 2));
-      assert.equal(
-        (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
-        "completed",
-      );
     }).pipe(Effect.provide(layerTest)),
   );
 

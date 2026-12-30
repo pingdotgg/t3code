@@ -4230,6 +4230,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (active === null || active.finalized ? undefined : active.nativeThreadId),
           );
         });
+        const endNativeAgentWork = Effect.fnUntraced(function* (status: "failed" | "interrupted") {
+          agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+          for (const child of nativeChildren.values()) {
+            if (child.status !== "running") continue;
+            child.status = status === "failed" ? "failed" : "cancelled";
+            child.result = null;
+          }
+          for (const child of nativeChildren.values()) {
+            if (
+              child.subagent === undefined ||
+              acpSubagentStatusIsTerminal(child.subagent.task.status)
+            )
+              continue;
+            child.result = null;
+            yield* publishNativeChildStatus(child, status);
+          }
+        });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
@@ -4267,21 +4284,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return;
               }
-              agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
-              for (const child of nativeChildren.values()) {
-                if (child.status !== "running") continue;
-                child.status = "failed";
-                child.result = null;
-              }
-              for (const child of nativeChildren.values()) {
-                if (
-                  child.subagent === undefined ||
-                  acpSubagentStatusIsTerminal(child.subagent.task.status)
-                )
-                  continue;
-                child.result = null;
-                yield* publishNativeChildStatus(child, "failed");
-              }
+              yield* endNativeAgentWork("failed");
               yield* clearTerminatedBackgroundWork();
               const context = yield* Ref.get(activeTurn);
               if (context !== null) {
@@ -11228,11 +11231,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
-          const threadDisposition = options?.threadDisposition ?? "reusable";
           const keepsHeldWork =
-            threadDisposition !== "broken" &&
-            options?.keepsBackgroundWork === true &&
-            hasDeferredBackgroundWork(context);
+            options?.keepsBackgroundWork === true && hasDeferredBackgroundWork(context);
           if (keepsHeldWork) {
             yield* keepAwaitingTools(
               context,
@@ -11243,6 +11243,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const settledStatus = context.interrupted ? "interrupted" : status;
           // Some agents answer the prompt only after the turn settles; a completed turn read it.
           if (settledStatus === "completed") confirmInstructions(context.openingInstructions);
+          const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           yield* cancelUnsettledReplyVerification(context);
@@ -11257,24 +11258,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(stoppedRunQuarantine, true);
             yield* requireRuntimeRestart;
             if (followsAgentWorkState) {
-              const interrupted = settledStatus === "interrupted" || settledStatus === "cancelled";
-              agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
-              rootForegroundWork = undefined;
-              for (const child of nativeChildren.values()) {
-                if (child.status !== "running") continue;
-                child.status = interrupted ? "cancelled" : "failed";
-                child.result = null;
-              }
-              for (const child of nativeChildren.values()) {
-                if (
-                  child.subagent === undefined ||
-                  acpSubagentStatusIsTerminal(child.subagent.task.status)
-                )
-                  continue;
-                child.result = null;
-                yield* publishNativeChildStatus(child, interrupted ? "interrupted" : "failed");
-              }
-              nativeChildren.clear();
+              yield* endNativeAgentWork(settledStatus === "failed" ? "failed" : "interrupted");
             }
             yield* clearTerminatedBackgroundWork(context.nativeThreadId);
             if (settledStatus === "failed") {
