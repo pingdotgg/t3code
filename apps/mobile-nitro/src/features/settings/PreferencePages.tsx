@@ -74,6 +74,7 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
+        <GroupedRow title={m(msg("Arrange threads"))} detail="⌥⌘O" />
       </GroupedSection>
     </SettingsPage>
   );
@@ -144,9 +145,7 @@ export function GeneralScreen() {
       </GroupedSection>
       <GroupedSection
         footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
+          msg`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`,
         )}
       >
         <ToggleRow

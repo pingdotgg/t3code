@@ -76,7 +76,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, and on Linux drives that support reflinks, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
+      description={gt`Cache worktrees on macOS and Linux or prepare them as you type.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

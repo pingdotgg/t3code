@@ -1054,11 +1054,7 @@ export function ServerSettingsScreen() {
               <GroupedSection
                 footer={
                   managed("fastWorktreeCheckout") ??
-                  m(
-                    msg(
-                      "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, and on Linux drives that support reflinks, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
-                    ),
-                  )
+                  m(msg("Cache worktrees on macOS and Linux or prepare them as you type."))
                 }
               >
                 <SettingSwitch
