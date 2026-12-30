@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   sound: vi.fn(),
   unlock: vi.fn(),
   badge: vi.fn(),
+  resetThreadBadge: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
 vi.mock(import("./ui/toast"), async (original) => {
@@ -106,6 +107,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
+  resetThreadBadge: state.resetThreadBadge,
 }));
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -651,6 +653,33 @@ it("clears the macOS badge on focus without withdrawing the clickable banner", a
   app.openThread("two", "thread");
   expect(replacement.close).toHaveBeenCalledOnce();
 });
+
+it.each(["darwin", "win32"] as const)(
+  "drops thread badges on a %s native badge clear without answering it",
+  async (platform) => {
+    await using app = setup();
+    const onNotificationBadgeClear = vi.fn<(_listener: () => void) => () => void>(() => () => {});
+    using _bridge = stubGlobal("desktopBridge", {
+      getClientPlatform: () => platform,
+      onNotificationBadgeClear,
+      revealWindow: async () => {},
+      threadNotifications: {
+        show: async () => true,
+        close: async () => undefined,
+        setReady: async () => undefined,
+        onEvent: () => () => undefined,
+      },
+    });
+    app.start();
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+    state.badge.mockClear();
+    onNotificationBadgeClear.mock.calls[0]![0]();
+    onNotificationBadgeClear.mock.calls[0]![0]();
+    expect(state.badge).not.toHaveBeenCalled();
+    expect(state.resetThreadBadge).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
   await using app = setup();

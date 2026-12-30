@@ -43,6 +43,7 @@ import {
   hasDesktopNotifications,
   hasNotificationSound,
   playNotificationSound,
+  resetThreadBadge,
   setNotificationBadge,
   threadNotificationTag,
   unlockNotificationAudio,
@@ -295,14 +296,24 @@ export function startThreadNotifications(
     badged.clear();
     setNotificationBadge(0);
   };
-  const clearPending = () => {
+  const closePending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
+  };
+  const clearPending = () => {
+    closePending();
     clearBadge();
   };
   // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
   // leaves an empty banner with no click target. Let the user open or dismiss it.
   const clearOnFocus = macDesktop ? clearBadge : clearPending;
+  // The desktop app clears its badge before asking. Answering would send unread Messaging,
+  // which it answers with another clear while a window is focused.
+  const clearOnDesktopBadgeClear = () => {
+    if (!macDesktop) closePending();
+    badged.clear();
+    resetThreadBadge();
+  };
   const openNotification = (
     { environmentId, threadId, sideChatParentId }: Omit<DesktopThreadNotificationTarget, "id">,
     focusBrowser: boolean,
@@ -738,7 +749,8 @@ export function startThreadNotifications(
     appliedMode = nextMode;
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
-      const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(clearOnFocus);
+      const unsubscribeBadgeClear =
+        window.desktopBridge?.onNotificationBadgeClear(clearOnDesktopBadgeClear);
       window.addEventListener("focus", clearOnFocus);
       stops.push(() => {
         unsubscribeBadgeClear?.();
