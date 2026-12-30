@@ -2194,6 +2194,30 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
+  it.effect("the session hears of a thread's reply before it is said aloud", () =>
+    Effect.gen(function* () {
+      const order = Effect.fnUntraced(function* (replies: boolean) {
+        const seen: Array<string> = [];
+        const { spoken, layer } = setup({
+          sessionCards: yield* Queue.unbounded<string>(),
+          voice: { replies },
+          session: {
+            telling: (threadId) =>
+              Effect.sync(() => void seen.push(`${threadId} ${spoken.length}`)),
+          },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* desktop.speakReply({ text: "Three are open." }, thread);
+        }).pipe(Effect.provide(layer));
+        return seen;
+      });
+      expect(yield* order(true)).toEqual([`${thread.threadId} 0`]);
+      // Written, it cuts nothing off.
+      expect(yield* order(false)).toEqual([]);
+    }),
+  );
+
   it.effect("the microphone never goes on while the pill can't be seen", () => {
     const { mic, layer } = setup({ pillShows: false });
     return Effect.gen(function* () {

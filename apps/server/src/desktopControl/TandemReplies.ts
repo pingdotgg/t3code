@@ -1,0 +1,57 @@
+/**
+ * Whether a reply of the session is still worth saying: the model can be asked twice about the same
+ * words, and a bubble can begin to speak while it thinks.
+ */
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+
+/** What a question held of the news, and of what others told the user. */
+export interface Knows {
+  readonly news: number;
+  readonly said: number;
+}
+
+interface Spoken {
+  readonly count: number;
+  readonly threadId: ThreadId | undefined;
+  readonly text: string;
+}
+
+export const make = Effect.gen(function* () {
+  const news = yield* Ref.make(0);
+  /** The last thing a thread said aloud, from the moment it began. */
+  const spoken = yield* Ref.make<Spoken>({
+    count: 0,
+    threadId: undefined,
+    text: "",
+  });
+  /** How many of those the model was told of. */
+  const known = yield* Ref.make(0);
+  /** What the last reply answered: the words up to here, and the news by then. */
+  const answered = yield* Ref.make<{ readonly words: number; readonly news: number } | undefined>(
+    undefined,
+  );
+
+  return {
+    /** The model gets news, which it may have something to say about. */
+    newsCame: Ref.update(news, (count) => count + 1),
+    /** The words from here on changed. */
+    rewritten: (from: number) =>
+      Ref.update(answered, (last) => (last !== undefined && from < last.words ? undefined : last)),
+    telling: (threadId: ThreadId, text: string) =>
+      Ref.update(spoken, ({ count }) => ({ count: count + 1, threadId, text })),
+    /** The model hears of all that was said, with the next news or as a line of the talk. */
+    reported: Effect.flatMap(Ref.get(spoken), ({ count }) => Ref.set(known, count)),
+    knows: Effect.all({ news: Ref.get(news), said: Ref.get(known) }),
+    /** Whether to say a reply that read `words` words, or else what was being said instead. */
+    judge: Effect.fnUntraced(function* (words: number, knew: Knows) {
+      const last = yield* Ref.get(answered);
+      if (last !== undefined && words <= last.words && knew.news <= last.news) return "repeats";
+      const other = yield* Ref.get(spoken);
+      if (other.count > knew.said) return other;
+      yield* Ref.set(answered, { words, news: knew.news });
+      return "says";
+    }),
+  };
+});

@@ -1136,6 +1136,29 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+it.effect("the call replies once to the same words, and not while a bubble speaks", () =>
+  Effect.gen(function* () {
+    const { hears, decides, session, report } = yield* texting;
+    const replies = yield* Queue.unbounded<string>();
+    yield* session.outputs.pipe(
+      Stream.runForEach((output) =>
+        output.kind === "reply" ? Queue.offer(replies, output.text) : Effect.void,
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const reply = (text: string) => ({ kind: "reply" as const, text });
+    yield* hears("c1", 2, "what is seventeen times three", { utterance: 2 });
+    yield* decides("c1", "d2", 2, reply("It is 51."));
+    yield* hears("c1", 3, "what is seventeen times three", { utterance: 2, final: true });
+    yield* decides("c1", "d3", 3, reply("That is 51."));
+    yield* hears("c1", 4, "did you text Sam", { utterance: 3, final: true });
+    yield* session.telling!(TEXTING, "It is ready for Sam.");
+    yield* decides("c1", "d4", 4, reply("Not yet."));
+    assert.include((yield* report).text, "It is ready for Sam.");
+    assert.deepStrictEqual(yield* Queue.takeAll(replies), ["It is 51."]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("an instruction the call is still hearing is approved as it ended", () =>
   Effect.gen(function* () {
     const { hears, decides, told } = yield* texting;

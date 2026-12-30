@@ -634,6 +634,9 @@ bubble supersedes the older one:
   read as `steer`, and deciding more often gives that misread more chances; evals must cover it at
   the chosen rate (the Decision Engine now makes that call);
 - a `reply` shown on screen is replaced by a newer one; when and whether it is spoken is open;
+- the same words get one `reply`, however often the model is asked about them, unless it has news
+  since. A `reply` the model was still thinking of when a bubble began to speak isn't said: the
+  model hears what the bubble said, and is asked again;
 - an approval bubble updates with the words or pops, like any bubble.
 
 **Model (open: which one).** The design does not depend on which model wins. Whatever runs the

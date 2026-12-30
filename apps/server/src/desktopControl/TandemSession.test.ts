@@ -464,3 +464,79 @@ it.effect("goes on hearing while the helper answers nothing, as during a batch",
     assert.lengthOf(yield* Queue.takeAll(reads), 3);
   }).pipe(Effect.scoped),
 );
+
+/** What the session answers the user itself, in order. */
+const repliesOf = Effect.fnUntraced(function* (session: TandemSession.TandemSession["Service"]) {
+  const replies = yield* Queue.unbounded<string>();
+  yield* session.outputs.pipe(
+    Stream.runForEach((output) =>
+      output.kind === "reply" ? Queue.offer(replies, output.text) : Effect.void,
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return Effect.gen(function* () {
+    yield* TestClock.adjust("1 milli");
+    return (yield* Queue.size(replies)) === 0 ? [] : yield* Queue.takeAll(replies);
+  });
+});
+const reply = (text: string) => ({
+  actions: [{ kind: "reply" as const, text }],
+});
+
+it.effect("one reply for the same words, however often they are asked about", () =>
+  Effect.gen(function* () {
+    const { session, decide, reads } = yield* makeSession();
+    const replies = yield* repliesOf(session);
+    yield* session.hear(said("what is seventeen times three"));
+    yield* decide(reply("It is 51."));
+    yield* Queue.clear(reads);
+    // Asked again, as the model may have waited for these words to settle.
+    yield* session.hear(said("what is seventeen times three", true));
+    assert.strictEqual(yield* Queue.take(reads), "what is seventeen times three|");
+    yield* decide(reply("That is 51."));
+    assert.deepStrictEqual(yield* replies, ["It is 51."]);
+    yield* session.hear({ ...said("and what is that again", true), id: "u2" });
+    yield* decide(reply("51."));
+    assert.deepStrictEqual(yield* replies, ["51."]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a model that waited, or has news, replies on words it was asked about before", () =>
+  Effect.gen(function* () {
+    const { session, decide } = yield* makeSession();
+    const replies = yield* repliesOf(session);
+    const id = yield* started(session, decide);
+    yield* session.hear({ ...said("how is it going"), id: "u2" });
+    yield* decide({ actions: [{ kind: "keep" }] });
+    yield* session.hear({ ...said("how is it going", true), id: "u2" });
+    yield* decide(reply("Still loading."));
+    assert.deepStrictEqual(yield* replies, ["Still loading."]);
+    yield* session.reported(THREAD, "The dashboard is open.");
+    yield* decide(reply(`${id} is ready.`));
+    assert.deepStrictEqual(yield* replies, [`${id} is ready.`]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([{ asked: "before" }, { asked: "while" }] as const)(
+  "a reply gives way to a bubble that began to speak $asked it was asked for",
+  ({ asked }) =>
+    Effect.gen(function* () {
+      const { session, decide, packet } = yield* makeSession();
+      const replies = yield* repliesOf(session);
+      yield* started(session, decide);
+      const asks = session.hear({ ...said("is the dashboard open", true), id: "u2" });
+      const text = "The dashboard is open.";
+      if (asked === "before") yield* asks;
+      yield* session.telling!(THREAD, text);
+      if (asked === "while") yield* asks;
+      if (asked === "before") yield* session.reported(THREAD, text);
+      yield* decide(reply("Yes, it is open."));
+      assert.deepStrictEqual(yield* replies, []);
+      // It is asked again, knowing what was said and that its own reply was not.
+      const changed = (yield* packet)?.changed.join() ?? "";
+      assert.include(changed, text);
+      assert.include(changed, "not said");
+      yield* decide(reply("And it shows two alerts."));
+      assert.deepStrictEqual(yield* replies, ["And it shows two alerts."]);
+    }).pipe(Effect.scoped),
+);
