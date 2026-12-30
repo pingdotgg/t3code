@@ -1829,16 +1829,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (event.key === "Escape") {
       const hasQuery = threadSearchQuery.length > 0;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-        if (!showThreadList || hasQuery) event.stopPropagation();
-        return;
-      }
-      if (showThreadList && !hasQuery && !event.repeat) return;
-      event.preventDefault();
+      const isModified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+      // After a held Escape clears the field, its repeats must not close the sheet or page behind it.
+      if (showThreadList && !hasQuery && (isModified || !event.repeat)) return;
       event.stopPropagation();
+      if (isModified) return;
+      event.preventDefault();
       if (event.repeat) return;
-      if (isSearchingThreads) clearThreadSearch();
-      else if (hasQuery) changeThreadSearch("");
+      if (hasQuery) clearThreadSearch();
       else event.currentTarget.blur();
       return;
     }
