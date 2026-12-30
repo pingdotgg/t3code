@@ -542,7 +542,7 @@ it.each([undefined, "final_answer"] as const)("folds settled wakes, phase=%s", (
     );
   const rollback = {
     ...reply("rollback", "wake-a", 12, 8),
-    text: "```sh\ngit revert HEAD\n```",
+    text: "~~~sh\ngit revert HEAD\n~~~",
   } as OrchestrationV2TurnItem;
   expect(settledRows([rollback])).toContain("rollback");
   const steer = (run: string, second: number, ordinal: number) =>

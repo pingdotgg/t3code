@@ -244,6 +244,8 @@ export function selectSupersededTurnFoldUpdateIds(
   return superseded;
 }
 
+const FENCED_CODE_RE = /^\s*(?:>\s*)*(?:```|~~~)/m;
+
 /**
  * Brief final answers that a later subagent wake's reply replaced. Codex marks every run's last
  * message `final_answer`, even one that only reports waiting.
@@ -265,6 +267,7 @@ export function selectSupersededWakeAnswerIds(
         lastReply?.phase === "final_answer" &&
         isBriefUpdate(lastReply) &&
         isThinReply(lastReply.text.trim()) &&
+        !FENCED_CODE_RE.test(lastReply.text) &&
         !isSubstantiveReply(lastReply)
       ) {
         awaitingReplacement = lastReply.id;
