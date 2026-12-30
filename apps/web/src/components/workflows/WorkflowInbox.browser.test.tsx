@@ -290,9 +290,13 @@ describe("WorkflowInbox", () => {
     );
     const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
 
-    await userEvent.dblClick(screen.getByRole("button", { name: /Bug/ }), { delay: 80 });
-    expect(answered()).toEqual(["a"]);
+    // The second click is sent by hand, so it always lands after the next question is up.
+    await userEvent.click(screen.getByRole("button", { name: /Bug/ }));
     await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
+    const next = screen.getByRole("button", { name: /Bug/ });
+    await expect.element(next).toBeEnabled();
+    next.element().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    expect(answered()).toEqual(["a"]);
 
     // A click of its own still answers the question that came up.
     await userEvent.click(screen.getByRole("button", { name: /Intended/ }));
