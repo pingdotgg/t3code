@@ -33,7 +33,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { codexHubPath } from "../provider/CodexProvider.ts";
+import { codexHubPath, resolveCodexTextGenerationModel } from "../provider/CodexProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -466,42 +466,6 @@ export function hubPoolResetAt(
 // have gained an account or a reset.
 const HUB_READING_MAX_AGE_MS = 20 * 60_000;
 
-/** Until when one set of readings shows a hub pool as spent, so each pool is walked once per reading. */
-const spentPools = new WeakMap<ReadonlyArray<UsageLimitSourceSnapshot>, Map<string, number>>();
-
-function hubPoolSpentUntil(
-  route: string,
-  driverKind: ProviderDriverKind,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-  model: string,
-): number {
-  const hubs = sources.filter((hub) => hub.kind === "cliproxy" && hub.endpoint === route);
-  // An account T3 Code cannot read may still serve the model.
-  if (hubs.some((hub) => hub.error || hub.unreadProviders?.length)) return 0;
-  const routes = hubRoutes(hubs, driverKind, model);
-  let until = Number.POSITIVE_INFINITY;
-  for (const hub of hubs) {
-    for (const { driver, usageLimits } of hub.accounts.filter(routes)) {
-      // Only a Codex reading says whether a full allowance still serves requests.
-      if (driver !== driverKind || usageLimits.unavailable) return 0;
-      // A failed read retains the last good bars for display.
-      if (Date.parse(usageLimits.checkedAt) < Date.parse(hub.checkedAt)) return 0;
-      const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
-      // Credits keep serving requests past a full allowance.
-      if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
-      const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
-      const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
-      if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
-      until = Math.min(until, recoversAt, staleAt);
-    }
-  }
-  return Number.isFinite(until) ? until : 0;
-}
-
-/**
- * Whether a recent reading shows every account a Codex instance's hub routes the model to as
- * spent. Codex cannot report its own usage behind a hub.
- */
 export function hubPoolExhausted(
   provider: ServerProvider | undefined,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
@@ -516,15 +480,37 @@ export function hubPoolExhausted(
   ) {
     return false;
   }
-  let pools = spentPools.get(sources);
-  if (!pools) spentPools.set(sources, (pools = new Map()));
   const auth: ServerProvider["auth"] & { [codexHubPath]?: string } = provider.auth;
   const route = provider.auth.endpoint + (auth[codexHubPath] ?? "");
-  const key = `${route}\n${model}`;
-  let until = pools.get(key);
-  if (until === undefined)
-    pools.set(key, (until = hubPoolSpentUntil(route, provider.driver, sources, model)));
-  return now < until;
+  const hubs = sources.filter((hub) => hub.kind === "cliproxy" && hub.endpoint === route);
+  if (hubs.length === 0 || hubs.some((hub) => hub.error || hub.unreadProviders?.length))
+    return false;
+  const resolved = resolveCodexTextGenerationModel(provider.models, model);
+  const routes = hubRoutes(hubs, provider.driver, resolved.model);
+  let matched = false;
+  for (const hub of hubs) {
+    const readAt = Date.parse(hub.checkedAt);
+    for (const account of hub.accounts) {
+      if (!routes(account)) continue;
+      matched = true;
+      const { driver, usageLimits } = account;
+      // Only Codex readings say whether credits can cover a full allowance.
+      if (driver !== provider.driver || usageLimits.unavailable) return false;
+      const checkedAt = Date.parse(usageLimits.checkedAt);
+      // A failed probe keeps the previous reading for display.
+      if (!(checkedAt >= readAt) || now - checkedAt >= HUB_READING_MAX_AGE_MS) return false;
+      if (
+        !usageLimits.windows.some(
+          (window) =>
+            window.usedPercent >= 100 &&
+            !window.overageAllowed &&
+            Date.parse(window.resetsAt ?? "") > now,
+        )
+      )
+        return false;
+    }
+  }
+  return matched;
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

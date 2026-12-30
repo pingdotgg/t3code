@@ -37,7 +37,11 @@ import type {
 } from "@t3tools/contracts/server";
 import { type CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 
-import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
+import {
+  codexModelFamily,
+  createModelCapabilities,
+  readCustomModelEntries,
+} from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   codexAppServerArgs,
@@ -519,6 +523,30 @@ function applyConfiguredCodexCyberAccess(
       options.some((option) => option.id === program),
     ),
   );
+}
+
+export function resolveCodexTextGenerationModel(
+  models: ServerProvider["models"],
+  requestedModel: string,
+  customModels: CodexSettings["customModels"] = [],
+) {
+  const listed = models.filter((candidate) => !candidate.isCustom);
+  // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
+  const requestedFamily = codexModelFamily(requestedModel);
+  const matchedModel =
+    models.find((candidate) => candidate.slug === requestedModel)?.slug ??
+    // Managed snapshots omit configured custom models; send those as requested.
+    readCustomModelEntries(customModels).find((entry) => entry.slug === requestedModel)?.slug ??
+    listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+  const model =
+    matchedModel ??
+    listed.find((candidate) => candidate.isDefault)?.slug ??
+    listed.find((candidate) => !candidate.isLegacy)?.slug ??
+    listed[0]?.slug ??
+    requestedModel;
+  // The selection's options were chosen for the requested model and may not fit a fallback.
+  const fellBack = matchedModel === undefined && model !== requestedModel;
+  return { model, fellBack };
 }
 
 /**

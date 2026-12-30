@@ -100,7 +100,10 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const sources = yield* currentUsageSources;
+    const sources =
+      operation === "generateThreadTitle" || operation === "generateBranchName"
+        ? yield* currentUsageSources
+        : [];
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.

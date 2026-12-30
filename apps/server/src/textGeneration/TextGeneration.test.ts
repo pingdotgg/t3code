@@ -175,6 +175,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState === "exhausted hub" && instanceId === primary
           ? {
               auth: { status: "authenticated", endpoint },
+              models: [
+                {
+                  slug: "actual-model",
+                  name: "Actual",
+                  isCustom: false,
+                  isDefault: true,
+                  capabilities: null,
+                },
+              ],
               usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
             }
           : {}),
@@ -236,7 +245,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 checkedAt,
                 accounts: [
                   {
+                    id: "other",
+                    driver: ProviderDriverKind.make("codex"),
+                    models: ["other-model"],
+                    usageLimits: { checkedAt, windows: [] },
+                  },
+                  {
                     id: "account",
+                    models: ["actual-model"],
                     driver: ProviderDriverKind.make("codex"),
                     usageLimits: {
                       checkedAt,
