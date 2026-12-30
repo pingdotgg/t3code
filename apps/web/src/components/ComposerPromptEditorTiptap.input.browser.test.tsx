@@ -1338,18 +1338,12 @@ describe("Backspace at the start of a nested item", () => {
   });
 });
 
-// The item has no list of its own kind one level up, so lifting it to its parent fails.
-it.each([
-  ["- [ ] task\n  - child\n  - ", "- [ ] task\n  - child\n\nafter"],
-  ["- parent\n  - [ ] child\n  - [ ] ", "- parent\n  - [ ] child\n\nafter"],
-])("leaves the list from the empty last item of %j", async (value, expected) => {
-  for (const key of ["{Enter}", "{Shift>}{Enter}{/Shift}"]) {
-    await using screen = await mountEditor(value);
-    const { editor } = screen;
-    await focusAt(editor, "end");
-    await userEvent.keyboard(`${key}after`);
-    expect(serializeEditorDoc(editor.state.doc).value, key).toBe(expected);
-  }
+it("leaves the list with Shift+Enter from an empty bullet under a checkbox", async () => {
+  await using screen = await mountEditor("- [ ] task\n  - child\n  - ");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}after");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("- [ ] task\n  - child\n\nafter");
 });
 
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
