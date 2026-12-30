@@ -1766,7 +1766,7 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
 
-    // A bulk delete on the visible selection must spare the rows the heading hides.
+    // A bulk delete must spare selected rows the heading hides.
     const selection = useThreadSelectionStore.getState();
     stack.defer(() => selection.clearSelection());
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -1775,9 +1775,10 @@ describe("sidebar thread group collapse", () => {
     }
     expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
     await userEvent.click(heading("snoozed"));
-    expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
-      new Set([scopedThreadKey(scopeThreadRef(proj.environmentId, ThreadId.make("active-1")))]),
-    );
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByText("active-1", { exact: true }), { button: "right" });
+    await expect.element(page.getByText("Delete (1)", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
   });
 });
 

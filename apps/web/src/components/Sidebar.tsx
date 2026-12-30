@@ -517,6 +517,14 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+/** A selected thread can lose its row, as in a collapsed group. Bulk actions must leave it alone. */
+function selectedListedThreadKeys(listedThreadKeys: readonly string[]): string[] {
+  const listed = new Set(listedThreadKeys);
+  return [...useThreadSelectionStore.getState().selectedThreadKeys].filter((key) =>
+    listed.has(key),
+  );
+}
+
 const NO_DRAGGED_ORDER: readonly string[] = [];
 function resolveDraggedSettledOrder(
   drag: { readonly activeKey: string; readonly occurredAt: string },
@@ -1571,14 +1579,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setRenamingThreadRef(null);
   }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
-  const toggleThreadGroup = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) => {
-    if (!outline.collapsed && useThreadSelectionStore.getState().hasSelection()) {
-      removeFromSelection(
-        outline.members.map(threadShellKey).filter((key) => key !== routeRowThreadKey),
-      );
-    }
-    toggleGroup(outline.section, outline.group.id);
-  };
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
       { section: outline.section, groupId: outline.group.id },
@@ -2176,7 +2176,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (members.length > 0)
       return members.map((member) => scopeThreadRef(member.environmentId, member.id));
     const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-    const keys = selected.has(key) ? [...selected] : [key];
+    const keys = selected.has(key) ? selectedListedThreadKeys(orderedThreadKeysRef.current) : [key];
     return keys.flatMap((candidate) => {
       const ref = parseScopedThreadKey(candidate);
       return ref ? [ref] : [];
@@ -3099,9 +3099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
-      const threadKeys = selectedThreadKeys.filter((threadKey) =>
-        threadByKeyRef.current.has(threadKey),
-      );
+      const threadKeys = selectedListedThreadKeys(orderedThreadKeysRef.current);
       if (threadKeys.length === 0) return;
       const count = threadKeys.length;
       const selectionNow = new Date();
@@ -4301,7 +4299,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleThreadGroup(outline)}
+                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {
