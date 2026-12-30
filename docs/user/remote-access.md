@@ -93,9 +93,9 @@ For remote-only desktop use, disable **Settings → Environments → Local envir
 
 ## Guest links
 
-Enable **Settings → Labs → Guest links** and T3 Connect on the online host. Choose **Share with guest** in the thread menu. The link works in one browser for 24 hours without sign-in.
+Enable **Settings → Labs → Guest links** and T3 Connect on the online host. Choose **Share with guest** in the thread menu, then **Can propose** (the default) or **Can view** (watch only). The link works in one browser for 24 hours without sign-in.
 
-**Guests see messages, files, reasoning and command output.** They can't browse the workspace or answer approvals. Review each proposed message and attachment before choosing **Send** (runs with the thread's permissions) or **Dismiss**. Choose **Stop sharing** in the thread or **Settings → Sharing & access → Shared threads** to revoke.
+**Guests see messages, files, reasoning and command output.** They can't browse the workspace or answer approvals. On **Can propose** links, review each proposed message and attachment before choosing **Send** (runs with the thread's permissions) or **Dismiss**. Choose **Stop sharing** in the thread or **Settings → Sharing & access → Shared threads** to revoke. Moving the thread to another machine also ends the link. Send or dismiss waiting messages first.
 
 ## Mobile notifications
 

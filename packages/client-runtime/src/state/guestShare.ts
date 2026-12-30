@@ -1,5 +1,12 @@
+import type { GuestShareAccess, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
+
+/** A server older than access levels ignores `view` and makes a link that can propose. */
+export const guestLinkIgnoredViewOnly = (
+  requested: GuestShareAccess,
+  share: Pick<ThreadGuestShare, "access">,
+) => requested === "view" && share.access !== "view";
 
 /**
  * Whether an environment offers "Share with guest": the user may create links there, and its
