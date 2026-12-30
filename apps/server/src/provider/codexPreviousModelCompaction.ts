@@ -5,7 +5,7 @@ const RolloutLine = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       type: Schema.Literal("turn_context"),
-      payload: Schema.Struct({ model: Schema.String }),
+      payload: Schema.Struct({ turn_id: Schema.String, model: Schema.String }),
     }),
     Schema.Struct({
       type: Schema.Literal("event_msg"),
@@ -13,7 +13,8 @@ const RolloutLine = Schema.fromJsonString(
         Schema.Struct({
           type: Schema.Literal("task_started"),
           turn_id: Schema.String,
-          model_context_window: Schema.Number,
+          // Codex does not know the window of every model.
+          model_context_window: Schema.optional(Schema.NullOr(Schema.Number)),
         }),
         Schema.Struct({
           type: Schema.Literal("token_count"),
@@ -40,7 +41,7 @@ export function codexPreviousCompactionModel(
   selectedModel: string,
 ): string | undefined {
   let selectedWindow: number | undefined;
-  let previousModel: string | undefined;
+  let previous: { readonly turn_id: string; readonly model: string } | undefined;
   let previousWindow: number | undefined;
   let usedTokens: number | undefined;
   let end = rollout.length;
@@ -51,28 +52,28 @@ export function codexPreviousCompactionModel(
     if (!RELEVANT_LINE.test(text)) continue;
     const line = Option.getOrUndefined(decodeRolloutLine(text));
     if (line === undefined) continue;
-    if (line.type === "turn_context") {
-      // Written only once a turn passes its opening compaction, so it names the model that ran last.
-      if (selectedWindow !== undefined) previousModel ??= line.payload.model;
-    } else if (line.payload.type === "token_count") {
-      if (selectedWindow !== undefined)
-        usedTokens ??= line.payload.info.last_token_usage.total_tokens;
-    } else if (selectedWindow !== undefined) {
-      if (previousModel !== undefined) previousWindow ??= line.payload.model_context_window;
-    } else if (line.payload.turn_id === turnId) {
+    if (selectedWindow === undefined) {
+      if (
+        line.type !== "event_msg" ||
+        line.payload.type !== "task_started" ||
+        line.payload.turn_id !== turnId
+      )
+        continue;
+      if (line.payload.model_context_window == null) return undefined;
       selectedWindow = line.payload.model_context_window;
+    } else if (line.type === "turn_context") {
+      // Written only once a turn passes its opening compaction, so it names the model that ran last.
+      previous ??= line.payload;
+      if (previous.model === selectedModel) return undefined;
+    } else if (line.payload.type === "token_count") {
+      usedTokens ??= line.payload.info.last_token_usage.total_tokens;
+      if (usedTokens < selectedWindow) return undefined;
+    } else if (line.payload.turn_id === previous?.turn_id) {
+      previousWindow = line.payload.model_context_window ?? 0;
+      if (previousWindow <= selectedWindow) return undefined;
     }
-    if (
-      selectedWindow !== undefined &&
-      previousModel !== undefined &&
-      previousWindow !== undefined &&
-      usedTokens !== undefined
-    )
-      return previousModel !== selectedModel &&
-        previousWindow > selectedWindow &&
-        usedTokens >= selectedWindow
-        ? previousModel
-        : undefined;
+    if (previous !== undefined && previousWindow !== undefined && usedTokens !== undefined)
+      return previous.model;
   }
   return undefined;
 }

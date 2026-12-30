@@ -8424,6 +8424,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             context.openingCompactionFailed === true &&
             event.status === "failed" &&
             event.failure.class === "usage_limit" &&
+            codexLimitSparesOtherModels(event.failure, false) &&
             !isCompactionCommandMessage({ ...context.input.message, role: "user" });
           const awaitsRead = awaitsReset || awaitsCompactionModel;
           if (!awaitsRead) yield* publishRootTerminal(context, event);

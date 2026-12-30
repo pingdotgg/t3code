@@ -4991,14 +4991,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     // Codex compacts on the selected model here, once its own lower threshold is reached.
     { name: "equal windows", window: 258_400, error: gateway429, recovers: false },
     { name: "history still fits", window: 200_000, error: gateway429, recovers: false },
+    // The previous model's window is unknown; an older turn's larger one is not its own.
+    {
+      name: "unknown previous window",
+      window: 47_500,
+      previousWindow: null,
+      error: gateway429,
+      recovers: false,
+    },
     { name: "same model", window: 47_500, last: "selected", error: gateway429, recovers: false },
   ])(
     "[#69024] blames the previous model only for an opening compaction it ran ($name)",
-    ({ name, window, last, error, recovers }) =>
+    ({ name, window, previousWindow = 258_400, last, error, recovers }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = `${yield* fs.makeTempDirectoryScoped()}/rollout.jsonl`;
-        const started = (turn_id: string, model_context_window: number) => ({
+        const started = (turn_id: string, model_context_window: number | null) => ({
           type: "event_msg",
           payload: { type: "task_started", turn_id, model_context_window },
         });
@@ -5018,7 +5026,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   { type: "turn_context", payload: { turn_id: "answered", model } },
                   { type: "event_msg", payload: { type: "token_count", info: usage } },
                   // The previous model's own quota failure reports no usage.
-                  started("limited", 258_400),
+                  started("limited", previousWindow),
                   { type: "turn_context", payload: { turn_id: "limited", model } },
                   { type: "event_msg", payload: { type: "token_count", info: null } },
                   started(turnId, window),
