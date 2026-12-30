@@ -105,18 +105,22 @@ export function Pressable(
   return (
     <View {...viewProps} gestureRecognizers={gestureRecognizers}>
       {children}
-      {/* A Nitro View takes no accessibility label, so clear text over the button carries it. */}
-      {accessibilityTitle === undefined ? null : (
-        <Text
-          fontSize={12}
-          numberOfLines={1}
-          iosRenderer="label"
-          color="#00000000"
-          layout={FILL_LAYOUT}
-        >
-          {accessibilityTitle}
-        </Text>
-      )}
+      {accessibilityTitle === undefined ? null : <AccessibilityTitle title={accessibilityTitle} />}
     </View>
+  );
+}
+
+/** A Nitro View takes no accessibility label, so clear text over its parent carries it. */
+export function AccessibilityTitle(props: { readonly title: string }) {
+  return (
+    <Text
+      fontSize={12}
+      numberOfLines={1}
+      iosRenderer="label"
+      color="#00000000"
+      layout={FILL_LAYOUT}
+    >
+      {props.title}
+    </Text>
   );
 }
