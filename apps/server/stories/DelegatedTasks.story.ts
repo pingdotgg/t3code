@@ -28,6 +28,32 @@ const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id
   });
 };
 
+/** An agent process that dies under a live session clears its roster, then reports what it lost. */
+const loseBackgroundTasks = (
+  thread: Parameters<typeof Provider.backgroundTasks>[0],
+  tasks: Parameters<typeof Provider.backgroundTasks>[1],
+) => {
+  const cleared = Provider.backgroundTasks(thread, []);
+  return Story.emit({
+    ...cleared,
+    build: (turn, ctx) =>
+      Effect.map(cleared.build(turn, ctx), (built) => ({
+        ...built,
+        events: [
+          ...built.events,
+          {
+            type: "background_work.lost" as const,
+            driver: turn.driver,
+            threadId: turn.threadId,
+            providerThreadId: turn.providerThreadId,
+            tasks,
+          },
+        ],
+        ingested: (event) => event.type === "run.background-work-cancelled",
+      })),
+  });
+};
+
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
@@ -576,6 +602,52 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.result),
+            ["READY", null, "NOTED"],
+          );
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#69159] holds a follow-up whose awaited command died with the agent process after a later follow-up",
+    () => {
+      const parent = Thread.ref("lost-wait-parent");
+      const child = Thread.ref("lost-wait-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "build and wait")),
+        Story.turnStarts(child, "build and wait"),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(Thread.send(child, "one more note")),
+        Story.turnStarts(child, "one more note"),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        loseBackgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
         Story.turnStarts(child, /build/),
         Story.projection(parent, (p) => {
           assert.deepEqual(
