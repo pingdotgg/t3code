@@ -51,6 +51,8 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { expect } from "vite-plus/test";
 
 import * as DateTime from "effect/DateTime";
@@ -74,6 +76,10 @@ import type {
   SourceControlRefSelector,
 } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -865,6 +871,66 @@ function makeManager(input?: {
   });
 }
 
+/** The real GitHub provider over real git, with `onQuery` run while GitHub answers "no PRs". */
+const makeGitHubProvider = Effect.fnUntraced(function* (
+  onQuery: (repository: string) => Effect.Effect<void>,
+) {
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const gitReads: string[] = [];
+  const failNextRead = { current: false };
+  const http = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const body =
+        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+      const { variables } = JSON.parse(body) as { variables?: Record<string, string> };
+      // A default branch is looked up over REST.
+      if (variables === undefined) return HttpClientResponse.fromWeb(request, Response.json([]));
+      // One lookup per document here, whose fields and variables carry the batch's alias prefix.
+      yield* onQuery(`${variables._0_owner}/${variables._0_name}`);
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({ data: { _0_repository: { pullRequests: { nodes: [] } } } }),
+      );
+    }),
+  );
+  const { sourceControl } = yield* GitHubDriver.driver.make.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer({
+          process: {
+            run: ({ command, args, cwd, operation }) => {
+              if (command !== "git") {
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput("", {
+                    exitCode: ChildProcessSpawner.ExitCode(1),
+                  }),
+                );
+              }
+              gitReads.push(args.slice(0, 2).join(" "));
+              if (failNextRead.current) {
+                failNextRead.current = false;
+                return Effect.succeed(
+                  TestSourceControlHost.processOutput("", {
+                    exitCode: ChildProcessSpawner.ExitCode(128),
+                  }),
+                );
+              }
+              return git
+                .execute({ operation, cwd, args, allowNonZeroExit: true })
+                .pipe(Effect.orDie);
+            },
+          },
+        }),
+        SourceControlRateLimit.layer,
+        FeatureFlags.layerTest(),
+        Layer.succeed(HttpClient.HttpClient, http),
+      ),
+    ),
+    Effect.provideService(HostProcess.Environment, { GH_TOKEN: "token" }),
+  );
+  return { sourceControl, gitReads, failNextRead };
+});
+
 const asThreadId = (threadId: string) => threadId as ThreadId;
 
 const layerGitManagerTest = layerGitFixtureTemplates.pipe(
@@ -1477,6 +1543,67 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* lookup).toBeNull();
       expect(listed(providerCalls)).toHaveLength(2);
     }),
+  );
+
+  it.effect("a GitHub branch lookup reads remotes once unless they change or the read fails", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", "git@github.com:acme/web.git"]);
+      yield* runGit(cwd, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+      yield* runGit(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+      yield* runGit(cwd, ["branch", "--set-upstream-to=origin/main"]);
+      yield* runGit(cwd, ["checkout", "-b", "feature/remotes"]);
+      yield* runGit(cwd, ["update-ref", "refs/remotes/origin/feature/remotes", "HEAD"]);
+      yield* runGit(cwd, ["branch", "--set-upstream-to=origin/feature/remotes"]);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const queried: string[] = [];
+      let moveOriginTo: string | null = null;
+      const { sourceControl, gitReads, failNextRead } = yield* makeGitHubProvider((repository) =>
+        Effect.suspend(() => {
+          queried.push(repository);
+          const url = moveOriginTo;
+          moveOriginTo = null;
+          return url === null
+            ? Effect.void
+            : runGit(cwd, ["remote", "set-url", "origin", url]).pipe(
+                Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+                Effect.orDie,
+              );
+        }),
+      );
+      const { manager } = yield* makeManager({ sourceControlProvider: sourceControl });
+      const lookup = manager.branchPullRequest(
+        { cwd, branch: "feature/remotes" },
+        { refresh: true },
+      );
+      const once = ["remote -v", "config --get-regexp"];
+
+      expect(yield* lookup).toBeNull();
+      expect(queried).toEqual(["acme/web"]);
+      expect(gitReads).toEqual(once);
+
+      gitReads.length = 0;
+      moveOriginTo = "git@github.com:acme/moved.git";
+      expect(yield* lookup).toBeNull();
+      expect(queried).toEqual(["acme/web", "acme/web", "acme/moved"]);
+      expect(gitReads).toEqual([...once, ...once]);
+
+      gitReads.length = 0;
+      failNextRead.current = true;
+      expect(yield* lookup).toBeNull();
+      expect(queried.at(-1)).toBe("acme/moved");
+      expect(gitReads).toEqual([...once, ...once]);
+
+      // In the background a default branch waits for a permit, and remotes can change meanwhile.
+      gitReads.length = 0;
+      expect(
+        yield* manager
+          .branchPullRequest({ cwd, branch: "main" })
+          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true)),
+      ).toBeNull();
+      expect(gitReads).toEqual([...once, ...once]);
+    }).pipe(TestClock.withLive),
   );
 
   it.effect("rejects the old PR if origin changes while waiting for a branch lookup permit", () =>
