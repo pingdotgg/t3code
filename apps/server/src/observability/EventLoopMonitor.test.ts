@@ -43,6 +43,9 @@ const makeReading = (overrides: Partial<EventLoopReadings> = {}): EventLoopReadi
   ...overrides,
 });
 
+const stallReading = (delayMaxMs: number, activeMs = delayMaxMs): EventLoopReadings =>
+  makeReading({ delayMaxMs, activeMs, utilization: activeMs >= delayMaxMs ? 0.9 : 0.01 });
+
 const makePowerSnapshot = (
   sequence: number,
   sampledAtUnixMs: number,
@@ -124,10 +127,7 @@ const runWithMonitor = <A, E, R>(
     );
     const desktopLayer = DesktopTelemetryReceiver.layerTest({
       latest: Ref.get(latestSnapshot),
-      subscribe: Effect.map(Ref.get(latestSnapshot), (latest) => ({
-        latest,
-        changes,
-      })),
+      subscribe: Effect.map(Ref.get(latestSnapshot), (latest) => ({ latest, changes })),
     });
     const baseLayer = layerWith(Effect.succeed(Ref.get(nextReading)), {
       filePath: logPath,
@@ -142,7 +142,6 @@ const runWithMonitor = <A, E, R>(
       Effect.gen(function* () {
         const context = yield* Layer.build(monitorLayer);
         const monitor = yield* Effect.provide(EventLoopMonitor, context);
-        // Complete warm-up so subsequent samples are evaluated normally.
         yield* TestClock.adjust("30 seconds");
         const publishPower = Effect.fnUntraced(function* (suspended: boolean, stale = false) {
           const seq = yield* Ref.updateAndGet(sequence, (n) => n + 1);
@@ -182,144 +181,86 @@ describe("makeLagTracker", () => {
 });
 
 it.layer(NodeServices.layer)("EventLoopMonitor", (it) => {
-  it.effect("ignores a sleep/standby sample even when libuv counts the gap as active time", () =>
-    Effect.gen(function* () {
-      const { result, analyticsEvents, stallLog } = yield* runWithMonitor(
-        {},
-        ({ monitor, setReading, publishPower }) =>
-          Effect.gen(function* () {
-            // Windows Modern Standby freezes outside poll, so libuv reports activeMs == delayMaxMs.
-            yield* publishPower(true);
-            yield* publishPower(false);
-            yield* setReading(
-              makeReading({
-                delayMaxMs: 1_801_995,
-                activeMs: 1_801_995,
-                utilization: 0.99,
-                elapsedMs: 1_802_000,
-              }),
-            );
-            return yield* monitor.latestNoticeableStall;
-          }),
-      );
-      assert.isUndefined(result);
-      assert.deepStrictEqual(analyticsEvents, []);
-      assert.strictEqual(stallLog, "");
-    }),
-  );
-
-  it.effect("suppresses samples while suspended and on resume, then resumes normal reporting", () =>
+  it.effect("suppresses suspend and resume stalls even when activeMs equals delayMaxMs", () =>
     Effect.gen(function* () {
       const { result, analyticsEvents, stallLog } = yield* runWithMonitor(
         {},
         ({ monitor, setReading, publishPower }) =>
           Effect.gen(function* () {
             yield* publishPower(true);
-            yield* setReading(
-              makeReading({ delayMaxMs: 212_521, activeMs: 212_521, utilization: 0.97 }),
-            );
+            yield* setReading(stallReading(212_521));
             const duringSuspend = yield* monitor.latestNoticeableStall;
 
             yield* publishPower(false);
-            yield* setReading(
-              makeReading({ delayMaxMs: 47_774, activeMs: 47_774, utilization: 0.9 }),
-            );
+            yield* setReading(stallReading(1_801_995));
             const onResume = yield* monitor.latestNoticeableStall;
 
-            yield* setReading(
-              makeReading({ delayMaxMs: 7_200, activeMs: 7_200, utilization: 0.8 }),
-            );
+            yield* setReading(stallReading(7_200));
             const afterRecovery = yield* monitor.latestNoticeableStall;
             return { duringSuspend, onResume, afterRecovery };
           }),
       );
       assert.isUndefined(result.duringSuspend);
       assert.isUndefined(result.onResume);
-      assert.isDefined(result.afterRecovery);
-      assert.strictEqual(result.afterRecovery.durationMs, 7_200);
+      assert.strictEqual(result.afterRecovery?.durationMs, 7_200);
       assert.strictEqual(analyticsEvents.length, 1);
       assert.include(stallLog, '"delayMaxMs":7200');
       assert.notInclude(stallLog, "212521");
-      assert.notInclude(stallLog, "47774");
+      assert.notInclude(stallLog, "1801995");
     }),
   );
 
-  it.effect(
-    "clears latched suspension on stale watchdog snapshots and recovers if telemetry ends",
-    () =>
-      Effect.gen(function* () {
-        // Stale snapshot while suspended suppresses the affected sample, then resumes reporting.
-        const staleWhileSuspended = yield* runWithMonitor(
-          {},
-          ({ monitor, setReading, publishPower }) =>
-            Effect.gen(function* () {
-              yield* publishPower(true);
-              yield* publishPower(true, true);
-              yield* setReading(
-                makeReading({ delayMaxMs: 90_000, activeMs: 90_000, utilization: 1 }),
-              );
-              const affectedSample = yield* monitor.latestNoticeableStall;
-
-              yield* setReading(
-                makeReading({ delayMaxMs: 6_500, activeMs: 6_500, utilization: 0.8 }),
-              );
-              const recovered = yield* monitor.latestNoticeableStall;
-              return { affectedSample, recovered };
-            }),
-        );
-        assert.isUndefined(staleWhileSuspended.result.affectedSample);
-        assert.isDefined(staleWhileSuspended.result.recovered);
-        assert.strictEqual(staleWhileSuspended.result.recovered.durationMs, 6_500);
-
-        const closedRun = yield* runWithMonitor(
-          { initialDesktop: makePowerSnapshot(1, 0, true, false) },
-          ({ monitor, setReading, closePowerStream }) =>
-            Effect.gen(function* () {
-              yield* setReading(
-                makeReading({ delayMaxMs: 90_000, activeMs: 90_000, utilization: 1 }),
-              );
-              const whileSuspended = yield* monitor.latestNoticeableStall;
-
-              yield* closePowerStream;
-              // Advance one interval so the closed stream's ensuring runs and drains the window.
-              yield* setReading(makeReading());
-              yield* TestClock.adjust("30 seconds");
-
-              yield* setReading(
-                makeReading({ delayMaxMs: 6_200, activeMs: 6_200, utilization: 0.8 }),
-              );
-              const afterClose = yield* monitor.latestNoticeableStall;
-              return { whileSuspended, afterClose };
-            }),
-        );
-        assert.isUndefined(closedRun.result.whileSuspended);
-        assert.isDefined(closedRun.result.afterClose);
-        assert.strictEqual(closedRun.result.afterClose.durationMs, 6_200);
-      }),
-  );
-
-  it.effect("keeps working without DesktopTelemetryReceiver in standalone server mode", () =>
+  it.effect("recovers from stale or ended desktop telemetry and works standalone", () =>
     Effect.gen(function* () {
-      const { result, analyticsEvents, stallLog } = yield* runWithMonitor(
+      const staleRun = yield* runWithMonitor({}, ({ monitor, setReading, publishPower }) =>
+        Effect.gen(function* () {
+          yield* publishPower(true);
+          yield* publishPower(true, true);
+          yield* setReading(stallReading(90_000));
+          const affected = yield* monitor.latestNoticeableStall;
+
+          yield* setReading(stallReading(6_500));
+          const recovered = yield* monitor.latestNoticeableStall;
+          return { affected, recovered };
+        }),
+      );
+      assert.isUndefined(staleRun.result.affected);
+      assert.strictEqual(staleRun.result.recovered?.durationMs, 6_500);
+
+      const closedRun = yield* runWithMonitor(
+        { initialDesktop: makePowerSnapshot(1, 0, true, false) },
+        ({ monitor, setReading, closePowerStream }) =>
+          Effect.gen(function* () {
+            yield* setReading(stallReading(90_000));
+            const whileSuspended = yield* monitor.latestNoticeableStall;
+
+            yield* closePowerStream;
+            yield* setReading(makeReading());
+            yield* TestClock.adjust("30 seconds");
+
+            yield* setReading(stallReading(6_200));
+            const afterClose = yield* monitor.latestNoticeableStall;
+            return { whileSuspended, afterClose };
+          }),
+      );
+      assert.isUndefined(closedRun.result.whileSuspended);
+      assert.strictEqual(closedRun.result.afterClose?.durationMs, 6_200);
+
+      const standalone = yield* runWithMonitor(
         { withDesktopTelemetry: false },
         ({ monitor, setReading }) =>
           Effect.gen(function* () {
-            // Existing idle-poll sleep guard still filters poll-phase sleep.
-            yield* setReading(makeReading({ delayMaxMs: 60_000, activeMs: 50, utilization: 0.01 }));
+            yield* setReading(stallReading(60_000, 50));
             const pollSleep = yield* monitor.latestNoticeableStall;
 
-            yield* setReading(
-              makeReading({ delayMaxMs: 6_100, activeMs: 6_100, utilization: 0.9 }),
-            );
+            yield* setReading(stallReading(6_100));
             const realStall = yield* monitor.latestNoticeableStall;
             return { pollSleep, realStall };
           }),
       );
-      assert.isUndefined(result.pollSleep);
-      assert.isDefined(result.realStall);
-      assert.strictEqual(result.realStall.durationMs, 6_100);
-      assert.strictEqual(analyticsEvents.length, 1);
-      assert.include(stallLog, '"delayMaxMs":6100');
+      assert.isUndefined(standalone.result.pollSleep);
+      assert.strictEqual(standalone.result.realStall?.durationMs, 6_100);
+      assert.strictEqual(standalone.analyticsEvents.length, 1);
     }),
   );
 });
