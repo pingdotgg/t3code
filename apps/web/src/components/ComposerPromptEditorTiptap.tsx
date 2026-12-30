@@ -111,7 +111,6 @@ import {
   ComposerTaskListExtension,
   flatToMarkdown,
   flatToPm,
-  insertTextLines,
   markdownToFlat,
   pmToFlat,
   serializeEditorDoc,
@@ -1815,28 +1814,22 @@ function ComposerPromptEditorTiptapInner(
               return true;
             }
             // Chromium leaves the caret one character early per newline when a dictation tool inserts
-            // several lines at once. A lone newline stays native: ProseMirror reads it as Enter.
-            const { editor: instance } = view.dom as TiptapEditorHTMLElement;
+            // several lines at once, so insert them one by one. ProseMirror still reads a single edit.
+            // It reads a lone newline as Enter, so that stays native.
             const { data } = event;
-            const { selection } = view.state;
             if (
-              instance &&
               event.inputType === "insertText" &&
               data?.includes("\n") &&
               /\S/.test(data) &&
-              !view.composing &&
-              !(selection instanceof NodeSelection && selection.node.isBlock)
+              !view.composing
             ) {
               event.preventDefault();
-              return instance
-                .chain()
-                .command(collapseShownMarkdownSource)
-                .command(({ tr }) => {
-                  insertTextLines(tr, data);
-                  return true;
-                })
-                .scrollIntoView()
-                .run();
+              const { ownerDocument } = view.dom;
+              data.split(/\r\n?|\n/).forEach((line, index) => {
+                if (index > 0) ownerDocument.execCommand("insertParagraph");
+                if (line) ownerDocument.execCommand("insertText", false, line);
+              });
+              return true;
             }
             return false;
           },

@@ -1488,3 +1488,22 @@ it.each([true, false])(
     );
   },
 );
+
+it.each([
+  ["replaces a selected draft that starts with a rule", "---\n\nOld", true, "First.\n\nSecond.X"],
+  ["ends a list at a blank line", "- one", false, "- oneFirst.\n\nSecond.X"],
+])("%s with multiline dictated text", async (_, value, selectAll, expected) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+    if (selectAll) editor.commands.selectAll();
+  });
+  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
+
+  await act(() => cdp().send("Input.insertText", { text: "First.\n\nSecond." }));
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toContain("Second."));
+  await userEvent.keyboard("X");
+
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
+});
