@@ -17,7 +17,7 @@ import {
   sumAntigravityUsageEntries,
   type AntigravityStepUsageEntry,
 } from "../Drivers/antigravityUsageReader.ts";
-import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
+import { antigravityIsCompactInput, antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -26,12 +26,14 @@ const USER_INPUT_STEP_TYPE = 14;
 const ERROR_STEP_TYPE = 17;
 // CORTEX_STEP_TYPE_PLANNER_RESPONSE: the model answered within this turn.
 const PLANNER_RESPONSE_STEP_TYPE = 15;
+// CORTEX_STEP_TYPE_CHECKPOINT.
+const CHECKPOINT_STEP_TYPE = 23;
 // CORTEX_STEP_STATUS_DONE.
 const DONE_STEP_STATUS = 3;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
-// Match AntigravityChildWork's per-step cap when inspecting a planner response for tool calls.
-const MAX_PLANNER_PAYLOAD_BYTES = 1024 * 1024;
+// Match AntigravityChildWork's per-step cap when decoding a full step.
+const MAX_STEP_PAYLOAD_BYTES = 1024 * 1024;
 // A run_command step's metadata can pass 512 KiB. Beyond these caps the turn's usage stays unknown.
 const MAX_STEP_METADATA_BYTES = 4 * 1024 * 1024;
 const MAX_TURN_METADATA_BYTES = 16 * 1024 * 1024;
@@ -131,7 +133,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
-  readonly plannerFinal: boolean;
+  readonly promptFinished: boolean;
   readonly blankReply: boolean;
 }
 
@@ -210,7 +212,7 @@ const lastStepAfter =
           .prepare(
             "SELECT step_payload AS payload FROM steps WHERE idx = ? AND length(step_payload) <= ?",
           )
-          .get(row.idx, MAX_PLANNER_PAYLOAD_BYTES);
+          .get(row.idx, MAX_STEP_PAYLOAD_BYTES);
         const reply =
           full?.payload instanceof Uint8Array
             ? antigravityPlannerStepReply(full.payload)
@@ -218,6 +220,25 @@ const lastStepAfter =
         plannerFinal = reply?.hasToolCalls === false;
         blankReply = plannerFinal && reply?.blank === true;
       }
+    }
+    // Automatic checkpoints can precede more work. Only /compact ends at its checkpoint.
+    let compacted = false;
+    if (
+      row.type === CHECKPOINT_STEP_TYPE &&
+      status === DONE_STEP_STATUS &&
+      typeof row.idx === "number" &&
+      row.idx - 1 > index &&
+      hasFormat
+    ) {
+      const input = database
+        .prepare(
+          `SELECT step_payload AS payload FROM steps
+           WHERE idx = ? AND step_type = ? AND status = ? AND step_format = 0
+             AND length(step_payload) <= ?`,
+        )
+        .get(row.idx - 1, USER_INPUT_STEP_TYPE, DONE_STEP_STATUS, MAX_STEP_PAYLOAD_BYTES);
+      compacted =
+        input?.payload instanceof Uint8Array && antigravityIsCompactInput(input.payload) === true;
     }
     const reachedModel =
       database
@@ -228,7 +249,7 @@ const lastStepAfter =
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
-      plannerFinal,
+      promptFinished: plannerFinal || compacted,
       blankReply,
     };
   };
@@ -666,7 +687,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const failure = turnFailure(result.stopReason, step, now);
     if (failure !== undefined) return failure;
     // The reply finished but session/prompt never answered.
-    if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
+    if (retired) return step?.promptFinished === true ? ("completed" as const) : undefined;
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
   promptBaselines.set(check, {

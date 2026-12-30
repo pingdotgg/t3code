@@ -17,6 +17,7 @@ const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
 const TOOL = 8;
 const ERROR_MESSAGE = 17;
+const CHECKPOINT = 23;
 
 // Error-step payloads trimmed from Antigravity 1.4.5 against a local Gemini endpoint.
 const errorPayload = (error: string) =>
@@ -615,7 +616,7 @@ describe("watchAntigravityPromptOutcome", () => {
   );
 
   it.effect(
-    "marks a retired prompt completed only for a final DONE planner response without tool calls, and a blank reply failed",
+    "marks a retired prompt completed for a finished reply or explicit compaction, and a blank reply failed",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -677,6 +678,32 @@ describe("watchAntigravityPromptOutcome", () => {
             return yield* check({ stopReason: "end_turn" }, { retired });
           });
 
+        const userInput = (text: string) => protoField(19, protoField(2, Buffer.from(text)));
+        assert.isUndefined(yield* runRetired([[USER_INPUT, 3, 0, userInput("/compact")]]));
+        assert.isUndefined(
+          yield* runRetired([[CHECKPOINT, 3, 0, Buffer.alloc(0)]]),
+          "the input belongs to an earlier prompt",
+        );
+        assert.equal(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, userInput("/compact")],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "completed",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, userInput("Explain /compact")],
+            [CHECKPOINT, 3, 0, Buffer.alloc(0)],
+          ]),
+          "automatic compaction can precede the reply",
+        );
+        assert.isUndefined(
+          yield* runRetired([
+            [USER_INPUT, 3, 0, userInput("/compact")],
+            [CHECKPOINT, 2, 0, Buffer.alloc(0)],
+          ]),
+        );
         assert.equal(
           yield* runRetired([
             [USER_INPUT, 3, 0, Buffer.from("Continue")],
