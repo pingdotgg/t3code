@@ -503,8 +503,8 @@ it.effect("a cancelled replay keeps the accepted attachment and drops only its o
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect.each(["edit", "send", "refused send"] as const)(
-  "an interrupted %s that stored nothing drops its attachment copy",
+it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
+  "an interrupted %s leaves only attachment copies a message uses",
   (kind) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -532,6 +532,19 @@ it.effect.each(["edit", "send", "refused send"] as const)(
         yield* sink.write({
           events: [threadCreatedEvent("cut-off:thread", makeThread(threadId, now), now)],
         });
+        if (kind === "stored edit") {
+          const run = makeRun(threadId, RunId.make("run-cut-off"), now, { status: "queued" });
+          yield* sink.write({
+            events: [
+              runEvent("cut-off:run", "run.created", run),
+              messageUpdatedEvent(
+                "cut-off:message",
+                makeMessage(threadId, run.userMessageId, now, { role: "user", runId: run.id }),
+                now,
+              ),
+            ],
+          });
+        }
         if (kind === "refused send") {
           yield* sink.commitRejectedCommand({
             commandId,
@@ -544,7 +557,7 @@ it.effect.each(["edit", "send", "refused send"] as const)(
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const claimed = yield* Deferred.make<void>();
         const request = yield* dispatchCommand(
-          kind === "edit"
+          kind === "edit" || kind === "stored edit"
             ? {
                 type: "queued-run.edit",
                 commandId,
@@ -567,16 +580,28 @@ it.effect.each(["edit", "send", "refused send"] as const)(
         ).pipe(
           Effect.provideService(ThreadManagementService.ThreadManagementService, {
             ...threads,
-            // Waits like a dispatch behind the thread lock.
-            dispatch: () => Deferred.succeed(claimed, undefined).pipe(Effect.andThen(Effect.never)),
+            // Waits like a dispatch behind the thread lock, or loses the result of a stored edit.
+            dispatch: (command) =>
+              (kind === "stored edit" ? threads.dispatch(command) : Effect.void).pipe(
+                Effect.andThen(Deferred.succeed(claimed, undefined)),
+                Effect.andThen(Effect.never),
+              ),
           }),
           Effect.forkChild,
         );
         yield* Deferred.await(claimed);
         expect(copies()).toHaveLength(1);
         yield* Fiber.interrupt(request);
-      }).pipe(Effect.provide(makeIntakeRuntime([])));
-      expect(copies()).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "thread-message-intake-cut-off" },
+            ProviderAdapterRegistry.layerFromAdapters([]),
+            { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+          ),
+        ),
+      );
+      expect(copies()).toHaveLength(kind === "stored edit" ? 1 : 0);
     }).pipe(Effect.provide(layerIntakeTest)),
 );
 
