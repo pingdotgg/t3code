@@ -13,6 +13,7 @@ import {
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useCloseOnBack } from "../ui/open-popups";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -35,13 +36,14 @@ import {
 } from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -53,10 +55,12 @@ function AttachPreviewFileButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
   readonly onAttach: AttachPreviewFile;
+  readonly itemKey: number;
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
-  const [attaching, setAttaching] = useState(false);
+  const [attachingKeys, setAttachingKeys] = useState<ReadonlySet<number>>(() => new Set());
+  const attaching = attachingKeys.has(props.itemKey);
   const disabled = props.disabled || !canReadMedia || attaching;
   const label = gt`Add to chat`;
   return (
@@ -68,8 +72,14 @@ function AttachPreviewFileButton(props: {
           aria-disabled={disabled}
           onClick={() => {
             if (disabled) return;
-            setAttaching(true);
-            void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
+            setAttachingKeys((current) => new Set(current).add(props.itemKey));
+            void props.onAttach(readAttachmentFile).finally(() => {
+              setAttachingKeys((current) => {
+                const next = new Set(current);
+                next.delete(props.itemKey);
+                return next;
+              });
+            });
           }}
           size="icon"
           variant="media-action"
@@ -147,8 +157,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // A saved edit replaces the draft's bytes; show them here without reopening the preview.
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const ownerWindow = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = ownerWindow.document.activeElement as HTMLElement | null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -213,6 +224,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
+  // Drawing is a layer of its own: Back leaves it first, then closes the preview.
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigateImage = (direction: -1 | 1) => {
     if (editing) {
@@ -376,6 +391,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
+                  itemKey={index}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||
                     (!isVideo && failedImageSrc === item.src)

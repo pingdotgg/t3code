@@ -1,15 +1,16 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -67,6 +68,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
+vi.mock("../features/voice-input/VoiceInputProvider", () => ({ voiceInputAtom: {} }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./session", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -185,7 +187,11 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  retryingQueuedMessageIdsAtom,
+} from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
@@ -523,9 +529,19 @@ describe("queued task launches", () => {
     await settled.promise.finally(release);
   }
 
-  it("resends an unedited launch instead of handing its text back", async () => {
-    await loseLaunchReply(queuedTask());
+  it("resends an unedited launch from its Unsent row instead of handing its text back", async () => {
+    const queued = queuedTask();
+    await loseLaunchReply(queued);
+    const retrying = () => appAtomRegistry.get(retryingQueuedMessageIdsAtom);
+    let retryingDuringResend = {};
+    state.start.mockImplementationOnce(async () => {
+      retryingDuringResend = retrying();
+      return AsyncResult.success({});
+    });
     await fireRetry();
+
+    expect(retryingDuringResend).toEqual({ [queued.messageId]: true });
+    expect(retrying()).toEqual({});
 
     expect(state.draftText).toBe("Keep this draft separate");
     // The resend reuses the launch's command and message ids, so the server replays it.

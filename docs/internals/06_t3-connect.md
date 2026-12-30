@@ -84,9 +84,24 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last an hour and every new one is minted
-  through the relay, so unlinking or account changes cut a device off without the host learning
-  about them. A device that wants a route independent of the relay pairs directly instead: over its
+- **Connect sessions never renew on the host while the relay answers.** They last at most an hour and
+  every new one is minted through the relay, so unlinking or account changes cut a device off without
+  the host learning about them.
+- **During an outage the host checks what the relay would.**
+  [`ConnectRenewal`](../../apps/server/src/cloud/ConnectRenewal.ts) then issues the next session to a
+  device it knows, for up to a day after the relay last approved it. It needs all of these, and none
+  of them may be dropped:
+  - The relay doesn't answer this host either. A client's word for it is not enough.
+  - The host's tunnel is connected. Removing a machine from the account deletes its tunnel at once,
+    so this proves the link without the relay.
+  - The device's last session, with its DPoP key, not revoked.
+  - A live Clerk session token from the same sign-in that session came from, so a device that was
+    signed out can't use another device's.
+- **Hosts only ever see Clerk's plain session token, and only through the tunnel.** The token clients
+  send to the relay comes from a JWT template and acts for the account. The plain one has no
+  audience, so the relay refuses it. A direct route can be plain HTTP, so even for one of those the
+  client renews through the tunnel, which is always HTTPS and doesn't need the relay.
+- **Pairing directly needs no T3 Connect.** A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
@@ -94,7 +109,9 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
   HTTP surface, so while T3 Connect is on,
   [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
-  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  same port on this machine's LAN and tailnet addresses and nowhere else. On a Linux VM it serves
+  only the tailnet: a provider can put other customers on the VM's private network, and not every
+  provider answers the metadata check that recognizes a cloud. The server's own host
   stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
   it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
   does not, because every new service is installed with it.
@@ -105,6 +122,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## Link, allocation, and tunnel lifetimes
 
+- A machine linked from the CLI links itself again on every start, so a removal has to outlast that.
+  The link request a restart sends says `renewOnly`, and the relay refuses it once the link is gone.
+  Only an explicit link command makes a new link.
+- `linkedAt` names one link: renewing keeps it, linking again after a removal changes it. A removal
+  carries the one the user saw, so a confirmation left open cannot take a newer link.
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
   record intent while stopped, and logout revokes cloud credentials without uninstalling the
   background service.
@@ -129,8 +151,16 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Postgres caches verified address digests across Worker isolates for listing requests. A removed
-address can briefly show a request, so approve and reject always check Clerk again.
+Once approved, a request belongs to the approving account, even if its address moves to another one:
+only that account can see it or take the approval back.
+
+Every open desktop window polls for requests, so an empty poll avoids Postgres. Cloudflare's cache
+holds verified address digests in front of Postgres and Clerk, and each Worker isolate briefly
+remembers which addresses and approvers have live requests. Until that memory expires, every poll on
+the isolate can miss a request made or approved through another one. Cloudflare's copy only decides
+whether to look further: before a list shows a pending request, the digests are read from Postgres,
+which account deletion clears. A removed address can still briefly show a pending request, so
+approve and reject always check Clerk again before deciding one.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests

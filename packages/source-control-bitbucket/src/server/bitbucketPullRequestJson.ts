@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
   PullRequestCheckStatus,
@@ -17,8 +18,7 @@ import type {
   PullRequestReviewThread,
   PullRequestReviewerCandidate,
   PullRequestState,
-} from "@t3tools/contracts";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
@@ -430,7 +430,7 @@ export type BitbucketRawComment = typeof RawCommentSchema.Type;
 
 export interface BitbucketComments {
   readonly comments: ReadonlyArray<PullRequestComment>;
-  /** Raw entries for thread assembly across page boundaries. */
+  /** Raw entries for thread assembly across page boundaries. Deleted ones still link replies to their root. */
   readonly entries: ReadonlyArray<BitbucketRawComment>;
   readonly next: string | null;
 }
@@ -469,6 +469,7 @@ export function buildReviewThreads(
         comments: [],
       });
     }
+    if (comment.deleted === true) continue;
     const bucket = replies.get(root.id);
     if (bucket === undefined) replies.set(root.id, [comment]);
     else bucket.push(comment);
@@ -499,10 +500,11 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
     const decodedComment = decodeCommentEntry(entry);
     if (Exit.isFailure(decodedComment)) continue;
     const comment = decodedComment.value;
-    if (comment.deleted === true || comment.pending === true) continue;
+    if (comment.pending === true) continue;
     const body = comment.content?.raw ?? "";
-    if (body.trim().length === 0) continue;
+    if (comment.deleted !== true && body.trim().length === 0) continue;
     kept.push(comment);
+    if (comment.deleted === true) continue;
     const path = comment.inline?.path || null;
     comments.push({
       id: String(comment.id),
