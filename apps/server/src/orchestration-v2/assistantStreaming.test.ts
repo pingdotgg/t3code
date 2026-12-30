@@ -109,6 +109,46 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "table-like pipes with mismatched column counts or escaped header pipes",
+    steps: [
+      { at: 0, text: "A | B\n---|---|---\n**alpha | beta\ngamma**", shows: null },
+      {
+        at: 400,
+        text: "A | B\n---|---|---\n**alpha | beta\ngamma**\n\nA \\| B\n---|---\n**open | span\n",
+        shows: "A | B\n---|---|---\n**alpha | beta\ngamma**\n\n",
+      },
+      {
+        at: 800,
+        text: "A | B\n---|---|---\n**alpha | beta\ngamma**\n\nA \\| B\n---|---\n**open | span\nclose**\n\nA \\| B | C\n---|---\n1 | 2\n",
+        shows:
+          "A | B\n---|---|---\n**alpha | beta\ngamma**\n\nA \\| B\n---|---\n**open | span\nclose**\n\nA \\| B | C\n---|---\n1 | 2\n",
+      },
+    ],
+  },
+  {
+    name: "lazy paragraph continuations inside blockquotes and lists before standalone tables",
+    steps: [
+      { at: 0, text: "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**", shows: null },
+      {
+        at: 400,
+        text: "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n- item\nA | B\n---|---\n**open | span\n",
+        shows: "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n",
+      },
+      {
+        at: 800,
+        text: "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n- item\nA | B\n---|---\n**open | span\nclose**\n\n  para2\nA | B\n---|---\n**still | lazy\n",
+        shows:
+          "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n- item\nA | B\n---|---\n**open | span\nclose**\n\n",
+      },
+      {
+        at: 1_200,
+        text: "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n- item\nA | B\n---|---\n**open | span\nclose**\n\n  para2\nA | B\n---|---\n**still | lazy\nend**\n\nA | B\n---|---\n1 | 2\n3 |",
+        shows:
+          "> Quote\nA | B\n---|---\n**alpha | beta\ngamma**\n\n- item\nA | B\n---|---\n**open | span\nclose**\n\n  para2\nA | B\n---|---\n**still | lazy\nend**\n\nA | B\n---|---\n1 | 2\n",
+      },
+    ],
+  },
+  {
     // Cutting here would show raw markers or a truncated link, then change them.
     name: "a paragraph that grows without a pause",
     steps: [

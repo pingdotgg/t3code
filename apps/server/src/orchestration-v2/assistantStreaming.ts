@@ -10,13 +10,12 @@ const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // Require trailing space so partial list markers cannot match during streaming.
 const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
+// ATX headings interrupt paragraphs, containers, and GFM tables.
+const ATX_HEADING_PATTERN = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
-// A pipe is required, so a thematic break never matches.
-const TABLE_DELIMITER_PATTERN =
-  /^ {0,3}(?![ \t])(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
-// Headings, quotes and list items end a table even when they contain a pipe.
-const TABLE_INTERRUPT_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
+// Disjoint character classes around `-+` keep delimiter-cell matching strictly linear-time.
+const TABLE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/;
 
 // Matches LIST_ITEM_START_PATTERN on the trimmed partial line without copying it.
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
@@ -34,7 +33,14 @@ interface AssistantTextScan {
   readonly boundary: number;
   readonly titleAwaitingContent: boolean;
   readonly table: "none" | "header" | "body";
+  readonly tableColumns: number;
+  // True while a blockquote or list item has an open paragraph that absorbs lazy continuations.
+  readonly inContainerParagraph: boolean;
+  // Stack of open list item content columns; loose lists stay open across blank lines until dedent.
+  readonly listIndents: readonly number[];
 }
+
+const EMPTY_LIST_INDENTS: readonly number[] = [];
 
 const EMPTY_SCAN: AssistantTextScan = {
   text: "",
@@ -43,7 +49,16 @@ const EMPTY_SCAN: AssistantTextScan = {
   boundary: -1,
   titleAwaitingContent: false,
   table: "none",
+  tableColumns: 0,
+  inContainerParagraph: false,
+  listIndents: EMPTY_LIST_INDENTS,
 };
+
+function pruneListIndents(stack: readonly number[], indent: number): readonly number[] {
+  let len = stack.length;
+  while (len > 0 && stack[len - 1]! > indent) len--;
+  return len === stack.length ? stack : len === 0 ? EMPTY_LIST_INDENTS : stack.slice(0, len);
+}
 
 function trimLineEnd(text: string, start: number, end: number): string {
   while (end > start) {
@@ -66,6 +81,169 @@ function skipIndent(line: string, i: number, col: number): { i: number; col: num
 }
 
 const leadingIndent = (line: string) => skipIndent(line, 0, 0).col;
+
+// Returns -1 when `line[start..]` is a CommonMark thematic break, else the first mismatch index.
+function thematicBreakMismatchIndex(line: string, start: number): number {
+  if (start >= line.length) return start;
+  const marker = line.charCodeAt(start);
+  if (marker !== 45 /* - */ && marker !== 42 /* * */ && marker !== 95 /* _ */) return start;
+  let count = 0;
+  for (let i = start; i < line.length; i++) {
+    const char = line.charCodeAt(i);
+    if (char === marker) count++;
+    else if (char !== 32 && char !== 9) return i;
+  }
+  return count >= 3 ? -1 : line.length;
+}
+
+// Counts GFM table header columns on a right-trimmed line, requiring at least one unescaped pipe.
+// Returns 0 when `line` cannot start a standalone GFM table header.
+function tableHeaderColumns(line: string): number {
+  const { i: leadingEnd, col } = skipIndent(line, 0, 0);
+  if (col >= 4 || leadingEnd >= line.length) return 0;
+  let start = leadingEnd;
+  let end = line.length;
+  let hasLeadingPipe = false;
+  let hasTrailingPipe = false;
+  if (line.charCodeAt(start) === 124) {
+    hasLeadingPipe = true;
+    start++;
+  }
+  if (end > start && line.charCodeAt(end - 1) === 124) {
+    let slashes = 0;
+    while (end - 1 - slashes > start && line.charCodeAt(end - 2 - slashes) === 92) slashes++;
+    if (slashes % 2 === 0) {
+      hasTrailingPipe = true;
+      end--;
+    }
+  }
+  if (start >= end) return hasLeadingPipe && hasTrailingPipe ? 1 : 0;
+  let innerPipes = 0;
+  let slashes = 0;
+  for (let i = start; i < end; i++) {
+    const char = line.charCodeAt(i);
+    if (char === 92) {
+      slashes++;
+    } else {
+      if (char === 124 && slashes % 2 === 0) innerPipes++;
+      slashes = 0;
+    }
+  }
+  return hasLeadingPipe || hasTrailingPipe || innerPipes > 0 ? innerPipes + 1 : 0;
+}
+
+// Validates a GFM table delimiter row in linear time and returns its column count (0 if invalid).
+// Requires at least one pipe so thematic breaks (`---`) never match.
+function tableDelimiterColumns(line: string): number {
+  const { i: leadingEnd, col } = skipIndent(line, 0, 0);
+  if (col >= 4 || leadingEnd >= line.length) return 0;
+  let start = leadingEnd;
+  let end = line.length;
+  let hasPipe = false;
+  if (line.charCodeAt(start) === 124) {
+    hasPipe = true;
+    start++;
+  }
+  if (end > start && line.charCodeAt(end - 1) === 124) {
+    hasPipe = true;
+    end--;
+  }
+  if (start >= end) return 0;
+  let cells = 0;
+  let cellStart = start;
+  for (let i = start; i <= end; i++) {
+    if (i < end && line.charCodeAt(i) !== 124) continue;
+    if (i < end) hasPipe = true;
+    if (!TABLE_DELIMITER_CELL_PATTERN.test(line.slice(cellStart, i))) return 0;
+    cells++;
+    cellStart = i + 1;
+  }
+  return hasPipe ? cells : 0;
+}
+
+// Strips leading CommonMark container markers (`>` and list markers) to detect whether
+// `line` opens or continues a blockquote/list paragraph that absorbs lazy continuations.
+function parseContainerLine(
+  line: string,
+  openListIndents: readonly number[],
+): { readonly opensParagraph: boolean; readonly listIndents: readonly number[] } | null {
+  let { i, col } = skipIndent(line, 0, 0);
+  const activeIndent =
+    openListIndents.length > 0 ? openListIndents[openListIndents.length - 1]! : 0;
+  if (col > activeIndent + 3 || i >= line.length) return null;
+  let matched = false;
+  let sawBlockquote = false;
+  let mutatedListIndents: number[] | null = null;
+  let thematicFailIdx = -1;
+  const pushListIndent = (markerCol: number, contentIndent: number) => {
+    if (sawBlockquote) return;
+    mutatedListIndents ??= [...openListIndents];
+    while (
+      mutatedListIndents.length > 0 &&
+      mutatedListIndents[mutatedListIndents.length - 1]! > markerCol
+    ) {
+      mutatedListIndents.pop();
+    }
+    mutatedListIndents.push(contentIndent);
+  };
+  const currentListIndents = () => mutatedListIndents ?? openListIndents;
+  for (;;) {
+    if (line.charCodeAt(i) === 62 /* > */) {
+      matched = true;
+      sawBlockquote = true;
+      i++;
+      col++;
+      if (i < line.length) {
+        const next = line.charCodeAt(i);
+        if (next === 32) {
+          i++;
+          col++;
+        } else if (next === 9) {
+          col += 4 - (col % 4);
+          i++;
+        }
+      }
+      const inner = skipIndent(line, i, col);
+      if (inner.col - col >= 4) return { opensParagraph: false, listIndents: currentListIndents() };
+      i = inner.i;
+      col = inner.col;
+      if (i >= line.length) return { opensParagraph: false, listIndents: currentListIndents() };
+      continue;
+    }
+    if (i > thematicFailIdx) {
+      const mismatch = thematicBreakMismatchIndex(line, i);
+      if (mismatch === -1) {
+        return matched ? { opensParagraph: false, listIndents: currentListIndents() } : null;
+      }
+      thematicFailIdx = mismatch;
+    }
+    LIST_MARKER_PATTERN.lastIndex = i;
+    const listMarker = LIST_MARKER_PATTERN.exec(line);
+    if (!listMarker) break;
+    const afterMarkerIdx = i + listMarker[0].length;
+    const afterMarkerCol = col + listMarker[0].length;
+    if (afterMarkerIdx === line.length) {
+      pushListIndent(col, afterMarkerCol + 1);
+      return { opensParagraph: false, listIndents: currentListIndents() };
+    }
+    const sep = line.charCodeAt(afterMarkerIdx);
+    if (sep !== 32 && sep !== 9) break;
+    matched = true;
+    const next = skipIndent(line, afterMarkerIdx, afterMarkerCol);
+    const itemContentIndent = next.col - afterMarkerCol > 4 ? afterMarkerCol + 1 : next.col;
+    pushListIndent(col, itemContentIndent);
+    if (next.col - afterMarkerCol > 4) {
+      return { opensParagraph: false, listIndents: currentListIndents() };
+    }
+    i = next.i;
+    col = next.col;
+    if (i >= line.length) return { opensParagraph: false, listIndents: currentListIndents() };
+  }
+  if (!matched) return null;
+  const rest = line.slice(i);
+  const opensParagraph = !ATX_HEADING_PATTERN.test(rest) && !MARKDOWN_FENCE_PATTERN.test(rest);
+  return { opensParagraph, listIndents: currentListIndents() };
+}
 
 // A fence opened after list markers ("- ```", "1. - ~~~"); `indent` is its content column.
 function matchListItemFence(line: string): { marker: string; indent: number } | null {
@@ -96,9 +274,16 @@ export function extendsPrefix(text: string, prefix: string): boolean {
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
   if (text === previous.text) return previous;
   const resumed = extendsPrefix(text, previous.text);
-  let { openFence, boundary, lineStart, titleAwaitingContent, table } = resumed
-    ? previous
-    : EMPTY_SCAN;
+  let {
+    openFence,
+    boundary,
+    lineStart,
+    titleAwaitingContent,
+    table,
+    tableColumns,
+    inContainerParagraph,
+    listIndents,
+  } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
     if (boundary === lineStart) boundary++;
@@ -129,7 +314,10 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     }
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
     const listFenceMatch = openFence === null && !fenceMatch ? matchListItemFence(line) : null;
-    if (fenceMatch || listFenceMatch) table = "none";
+    if (fenceMatch || listFenceMatch) {
+      table = "none";
+      tableColumns = 0;
+    }
     if (fenceMatch) {
       const prefix = fenceMatch[1]!;
       const indent = leadingIndent(prefix);
@@ -137,6 +325,8 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
       if (openFence === null) {
         openFence = { marker, indent, minIndent: 0 };
         titleAwaitingContent = false;
+        inContainerParagraph = false;
+        listIndents = pruneListIndents(listIndents, indent);
       } else if (
         marker[0] === openFence.marker[0] &&
         marker.length >= openFence.marker.length &&
@@ -146,6 +336,8 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
         // CommonMark: a closing fence carries no info string.
         openFence = null;
         boundary = newline + 1;
+        inContainerParagraph = false;
+        listIndents = pruneListIndents(listIndents, indent);
       } else {
         boundary = newline + 1;
       }
@@ -156,31 +348,94 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
         minIndent: listFenceMatch.indent,
       };
       titleAwaitingContent = false;
+      inContainerParagraph = false;
+      const pruned = pruneListIndents(listIndents, leadingIndent(line));
+      listIndents = [...pruned, listFenceMatch.indent];
     } else if (openFence !== null) {
       boundary = newline + 1;
-    } else if (BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
+    } else if (BLANK_LINE_PATTERN.test(line)) {
       table = "none";
-      if (!titleAwaitingContent) {
+      tableColumns = 0;
+      inContainerParagraph = false;
+      if (lineStart > 0 && !titleAwaitingContent) {
         boundary = newline + 1;
       }
-    } else if (table === "body" && line.includes("|") && !TABLE_INTERRUPT_PATTERN.test(line)) {
-      boundary = newline + 1;
-    } else if (table === "header" && TABLE_DELIMITER_PATTERN.test(line)) {
-      table = "body";
-      titleAwaitingContent = false;
     } else {
-      table = line.includes("|") && !TABLE_INTERRUPT_PATTERN.test(line) ? "header" : "none";
-      if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
-        boundary = lineStart;
+      const { i: startIdx, col: indent } = skipIndent(line, 0, 0);
+      const prunedListIndents = pruneListIndents(listIndents, indent);
+      if (!inContainerParagraph) {
+        listIndents = prunedListIndents;
       }
-      titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+      const activeListIndent =
+        prunedListIndents.length > 0 ? prunedListIndents[prunedListIndents.length - 1]! : null;
+      const baseIndent = activeListIndent ?? 0;
+      const isHeading =
+        indent < baseIndent + 4 && TOP_LEVEL_HEADING_PATTERN.test(line.slice(startIdx));
+      const isThematicBreak =
+        indent < baseIndent + 4 && thematicBreakMismatchIndex(line, startIdx) === -1;
+      const container =
+        isHeading || isThematicBreak ? null : parseContainerLine(line, prunedListIndents);
+      if (isHeading) {
+        table = "none";
+        tableColumns = 0;
+        inContainerParagraph = false;
+        listIndents = prunedListIndents;
+        if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
+          boundary = lineStart;
+        }
+        titleAwaitingContent = true;
+      } else if (isThematicBreak) {
+        table = "none";
+        tableColumns = 0;
+        inContainerParagraph = false;
+        listIndents = prunedListIndents;
+        titleAwaitingContent = false;
+      } else if (container !== null) {
+        table = "none";
+        tableColumns = 0;
+        inContainerParagraph = container.opensParagraph;
+        listIndents = container.listIndents;
+        titleAwaitingContent = false;
+      } else if (inContainerParagraph) {
+        table = "none";
+        tableColumns = 0;
+        titleAwaitingContent = false;
+      } else if (activeListIndent !== null) {
+        // Inside an open loose list after a blank line, 0..3 spaces past the active list's
+        // content column starts a paragraph (4+ spaces is an indented code block).
+        table = "none";
+        tableColumns = 0;
+        inContainerParagraph = indent < activeListIndent + 4;
+        titleAwaitingContent = false;
+      } else if (table === "body" && indent < 4 && line.includes("|")) {
+        boundary = newline + 1;
+      } else if (table === "header" && tableDelimiterColumns(line) === tableColumns) {
+        table = "body";
+        tableColumns = 0;
+        titleAwaitingContent = false;
+      } else {
+        const columns = tableHeaderColumns(line);
+        table = columns > 0 ? "header" : "none";
+        tableColumns = columns;
+        titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+      }
     }
     lineStart = newline + 1;
     searchFrom = lineStart;
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-  return { text, lineStart, openFence, boundary, titleAwaitingContent, table };
+  return {
+    text,
+    lineStart,
+    openFence,
+    boundary,
+    titleAwaitingContent,
+    table,
+    tableColumns,
+    inContainerParagraph,
+    listIndents,
+  };
 }
 
 // The partial line may still change, so its list item start is checked here, not kept in the scan.
