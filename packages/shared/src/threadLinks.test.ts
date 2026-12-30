@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { mSource } from "gt-i18n";
 import type { Nodes } from "mdast";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { M } from "gt-i18n";
@@ -19,6 +20,7 @@ import {
   threadLinkRefs,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
+import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -555,5 +557,28 @@ describe("hosted thread links", () => {
     expect(relabelThreadLinks(withDefinition, local, title)).toBe(
       "\uFEFF> 请看https://example.com、[Two](t3-thread://v2/e1/t2)。\r\n\r\n[ref]: https://example.org",
     );
+    // Non-ASCII URLs stay unbroken across script punctuation in both remark and Words,
+    // so a following thread URL stays inside that link rather than rewriting into broken Markdown.
+    const afterNonAsciiUrl = "请看https://example.com/中文、https://app.t3.codes/threads/e1/t2。";
+    expect(threadLinkRefs(afterNonAsciiUrl, local)).toEqual([]);
+    const remarkAutolinks = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .use(remarkEndAutolinksAtScriptPunctuation);
+    expect(
+      remarkAutolinks.runSync(remarkAutolinks.parse(afterNonAsciiUrl), afterNonAsciiUrl),
+    ).toMatchObject({
+      children: [
+        {
+          children: [
+            { type: "text", value: "请看" },
+            {
+              type: "link",
+              url: "https://example.com/中文、https://app.t3.codes/threads/e1/t2。",
+            },
+          ],
+        },
+      ],
+    });
   });
 });

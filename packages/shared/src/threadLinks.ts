@@ -305,10 +305,9 @@ const isScriptPunctuationCode = (code: Code) =>
   code <= 0xffef &&
   SCRIPT_PUNCTUATION.test(String.fromCharCode(code));
 
-// GFM runs bare URLs past CJK, fullwidth, and Arabic punctuation until ASCII whitespace.
-// End an ASCII URL at such a mark while keeping non-ASCII URLs (such as CJK Wikipedia paths)
-// intact, matching `remarkEndAutolinksAtScriptPunctuation` and Words' `autolinkBoundaries`
-// so relabeling and underscore escaping stay aligned with every renderer.
+// Match `scriptPunctuationAfterAscii` (`remarkEndAutolinksAtScriptPunctuation` and Words'
+// `autolinkBoundaries`): end ASCII bare URLs at script punctuation while keeping non-ASCII
+// URLs unbroken so relabeling never rewrites `[title](t3-thread://...)` inside a single `<a>`.
 function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
   return {
     ...construct,
@@ -354,28 +353,25 @@ function endAutolinkAtScriptPunctuation(construct: Construct): Construct {
             }
             return fn;
           };
-          const hook = (
-            kind: "attempt" | "check",
-            child: Parameters<Effects["attempt"]>[0],
-            onOk: State,
-            onNok?: State,
-          ) => {
-            const state = subEffects[kind](
-              wrapTarget(child, kind === "check"),
-              wrap(onOk)!,
-              wrap(onNok),
-            );
-            wrapped.add(state);
-            return state;
-          };
+          const hook =
+            (kind: "attempt" | "check"): Effects["attempt"] =>
+            (child, onOk, onNok) => {
+              const state = subEffects[kind](
+                wrapTarget(child, kind === "check"),
+                wrap(onOk)!,
+                wrap(onNok),
+              );
+              wrapped.add(state);
+              return state;
+            };
           const scopedEffects: Effects = {
             ...subEffects,
             consume(code) {
               if (code === null || code < 0x21 || code > 0x7e) allAscii = false;
               subEffects.consume(code);
             },
-            attempt: (child, onOk, onNok) => hook("attempt", child, onOk, onNok),
-            check: (child, onOk, onNok) => hook("check", child, onOk, onNok),
+            attempt: hook("attempt"),
+            check: hook("check"),
           };
           return wrap(
             sub.tokenize.call(
