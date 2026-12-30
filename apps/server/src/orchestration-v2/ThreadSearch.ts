@@ -44,6 +44,7 @@ import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
+  foldRussianYo,
   indexedMessageCondition,
   isCjkWord,
   nonPlaceholderMessageCondition,
@@ -87,9 +88,6 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
-const encodeSpellings = Schema.encodeSync(
-  Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
-);
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
   match: Schema.NullOr(Schema.String),
@@ -110,6 +108,8 @@ const SearchRequest = Schema.Struct({
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
+  /** Reads only index hits older than this message rowid. */
+  beforeRowid: Schema.optional(Schema.Number),
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
@@ -149,8 +149,6 @@ const MESSAGE_CANDIDATE_LIMIT = 10_000;
 const HIT_THREAD_PROBE_LIMIT = 200;
 // Without the index, how many of the newest messages a search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
-// How many е/ё spellings of a quoted phrase the index is asked for; each costs a full phrase lookup.
-const PHRASE_SPELLING_LIMIT = 8;
 const NON_ASCII = /[\u0080-\uffff]/;
 
 /** SQLite's lower() folds ASCII only, so a short word is checked as each spelling it can match. */
@@ -214,31 +212,6 @@ function accentInsensitiveGlob(token: string): string {
 }
 
 /**
- * The other ways to write `token` with Russian е and ё, which the index keeps apart and the
- * matcher does not, those with the most ё last. Combinations double with each letter, so a
- * token with many lists at most one ё.
- */
-function yoSpellings(token: string): ReadonlyArray<string> {
-  const parts = token.split(/[её]/);
-  const spellings =
-    parts.length <= 7
-      ? parts.reduce<ReadonlyArray<string>>(
-          (prefixes, part, index) =>
-            index === 0
-              ? [part]
-              : ["е", "ё"].flatMap((letter) => prefixes.map((prefix) => prefix + letter + part)),
-          [],
-        )
-      : parts.map((_, yo) =>
-          parts.reduce((text, part, index) => text + (index === yo ? "ё" : "е") + part),
-        );
-  return spellings.filter((spelling) => spelling !== token);
-}
-
-const quotedTokens = (tokens: ReadonlyArray<string>) =>
-  tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
-
-/**
  * The SQL inputs for a message search, or null when the query has no token
  * long enough to search. Tokens of three or more characters go to the
  * trigram index as quoted phrases; shorter ones, and every token when the
@@ -248,11 +221,11 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-  /** The yoSpellings of its words that some indexed message holds. */
-  heldSpellings: ReadonlySet<string>,
 ): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
+  const quoted = (tokens: ReadonlyArray<string>) =>
+    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -262,41 +235,16 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
+  const phrases = quoted(long.map(foldRussianYo));
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
-  const spellings = long.map((token) => [
-    token,
-    ...yoSpellings(token).filter((spelling) => heldSpellings.has(spelling)),
-  ]);
-  const indexedMatch = () => {
-    if (near === null) {
-      return spellings
-        .map((forms) => `(${forms.map((form) => quotedTokens([form])).join(" OR ")})`)
-        .join(" AND ");
-    }
-    // NEAR takes no OR, so each spelling of the whole phrase is its own NEAR. Most text writes
-    // ё throughout or never, so those come before the mixed ones the limit can cut.
-    const variants = [
-      long,
-      spellings.map((forms) => forms.find((form) => !form.includes("ё")) ?? forms[0]!),
-      spellings.map((forms) => forms.findLast((form) => form.includes("ё")) ?? forms[0]!),
-      ...spellings.reduce<ReadonlyArray<ReadonlyArray<string>>>(
-        (prefixes, forms) =>
-          prefixes
-            .flatMap((prefix) => forms.map((form) => [...prefix, form]))
-            .slice(0, PHRASE_SPELLING_LIMIT),
-        [[]],
-      ),
-    ].map((variant) => `NEAR(${quotedTokens(variant)}, ${near})`);
-    return [...new Set(variants)].slice(0, PHRASE_SPELLING_LIMIT).join(" OR ");
-  };
   return {
-    match: indexed ? indexedMatch() : null,
-    cjkMatch: cjkPairs.length === 0 ? null : quotedTokens(cjkPairs),
+    match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
+    cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
     // phrase reads every candidate: the newest ones would otherwise hide an older match.
     hitLimit: exact && words.length > 1 ? MESSAGE_CANDIDATE_LIMIT : MESSAGE_HIT_LIMIT,
@@ -539,6 +487,7 @@ export const messageHitsQuery = (
     substrings,
     shortSpellings,
     hitLimit,
+    beforeRowid,
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
@@ -547,6 +496,7 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const olderHits = beforeRowid === undefined ? sql`` : sql`AND ${index}.rowid < ${beforeRowid}`;
   const substringMissWithGlob = sql`
     instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
       AND NOT (
@@ -590,7 +540,7 @@ export const messageHitsQuery = (
             -- ascending without first reversing each doclist.
             SELECT ${index}.rowid AS rowid
             FROM ${index}
-            WHERE ${index} MATCH ${indexMatch}
+            WHERE ${index} MATCH ${indexMatch} ${olderHits}
             LIMIT ${HIT_THREAD_PROBE_LIMIT + 1}
           ),`
     }
@@ -637,7 +587,7 @@ export const messageHitsQuery = (
           fts_hits AS (
             SELECT ${index}.rowid AS rowid
             FROM ${index}
-            WHERE ${index} MATCH ${indexMatch}
+            WHERE ${index} MATCH ${indexMatch} ${olderHits}
             ORDER BY ${index}.rowid DESC
             -- A CJK pair is common, and the words beside it are only checked below: a limit
             -- here would drop an older message holding all of them behind newer ones holding
@@ -1052,6 +1002,14 @@ export const make = Effect.gen(function* () {
       readonly offset: number;
     };
     const limit = input.limit ?? 50;
+    const matchMessage = messageMatcher(input.query);
+    const messageText = (row: typeof SearchRow.Type) => {
+      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
+      // tokens are withheld before matching, so a snippet cut inside the URL has none.
+      // search_text is already the readable text; streaming rows have none yet.
+      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      return readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+    };
     const rows = yield* read(
       Effect.gen(function* () {
         const indexes = yield* sql<{ readonly name: string }>`
@@ -1059,35 +1017,39 @@ export const make = Effect.gen(function* () {
           WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
         `;
         const has = (name: string) => indexes.some((index) => index.name === name);
-        const hasIndex = has("orchestration_v2_message_search");
-        // Most е/ё spellings are in no message. Finding those first keeps them out of the
-        // search, which reads the index twice and lists each spelling of a phrase in full.
-        const spellings = hasIndex
-          ? [...new Set(messageSearchTokens(input.query).long)].flatMap(yoSpellings)
-          : [];
-        const held =
-          spellings.length === 0
-            ? []
-            : yield* sql<{ readonly spelling: string }>`
-                SELECT json_extract(form.value, '$[0]') AS spelling
-                FROM json_each(${encodeSpellings(spellings.map((form) => [form, quotedTokens([form])]))}) AS form
-                WHERE EXISTS (
-                  SELECT 1 FROM orchestration_v2_message_search
-                  WHERE orchestration_v2_message_search MATCH json_extract(form.value, '$[1]')
-                )
-              `;
         const messageSearch = buildMessageSearch(
           input.query,
-          hasIndex,
+          has("orchestration_v2_message_search"),
           has("orchestration_v2_message_cjk_search"),
-          new Set(held.map(({ spelling }) => spelling)),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
-          projectIds: input.projectIds,
-          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        const { match } = messageSearch;
+        let beforeRowid: number | undefined;
+        while (true) {
+          const page = yield* searchRows({
+            ...messageSearch,
+            beforeRowid,
+            projectIds: input.projectIds,
+            excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          });
+          if (
+            match?.includes("е") !== true ||
+            page.some((row) => matchMessage(messageText(row)) !== null)
+          ) {
+            return page;
+          }
+          // е also finds ё, so newer near misses in one spelling can use up the candidates
+          // before an older match in the other.
+          const [oldest] = yield* sql<{ readonly rowid: number }>`
+            SELECT rowid FROM orchestration_v2_message_search
+            WHERE orchestration_v2_message_search MATCH ${match}
+              ${beforeRowid === undefined ? sql`` : sql`AND rowid < ${beforeRowid}`}
+            ORDER BY rowid DESC
+            LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
+          `;
+          if (oldest === undefined) return page;
+          beforeRowid = oldest.rowid;
+        }
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -1096,13 +1058,8 @@ export const make = Effect.gen(function* () {
     // for "rust") never add to a whole word's count.
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
-    const matchMessage = messageMatcher(input.query);
     for (const row of rows) {
-      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
-      // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      // search_text is already the readable text; streaming rows have none yet.
-      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
-      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+      const text = messageText(row);
       const match = matchMessage(text);
       if (match === null) continue;
       const current = best.get(row.threadId);

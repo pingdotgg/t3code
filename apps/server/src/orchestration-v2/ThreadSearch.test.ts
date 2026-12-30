@@ -749,8 +749,12 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             thread(drafts, project),
             message(drafts, "drafts", "assistant", "saved two drafts and shifts"),
             message(threadId, "camel", "assistant", "Configure enableFTS today"),
-            message(threadId, "russian", "user", "Проверь отчёт за месяц, её ждут"),
-            message(threadId, "all-yo", "user", "Ещё идёт тёплый отчёт: ещё-тёплый-отчёт.md"),
+            message(
+              threadId,
+              "russian",
+              "user",
+              "Проверь отчёт за месяц, её ждут: еженедельный-отчёт-о-пересчёте.md",
+            ),
             message(threadId, "accented", "user", "Review Résumé indexing"),
             thread(addresses, project),
             message(addresses, "addresses", "user", "This addresses Résumé indexing"),
@@ -767,22 +771,21 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["검색 기능", "がんばって", "部署", "fts", "enable"]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
-        // Russian text writes ё as either letter; the index keeps the two apart.
+        // Russian text writes ё as either letter, and one message can mix them.
         for (const query of [
           "отчет",
           "отчёт",
-          '"проверь отчет за месяц"',
           "ее отчет",
-          "еще-теплый-отчет.md",
-          '"еще идет теплый отчет"',
+          '"проверь отчет за месяц"',
+          "еженедельный-отчет-о-пересчете.md",
         ]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
-        // Newer messages holding each pair of a phrase's words, but not the phrase, do not
-        // fill the candidate limit before an older message holding all of it.
-        const phrase = ThreadId.make("thread:phrase");
+        // Newer near misses in the other spelling do not use up the candidates before an
+        // older match.
+        const older = ThreadId.make("thread:older");
         yield* Effect.forEach(
-          [thread(phrase, project), message(phrase, "phrase", "user", "план тёст готов")],
+          [thread(older, project), message(older, "older", "user", "ты: отчет готов")],
           projections.apply,
           { discard: true },
         );
@@ -791,13 +794,13 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           INSERT INTO orchestration_v2_projection_messages (
             message_id, thread_id, role, streaming, created_at, updated_at, payload_json
           )
-          SELECT 'pairs-' || i, ${drafts}, 'user', 0,
+          SELECT 'near-miss-' || i, ${drafts}, 'user', 0,
             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
-            json_object('text', 'план тест ' || printf('%.120c', 'x') || ' тест готов')
+            '{"text":"отчёт почти готов"}'
           FROM n
         `;
-        for (const query of ['"план тест готов"', '"план тёст готов"']) {
-          assert.deepEqual(yield* threadIds(query), [phrase], query);
+        for (const query of ['"отчет готов"', "ты отчет"]) {
+          assert.deepEqual(yield* threadIds(query), [older], query);
         }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
@@ -884,7 +887,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         // Without the indexes (an SQLite build without those FTS5 options) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
-        assert.deepEqual(yield* threadIds("отчет"), [threadId]);
+        assert.deepEqual(yield* threadIds("пересчете"), [threadId]);
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
         // lower() folds only ASCII, so a scan still matches other scripts in any case.
