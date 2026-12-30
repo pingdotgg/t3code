@@ -1176,6 +1176,7 @@ function ThreadRouteContent(
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
       threadTitle: selectedThread.title,
       projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "T3 Code",
     });
@@ -1455,6 +1456,7 @@ function ThreadRouteContent(
     if (launched._tag !== "Success") return;
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: selectedThread.environmentId,
+      threadId: ThreadId.make(metadata.threadId),
       threadTitle: selectedThread.title,
       projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "T3 Code",
     });

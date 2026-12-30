@@ -98,6 +98,7 @@ export function useStartSideChat() {
     const armActivity = (title: string) =>
       armAgentAwarenessLiveActivityForLocalWork({
         environmentId: source.environmentId,
+        threadId: targetThreadId,
         threadTitle: title,
         projectTitle:
           appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
