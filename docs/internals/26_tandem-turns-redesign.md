@@ -433,7 +433,7 @@ catches up.
 words before that can be wrong ("pay invoice $2250" for "$250"). So in the live session the next audio
 goes to a new recognizer, and the old one finishes its own (`SpeechRelay`): final words in 0.1 s, none
 of the 64 damaged. A recognizer starts with its first audio, as one that never got any never ends.
-The new one waits for a sound above the hiss of a silent room and gets the half second before it: with
+In the live session each waits for a sound above the hiss of a silent room and gets the half second before it: with
 faint hiss alone it heard "Yeah." in 29 of 32 pairs, and waiting for the level that tells a voice lost
 quiet speech. Today's Tandem still asks its one recognizer; `Launcher.finishWords` is the switch.
 

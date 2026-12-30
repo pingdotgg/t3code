@@ -19,6 +19,7 @@ final class SpeechRelay {
   }
 
   private let transcriber: () -> SpeechTranscriber
+  private let firstWaitsForSound: Bool
   /// The words, and which of the recognizers they are from. Off the main thread.
   private let onWords: (SpeechTranscriber.Result, Int) -> Void
   private let onFailure: (Error) -> Void
@@ -28,15 +29,17 @@ final class SpeechRelay {
   private var part = 0
   private var reading: Task<Void, Never>?
   private var isClosed = false
-  /// What came since a hand-over without any sound in it.
+  /// What came without any sound in it, before there is a recognizer.
   private var silence: [AnalyzerInput] = []
 
   init(
     _ transcriber: @escaping () -> SpeechTranscriber,
+    firstWaitsForSound: Bool,
     onWords: @escaping (SpeechTranscriber.Result, Int) -> Void,
     onFailure: @escaping (Error) -> Void
   ) {
     self.transcriber = transcriber
+    self.firstWaitsForSound = firstWaitsForSound
     self.onWords = onWords
     self.onFailure = onFailure
   }
@@ -49,7 +52,7 @@ final class SpeechRelay {
         return
       }
       // Alone with the faint hiss of a silent room, a new recognizer hears "Yeah.".
-      if part > 0, !hasSound(audio.buffer) { return keep(audio) }
+      if part > 0 || firstWaitsForSound, !hasSound(audio.buffer) { return keep(audio) }
       let hears = Runner(transcriber())
       runner = hears
       for one in silence { hears.input.yield(one) }
