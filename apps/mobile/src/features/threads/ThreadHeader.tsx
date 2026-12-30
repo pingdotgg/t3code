@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -25,6 +25,9 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadShells } from "../../state/threads";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { leaveRemovedThread } from "../../lib/android-workspace-navigation";
 import { useNowAfter } from "../../lib/clock";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -82,18 +85,20 @@ export function ThreadHeader(props: {
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
   const menu = thread && threadTitleActions(thread, now);
-  const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
+  const threadKey = thread ? scopedThreadKey(environmentId, thread.id) : null;
+  const snoozeKey = menu?.snooze ? threadKey : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
-    titleMenu.push({
-      id: pin,
-      ...(pin === "pinThread"
-        ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
-        : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
-      onPress: () => void triage[pin](thread),
-    });
+    if (pin)
+      titleMenu.push({
+        id: pin,
+        ...(pin === "pinThread"
+          ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
+          : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
+        onPress: () => void triage[pin](thread),
+      });
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
@@ -142,7 +147,10 @@ export function ThreadHeader(props: {
       });
     }
     const ref = { environmentId, threadId: thread.id };
-    const leave = () => leaveRemovedThread(navigation, ref);
+
+    const lineage = (threadId: ThreadId) =>
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
+        ?.lineage;
     const regenerating = thread.titleRegeneration != null;
     const never = thread.autoSettleDisabledAt != null;
     const rowActions = {
@@ -202,13 +210,14 @@ export function ThreadHeader(props: {
       archive: {
         title: gt({ context: "verb, thread action" })`Archive`,
         icon: "archivebox",
-        onPress: () => void triage.archiveThread(thread, leave),
+        onPress: () => void triage.archiveThread(thread, () => leaveRemovedThread(navigation, ref)),
       },
       delete: {
         title: gt({ context: "verb, thread action" })`Delete`,
         icon: "trash",
         destructive: true,
-        onPress: () => triage.confirmDeleteThread(thread, leave),
+        onPress: () =>
+          triage.confirmDeleteThread(thread, () => leaveRemovedThread(navigation, ref, lineage)),
       },
     } satisfies Record<ThreadTitleRowAction, object>;
     const permitted = { operate: canOperate, share: canShare };
@@ -262,7 +271,7 @@ export function ThreadHeader(props: {
         // A menu still open from another thread must not act on this one.
         items: titleMenu.map((item) => ({
           ...item,
-          id: `${environmentId}:${thread?.id}:${item.id}`,
+          id: `${threadKey}:${item.id}`,
         })),
         paneWidth: panes.contentPaneWidth,
       }}

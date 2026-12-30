@@ -5,35 +5,31 @@ import {
   threadTitleActions,
   threadTitleDeadline,
   threadTitleRowActions,
+  threadScreensOnTop,
   type ThreadTitleRowAction,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  serverEnvironment,
-  useEnvironmentScope,
-  useEnvironmentScopeDenied,
-} from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
-import { threadScreensOnTop } from "./messageLinks.ts";
 
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  canOperate: boolean,
 ) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canShare = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
@@ -43,14 +39,14 @@ export function useThreadTitleMenu(
   if (!thread || denied || !config) return undefined;
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
-  const pin = {
-    id: menu.pin,
-    title:
-      menu.pin === "pinThread"
-        ? m(msg({ context: "verb, thread action" })`Pin`)
-        : m(msg({ context: "verb, thread action" })`Unpin`),
-    systemImage: menu.pin === "pinThread" ? "pin" : "pin.slash",
-  };
+  const pin =
+    menu.pin === "pinThread"
+      ? { id: menu.pin, title: m(msg({ context: "verb, thread action" })`Pin`), systemImage: "pin" }
+      : menu.pin && {
+          id: menu.pin,
+          title: m(msg({ context: "verb, thread action" })`Unpin`),
+          systemImage: "pin.slash",
+        };
   const settle = {
     id: "settleThread" as const,
     title: m(msg({ context: "verb, thread action" })`Settle`),
@@ -94,9 +90,12 @@ export function useThreadTitleMenu(
       destructive: true,
     },
   };
-  const leave = () => {
-    if (navigation.isFocused())
-      navigation.pop(threadScreensOnTop(navigation.getState().routes, ref));
+  const lineage = (threadId: ThreadId) =>
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
+      ?.lineage;
+  const leave = (deletedLineage?: typeof lineage) => {
+    const count = threadScreensOnTop(navigation.getState().routes, ref, deletedLineage);
+    if (count) navigation.pop(count);
   };
   const run: Record<ThreadTitleRowAction, () => unknown> = {
     rename: () => Actions.renameThread(thread),
@@ -114,23 +113,24 @@ export function useThreadTitleMenu(
     },
     "share-guest": () => navigation.push("ThreadGuestShare", ref),
     archive: () => Actions.archiveThread(thread, leave),
-    delete: () => Actions.confirmDeleteThread(thread, leave),
+    delete: () => Actions.confirmDeleteThread(thread, () => leave(lineage)),
   };
   const permitted = { operate: canOperate, share: canShare };
   const rowActions = threadTitleRowActions(thread, config, permitted);
   const items = [
-    pin,
+    ...(pin ? [pin] : []),
     ...(menu.snooze ? [snooze] : []),
     ...(primary ? [primary] : []),
     ...(menu.settleSnoozed ? [settle] : []),
     ...rowActions.map((id) => ({ id, ...entries[id] })),
   ];
+  if (!items.length) return undefined;
   return {
     items: items.map((item) => ({ ...item, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      if (id === pin.id) return void Actions[pin.id](thread);
+      if (id === pin?.id) return void Actions[pin.id](thread);
       if (id === primary?.id) return void Actions[primary.id](thread);
-      if (id === settle.id) return void Actions.settleThread(thread);
+      if (menu.settleSnoozed && id === settle.id) return void Actions.settleThread(thread);
       const rowAction = rowActions.find((action) => action === id);
       if (rowAction) return void run[rowAction]();
       if (id !== snooze.id || !menu.snooze) return;

@@ -179,7 +179,7 @@ function useThreadActionExecutor(
     const pending = { action };
     latestPendingActions.set(key, pending);
     selectionHaptic();
-    const succeeded = await (async () => {
+    return (async () => {
       if (
         (action === "settle" || action === "unsettle") &&
         !environmentConfigLoaded(thread.environmentId)
@@ -245,9 +245,9 @@ function useThreadActionExecutor(
       if (action === "delete") clearComposerDraft(key);
       onCompleted?.(action, thread);
       return true;
-    })();
-    if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
-    return succeeded;
+    })().finally(() => {
+      if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
+    });
   };
 
   return executeAction;

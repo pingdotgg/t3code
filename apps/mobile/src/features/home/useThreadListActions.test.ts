@@ -290,10 +290,10 @@ describe("thread list operation permissions", () => {
     state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
     const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
     confirm!();
+    expect(started).toHaveBeenCalledOnce();
     await deleted;
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
-    expect(started).toHaveBeenCalledOnce();
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
   });
 });
@@ -374,7 +374,6 @@ describe("thread action undo", () => {
     const thread = makeThread();
     const started = vi.fn();
     const first = useThreadListActions().archiveThread(thread, started);
-    // An open thread closes here, before the server answers.
     expect(started).toHaveBeenCalledOnce();
     expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
     expect(await first).toBe(true);

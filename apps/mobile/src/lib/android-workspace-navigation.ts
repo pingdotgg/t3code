@@ -1,3 +1,4 @@
+import { threadScreensOnTop } from "@t3tools/client-runtime/state/thread-list";
 import type { NavigationState } from "@react-navigation/native";
 import { isSettingsRoute } from "../features/settings/settings-navigation";
 import { resetRootStack, rootStackState, type RootStackNavigation } from "./root-stack-reset";
@@ -77,15 +78,13 @@ export function returnToAndroidWorkspaceList(
 /** Closes a thread being archived or deleted, with its own pages, unless another page is in front. */
 export function leaveRemovedThread(
   navigation: RootStackNavigation & { readonly goBack: () => void },
-  thread: NonNullable<ReactNavigation.RootParamList["Thread"]>,
+  thread: Parameters<typeof threadScreensOnTop>[1],
+  deletedLineage?: Parameters<typeof threadScreensOnTop>[2],
 ) {
   const state = rootStackState(navigation);
   if (!state) return;
-  const index = state.routes.slice(0, state.index + 1).findLastIndex((route) => {
-    const params = route.params as ReactNavigation.RootParamList["Thread"] | undefined;
-    return params?.environmentId !== thread.environmentId || params?.threadId !== thread.threadId;
-  });
-  if (index < state.index) returnToRoute(navigation, state, index);
+  const count = threadScreensOnTop(state.routes.slice(0, state.index + 1), thread, deletedLineage);
+  if (count) returnToRoute(navigation, state, state.index - count);
 }
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane

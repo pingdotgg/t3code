@@ -12,8 +12,8 @@ import {
   pinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type ThreadGroup,
   sameThreadGroup,
@@ -144,10 +144,10 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
     return null;
 
   const snoozed = effectiveSnoozed(thread, { now });
-  // The thread's usage-limit notice wakes this snooze, so the title does not offer to.
+  // Pin and Settle also wake a thread. Only the usage-limit notice should wake this snooze.
   const recovering = snoozed && threadLimitRecoveryOwnsSnooze(thread, Date.parse(now));
   return {
-    pin: thread.pinnedAt == null ? "pinThread" : "unpinThread",
+    pin: thread.pinnedAt != null ? "unpinThread" : recovering ? null : "pinThread",
     primary: recovering
       ? null
       : snoozed
@@ -169,7 +169,16 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
 /** The list row's other actions on one thread, in the order its title menu shows them. */
 export function threadTitleRowActions(
   thread: EnvironmentThreadShell,
-  config: ServerConfig,
+  config: {
+    readonly environment: {
+      readonly capabilities: Pick<
+        ServerConfig["environment"]["capabilities"],
+        "threadAutoSettleOptOut"
+      >;
+    };
+    readonly settings: Pick<ServerConfig["settings"], "guestSharingEnabled">;
+    readonly managedPolicy?: ServerConfig["managedPolicy"];
+  },
   permitted: { readonly operate: boolean; readonly share: boolean },
 ) {
   if (!permitted.operate) return [];
@@ -186,6 +195,38 @@ export function threadTitleRowActions(
   ] as const;
 }
 export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
+
+// Merge-back can stack a thread twice. Delete also removes its side chats and subagents, but not forks.
+export function threadScreensOnTop(
+  routes: ReadonlyArray<{ readonly name: string; readonly params?: object | undefined }>,
+  thread: { readonly environmentId: string; readonly threadId: string },
+  deletedLineage?: (id: ThreadId) => EnvironmentThreadShell["lineage"] | undefined,
+) {
+  let count = 0;
+  for (let i = routes.length - 1; i >= 0; i--) {
+    const route = routes[i]!;
+    if (route.name !== "Thread" && route.name !== "ThreadFiles") break;
+    const params = route.params as Partial<ScopedThreadRef> | undefined;
+    if (params?.environmentId !== thread.environmentId || !params.threadId) break;
+    let id = params.threadId;
+    if (id !== thread.threadId && count && deletedLineage) {
+      const seen = new Set<ThreadId>();
+      while (id !== thread.threadId && !seen.has(id)) {
+        seen.add(id);
+        const lineage = deletedLineage(id);
+        if (
+          !lineage?.parentThreadId ||
+          (lineage.relationshipToParent !== "subagent" && !lineage.sideChat)
+        )
+          break;
+        id = lineage.parentThreadId;
+      }
+    }
+    if (id !== thread.threadId) break;
+    count++;
+  }
+  return count;
+}
 
 export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
   const shown = resolveSnoozePresets(now, { presets }, resolve);

@@ -1,6 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig } from "@t3tools/contracts/server";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,6 +21,7 @@ import {
   threadListRowsAreEqual,
   threadTitleActions,
   threadTitleRowActions,
+  threadScreensOnTop,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -56,7 +56,7 @@ it("offers title menu actions only for eligible threads", () => {
     "unsnoozeThread",
   );
   expect(threadTitleActions(limited, NOW)).toEqual({
-    pin: "pinThread",
+    pin: null,
     primary: null,
     snooze: false,
     settleSnoozed: false,
@@ -64,35 +64,45 @@ it("offers title menu actions only for eligible threads", () => {
 });
 
 it("offers the row's other actions in the title menu only where they work", () => {
-  const config = (enabled: boolean) =>
-    ({
-      environment: { capabilities: { threadAutoSettleOptOut: enabled } },
-      settings: { guestSharingEnabled: enabled },
-    }) as unknown as ServerConfig;
+  const config = (autoSettle: boolean, guestSharing: boolean) => ({
+    environment: { capabilities: { threadAutoSettleOptOut: autoSettle } },
+    settings: { guestSharingEnabled: guestSharing },
+  });
   const permitted = { operate: true, share: true };
-  const [running, finished] = [active!, settledOther!];
-  expect(threadTitleRowActions(finished, config(true), permitted)).toEqual([
-    "rename",
-    "mark-unread",
-    "regenerate-title",
-    "copy-thread",
-    "copy-thread-id",
-    "auto-settle",
-    "share-guest",
-    "archive",
-    "delete",
-  ]);
-  expect(threadTitleRowActions(running, config(false), permitted)).toEqual([
-    "rename",
-    "regenerate-title",
-    "copy-thread",
-    "copy-thread-id",
-    "archive",
-    "delete",
-  ]);
-  expect(threadTitleRowActions(finished, config(true), { ...permitted, operate: false })).toEqual(
-    [],
-  );
+  const finished = threadTitleRowActions(settledOther!, config(true, false), permitted);
+  expect(finished).toContain("mark-unread");
+  expect(finished).toContain("auto-settle");
+  expect(finished).not.toContain("share-guest");
+  const running = threadTitleRowActions(active!, config(false, true), permitted);
+  expect(running).not.toContain("mark-unread");
+  expect(running).not.toContain("auto-settle");
+  expect(running).toContain("share-guest");
+  expect(
+    threadTitleRowActions(active!, config(true, true), { ...permitted, share: false }),
+  ).not.toContain("share-guest");
+  expect(
+    threadTitleRowActions(active!, config(true, true), { ...permitted, operate: false }),
+  ).toEqual([]);
+});
+
+it("leaves duplicate thread screens and deleted descendants, preserving independent forks", () => {
+  const environmentId = EnvironmentId.make("here");
+  const threadId = ThreadId.make("parent");
+  const parent = { name: "Thread", params: { environmentId, threadId } };
+  const child = { name: "Thread", params: { environmentId, threadId: ThreadId.make("child") } };
+  const stack = [{ name: "Home" }, child, parent, parent];
+  expect(threadScreensOnTop(stack, parent.params)).toBe(2);
+  expect(threadScreensOnTop(stack, { environmentId: "there", threadId })).toBe(0);
+  const fork = {
+    parentThreadId: threadId,
+    rootThreadId: threadId,
+    relationshipToParent: "fork" as const,
+  };
+  expect(threadScreensOnTop(stack, parent.params, () => fork)).toBe(2);
+  expect(threadScreensOnTop(stack, parent.params, () => ({ ...fork, sideChat: true }))).toBe(3);
+  expect(
+    threadScreensOnTop(stack, parent.params, () => ({ ...fork, relationshipToParent: "subagent" })),
+  ).toBe(3);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

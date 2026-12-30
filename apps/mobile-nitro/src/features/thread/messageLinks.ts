@@ -99,11 +99,6 @@ export function threadLinkStep(
   return isThreadRoute(routes[index - 1], ref) ? "pop" : "push";
 }
 
-/** How many screens show the thread on top: merging a fork back opens its source a second time. */
-export function threadScreensOnTop(routes: ReadonlyArray<StackRoute>, ref: ScopedThreadRef) {
-  return routes.length - 1 - routes.findLastIndex((route) => !isThreadRoute(route, ref));
-}
-
 /** The ids of a link's own long-press menu items; a link without any keeps Open, Copy and Share. */
 export type MessageLinkMenuItemId =
   | "open-thread"
