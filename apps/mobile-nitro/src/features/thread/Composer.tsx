@@ -72,6 +72,10 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import {
+  codexArtifactTemplatePromptToAppend,
+  type CodexArtifactTemplate,
+} from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -212,7 +216,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -590,6 +594,7 @@ const draftLoaders = new Map<
   {
     /** The draft in the editor: the thread's, or that of a queued message being edited. */
     readonly draftKey: string;
+    readonly editable: boolean;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -643,6 +648,30 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   if (!assistantCitationDraftWithinLimit(next)) return false;
   setComposerDraftText(key, next);
   return true;
+}
+
+/** Adds a template's use prompt to the end of the draft the composer shows, and focuses it there. */
+export function appendComposerTemplate(
+  ref: ScopedThreadRef,
+  template: CodexArtifactTemplate,
+): void {
+  const loader = draftLoaders.get(draftKeyOf(ref));
+  if (loader?.editable === false) {
+    void showAlert(mNow(msg("Try again in a moment.")), "");
+    return;
+  }
+  const draftKey = loader?.draftKey ?? composerDraftKey(ref);
+  const editor = loader?.editor.current;
+  // Typed text can be in the editor before its change event reaches the draft.
+  const current = editor?.readDocument().text ?? readComposerDraft(draftKey).text;
+  const prompt = codexArtifactTemplatePromptToAppend(current, template);
+  if (prompt !== null) {
+    const next = `${current}${leadingBoundary(current, current.length)}${prompt}`;
+    if (loader) loader.replace(next);
+    else setComposerDraftText(draftKey, next);
+  }
+  editor?.focus();
+  if (prompt === null) editor?.setSelection(current.length, current.length);
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
@@ -1963,7 +1992,13 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
+        draftLoaders.set(composerKey, {
+          draftKey,
+          editable,
+          replace: showDraft,
+          selection,
+          editor,
+        });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
