@@ -96,7 +96,11 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    const next = nextIntervalSlot(scheduledTaskEffectiveIntervalMs(schedule.everyMs), from, intervalDueAt);
+    const next = nextIntervalSlot(
+      scheduledTaskEffectiveIntervalMs(schedule.everyMs),
+      from,
+      intervalDueAt,
+    );
     if (schedule.window === undefined) return next;
     const window = parseWindow(schedule.window);
     if (window === null) return null;

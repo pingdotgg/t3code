@@ -159,6 +159,36 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
+  it("merges an interval window saved elsewhere unless the window was edited", () => {
+    const opened = editorSession(task);
+    const remote = {
+      ...task,
+      schedule: {
+        type: "interval" as const,
+        everyMs: 60_000,
+        window: { start: "09:00", end: "17:00", weekdays: [1, 5] },
+      },
+    };
+    expect(
+      scheduleFromDraft(rebaseScheduledTaskEditorSession(opened, remote).draft.schedule),
+    ).toEqual(remote.schedule);
+    const local = {
+      ...opened,
+      draft: {
+        ...opened.draft,
+        schedule: {
+          ...opened.draft.schedule,
+          intervalWindowEnabled: true,
+          intervalWindowStart: "10:00",
+          intervalWindowEnd: "18:00",
+        },
+      },
+    };
+    expect(
+      scheduleFromDraft(rebaseScheduledTaskEditorSession(local, remote).draft.schedule),
+    ).toEqual({ type: "interval", everyMs: 60_000, window: { start: "10:00", end: "18:00" } });
+  });
+
   it("keeps a checkout saved elsewhere out of a project chosen here", () => {
     const rooted = {
       ...task,

@@ -1,3 +1,4 @@
+import { intervalWindowFromDraft } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -112,18 +113,6 @@ export function parseIntervalMinutes(value: string): number {
 
 const CLOCK_TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
-function clockMinutes(value: string): number | null {
-  const match = CLOCK_TIME.exec(value.trim());
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
-/** The window ends the day it starts, so the end must come after the start. */
-export function isIntervalWindowRange(start: string, end: string): boolean {
-  const startMinutes = clockMinutes(start);
-  const endMinutes = clockMinutes(end);
-  return startMinutes !== null && endMinutes !== null && endMinutes > startMinutes;
-}
-
 function selectedWeekdays(weekdays: ReadonlyArray<number>): number[] | null {
   const days = [...new Set(weekdays)].sort((a, b) => a - b);
   return days.length === 0 || days.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
@@ -189,19 +178,12 @@ export function scheduleFromDraft(
     const everyMs = Math.round(minutes * 60_000);
     if (!(minutes >= 1 && Number.isSafeInteger(everyMs))) return null;
     if (!draft.intervalWindowEnabled) return { type: "interval", everyMs };
-    const weekdays = selectedWeekdays(draft.weekdays);
-    if (!weekdays || !isIntervalWindowRange(draft.intervalWindowStart, draft.intervalWindowEnd)) {
-      return null;
-    }
-    return {
-      type: "interval",
-      everyMs,
-      window: {
-        start: draft.intervalWindowStart.trim(),
-        end: draft.intervalWindowEnd.trim(),
-        ...(weekdays.length === 7 ? {} : { weekdays }),
-      },
-    };
+    const window = intervalWindowFromDraft(
+      draft.intervalWindowStart,
+      draft.intervalWindowEnd,
+      draft.weekdays,
+    );
+    return window === null ? null : { type: "interval", everyMs, window };
   }
   const weekdays = selectedWeekdays(draft.weekdays);
   if (!CLOCK_TIME.test(draft.timeOfDay) || !weekdays) return null;

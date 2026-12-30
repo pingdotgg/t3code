@@ -175,6 +175,9 @@ type MobileScheduleDraft = WebhookDedupeDraft & {
   readonly runAt: unknown;
   readonly weekdays: unknown;
   readonly intervalMinutes: unknown;
+  readonly intervalWindowEnabled: unknown;
+  readonly intervalWindowStart: unknown;
+  readonly intervalWindowEnd: unknown;
   readonly signature: unknown;
   readonly maxDeliveryAgeMinutes: unknown;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
@@ -228,7 +231,7 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
     [
       ["timeOfDay"],
       ["runAt"],
-      ["weekdays"],
+      ["weekdays", "intervalWindowEnabled", "intervalWindowStart", "intervalWindowEnd"],
       ["intervalMinutes"],
       ["signature"],
       ["maxDeliveryAgeMinutes"],

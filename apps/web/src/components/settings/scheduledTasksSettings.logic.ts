@@ -1,3 +1,7 @@
+import {
+  intervalWindowFromDraft,
+  scheduledTaskClockMinutes,
+} from "@t3tools/client-runtime/scheduled-task-time-zone";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -192,11 +196,6 @@ export const WEBHOOK_SIGNATURE_DEFAULTS = {
   signaturePrefix: "sha256=",
 } as const;
 
-function clockMinutes(value: string): number | null {
-  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
 export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
@@ -213,8 +212,8 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
   if (draft.scheduleMode === "interval" && draft.intervalWindowEnabled) {
-    const start = clockMinutes(draft.intervalWindowStart);
-    const end = clockMinutes(draft.intervalWindowEnd);
+    const start = scheduledTaskClockMinutes(draft.intervalWindowStart);
+    const end = scheduledTaskClockMinutes(draft.intervalWindowEnd);
     const invalidWindow = (description: string) => [
       { title: resolve(msg("Invalid time window")), description },
     ];
@@ -345,15 +344,12 @@ export function scheduleFromDraft(
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     if (!draft.intervalWindowEnabled) return { type: "interval", everyMs };
-    return {
-      type: "interval",
-      everyMs,
-      window: {
-        start: draft.intervalWindowStart.trim(),
-        end: draft.intervalWindowEnd.trim(),
-        ...(draft.weekdays.size === 7 ? {} : { weekdays: [...draft.weekdays].toSorted() }),
-      },
-    };
+    const window = intervalWindowFromDraft(
+      draft.intervalWindowStart,
+      draft.intervalWindowEnd,
+      draft.weekdays,
+    );
+    return window === null ? null : { type: "interval", everyMs, window };
   }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
@@ -437,7 +433,7 @@ export function rebaseTaskDraft(
     [
       ["timeOfDay"],
       ["runAt", "savedRunAt"],
-      ["weekdays"],
+      ["weekdays", "intervalWindowEnabled", "intervalWindowStart", "intervalWindowEnd"],
       ["intervalMinutes"],
       [
         "signatureEnabled",

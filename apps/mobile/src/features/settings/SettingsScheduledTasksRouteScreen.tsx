@@ -1,3 +1,4 @@
+import { isIntervalWindowRange } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -99,7 +100,6 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import {
   changeDraftProject,
   editDraft,
-  isIntervalWindowRange,
   parseIntervalMinutes,
   scheduleDraftForTask,
   scheduleFromDraft,

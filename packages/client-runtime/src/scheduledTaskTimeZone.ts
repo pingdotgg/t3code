@@ -52,3 +52,25 @@ export function scheduleTimeZoneLabel(
     return undefined;
   }
 }
+
+export function scheduledTaskClockMinutes(value: string): number | null {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+export function isIntervalWindowRange(start: string, end: string): boolean {
+  const from = scheduledTaskClockMinutes(start);
+  const to = scheduledTaskClockMinutes(end);
+  return from !== null && to !== null && to > from;
+}
+
+export function intervalWindowFromDraft(start: string, end: string, days: Iterable<number>) {
+  const weekdays = [...new Set(days)].sort((a, b) => a - b);
+  if (
+    !isIntervalWindowRange(start, end) ||
+    weekdays.length === 0 ||
+    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
+  )
+    return null;
+  return { start: start.trim(), end: end.trim(), ...(weekdays.length === 7 ? {} : { weekdays }) };
+}
