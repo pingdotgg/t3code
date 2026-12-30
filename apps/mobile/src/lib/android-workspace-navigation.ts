@@ -1,4 +1,5 @@
-import { threadScreensOnTop } from "@t3tools/client-runtime/state/thread-list";
+import { routesAfterThreadRemoval } from "@t3tools/client-runtime/state/thread-list";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { NavigationState } from "@react-navigation/native";
 import { isSettingsRoute } from "../features/settings/settings-navigation";
 import { resetRootStack, rootStackState, type RootStackNavigation } from "./root-stack-reset";
@@ -58,33 +59,29 @@ export function linkedThreadStep(
   return parentThreadIsBelow(state, target) ? "pop" : "push";
 }
 
-function returnToRoute(
+export function returnToAndroidWorkspaceList(
   navigation: RootStackNavigation & { readonly goBack: () => void },
-  state: NavigationState | undefined,
-  index: number,
 ) {
+  const state = navigation.getState();
+  const index = state ? androidWorkspaceBackTarget(state) : -1;
   if (!state || index < 0) return resetAndroidWorkspace(navigation);
   if (index === state.index - 1) return navigation.goBack();
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
 }
 
-export function returnToAndroidWorkspaceList(
-  navigation: RootStackNavigation & { readonly goBack: () => void },
-) {
-  const state = navigation.getState();
-  returnToRoute(navigation, state, state ? androidWorkspaceBackTarget(state) : -1);
-}
-
-/** Closes a thread being archived or deleted, with its own pages, unless another page is in front. */
 export function leaveRemovedThread(
   navigation: RootStackNavigation & { readonly goBack: () => void },
-  thread: Parameters<typeof threadScreensOnTop>[1],
-  deletedLineage?: Parameters<typeof threadScreensOnTop>[2],
+  thread: ScopedThreadRef,
+  action: "archive" | "delete",
+  lookup: Parameters<typeof routesAfterThreadRemoval>[3],
 ) {
   const state = rootStackState(navigation);
   if (!state) return;
-  const count = threadScreensOnTop(state.routes.slice(0, state.index + 1), thread, deletedLineage);
-  if (count) returnToRoute(navigation, state, state.index - count);
+  const routes = routesAfterThreadRemoval(state.routes, thread, action, lookup);
+  if (!routes) return;
+  if (!routes.length) return resetAndroidWorkspace(navigation);
+  if (routes.length === state.index) return navigation.goBack();
+  resetRootStack(navigation, () => ({ ...state, index: routes.length - 1, routes }));
 }
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane

@@ -148,9 +148,10 @@ export function ThreadHeader(props: {
     }
     const ref = { environmentId, threadId: thread.id };
 
-    const lineage = (threadId: typeof ref.threadId) =>
-      appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
-        ?.lineage;
+    const leave = (action: "archive" | "delete") =>
+      leaveRemovedThread(navigation, ref, action, (threadId) =>
+        appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })),
+      );
     const regenerating = thread.titleRegeneration != null;
     const never = thread.autoSettleDisabledAt != null;
     const rowActions = {
@@ -210,14 +211,13 @@ export function ThreadHeader(props: {
       archive: {
         title: gt({ context: "verb, thread action" })`Archive`,
         icon: "archivebox",
-        onPress: () => void triage.archiveThread(thread, () => leaveRemovedThread(navigation, ref)),
+        onPress: () => void triage.archiveThread(thread, () => leave("archive")),
       },
       delete: {
         title: gt({ context: "verb, thread action" })`Delete`,
         icon: "trash",
         destructive: true,
-        onPress: () =>
-          triage.confirmDeleteThread(thread, () => leaveRemovedThread(navigation, ref, lineage)),
+        onPress: () => triage.confirmDeleteThread(thread, () => leave("delete")),
       },
     } satisfies Record<ThreadTitleRowAction, object>;
     const permitted = { operate: canOperate, share: canShare };

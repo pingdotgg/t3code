@@ -21,7 +21,7 @@ import {
   threadListRowsAreEqual,
   threadTitleActions,
   threadTitleRowActions,
-  threadScreensOnTop,
+  routesAfterThreadRemoval,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -55,6 +55,7 @@ it("offers title menu actions only for eligible threads", () => {
   expect(threadTitleActions({ ...limited, limitRecovery: null }, NOW)?.primary).toBe(
     "unsnoozeThread",
   );
+  expect(threadTitleActions({ ...limited, pinnedAt: NOW }, NOW)?.pin).toBeNull();
   expect(threadTitleActions(limited, NOW)).toEqual({
     pin: null,
     primary: null,
@@ -85,24 +86,40 @@ it("offers the row's other actions in the title menu only where they work", () =
   ).toEqual([]);
 });
 
-it("leaves duplicate thread screens and deleted descendants, preserving independent forks", () => {
+it("removes every copy in history and keeps only children that survive the action", () => {
   const environmentId = EnvironmentId.make("here");
   const threadId = ThreadId.make("parent");
   const parent = { name: "Thread", params: { environmentId, threadId } };
   const child = { name: "Thread", params: { environmentId, threadId: ThreadId.make("child") } };
-  const stack = [{ name: "Home" }, child, parent, parent];
-  expect(threadScreensOnTop(stack, parent.params)).toBe(2);
-  expect(threadScreensOnTop(stack, { environmentId: "there", threadId })).toBe(0);
+  const other = {
+    name: "Thread",
+    params: { environmentId: EnvironmentId.make("there"), threadId },
+  };
+  const stack = [other, parent, child, parent, parent];
   const fork = {
     parentThreadId: threadId,
     rootThreadId: threadId,
     relationshipToParent: "fork" as const,
   };
-  expect(threadScreensOnTop(stack, parent.params, () => fork)).toBe(2);
-  expect(threadScreensOnTop(stack, parent.params, () => ({ ...fork, sideChat: true }))).toBe(3);
+  const keep = (action: "archive" | "delete", lineage: NonNullable<typeof active>["lineage"]) =>
+    routesAfterThreadRemoval(stack, parent.params, action, () => ({
+      lineage,
+      pendingBackgroundTasks: [],
+    }));
+  const agent = { ...fork, relationshipToParent: "subagent" as const };
+  expect(keep("delete", fork)).toEqual([other, child]);
+  expect(keep("delete", agent)).toEqual([other]);
+  expect(keep("archive", agent)).toEqual([other, child]);
+  const sideChat = { ...fork, sideChat: true };
+  expect(keep("archive", sideChat)).toEqual([other]);
   expect(
-    threadScreensOnTop(stack, parent.params, () => ({ ...fork, relationshipToParent: "subagent" })),
-  ).toBe(3);
+    routesAfterThreadRemoval(stack, parent.params, "archive", () => ({
+      lineage: sideChat,
+      pendingBackgroundTasks: [
+        { kind: "subagent", taskId: "running", childThreadId: ThreadId.make("task") },
+      ],
+    })),
+  ).toEqual([other, child]);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

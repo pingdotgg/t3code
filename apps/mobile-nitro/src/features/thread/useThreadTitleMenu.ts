@@ -5,12 +5,12 @@ import {
   threadTitleActions,
   threadTitleDeadline,
   threadTitleRowActions,
-  threadScreensOnTop,
+  routesAfterThreadRemoval,
   type ThreadTitleRowAction,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
@@ -26,11 +26,10 @@ import * as Actions from "../home/threadListActions.ts";
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
-  canOperate: boolean,
+  permitted: { readonly operate: boolean; readonly share: boolean },
 ) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const canShare = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -90,12 +89,12 @@ export function useThreadTitleMenu(
       destructive: true,
     },
   };
-  const lineage = (threadId: ThreadId) =>
-    appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
-      ?.lineage;
-  const leave = (deletedLineage?: typeof lineage) => {
-    const count = threadScreensOnTop(navigation.getState().routes, ref, deletedLineage);
-    if (count) navigation.pop(count);
+  const leave = (action: "archive" | "delete") => {
+    const state = navigation.getState();
+    const routes = routesAfterThreadRemoval(state.routes, ref, action, (threadId) =>
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId })),
+    );
+    if (routes?.length) navigation.reset({ ...state, index: routes.length - 1, routes });
   };
   const run: Record<ThreadTitleRowAction, () => unknown> = {
     rename: () => Actions.renameThread(thread),
@@ -112,10 +111,9 @@ export function useThreadTitleMenu(
       if (choice === 0 || choice === 1) await Actions.setThreadAutoSettle(thread, choice === 0);
     },
     "share-guest": () => navigation.push("ThreadGuestShare", ref),
-    archive: () => Actions.archiveThread(thread, leave),
-    delete: () => Actions.confirmDeleteThread(thread, () => leave(lineage)),
+    archive: () => Actions.archiveThread(thread, () => leave("archive")),
+    delete: () => Actions.confirmDeleteThread(thread, () => leave("delete")),
   };
-  const permitted = { operate: canOperate, share: canShare };
   const rowActions = threadTitleRowActions(thread, config, permitted);
   const items = [
     ...(pin ? [pin] : []),

@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -46,7 +47,10 @@ const options = {
 };
 const thread = {
   name: "Thread",
-  params: { environmentId: "environment-a", threadId: "thread-a" },
+  params: {
+    environmentId: EnvironmentId.make("environment-a"),
+    threadId: ThreadId.make("thread-a"),
+  },
 } as const;
 const pullRequest = {
   name: "PullRequest",
@@ -128,7 +132,7 @@ describe("Android workspace navigation", () => {
     back();
     expect({ routes: names(state), index: state.index }).toEqual({ routes: ["Home"], index: 0 });
 
-    const child = { ...thread.params, threadId: "child-a" };
+    const child = { ...thread.params, threadId: ThreadId.make("child-a") };
     state = apply(
       apply(parent, StackActions.push("Thread", child)),
       StackActions.push("Thread", child),
@@ -141,11 +145,11 @@ describe("Android workspace navigation", () => {
       apply(parent, StackActions.push("Thread", child)),
       StackActions.push("ThreadFiles", child),
     );
-    leaveRemovedThread(navigation, thread.params);
+    leaveRemovedThread(navigation, thread.params, "archive", () => null);
     expect(names(state)).toEqual(["Home", "Thread", "Thread", "ThreadFiles"]);
-    leaveRemovedThread(navigation, child);
+    leaveRemovedThread(navigation, child, "archive", () => null);
     expect(state.routes).toEqual(parent.routes);
-    leaveRemovedThread(navigation, thread.params);
+    leaveRemovedThread(navigation, thread.params, "archive", () => null);
     expect(names(state)).toEqual(["Home"]);
   });
 

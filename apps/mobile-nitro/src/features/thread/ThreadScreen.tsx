@@ -508,7 +508,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell, canOperate);
+  const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell, {
+    operate: canOperate,
+    share: canShareWithGuest,
+  });
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
@@ -707,7 +711,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         }
       : {}),
   });
-  const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
   const hasSubagents = useThreadHasSubagents(threadRef);
