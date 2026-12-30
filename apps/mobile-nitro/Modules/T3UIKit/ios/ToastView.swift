@@ -40,7 +40,7 @@ final class ToastView: UIVisualEffectView {
     current = toast
     toast.alpha = 0
     toast.transform = CGAffineTransform(translationX: 0, y: 12)
-    UIView.animate(withDuration: 0.25) {
+    transition(duration: 0.25) {
       toast.alpha = 1
       toast.transform = .identity
     }
@@ -160,7 +160,7 @@ final class ToastView: UIVisualEffectView {
         abs(translation.x) > bounds.width * 0.3 || translation.y > bounds.height * 0.5
         || abs(velocity.x) > 800 || velocity.y > 600
       guard dismissed else {
-        UIView.animate(withDuration: 0.2) { self.transform = .identity }
+        Self.transition(duration: 0.2) { self.transform = .identity }
         return
       }
       if Self.current === self { Self.current = nil }
@@ -183,12 +183,25 @@ final class ToastView: UIVisualEffectView {
   }
 
   private func animateOut(translation: CGPoint) {
-    UIView.animate(
-      withDuration: 0.2,
+    Self.transition(
+      duration: 0.2,
       animations: {
         self.alpha = 0
         self.transform = CGAffineTransform(translationX: translation.x, y: translation.y)
       },
       completion: { _ in self.removeFromSuperview() })
+  }
+
+  /// UIView animations ignore Reduce Motion, so jump straight to the end state when it is on.
+  private static func transition(
+    duration: TimeInterval, animations: @escaping () -> Void,
+    completion: ((Bool) -> Void)? = nil
+  ) {
+    guard !UIAccessibility.isReduceMotionEnabled else {
+      animations()
+      completion?(true)
+      return
+    }
+    UIView.animate(withDuration: duration, animations: animations, completion: completion)
   }
 }
