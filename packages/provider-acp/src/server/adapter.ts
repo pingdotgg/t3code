@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -112,6 +113,7 @@ import {
   decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
+  acpContentBlockFullText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
@@ -3048,6 +3050,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : yield* makeAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
+                providerSessionId: input.providerSessionId,
                 // On the base, so a native child session's terminals get them too.
                 environment:
                   Object.keys(workspaceEnvironment).length === 0
@@ -3177,6 +3180,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
         let agentWork: Extract<
+          EffectAcpSchema.SessionUpdate,
+          { sessionUpdate: "state_update" }
+        > | null = null;
+        let settledAgentWork: Extract<
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
@@ -4351,7 +4358,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+              : {
+                  processEnvironment: {
+                    ...mcpContext.processEnvironment,
+                    [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
+                  },
+                }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
@@ -5138,7 +5150,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
-            const text = acpContentBlockDisplayText(update.content);
+            const text = acpContentBlockFullText(update.content);
             if (text !== undefined) {
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
             }
@@ -5148,7 +5160,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.content === undefined) return;
             const text = (update.content ?? [])
               .flatMap((content) => {
-                const display = acpContentBlockDisplayText(content);
+                const display = acpContentBlockFullText(content);
                 return display === undefined ? [] : [display];
               })
               .join("\n");
@@ -6473,6 +6485,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             if (context !== null) yield* syncNativeChildren(context);
+            else if (
+              root !== null &&
+              child.parentSessionId === root &&
+              child.subagent === undefined &&
+              child.delegationId !== null
+            )
+              // Only an open turn can make the card of a child announced while the parent is idle.
+              yield* offerContinuationRun(root);
             const owner = nativeChildOwner(event.childSessionId);
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
               const sessionId = owner.subagent.childSessionId;
@@ -7706,7 +7726,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             replace = false,
           ) {
             const blocks = content.flatMap((block) => {
-              const display = acpContentBlockDisplayText(block);
+              const display =
+                role === "user"
+                  ? acpContentBlockDisplayText(block)
+                  : acpContentBlockFullText(block);
               return display === undefined
                 ? []
                 : [
@@ -8669,14 +8692,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             case "agent_message_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
             }
             case "agent_thought_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
@@ -8688,9 +8711,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.content === undefined) break;
               const text = (update.content ?? [])
                 .flatMap((content) => {
+                  if (update.sessionUpdate !== "user_message") {
+                    return acpContentBlockFullText(content) ?? [];
+                  }
                   const display = acpContentBlockDisplayText(content);
                   if (display === undefined) return [];
-                  if (update.sessionUpdate !== "user_message") return [display];
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.
                   const shown =
                     content.type === "text"
@@ -11268,6 +11293,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          settledAgentWork = agentWork;
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -13247,7 +13273,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
                       discard: true,
                     });
-                    agentWork = liveWork;
+                    // An idle state an earlier turn already settled on is not this run's outcome.
+                    agentWork =
+                      liveWork?.state === "idle" && liveWork === settledAgentWork
+                        ? { ...liveWork, stopReason: "end_turn" }
+                        : liveWork;
                     agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
