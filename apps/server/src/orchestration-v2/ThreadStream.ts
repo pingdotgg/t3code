@@ -16,6 +16,7 @@ import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2Bounde
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
+import { streamingTextSource } from "./streamingText.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import {
   buildBoundedThreadProjection,
@@ -299,6 +300,14 @@ function sameTurnItemExceptStreamingFields(
   );
 }
 
+/** Whether `next` extends `previous`, without comparing them when both come from one source. */
+function extendsText(next: object, text: string, previous: object, prefix: string): boolean {
+  const source = streamingTextSource(next);
+  return source !== undefined && source === streamingTextSource(previous)
+    ? text.length >= prefix.length
+    : extendsPrefix(text, prefix);
+}
+
 function matchMessageDelta(
   previous: OrchestrationV2ConversationMessage | undefined,
   item: ThreadEventStreamItem & {
@@ -311,7 +320,7 @@ function matchMessageDelta(
     !previous.streaming ||
     previous.id !== next.id ||
     previous.role !== next.role ||
-    !extendsPrefix(next.text, previous.text) ||
+    !extendsText(next, next.text, previous, previous.text) ||
     !sameRecordExcept(previous, next, "text", "updatedAt", "streaming")
   ) {
     return null;
@@ -361,7 +370,7 @@ function matchTurnItemDelta(
   const previousText = turnItemText(previous);
   const nextText = turnItemText(next);
   if (
-    !extendsPrefix(nextText, previousText) ||
+    !extendsText(next, nextText, previous, previousText) ||
     !sameTurnItemExceptStreamingFields(previous, next)
   ) {
     return null;
@@ -387,7 +396,7 @@ function matchPlanDelta(
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
     previous.status !== next.status ||
-    !extendsPrefix(next.markdown, previous.markdown) ||
+    !extendsText(next, next.markdown, previous, previous.markdown) ||
     !sameRecordExcept(previous, next, "markdown")
   ) {
     return null;

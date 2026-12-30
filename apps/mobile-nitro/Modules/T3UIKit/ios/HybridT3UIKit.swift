@@ -504,6 +504,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func reducesMotion() throws -> Bool {
+    MainActor.assumeIsolated { UIAccessibility.isReduceMotionEnabled }
+  }
+
   func isListScrolling() throws -> Bool {
     MainActor.assumeIsolated { ListScrollActivity.phase != nil }
   }
@@ -1111,6 +1115,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .label
     configuration.image = Self.tabIcon(UIImage(systemName: systemImage))
+    // square.and.pencil sits about 1 pt below the center of its image; the tab symbols do not.
+    configuration.contentInsets.bottom += 2
     composeButton.configuration = configuration
   }
 
