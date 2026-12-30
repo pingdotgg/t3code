@@ -11,7 +11,7 @@ import type {
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
-import { useHardwareKeyboardCommand } from "../../features/keyboard/hardwareKeyboardCommands";
+import { ThreadCover } from "../../features/keyboard/hardwareKeyboardCommands";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
@@ -24,13 +24,6 @@ import { MenuPopup } from "./MenuPopup";
 
 const SCREEN_MARGIN = 12;
 const ANCHOR_GAP = 6;
-const swallowCommand = () => true;
-
-/** The native popup's own window keeps hardware shortcuts away; an in-window menu needs this. */
-function BlockCopyReferenceShortcut() {
-  useHardwareKeyboardCommand("copyThreadReference", swallowCommand);
-  return null;
-}
 
 // Freeze both snapshots at opening so keyboard and screen reflows cannot flip menu direction.
 type AnchorSnapshot = {
@@ -333,7 +326,8 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
             onLayout={measureOverlay}
           >
             <Pressable accessible={false} className="absolute inset-0" onPress={close} />
-            {anchor.keyboardWasVisible ? <BlockCopyReferenceShortcut /> : null}
+            {/* The native popup's own window keeps hardware shortcuts away; this one does not. */}
+            {anchor.keyboardWasVisible ? <ThreadCover /> : null}
             {local === null || !anchor.keyboardWasVisible ? null : (
               <View
                 // No entering animation: it freezes this frame before the Compose host reports its size.

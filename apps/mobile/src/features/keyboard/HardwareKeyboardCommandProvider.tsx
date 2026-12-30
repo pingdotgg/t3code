@@ -17,6 +17,7 @@ import {
 
 import { copyThreadReference } from "../../lib/copyThreadReference";
 
+import { isWorkspaceOverlayRoute } from "../layout/workspace-overlay-routes";
 import {
   firstWorkspaceDetailOpen,
   workspaceHasColumns,
@@ -31,6 +32,7 @@ import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
   getRegisteredHardwareKeyboardCommands,
+  hasThreadCover,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
@@ -55,7 +57,8 @@ export function HardwareKeyboardCommandOverlay() {
 export function HardwareKeyboardCommandProvider({
   children,
   pathname,
-}: PropsWithChildren<{ readonly pathname: string }>) {
+  routeName,
+}: PropsWithChildren<{ readonly pathname: string; readonly routeName: string | undefined }>) {
   const navigation = useNavigation();
   const messages = useMessages();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -206,6 +209,21 @@ export function HardwareKeyboardCommandProvider({
     [messages, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
+  // Only the key: the palette's own copy action still runs over a sheet.
+  const onKeyCommand = useCallback(
+    (command: HardwareKeyboardCommand) => {
+      if (
+        command === "copyThreadReference" &&
+        (hasThreadCover() ||
+          appAtomRegistry.get(threadArrangementOpenAtom) ||
+          (routeName !== undefined && isWorkspaceOverlayRoute(routeName)))
+      )
+        return;
+      onCommand(command);
+    },
+    [onCommand, routeName],
+  );
+
   const palette = useMemo(
     () =>
       paletteOpen ? (
@@ -216,7 +234,7 @@ export function HardwareKeyboardCommandProvider({
 
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onKeyCommand}>
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />

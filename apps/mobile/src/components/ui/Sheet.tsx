@@ -4,6 +4,7 @@ import { Platform, View } from "react-native";
 import { FormSheet, ScreenStack, ScreenStackHeaderRightView } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
+import { ThreadCover } from "../../features/keyboard/hardwareKeyboardCommands";
 import { nativeHeaderScrollEdgeEffects } from "../../native/StackHeader";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
@@ -85,6 +86,7 @@ export function Sheet(props: SheetProps) {
     >
       {/* Flex children are not bounded by the FormSheet host, so pin to its edges. */}
       <View collapsable={false} className="absolute inset-0 bg-sheet">
+        {isOpen ? <ThreadCover /> : null}
         <ScreenStack style={{ flex: 1 }}>
           <NativeScreen
             activityState={2}

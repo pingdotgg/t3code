@@ -16,10 +16,11 @@ import {
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
+import { isPresentedRoute } from "../../navigation/routePresentations.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { openSheetCountAtom } from "../../ui/sheet.ts";
+import { isSheetOpen } from "../../ui/sheet.ts";
 import { copyText, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
@@ -39,6 +40,11 @@ import {
 
 const NO_THREAD = Atom.make(null);
 
+/** LinkedThread is a sheet too, but the thread it shows is the one its route names. */
+const isThreadCovered = (routeName: string | null) =>
+  isSheetOpen() ||
+  (routeName !== null && routeName !== "LinkedThread" && isPresentedRoute(routeName));
+
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
  * synchronizes enabled global hardware shortcuts with native iOS/Android key capture, opens the
@@ -47,7 +53,6 @@ const NO_THREAD = Atom.make(null);
 export function HardwareKeyboardCommandProvider() {
   const m = useMessages();
   const paletteOpen = useAtomValue(commandPaletteOpenAtom);
-  const sheetOpen = useAtomValue(openSheetCountAtom) > 0;
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const activeThreadRef = activeRoute.threadRef;
   const activeThread = useAtomValue(
@@ -104,18 +109,11 @@ export function HardwareKeyboardCommandProvider() {
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-      if (activeRoute.name !== "ThreadTerminal" && !sheetOpen) commands.add("copyThreadReference");
+      if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
     }
     return [...commands];
-  }, [
-    activeRoute.name,
-    activeThreadRef,
-    paletteOpen,
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.
-    registrationVersion,
-    sheetOpen,
-    splitControlsKey,
-  ]);
+  }, [activeRoute.name, activeThreadRef, paletteOpen, registrationVersion, splitControlsKey]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {
@@ -190,9 +188,11 @@ export function HardwareKeyboardCommandProvider() {
 
   useEffect(() => {
     setHardwareKeyboardCommands(enabledCommands, (raw) => {
+      // Only the key: the palette's own copy action still runs over a sheet.
+      if (raw === "copyThreadReference" && isThreadCovered(activeRoute.name)) return;
       onCommand(raw as HardwareKeyboardCommand);
     });
-  }, [enabledCommands, onCommand]);
+  }, [activeRoute.name, enabledCommands, onCommand]);
 
   useEffect(() => () => setHardwareKeyboardCommands([], undefined), []);
 

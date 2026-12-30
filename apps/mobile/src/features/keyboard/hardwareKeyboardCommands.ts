@@ -91,6 +91,25 @@ export function dispatchHardwareKeyboardCommand(command: HardwareKeyboardCommand
   return false;
 }
 
+let threadCovers = 0;
+
+/**
+ * Rendered by a sheet or menu that opens over a thread without changing the route. Plain state
+ * read on a key press, so opening one does not re-render the keyboard provider.
+ */
+export function ThreadCover(): null {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this layer in the module-level state the hardware copy shortcut reads
+  useEffect(() => {
+    threadCovers += 1;
+    return () => {
+      threadCovers -= 1;
+    };
+  }, []);
+  return null;
+}
+
+export const hasThreadCover = () => threadCovers > 0;
+
 export function parseActiveThreadPath(pathname: string): {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
