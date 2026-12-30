@@ -123,8 +123,8 @@ final class TandemCallAudio {
 
   private let lock = NSLock()
   private let now: () -> TimeInterval
-  /// When the newest audio came.
-  private var heardAt: TimeInterval
+  /// When each buffer came, by where it ends in the call's audio. The microphone closes in between.
+  private var heard: [(end: Int, at: TimeInterval)] = []
   private var route = Route.local
   private var kept = Data()
   /// How much audio the call was sent before `kept` begins.
@@ -138,29 +138,28 @@ final class TandemCallAudio {
 
   init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
     self.now = now
-    heardAt = now()
   }
 
-  /// How long ago the call's audio up to `ms` was heard. A closed microphone brings none after it,
-  /// but time passes.
+  /// How long ago the call's audio up to `ms` was heard, also when the microphone closed since.
   func quietMs(after ms: Int) -> Int {
     lock.withLock {
-      max(0, sent / Self.bytesPerMs - ms) + Int(((now() - heardAt) * 1000).rounded())
+      let end = ms * Self.bytesPerMs
+      guard let buffer = heard.first(where: { $0.end >= end }) ?? heard.last else { return 0 }
+      return max(0, buffer.end - end) / Self.bytesPerMs + Int(((now() - buffer.at) * 1000).rounded())
     }
   }
 
   /// 16 kHz mono PCM.
   func hears(_ pcm: Data) -> Taken {
     lock.withLock {
-      heardAt = now()
       switch route {
       case .local:
         defer { replay = Data() }
         return .local(replay: replay)
       case .held:
-        kept.append(pcm)
+        keep(pcm)
       case .call:
-        kept.append(pcm)
+        keep(pcm)
         sent += pcm.count
         send?(pcm)
       }
@@ -175,6 +174,7 @@ final class TandemCallAudio {
       route = .held
       kept = Data()
       before = sent
+      heard.removeAll { $0.end > sent }
       replay = Data()
     }
   }
@@ -184,7 +184,10 @@ final class TandemCallAudio {
   func toCall(fresh: Bool, send: @escaping (Data) -> Void) {
     lock.withLock {
       if route != .held { kept = Data() }
+      let held = kept.isEmpty ? [] : heard.filter { $0.end > before }
+      heard = fresh ? [] : heard.filter { $0.end <= sent }
       if fresh { sent = 0 }
+      heard += held.map { ($0.end - before + sent, $0.at) }
       before = sent
       self.send = send
       route = .call
@@ -223,8 +226,16 @@ final class TandemCallAudio {
     lock.withLock {
       kept = Data()
       before = sent
+      heard.removeAll { $0.end > sent }
       replay = Data()
     }
+  }
+
+  private func keep(_ pcm: Data) {
+    kept.append(pcm)
+    heard.append((before + kept.count, now()))
+    // Minutes of them, while words come within seconds.
+    if heard.count > 8_000 { heard.removeFirst(4_000) }
   }
 
   private func drop(_ bytes: Int) {
