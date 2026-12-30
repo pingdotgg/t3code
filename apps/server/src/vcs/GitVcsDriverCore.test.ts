@@ -6279,22 +6279,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const fs = yield* FileSystem.FileSystem;
         const file = "Localizable.strings";
-        // 2,500 short lines fit the 128 KiB per-side limit, but rewriting all of
-        // them is 5,000 line edits, past the review diff's edit limit.
-        const write = (tag: string) =>
-          fs.writeFile(
-            NodePath.join(cwd, file),
-            Buffer.from(
-              "\ufeff" +
-                Array.from({ length: 2500 }, (_, i) => `"k${i}"="${tag}${i}";`).join("\n") +
-                "\n",
-              "utf16le",
-            ),
-          );
-        yield* write("a");
+        const write = (text: string) =>
+          fs.writeFile(NodePath.join(cwd, file), Buffer.from("\ufeff" + text, "utf16le"));
+        yield* write('"first"="1";\n"last"="2";\n');
         yield* git(cwd, ["add", file]);
         yield* git(cwd, ["commit", "-m", "add strings"]);
-        yield* write("b");
+        // 2,001 inserted lines fit the 128 KiB per-side limit but pass the
+        // review diff's 2,000-edit limit, so the file stays binary.
+        yield* write(
+          '"first"="1";\n' +
+            Array.from({ length: 2001 }, (_, i) => `"k${i}"="${i}";`).join("\n") +
+            '\n"last"="2";\n',
+        );
 
         const preview = yield* driver.getReviewDiffPreview({
           cwd,
@@ -6303,6 +6299,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         const stat = preview.sources[0]!.files![0]!;
         assert.deepStrictEqual([stat.additions, stat.deletions], [0, 0]);
+      }),
+    );
+
+    it.effect("reviews UTF-16 additions and appends past the edit limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const appended = "Localizable.strings";
+        const added = "Extra.strings";
+        const lines = (count: number) =>
+          Array.from({ length: count }, (_, i) => `"k${i}"="${i}";`).join("\n") + "\n";
+        const write = (file: string, text: string) =>
+          fs.writeFile(NodePath.join(cwd, file), Buffer.from("\ufeff" + text, "utf16le"));
+        yield* write(appended, lines(1));
+        yield* git(cwd, ["add", appended]);
+        yield* git(cwd, ["commit", "-m", "add strings"]);
+        yield* write(appended, lines(2002));
+        yield* write(added, lines(2001));
+        yield* git(cwd, ["add", appended, added]);
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        const files = preview.sources[0]!.files!;
+        const appendedStat = files.find((stat) => stat.path === appended)!;
+        const addedStat = files.find((stat) => stat.path === added)!;
+        assert.deepStrictEqual([appendedStat.additions, appendedStat.deletions], [2001, 0]);
+        assert.deepStrictEqual([addedStat.additions, addedStat.deletions], [2001, 0]);
       }),
     );
 

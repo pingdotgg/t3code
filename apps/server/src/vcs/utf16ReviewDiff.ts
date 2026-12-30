@@ -20,11 +20,21 @@ function equalIgnoringGitWhitespace(left: string, right: string) {
   return left === right || left.replace(/[ \t\r\n]/g, "") === right.replace(/[ \t\r\n]/g, "");
 }
 
-// A line diff's cost grows with the square of its edit count, so bound the edits
-// rather than wall-clock time, which made the same file binary or text depending
-// on machine load. 4,000 edits covers a full rewrite of the largest accepted
-// file (128 KiB per side) down to ~32-character lines; past it, stay binary.
-const MAX_REVIEW_DIFF_EDITS = 4_000;
+// Two-sided line diffs can cost quadratic search time, so cap their edits
+// instead of wall-clock time, which made the same file binary or text
+// depending on machine load. Past the cap the file deterministically stays binary.
+const MAX_REVIEW_DIFF_EDITS = 2_000;
+
+// Additions, deletions, and line-aligned appends or truncations need no edit
+// search, so the cap would only reject cheap diffs with many edited lines.
+function isOneSidedDiff(before: string, after: string) {
+  return (
+    before === "" ||
+    after === "" ||
+    (before.endsWith("\n") && after.startsWith(before)) ||
+    (after.endsWith("\n") && before.startsWith(after))
+  );
+}
 
 export function utf16ReviewDiff(
   file: ReviewDiffFileStat,
@@ -34,7 +44,7 @@ export function utf16ReviewDiff(
 ) {
   const patchOptions = {
     context: 3,
-    maxEditLength: MAX_REVIEW_DIFF_EDITS,
+    maxEditLength: isOneSidedDiff(before, after) ? undefined : MAX_REVIEW_DIFF_EDITS,
     comparator: options.ignoreWhitespace ? equalIgnoringGitWhitespace : undefined,
   };
   const patch = structuredPatch(
