@@ -1382,19 +1382,16 @@ function latestThoughtHeading(markdown: string): string | undefined {
 
 let completedLines: { source: string; text: string; hasSentence: boolean } | undefined;
 
-// Without links or bold, Markdown cannot change earlier lines. Keep the last partial
+// Markdown cannot change complete lines that come before any link or bold. Keep the last partial
 // line out of the cache because a delimiter or list marker can still close there.
 function streamedThoughtText(markdown: string): string {
   const previous = matchingPrefix(markdown, completedLines);
   if (previous?.hasSentence) return previous.text;
   const offset = previous?.source.length ?? 0;
   const rest = markdown.slice(offset);
-  if (markdown.length <= maxThoughtPrefix || rest.includes("[") || rest.includes("**")) {
-    const text = plainText(unlinkedText(markdown)).trim();
-    return firstSentence(text) ?? text;
-  }
+  const unsafe = markdown.length <= maxThoughtPrefix ? 0 : rest.search(/\[|\*\*/);
   let text = previous?.text ?? "";
-  const end = rest.lastIndexOf("\n") + 1;
+  const end = (unsafe === -1 ? rest : rest.slice(0, unsafe)).lastIndexOf("\n") + 1;
   if (end > 0) {
     const block = plainText(unlinkedText(rest.slice(0, end))).trimStart();
     const sentence = firstSentence(block);
@@ -1405,6 +1402,10 @@ function streamedThoughtText(markdown: string): string {
       hasSentence: sentence !== undefined,
     };
     if (sentence !== undefined) return text;
+  }
+  if (unsafe !== -1) {
+    const whole = plainText(unlinkedText(markdown)).trim();
+    return firstSentence(whole) ?? whole;
   }
   const tail = plainText(unlinkedText(rest.slice(end))).trim();
   return tail ? text + (firstSentence(tail) ?? tail) : text.trimEnd();

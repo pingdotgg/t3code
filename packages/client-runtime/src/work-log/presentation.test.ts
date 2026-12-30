@@ -108,8 +108,9 @@ describe("liveThoughtLine", () => {
     const thought = start + "Checking [field] references\n".repeat(2000);
     const expected = start.trim().replaceAll("\n", " ");
     using replace = vi.spyOn(String.prototype, "replace");
-    for (let end = start.length; end < thought.length; end += 200) {
-      expect(liveThoughtLine(thought.slice(0, end))).toBe(expected);
+    for (let end = 200; end < thought.length; end += 200) {
+      const line = liveThoughtLine(thought.slice(0, end));
+      if (end >= start.length) expect(line).toBe(expected);
     }
     const scanned = replace.mock.contexts.map((text) => String(text).length);
     expect(Math.max(...scanned)).toBeLessThanOrEqual(4096);
