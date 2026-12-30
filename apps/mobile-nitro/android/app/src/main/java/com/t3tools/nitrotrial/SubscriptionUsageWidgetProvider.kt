@@ -69,6 +69,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
 
     val providers = snapshot?.optJSONArray("providers") ?: defaultProviders()
     val lines = ArrayList<WidgetLine>()
+    val firstFreshIndices = ArrayList<Int>()
     var dropped = 0
 
     for (i in 0 until providers.length()) {
@@ -95,6 +96,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
           }
         }
         dropped += (totalWindows - windowList.size).coerceAtLeast(0)
+        firstFreshIndices.add(lines.size)
         for (w in windowList) {
           lines.add(
             WidgetLine.Window(
@@ -111,7 +113,20 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
     }
 
     val maxRows = 4
-    val shown = if (lines.size > maxRows) lines.take(maxRows) else lines
+    val shown = if (lines.size > maxRows) {
+      val picked = LinkedHashSet<Int>()
+      for (index in firstFreshIndices) {
+        if (picked.size >= maxRows) break
+        picked.add(index)
+      }
+      for (index in lines.indices) {
+        if (picked.size >= maxRows) break
+        picked.add(index)
+      }
+      picked.sorted().map { lines[it] }
+    } else {
+      lines
+    }
     val hidden = (lines.size - shown.size) + dropped
 
     views.removeAllViews(R.id.widget_rows)
