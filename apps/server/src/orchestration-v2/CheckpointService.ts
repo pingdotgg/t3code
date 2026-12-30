@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -634,32 +635,36 @@ export const layer: Layer.Layer<
       return true;
     });
 
+    const measureUnsaved = (input: {
+      readonly cwd: string;
+      readonly excludePaths?: ReadonlyArray<string> | undefined;
+    }) =>
+      checkpointStore
+        .measureUnsavedFiles({
+          cwd: input.cwd,
+          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+        })
+        .pipe(
+          Effect.timeout(BASELINE_CAPTURE_BUDGET),
+          Effect.orElseSucceed(() => null),
+        );
+
     // A repository that keeps timing out is left alone until it holds less to read than when it
-    // last did. Only one that has timed out is measured.
-    const checkRepeatedTimeouts = Effect.fn("CheckpointService.checkRepeatedTimeouts")(
-      function* (input: {
-        readonly cwd: string;
-        readonly excludePaths?: ReadonlyArray<string> | undefined;
-      }) {
-        const timeouts = Option.getOrUndefined(yield* Cache.getOption(captureTimeouts, input.cwd));
-        if (timeouts === undefined || timeouts.count === 0)
-          return { backOff: false, unsaved: undefined };
-        const unsaved = yield* checkpointStore
-          .measureUnsavedFiles({
-            cwd: input.cwd,
-            ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-          })
-          .pipe(
-            Effect.timeout(BASELINE_CAPTURE_BUDGET),
-            Effect.orElseSucceed(() => null),
-          );
-        const last = timeouts.unsaved;
-        const shrank =
-          unsaved !== null &&
-          (last == null || unsaved.files < last.files || unsaved.bytes < last.bytes);
-        return { backOff: timeouts.count >= 2 && last !== undefined && !shrank, unsaved };
-      },
-    );
+    // last did. Nothing is measured before that is in question.
+    const checkRepeatedTimeouts = Effect.fn("CheckpointService.checkRepeatedTimeouts")(function* (
+      input: Parameters<typeof measureUnsaved>[0],
+    ) {
+      const timeouts = Option.getOrUndefined(yield* Cache.getOption(captureTimeouts, input.cwd));
+      const last = timeouts?.unsaved;
+      if (timeouts === undefined || timeouts.count < 2 || last === undefined) {
+        return { backOff: false, unsaved: undefined };
+      }
+      const unsaved = yield* measureUnsaved(input);
+      const shrank =
+        unsaved !== null &&
+        (last === null || unsaved.files < last.files || unsaved.bytes < last.bytes);
+      return { backOff: !shrank, unsaved };
+    });
 
     const captureScopeBaselineLocked = (input: {
       readonly scope: OrchestrationV2CheckpointScope;
@@ -756,7 +761,9 @@ export const layer: Layer.Layer<
           // Usually the state its last run ended with, so most turns start without asking Git.
           if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
-          if (cleanHead === null) {
+          // Whatever timed out is gone, so later work must not be compared with it.
+          if (cleanHead !== null) yield* Cache.invalidate(captureTimeouts, cwd);
+          else {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
@@ -911,25 +918,33 @@ export const layer: Layer.Layer<
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
               (yield* FiberMap.has(preparations, input.scope.cwd)));
-          const repeated =
+          const folder = { cwd: input.scope.cwd, excludePaths: input.excludePaths };
+          const timeouts =
             input.backOffAfterTimeouts && input.cleanHead === undefined && !skipRepeatedCapture
-              ? yield* checkRepeatedTimeouts({
-                  cwd: input.scope.cwd,
-                  excludePaths: input.excludePaths,
-                })
+              ? Option.getOrUndefined(yield* Cache.getOption(captureTimeouts, folder.cwd))
               : undefined;
-          let backOff = false;
-          if (repeated?.backOff) {
-            const timeouts = yield* Cache.get(captureTimeouts, input.scope.cwd);
-            // The machine may only have been busy, so a retry still comes, later each time.
-            backOff = timeouts.skipped < Math.min(2 ** timeouts.count, MAX_SKIPPED_CAPTURES);
-            if (backOff) {
-              yield* Cache.set(captureTimeouts, input.scope.cwd, {
-                ...timeouts,
-                skipped: timeouts.skipped + 1,
-              });
-            }
+          // The machine may only have been busy, so a retry still comes, later each time.
+          const repeated =
+            timeouts !== undefined &&
+            timeouts.skipped < Math.min(2 ** timeouts.count, MAX_SKIPPED_CAPTURES)
+              ? yield* checkRepeatedTimeouts(folder)
+              : undefined;
+          const backOff = repeated?.backOff === true;
+          if (timeouts !== undefined && backOff) {
+            yield* Cache.set(captureTimeouts, folder.cwd, {
+              ...timeouts,
+              skipped: timeouts.skipped + 1,
+            });
           }
+          // Beside the attempt, which never waits for it: only another timeout needs the answer.
+          const measuring =
+            timeouts === undefined || timeouts.count === 0 || backOff
+              ? undefined
+              : yield* Effect.forkChild(
+                  repeated?.unsaved === undefined
+                    ? measureUnsaved(folder)
+                    : Effect.succeed(repeated.unsaved),
+                );
           // A preparation refused for its size explains why the folder keeps timing out.
           const noteOversized = Effect.gen(function* () {
             const attempts = yield* Cache.get(preparationAttempts, input.scope.cwd);
@@ -975,14 +990,14 @@ export const layer: Layer.Layer<
                       }
                       if (error._tag !== "VcsProcessTimeoutError") return;
                       yield* noteOversized;
-                      if (repeated === undefined) return;
-                      const timeouts = yield* Cache.get(captureTimeouts, input.scope.cwd);
-                      yield* Cache.set(captureTimeouts, input.scope.cwd, {
-                        ...timeouts,
-                        unsaved: repeated.unsaved,
-                        skipped: 0,
-                      });
+                      if (measuring === undefined) return;
+                      const unsaved = yield* Fiber.join(measuring);
+                      const { count } = yield* Cache.get(captureTimeouts, folder.cwd);
+                      yield* Cache.set(captureTimeouts, folder.cwd, { count, unsaved, skipped: 0 });
                     }),
+                  ),
+                  Effect.ensuring(
+                    measuring === undefined ? Effect.void : Fiber.interrupt(measuring),
                   ),
                   Effect.catchTags({
                     VcsUnsupportedOperationError: () =>
@@ -1464,6 +1479,7 @@ export const layer: Layer.Layer<
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
+          if (cleanHead !== null) yield* Cache.invalidate(captureTimeouts, cwd);
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;

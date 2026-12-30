@@ -723,83 +723,104 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
   }),
 );
 
-it.effect("backs off a repository that keeps timing out until it holds less to capture", () =>
-  Effect.gen(function* () {
-    const wrapper = scopeFor("backoff", "/wrapper");
-    const cwd = "/wrapper/big";
-    const thread = { projectId: ProjectId.make("project:backoff"), worktreePath: null };
-    const captures = yield* Ref.make(0);
-    const unsaved = yield* Ref.make({ files: 10, bytes: 1_000 });
-    const slow = yield* Ref.make(true);
-    const layerTest = CheckpointService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          NodeServices.layer,
-          workspaceFoldersTestLayer({
-            forThread: () =>
-              Effect.succeed({
-                folders: [{ name: "big", path: cwd, isGitRepository: true }],
-                extraRoots: [],
-              }),
-          }),
-          checkpointStoreTestLayer({
-            isGitRepository: (folder) => Effect.succeed(folder === cwd),
-            measureUnsavedFiles: () => Ref.get(unsaved),
-            captureCheckpoint: () =>
-              Effect.gen(function* () {
-                yield* Ref.update(captures, (count) => count + 1);
-                if (!(yield* Ref.get(slow))) return null;
-                return yield* new VcsProcessTimeoutError({
-                  operation: "test.capture",
-                  command: "git",
-                  cwd,
-                  timeoutMs: 30_000,
-                });
-              }),
-          }),
+it.effect(
+  "backs off a repository that keeps timing out until it holds less to capture or was clean",
+  () =>
+    Effect.gen(function* () {
+      const wrapper = scopeFor("backoff", "/wrapper");
+      const cwd = "/wrapper/big";
+      const thread = { projectId: ProjectId.make("project:backoff"), worktreePath: null };
+      const captures = yield* Ref.make(0);
+      const unsaved = yield* Ref.make({ files: 10, bytes: 1_000 });
+      const measured = yield* Ref.make(0);
+      const cleanHead = yield* Ref.make<string | null>(null);
+      const slow = yield* Ref.make(true);
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "big", path: cwd, isGitRepository: true }],
+                  extraRoots: [],
+                }),
+            }),
+            checkpointStoreTestLayer({
+              isGitRepository: (folder) => Effect.succeed(folder === cwd),
+              resolveCleanHead: () => Ref.get(cleanHead),
+              captureHeadCheckpoint: () => Effect.void,
+              measureUnsavedFiles: () =>
+                Ref.update(measured, (count) => count + 1).pipe(Effect.andThen(Ref.get(unsaved))),
+              captureCheckpoint: () =>
+                Effect.gen(function* () {
+                  yield* Ref.update(captures, (count) => count + 1);
+                  if (!(yield* Ref.get(slow))) return null;
+                  return yield* new VcsProcessTimeoutError({
+                    operation: "test.capture",
+                    command: "git",
+                    cwd,
+                    timeoutMs: 30_000,
+                  });
+                }),
+            }),
+          ),
         ),
-      ),
-      Layer.provideMerge(NodeCrypto.layer),
-    );
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const [repository] = yield* checkpoints.repositoryScopes({ rootScope: wrapper, ...thread });
-      const capturesIn = <A, E>(step: Effect.Effect<A, E>) =>
-        Ref.set(captures, 0).pipe(Effect.andThen(step), Effect.andThen(Ref.get(captures)));
-      const startTurn = (ordinal: number) =>
-        checkpoints.captureBaseline({ scope: wrapper, ordinalWithinScope: ordinal - 1, thread });
-      const endTurn = (ordinal: number) =>
-        checkpoints
-          .captureRepository({
-            scope: repository!,
-            runId: wrapper.runId!,
-            nodeId: wrapper.nodeId,
-            ordinalWithinScope: ordinal,
-            capturedAt: wrapper.createdAt,
-            baselineCapturedAt: wrapper.createdAt,
-            baselineRecorded: true,
-          })
-          .pipe(
-            Effect.tap((recorded) =>
-              Effect.gen(function* () {
-                // A turn left out is recorded like one that timed out, so a rewind sees the gap.
-                const status = Option.map(recorded, ({ checkpoint }) => checkpoint.status);
-                assert.deepEqual(status, Option.some((yield* Ref.get(slow)) ? "error" : "ready"));
-              }),
-            ),
-          );
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const [repository] = yield* checkpoints.repositoryScopes({ rootScope: wrapper, ...thread });
+        const capturesIn = <A, E>(step: Effect.Effect<A, E>) =>
+          Ref.set(captures, 0).pipe(Effect.andThen(step), Effect.andThen(Ref.get(captures)));
+        const startTurn = (ordinal: number) =>
+          checkpoints.captureBaseline({ scope: wrapper, ordinalWithinScope: ordinal - 1, thread });
+        const endTurn = (ordinal: number) =>
+          checkpoints
+            .captureRepository({
+              scope: repository!,
+              runId: wrapper.runId!,
+              nodeId: wrapper.nodeId,
+              ordinalWithinScope: ordinal,
+              capturedAt: wrapper.createdAt,
+              baselineCapturedAt: wrapper.createdAt,
+              baselineRecorded: true,
+            })
+            .pipe(
+              Effect.tap((recorded) =>
+                Effect.gen(function* () {
+                  // A turn left out is recorded like one that timed out, so a rewind sees the gap.
+                  const status = Option.map(recorded, ({ checkpoint }) => checkpoint.status);
+                  assert.deepEqual(status, Option.some((yield* Ref.get(slow)) ? "error" : "ready"));
+                }),
+              ),
+            );
 
-      const turnEnds: Array<number> = [];
-      for (let turn = 1; turn <= 7; turn++) turnEnds.push(yield* capturesIn(endTurn(turn)));
-      // The seventh tries again: the timeouts may have been a busy machine's.
-      assert.deepEqual(turnEnds, [1, 1, 0, 0, 0, 0, 1]);
-      assert.strictEqual(yield* capturesIn(startTurn(8)), 0);
+        const turnEnds: Array<number> = [];
+        turnEnds.push(yield* capturesIn(endTurn(1)));
+        // One timeout may be a busy moment, so the next turn's start does not wait to measure.
+        yield* startTurn(2);
+        assert.strictEqual(yield* Ref.get(measured), 0);
+        for (let turn = 2; turn <= 7; turn++) turnEnds.push(yield* capturesIn(endTurn(turn)));
+        // The seventh tries again: the timeouts may have been a busy machine's.
+        assert.deepEqual(turnEnds, [1, 1, 0, 0, 0, 0, 1]);
+        assert.strictEqual(yield* capturesIn(startTurn(8)), 0);
 
-      yield* Ref.set(unsaved, { files: 10, bytes: 10 });
-      yield* Ref.set(slow, false);
-      assert.strictEqual(yield* capturesIn(endTurn(8)), 1);
-      assert.strictEqual(yield* capturesIn(endTurn(9)), 1);
-    }).pipe(Effect.provide(layerTest));
-  }),
+        // A turn that starts clean has nothing left of what timed out; its own edits are captured
+        // even when they are larger.
+        yield* Ref.set(cleanHead, "committed");
+        yield* startTurn(8);
+        yield* Ref.set(cleanHead, null);
+        yield* Ref.set(unsaved, { files: 10, bytes: 2_000 });
+        assert.strictEqual(yield* capturesIn(endTurn(8)), 1);
+        assert.strictEqual(yield* capturesIn(endTurn(9)), 1);
+        assert.strictEqual(yield* capturesIn(endTurn(10)), 0);
+
+        yield* Ref.set(unsaved, { files: 10, bytes: 10 });
+        yield* Ref.set(slow, false);
+        assert.strictEqual(yield* capturesIn(endTurn(11)), 1);
+        assert.strictEqual(yield* capturesIn(endTurn(12)), 1);
+      }).pipe(Effect.provide(layerTest));
+    }),
 );
