@@ -1,20 +1,17 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
 import { getBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
-import {
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  splitMarkdown,
-  withMarkdownDefinitions,
-} from "@t3tools/shared/markdownChunks";
+import { splitMarkdown, withMarkdownDefinitions } from "@t3tools/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
@@ -25,7 +22,11 @@ import {
   ThreadMarkdownImageUnavailable,
 } from "../threads/ThreadMarkdownImage";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
-import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
+import {
+  markdownFileEmbedLabel,
+  resolveMarkdownMediaPreview,
+  retargetMarkdownMediaPreview,
+} from "../../lib/markdownMedia";
 import {
   normalizeNativeMarkdownUrl,
   resolveMarkdownLinkPresentation,
@@ -91,6 +92,34 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
   };
 }
 
+const SPLIT_SLICE_MS = 24;
+
+/** The file's pieces so far. Splitting megabytes takes seconds here, so later ones follow in slices. */
+function useMarkdownSplit(markdown: string) {
+  const [current, setCurrent] = useState(() => ({
+    markdown,
+    split: splitMarkdown(markdown, { budgetMs: SPLIT_SLICE_MS }),
+  }));
+  let { split } = current;
+  if (current.markdown !== markdown) {
+    split = splitMarkdown(markdown, { budgetMs: SPLIT_SLICE_MS });
+    setCurrent({ markdown, split });
+  }
+  const pending = !split.tooLarge && split.end < markdown.length;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- goes on splitting on a timer, so touches are handled between slices
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() =>
+      setCurrent({
+        markdown,
+        split: splitMarkdown(markdown, { previous: split, budgetMs: SPLIT_SLICE_MS }),
+      }),
+    );
+    return () => clearTimeout(timer);
+  }, [markdown, split, pending]);
+  return split;
+}
+
 export function FileMarkdownPreview(props: {
   readonly cwd: string;
   readonly captured?: boolean;
@@ -102,6 +131,7 @@ export function FileMarkdownPreview(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const bottomInset = useUnadjustedBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
@@ -117,19 +147,26 @@ export function FileMarkdownPreview(props: {
   const markdownDirectory = getBrowseDirectoryPath(
     resolveWorkspaceFilePath(props.cwd, props.relativePath),
   );
+  const mediaContext = {
+    environmentId: props.environmentId,
+    threadId: props.threadId ?? undefined,
+    workspaceRoot: markdownDirectory,
+    captured: props.captured,
+  };
+  const resolvePreview = (href: string, imageEmbed: boolean) => {
+    const preview = resolveMarkdownMediaPreview(href, { ...mediaContext, imageEmbed });
+    const reference = preview?.source.actionsSource?.reference;
+    // Links start at the document, but file actions use paths relative to the workspace.
+    return preview && reference?.kind === "file"
+      ? retargetMarkdownMediaPreview(preview, reference.path, props.cwd)
+      : preview;
+  };
   const renderImage: MarkdownImageRenderer = (image) => {
     const media = resolveMobileMarkdownMediaSource(image.href, {
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
+      ...mediaContext,
       imageEmbed: true,
     });
-    const preview = resolveMarkdownMediaPreview(image.href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
-      captured: props.captured,
-      imageEmbed: true,
-    });
+    const preview = resolvePreview(image.href, true);
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
       (preview && preview.kind !== "image" && preview.kind !== "video") ||
@@ -204,13 +241,7 @@ export function FileMarkdownPreview(props: {
     captured: props.captured,
   });
   const openMedia = (href: string, imageEmbed = false) => {
-    const media = resolveMarkdownMediaPreview(href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
-      captured: props.captured,
-      imageEmbed,
-    });
+    const media = resolvePreview(href, imageEmbed);
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
       if (props.captured || fileLink.kind !== "file") return false;
@@ -250,18 +281,7 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
-      fileEmbedLabel={(href) =>
-        markdownFileEmbedLabel(
-          href,
-          {
-            environmentId: props.environmentId,
-            threadId: props.threadId ?? undefined,
-            workspaceRoot: markdownDirectory,
-            captured: props.captured,
-          },
-          false,
-        )
-      }
+      fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
       onLinkPress={onLinkPress}
       renderImage={renderImage}
       resolveImageSource={resolveImageSource}
@@ -275,11 +295,12 @@ export function FileMarkdownPreview(props: {
       <VideoPreviewModal source={expandedVideo} onRequestClose={() => setExpandedVideo(null)} />
     </>
   );
-  const markdown = maskMarkdownFrontmatter(props.markdown);
 
-  // Only chunks near the viewport mount, so only they pay for the JS rewrites and native parse.
-  const { chunks, definitions } = splitMarkdown(markdown);
-  if (chunks.some((chunk) => chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)) {
+  // Only pieces near the viewport mount, so only they pay for the JS rewrites and native parse.
+  const { pieces, definitions, tooLarge } = useMarkdownSplit(
+    maskMarkdownFrontmatter(props.markdown),
+  );
+  if (tooLarge) {
     return (
       <SourceFileSurface
         contents={props.markdown}
@@ -294,16 +315,21 @@ export function FileMarkdownPreview(props: {
         renderScrollComponent={NativeScrollView}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={refreshControl}
-        data={chunks}
-        keyExtractor={(_chunk, index) => String(index)}
+        data={pieces}
+        extraData={definitions}
+        keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           (styles.nativeTextStyle.lineHeight *
-            chunks.reduce((lines, chunk) => lines + chunk.lines, 0)) /
-          chunks.length
+            pieces.reduce((lines, piece) => lines + piece.lines, 0)) /
+          pieces.length
         }
         recycleItems={false}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
-        ItemSeparatorComponent={ChunkSeparator}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 18,
+          paddingBottom: 18 + bottomInset,
+        }}
+        ItemSeparatorComponent={PieceSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">
             {renderMarkdown(withMarkdownDefinitions(item.text, definitions))}
@@ -315,6 +341,6 @@ export function FileMarkdownPreview(props: {
   );
 }
 
-function ChunkSeparator() {
+function PieceSeparator() {
   return <View className="h-5" />;
 }

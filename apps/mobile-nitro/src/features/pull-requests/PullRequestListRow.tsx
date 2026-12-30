@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
+import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ForgeListRow } from "../forge/ForgeListRow.tsx";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
@@ -47,18 +48,18 @@ const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
   readonly deletions: number;
 }) {
-  const theme = useTheme();
+  const diffColors = useDiffCountColors();
   const hasAdd = props.additions > 0;
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
-      <Text fontSize={11} fontWeight="medium" color={theme.online}>
+      <Text fontSize={11} fontWeight="medium" color={diffColors.added}>
         {hasAdd ? `+${formatCount(props.additions)}` : ""}
       </Text>
       <Text
         fontSize={11}
         fontWeight="medium"
-        color={theme.danger}
+        color={diffColors.removed}
         layout={hasAdd && hasDel ? MARGIN_LEFT_8_LAYOUT : undefined}
       >
         {hasDel ? `−${formatCount(props.deletions)}` : ""}
@@ -70,7 +71,6 @@ const DiffStats = memo(function DiffStats(props: {
 /** apps/mobile's PullRequestListRow: status, repository line, title, then labels and status glyphs. */
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
-  readonly nowMs: number;
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
@@ -117,7 +117,6 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
         </>
       }
       updatedAt={entry.updatedAt}
-      nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
       reserveFooter

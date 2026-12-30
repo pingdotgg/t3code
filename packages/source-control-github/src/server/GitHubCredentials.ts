@@ -19,11 +19,11 @@ import {
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -88,12 +88,26 @@ export function credentialAccessHint(input: {
   }
 }
 
+export function missingCredentialMessage(host: string): string {
+  const variables = isGitHubDotCom(host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
+  return `No GitHub credential for ${host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${host}\`.`;
+}
+
+/** A saved token outranks GH_TOKEN and the gh login, so neither of those replaces it. */
+export function savedTokenRefusedDetail(host: string): string {
+  return `GitHub refused the token saved in Settings for ${host}. Replace or remove it in ${SETTINGS}.`;
+}
+
 export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingError>()(
   "GitHubCliMissingError",
   { host: Schema.String },
 ) {
   override get message(): string {
-    return `No GitHub credential for ${this.host}: set GH_TOKEN, or install the GitHub CLI and run \`gh auth login\`.`;
+    return missingCredentialMessage(this.host);
+  }
+
+  get userFacingDetail(): string {
+    return this.message;
   }
 }
 
@@ -106,6 +120,10 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
       ? `No GitHub credential for ${this.host}: run \`gh auth login --hostname ${this.host}\`.`
       : `No GitHub credential for ${this.account} on ${this.host}: run \`gh auth login --hostname ${this.host}\` for that account or pick another in Settings → Source control & issues.`;
   }
+
+  get userFacingDetail(): string {
+    return this.message;
+  }
 }
 
 export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabledError>()(
@@ -114,6 +132,10 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 ) {
   override get message(): string {
     return `GitHub host ${this.host} is turned off in Settings → Source control & issues.`;
+  }
+
+  get userFacingDetail(): string {
+    return this.message;
   }
 }
 

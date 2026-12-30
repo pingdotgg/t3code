@@ -35,6 +35,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Task
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
@@ -183,9 +187,21 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return writeCacheData(path) { it.writeBytes(bytes) }
   }
 
-  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+  override fun readDocumentFile(name: String): Promise<String?> =
     Promise.async {
-      val file = cacheFile(path)
+      val file = documentFile(name)
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+    }
+
+  override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
+    writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+    writeFileAtomically({ cacheFile(path) }, write)
+
+  private fun writeFileAtomically(target: () -> File, write: (File) -> Unit): Promise<Unit> =
+    Promise.async {
+      val file = target()
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
@@ -317,6 +333,28 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       } catch (_: Throwable) {}
     }
   }
+
+  override fun requestReview(): Promise<Unit> =
+    Promise.async {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@async
+      val manager = ReviewManagerFactory.create(activity)
+      val review = manager.requestReviewFlow().await()
+      manager.launchReviewFlow(activity, review).await()
+      Unit
+    }
+
+  override fun readPlayStoreUpdate(): Promise<Double?> =
+    Promise.async {
+      val info = AppUpdateManagerFactory.create(AndroidHost.context).appUpdateInfo.await()
+      if (info.updateAvailability() != UpdateAvailability.UPDATE_AVAILABLE) return@async null
+      info.availableVersionCode().toDouble()
+    }
+
+  private suspend fun <T> Task<T>.await(): T =
+    suspendCancellableCoroutine { cont ->
+      addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+      addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+    }
 
   override fun copyText(text: String) {
     mainHandler.post {
@@ -690,6 +728,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (deepLink.isNullOrEmpty()) return false
       if (AndroidDeviceSignals.appState != "active") return false
       return AndroidAppEvents.suppressedDeepLink == deepLink
+    }
+
+    private fun documentFile(name: String): File {
+      if (name.isEmpty() || name.contains('/') || name == "." || name == "..") {
+        throw IllegalArgumentException("Invalid document name $name")
+      }
+      return File(AndroidHost.context.filesDir, name)
     }
 
     private fun cacheFile(path: String): File {

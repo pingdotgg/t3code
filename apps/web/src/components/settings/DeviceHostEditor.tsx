@@ -1,7 +1,7 @@
 import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
-import type { SshDeviceHostConfig } from "@t3tools/contracts";
+import type { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -101,7 +101,12 @@ function DeviceHostEditorForm({
     ? gt`Checking environments…`
     : results
       ? failed
-        ? gt`${{ failed }} of ${{ total: targets.length }} failed`
+        ? gt`${plural(
+            { failed },
+            {
+              other: part`${{ failed }} of ${{ total: targets.length }} failed`,
+            },
+          )}`
         : gt`Connection checks passed`
       : gt`Check access before saving`;
   return (
