@@ -113,8 +113,9 @@ export const TandemCallServerFrame = Schema.Union([
   }),
   /**
    * The transcript now: the first `keep` settled words stand, `settled` follows them, and `tail`
-   * can still change. `ends` says where each word of `settled`, then of `tail`, ended, in ms of the
-   * call's audio like `audioMs`.
+   * can still change. `starts` and `ends` say where the recognizer heard each word of `settled`, then
+   * of `tail`, begin and end, in ms of the call's audio like `audioMs`. They only count together, and
+   * with a time for every word.
    */
   Schema.Struct({
     type: Schema.Literal("transcript"),
@@ -123,6 +124,7 @@ export const TandemCallServerFrame = Schema.Union([
     settled: Schema.Array(Schema.String),
     tail: Schema.Array(Schema.String),
     audioMs: Schema.Int,
+    starts: Schema.optionalKey(Schema.Array(Schema.Int)),
     ends: Schema.optionalKey(Schema.Array(Schema.Int)),
     final: Schema.optionalKey(Schema.Boolean),
   }),
