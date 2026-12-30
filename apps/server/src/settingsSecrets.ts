@@ -7,6 +7,7 @@ import {
   AntigravitySettings,
   ClaudeSettings,
   CloudSpeechCredentials,
+  DevinCloudSettings,
   CodexSettings,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
@@ -46,6 +47,7 @@ const providerSecretFields = new Map([
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
+const devinCloudSecretFields = secretSettingsFields(DevinCloudSettings);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
@@ -246,6 +248,11 @@ function mapSecretFieldGroups(
 
   return {
     ...settings,
+    devinCloud: mapFields(
+      settings.devinCloud,
+      devinCloudSecretFields,
+      (field) => `devin-cloud-${field}`,
+    ) as ServerSettings["devinCloud"],
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,

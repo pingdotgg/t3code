@@ -1073,6 +1073,44 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
+/**
+ * Devin Cloud sessions driven by the server (unofficial fork addition).
+ * The key is a settings secret like provider credentials: stored apart
+ * from settings, redacted for clients, never echoed back.
+ */
+export const DevinCloudSettings = makeProviderSettingsSchema(
+  {
+    apiKey: SettingsSecretValue.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      secretSetting,
+      Schema.annotateKey({
+        title: "Devin API key",
+        description: "Service user or personal access token for Devin Cloud sessions.",
+        providerSettingsForm: {
+          control: "password",
+          signIn: true,
+          placeholder: "Optional",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    organizationId: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Devin organization ID",
+        description: "Organization that owns the cloud sessions. Empty uses the legacy API.",
+        providerSettingsForm: {
+          signIn: true,
+          placeholder: "org-...",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+  },
+  { order: ["apiKey", "organizationId"] },
+);
+export type DevinCloudSettings = typeof DevinCloudSettings.Type;
+
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: Schema.Literals(["cliproxy", "http"]),
   label: Schema.optional(TrimmedNonEmptyString),
@@ -1591,6 +1629,9 @@ export const ServerSettings = Schema.Struct({
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  devinCloud: DevinCloudSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(DevinCloudSettings)({}))),
+  ),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
