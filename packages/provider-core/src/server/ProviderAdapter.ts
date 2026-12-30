@@ -97,17 +97,30 @@ export function runtimePolicyEnvironment(
   policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
 ): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(policy?.environment ?? {})
-      .map(([name, value]) => [name, Redacted.value(value)] as const)
-      .filter(([, value]) => value !== ""),
+    startedEnvironment(policy).map(([name, value]) => [name, Redacted.value(value)]),
   );
 }
+
+// A process is started without a variable whose value is empty: it names an account only.
+const startedEnvironment = (
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+) => Object.entries(policy?.environment ?? {}).filter(([, value]) => Redacted.value(value) !== "");
 
 /** Whether a process started now would lack a variable whose value could not be read in time. */
 export function runtimePolicyEnvironmentIsPartial(
   policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
 ): boolean {
   return Object.values(policy?.environment ?? {}).some((value) => Redacted.value(value) === "");
+}
+
+/** The policy a process started now would run under: without the variables it does not get. */
+export function runtimePolicyAsStarted(
+  policy: ProviderAdapterRuntimePolicy,
+): ProviderAdapterRuntimePolicy {
+  if (!runtimePolicyEnvironmentIsPartial(policy)) return policy;
+  const { environment: _, ...rest } = policy;
+  const started = startedEnvironment(policy);
+  return started.length === 0 ? rest : { ...rest, environment: Object.fromEntries(started) };
 }
 
 const secretDigest = (value: Redacted.Redacted<string>) =>
@@ -118,7 +131,7 @@ export function runtimePolicyEnvironmentKey(
   policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
 ): string {
   return JSON.stringify(
-    Object.entries(policy?.environment ?? {})
+    startedEnvironment(policy)
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, value]) => [name, secretDigest(value)]),
   );

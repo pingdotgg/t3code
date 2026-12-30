@@ -17237,6 +17237,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.runtimePolicy,
             ),
           });
+          const environmentIsPartial = ProviderAdapter.runtimePolicyEnvironmentIsPartial(
+            turnInput.runtimePolicy,
+          );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations keep the live process regardless of selection; one the process can
@@ -17265,13 +17268,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // A changed folder list or a renewed token alone must not end background work, including a
           // finished task whose notification has not arrived yet; a later process picks them up.
+          // A token not read in time keeps its account's process, working or idle.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+            (environmentIsPartial ||
+              (yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
@@ -17659,10 +17664,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             // Started without an account's token, this process is not that account's: a later
             // turn that has the token must not take it for one to keep.
-            backgroundWorkPolicyKey: ProviderAdapter.runtimePolicyEnvironmentIsPartial(
-              turnInput.runtimePolicy,
-            )
-              ? openedQueryPolicyKey
+            backgroundWorkPolicyKey: environmentIsPartial
+              ? claudeEffectiveQueryPolicyKey(queryPolicy, {
+                  ...mcpOverrides,
+                  environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
+                    ProviderAdapter.runtimePolicyAsStarted(turnInput.runtimePolicy),
+                  ),
+                })
               : backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,

@@ -5665,6 +5665,36 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         refused.cause,
         ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
       );
+
+      // It runs without a token, as a checkout with no chosen login does.
+      const originalOpts = h.claude.latestOptions();
+      yield* h.startTurn("Request 3", { runtimePolicy: {} });
+      yield* h.finishTurn("Understood.");
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps an idle process, and its GitHub token, when the token is not read in time", () =>
+    Effect.gen(function* () {
+      const withToken = (token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", withToken("work-token"));
+      const originalOpts = h.claude.latestOptions();
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", withToken(""));
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+
+      yield* h.startTurn("Request 3", withToken("work-token"));
+      yield* h.finishTurn("Understood.");
+      assert.strictEqual(h.claude.latestOptions(), originalOpts);
+      assert.lengthOf(h.claude.offers(), 3);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

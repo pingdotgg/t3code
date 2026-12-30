@@ -63,8 +63,13 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    if (remotes === undefined || resolved === undefined) return UNANSWERED;
-    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
+    if (remotes === undefined) return UNANSWERED;
+    return resolveGitHubRepository({
+      remotes,
+      resolved: resolved ?? "",
+      hostHint: undefined,
+      defaultHost,
+    }).locator;
   });
 
   // A git or gh that did not answer says nothing about the login, so the checkout's last one is
@@ -90,6 +95,7 @@ export const make = Effect.gen(function* () {
     const unanswered = (host: string, repository: string) =>
       last?.host === host &&
       last.repository === repository &&
+      hosts[host]?.enabled !== false &&
       hostAccountsFor(hosts[host], repository).includes(last.account)
         ? { GH_TOKEN: Redacted.make("", { label: `${host}/${last.account}` }) }
         : forget();

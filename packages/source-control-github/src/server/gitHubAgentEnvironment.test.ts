@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
@@ -196,14 +197,16 @@ describe("GitHubAgentEnvironment", () => {
 
   it.effect("hands over no remembered token, and forgets a login that no longer applies", () => {
     let remote = "acme/web";
-    let git: "answers" | "times out" = "answers";
+    let git: "answers" | "times out" | "config times out" = "config times out";
     let gh: "answers" | "times out" | "signed out" = "answers";
     return Effect.gen(function* () {
       const environmentFor = yield* GitHubAgentEnvironment.make;
       const read = Effect.map(environmentFor("/repo"), ({ GH_TOKEN }) =>
         GH_TOKEN === undefined ? null : `${GH_TOKEN.label}=${Redacted.value(GH_TOKEN)}`,
       );
+      // The remotes alone name the repository when the gh-resolved probe does not answer.
       expect(yield* read).toBe("github.com/work=work-token");
+      git = "answers";
       gh = "times out";
       expect(yield* read).toBe("github.com/work=");
       // Another repository in the same folder is not the one the login was read for.
@@ -218,6 +221,18 @@ describe("GitHubAgentEnvironment", () => {
       expect(yield* read).toBeNull();
       git = "times out";
       expect(yield* read).toBeNull();
+
+      git = "answers";
+      gh = "answers";
+      expect(yield* read).toBe("github.com/work=work-token");
+      // A host turned off in Settings has no login, whatever account it still names.
+      yield* (yield* SourceControlHost.SourceControlHost).settings.update({
+        sourceControlHosts: {
+          github: { hosts: { "github.com": { enabled: false, account: "work" } } },
+        },
+      });
+      git = "times out";
+      expect(yield* read).toBeNull();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -229,7 +244,7 @@ describe("GitHubAgentEnvironment", () => {
             }),
             process: {
               run: (run) =>
-                git === "times out"
+                git === "times out" || (git === "config times out" && run.args[0] === "config")
                   ? Effect.fail(
                       new VcsProcessTimeoutError({
                         operation: run.operation,
