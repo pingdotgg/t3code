@@ -232,6 +232,33 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("keeps the fullscreen preview open after Cite", async () => {
+    const html =
+      injectHtmlRenderBootstrap(
+        '<!doctype html><html><body style="margin:0;font:20px sans-serif"><span>Revenue</span></body></html>',
+      ) + HTML_RENDER_SELECTION_SCRIPT;
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDialog
+        src={src}
+        htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+        onCite={onCite}
+        onClose={onClose}
+      />,
+    );
+
+    const frame = page.getByRole("dialog").getByTitle("Report");
+    await page.frameLocator(frame).getByText("Revenue").dblClick();
+    await page.getByRole("button", { name: "Cite selection in composer" }).click();
+
+    expect(onCite).toHaveBeenCalledOnce();
+    // regression: #69560
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("reports the rounded-up height at each frame width and ignores other windows", async () => {
     using pageUrl = (() => {
       const page = injectHtmlRenderBootstrap(
