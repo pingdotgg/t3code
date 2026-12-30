@@ -4663,64 +4663,90 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
-  it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const dispatcherId = ThreadId.make("runtime-layer-held-queue-worktree");
-      const dispatcher = yield* queueTestThread(dispatcherId);
-      const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
-      yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("/compact", "agent", false);
-      yield* dispatcher.end("setup", "failed", "", {
-        workspacePreparation: { type: "worktree", baseRef: "main" },
-        startedAt: null,
-      });
-      yield* dispatcher.awaitHeld("/compact");
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-      yield* dispatcher.send("tick", "agent", true);
-      assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
-      yield* witness.send("active", "agent", true);
-      yield* witness.send("queued", "agent", false);
-      // The failed setup never produced the thread's worktree.
-      const { thread } = yield* orchestrator.getThreadProjection(dispatcherId);
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make(`${dispatcherId}:worktree-missing`),
-            type: "thread.metadata-updated",
-            threadId: dispatcherId,
-            occurredAt: yield* DateTime.now,
-            payload: { ...thread, worktreePath: null },
-          },
-        ],
-      });
-      yield* dispatcher.end("tick", "completed");
-      // One listener handles every thread's completions in order, so the witness starting
-      // means the tick's completion was handled too.
-      yield* witness.end("active", "completed");
-      assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-      const resume = yield* orchestrator
-        .dispatch({
+  it.effect.each(["unresolved", "completion", "resume"] as const)(
+    "keeps a worktree queue hold only while setup is unresolved: %s",
+    (release) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const dispatcherId = ThreadId.make(`runtime-layer-held-queue-worktree-${release}`);
+        yield* seedProject({
+          projectId: ProjectId.make(`${dispatcherId}:project`),
+          title: "Queue recovery",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        const dispatcher = yield* queueTestThread(dispatcherId);
+        const witness = yield* queueTestThread(ThreadId.make(`${dispatcherId}:witness`));
+        yield* dispatcher.send("setup", "agent", true);
+        yield* dispatcher.send("/compact", release === "completion" ? "agent" : "user", false);
+        yield* dispatcher.end("setup", "failed", "", {
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+          startedAt: null,
+        });
+        yield* dispatcher.awaitHeld("/compact");
+        assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
+        yield* dispatcher.send("tick", "agent", true);
+        assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
+        yield* witness.send("active", "agent", true);
+        yield* witness.send("queued", "agent", false);
+        // The failed setup never produced the thread's worktree.
+        const { thread } = yield* orchestrator.getThreadProjection(dispatcherId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${dispatcherId}:worktree-missing`),
+              type: "thread.metadata-updated",
+              threadId: dispatcherId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...thread, worktreePath: null },
+            },
+          ],
+        });
+        yield* dispatcher.end(
+          "tick",
+          release === "unresolved" ? "failed" : "completed",
+          "",
+          release === "unresolved"
+            ? { workspacePreparation: { type: "worktree", baseRef: "main" }, startedAt: null }
+            : {},
+        );
+        // One listener handles every thread's completions in order, so the witness starting
+        // means the tick's completion was handled too.
+        yield* witness.end("active", "completed");
+        assert.equal(
+          yield* Queue.take(witness.startedRunIds),
+          (yield* witness.runFor("queued")).id,
+        );
+        if (release === "completion") {
+          assert.isFalse((yield* dispatcher.runFor("/compact")).queueHeld);
+          assert.equal((yield* dispatcher.runFor("/compact")).status, "starting");
+          return;
+        }
+        assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
+        const resume = orchestrator.dispatch({
           type: "queue.resume",
           commandId: CommandId.make(`${dispatcherId}:resume`),
           threadId: dispatcherId,
-        })
-        .pipe(Effect.flip);
-      assert.include(String(resume.cause), "Retry worktree setup");
-      const sendNow = yield* orchestrator
-        .dispatch({
+        });
+        const sendNow = orchestrator.dispatch({
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make(`${dispatcherId}:send-now`),
           threadId: dispatcherId,
           queuedRunId: (yield* dispatcher.runFor("/compact")).id,
           targetRunId: (yield* dispatcher.runFor("tick")).id,
-        })
-        .pipe(Effect.flip);
-      assert.include(String(sendNow.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
-    }),
+        });
+        if (release === "unresolved") {
+          assert.include(String((yield* Effect.flip(resume)).cause), "Retry worktree setup");
+          assert.include(String((yield* Effect.flip(sendNow)).cause), "Retry worktree setup");
+          assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
+        } else {
+          yield* resume;
+          assert.isFalse((yield* dispatcher.runFor("/compact")).queueHeld);
+          assert.equal((yield* dispatcher.runFor("/compact")).status, "starting");
+        }
+      }),
   );
 
   it.effect("a restart during worktree setup holds the next scheduled message until Retry", () =>
