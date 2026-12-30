@@ -216,6 +216,7 @@ export function ComposerContextSheet(props: {
   return (
     <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
       <ScrollView
+        scrollsChildToFocus={false}
         nestedScrollEnabled
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"

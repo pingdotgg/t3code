@@ -315,6 +315,7 @@ export function FileMarkdownPreview(props: {
   return (
     <View className="flex-1 bg-sheet">
       <LegendList
+        scrollsChildToFocus={false}
         renderScrollComponent={NativeScrollView}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={refreshControl}

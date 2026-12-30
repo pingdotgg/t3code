@@ -207,6 +207,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
         />
         <ScrollViewMarker style={{ flex: 1 }}>
           <ScrollView
+            scrollsChildToFocus={false}
             ref={scrollRef}
             onContentSizeChange={() => {
               if (pendingTop.current === null) return;

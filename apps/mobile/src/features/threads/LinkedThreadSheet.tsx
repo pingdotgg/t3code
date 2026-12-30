@@ -460,6 +460,7 @@ export function LinkedThreadView(props: {
       />
       <ScreenContent>
         <ScrollView
+          scrollsChildToFocus={false}
           ref={scroll}
           nestedScrollEnabled
           className="flex-1"

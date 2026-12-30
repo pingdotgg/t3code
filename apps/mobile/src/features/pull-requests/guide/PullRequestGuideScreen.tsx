@@ -153,6 +153,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
       />
       <PullRequestMarkdownRepository params={route.params} changeRequest={detail.data}>
         <ScreenScrollView
+          scrollsChildToFocus={false}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 20 }}
         >

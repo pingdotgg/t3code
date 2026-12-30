@@ -153,6 +153,7 @@ function QuestionLayout(props: {
   return (
     <View className="gap-2 pt-1">
       <Animated.ScrollView
+        scrollsChildToFocus={false}
         bounces={false}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
@@ -278,6 +279,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       style={cardAnimatedStyle}
     >
       <ScrollView
+        scrollsChildToFocus={false}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-2.5 pb-1"
