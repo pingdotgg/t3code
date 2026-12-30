@@ -647,6 +647,14 @@ reach them) recorded as thread events:
 - **Correct.** A `steer` action cancels the bubble's slice and restarts its run with
   `mode: "restart"`, carrying the correction and the bubble's findings.
 
+**The warm spare** always saves creating the thread. It saves the provider's startup only where a
+provider runs several threads in one process, such as Codex; Claude starts its process with the
+first turn.
+
+**Lists filter on the server**, not in each client, so an older client never shows a bubble either.
+A bubble's own subagents carry an ordinary kind and are hidden through their root thread. A promoted
+bubble's subagents reach a connected client on their next update.
+
 **The session log** is a small persisted file next to the ledger (`<stateDir>`), one line per
 bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds no transcript.
 
@@ -675,7 +683,7 @@ feature is "bubbles excluded until promoted".
 | Scheduled tasks                                                                   | A scheduled task aimed at a bubble promotes it automatically.                                                                                                              |
 | Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.                                       |
 | Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                                                |
-| Problem reports                                                                   | Included, marked `kind: "bubble"`.                                                                                                                                         |
+| Problem reports                                                                   | Nothing to mark: a report holds logs and crash facts, never threads.                                                                                                       |
 | `t3_thread_send` forwarding gate                                                  | Today it tests the pill message's `final` flag; in the session it is the approval check (a clear instruction or a spoken yes), and the forward still counts as the user's. |
 | Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                                               |
 | Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                                            |
