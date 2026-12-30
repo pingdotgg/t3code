@@ -3273,7 +3273,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options?: {
         readonly failedRunId?: RunId;
         readonly endedRunId?: RunId;
-        readonly queuedRunId?: RunId;
+        readonly queuedRunId?: RunId | undefined;
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
@@ -3354,12 +3354,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      // Stop ended a run whose prompt already carries this steer. Its turn decides whether the
-      // steer was delivered, so `startNextQueuedRun` waits for that and looks again.
-      const joinedRunId = storedQueuedRun.steerWhenReadyRunId;
-      if (joinedRunId !== undefined && threadDispatch.unreportedPrompts.has(joinedRunId)) {
-        return joinedRunId;
-      }
+      // Stop ended a run whose prompt carries steers. Its turn decides whether they were
+      // delivered, so `startNextQueuedRun` waits for that and looks again.
+      const undecidedRun = projection.runs.find((run) =>
+        threadDispatch.undecidedPrompts.has(run.id),
+      );
+      if (undecidedRun !== undefined) return undecidedRun.id;
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -4310,33 +4310,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
-  const unreportedPromptWaits = yield* FiberSet.make();
-  const startAfterReportedPrompt = Effect.fn("Orchestrator.startAfterReportedPrompt")(
-    function* (threadId: ThreadId, joinedRunId: RunId, userStarted: boolean) {
-      let waitingFor: RunId | undefined = joinedRunId;
-      while (waitingFor !== undefined) {
-        const reported = threadDispatch.unreportedPrompts.get(waitingFor);
-        // A provider that never reports the turn must not hold the queue for good.
-        if (reported) yield* Deferred.await(reported).pipe(Effect.timeoutOption("30 seconds"));
-        threadDispatch.unreportedPrompts.delete(waitingFor);
-        const left: boolean | RunId | undefined | void = yield* threadDispatch.withLock(
-          threadId,
-          startNextQueuedRunOnce(threadId, { userStarted }),
-        );
-        waitingFor = typeof left === "string" ? left : undefined;
-      }
-    },
-    Effect.ignore({ log: true, message: "Failed to start a steer after its prompt was reported" }),
-  );
-
+  const undecidedPromptWaits = yield* FiberSet.make();
   // A second pass starts the first run exempt from the provider failure hold.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+  const startNextQueuedRun = (
+    ...[threadId, options]: Parameters<typeof startNextQueuedRunOnce>
+  ): Effect.Effect<void, Effect.Error<ReturnType<typeof startNextQueuedRunOnce>>> =>
+    startNextQueuedRunOnce(threadId, options).pipe(
       Effect.flatMap((left) => {
-        if (left === true) return Effect.asVoid(startNextQueuedRunOnce(args[0]));
+        if (left === true) return Effect.asVoid(startNextQueuedRunOnce(threadId));
         if (typeof left !== "string") return Effect.void;
-        return startAfterReportedPrompt(args[0], left, args[1]?.userStarted === true).pipe(
-          FiberSet.run(unreportedPromptWaits),
+        const ended = threadDispatch.undecidedPrompts.get(left);
+        return (ended ? Deferred.await(ended) : Effect.void).pipe(
+          // A provider that never ends the turn must not hold the queue for good.
+          Effect.timeoutOption("30 seconds"),
+          Effect.andThen(
+            threadDispatch.withLock(
+              threadId,
+              Effect.suspend(() => {
+                threadDispatch.undecidedPrompts.delete(left);
+                // The selected run may have been delivered by the prompt it waited for.
+                return startNextQueuedRun(threadId, { ...options, queuedRunId: undefined });
+              }),
+            ),
+          ),
+          Effect.ignore({ log: true, message: "Failed to start the queue after a stopped prompt" }),
+          FiberSet.run(undecidedPromptWaits),
           Effect.asVoid,
         );
       }),
@@ -10352,7 +10350,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // Steers in a stopped prompt may come back to the queue, ahead of this message.
+    const undecidedRun =
+      command.restartContinuationOfRunId === undefined
+        ? projection.runs.find((run) => threadDispatch.undecidedPrompts.has(run.id))
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? undecidedRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -21120,7 +21124,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (
-      (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+      (command.type === "message.dispatch" &&
+        (command.steerFollowUpOfRunId !== undefined || threadDispatch.undecidedPrompts.size > 0)) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))

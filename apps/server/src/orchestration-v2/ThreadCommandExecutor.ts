@@ -10,10 +10,10 @@ export class ThreadCommandExecutor extends Context.Service<
   ThreadCommandExecutor,
   KeyedLock.KeyedLock<ThreadId> & {
     /**
-     * Runs whose accepted prompt carries queued steers the provider has not reported a turn for.
-     * Until it does, those steers still look unsent.
+     * Runs whose accepted prompt carries queued steers and whose turn has not ended. Until it
+     * does, the provider can still report that it never read them.
      */
-    readonly unreportedPrompts: Map<RunId, Deferred.Deferred<void>>;
+    readonly undecidedPrompts: Map<RunId, Deferred.Deferred<void>>;
     /**
      * One thread deletion plans and commits at a time: each decides what its deleted fork
      * sources keep for the forks still alive. A fork takes it too, as it can add to what is kept.
@@ -27,7 +27,7 @@ export const make = Effect.gen(function* () {
   const deletion = yield* Semaphore.make(1);
   return ThreadCommandExecutor.of({
     ...(yield* KeyedLock.make<ThreadId>()),
-    unreportedPrompts: new Map(),
+    undecidedPrompts: new Map(),
     withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) {

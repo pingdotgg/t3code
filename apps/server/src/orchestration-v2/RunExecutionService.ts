@@ -1600,16 +1600,16 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const promptAccepted = yield* Deferred.make<boolean>();
-        const turnReported = yield* Deferred.make<void>();
+        const turnEnded = yield* Deferred.make<void>();
         const dropsRootPrompt = (event: ProviderAdapter.ProviderAdapterEvent) =>
           event.type === "turn.terminal"
             ? event.promptDropped === true
             : event.type === "provider_turn.updated" &&
               event.providerTurn.runAttemptId === input.attempt.id &&
               event.providerTurn.promptDropped === true;
-        const reportTurn = Effect.suspend(() => {
-          threadCommands.unreportedPrompts.delete(input.run.id);
-          return Deferred.succeed(turnReported, undefined);
+        const endTurnWait = Effect.suspend(() => {
+          threadCommands.undecidedPrompts.delete(input.run.id);
+          return Deferred.succeed(turnEnded, undefined);
         });
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -2496,7 +2496,9 @@ export const layer: Layer.Layer<
           }
           if (input.onPromptDropped !== undefined && dropsRootPrompt(event)) {
             // Before the drop is stored, so a restart in between cannot forget the steers.
-            yield* threadCommands.withLock(input.run.threadId, input.onPromptDropped);
+            yield* outliveFailedWrite(
+              threadCommands.withLock(input.run.threadId, input.onPromptDropped).pipe(Effect.as(0)),
+            );
           }
           let storedEventCount = 0;
           const deliveredEvent = assistantStreaming.filter(event, now);
@@ -2529,7 +2531,6 @@ export const layer: Layer.Layer<
                 : // The provider took the prompt even when Stop settled the run first.
                   eventSink.withProviderBatch(Effect.tap(storeTurn, () => onPromptAccepted)),
             );
-            yield* reportTurn;
             storedEventCount = stored;
             if (!(yield* ownership)) {
               // Steering also supersedes an attempt. Only a recorded Stop should end its children.
@@ -2607,6 +2608,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
+            yield* endTurnWait;
             yield* launches.finish(input.attempt.id, event.status === "completed");
             yield* finalizeRootRun(
               event,
@@ -2994,7 +2996,7 @@ export const layer: Layer.Layer<
                 }),
             ),
             Effect.ensuring(endPreviewActivity),
-            Effect.ensuring(reportTurn),
+            Effect.ensuring(endTurnWait),
             Effect.ensuring(eventSubscription.close),
           );
 
@@ -3118,9 +3120,9 @@ export const layer: Layer.Layer<
               if (
                 input.onPromptAccepted !== undefined &&
                 Exit.isSuccess(exit) &&
-                !Deferred.isDoneUnsafe(turnReported)
+                !Deferred.isDoneUnsafe(turnEnded)
               ) {
-                threadCommands.unreportedPrompts.set(input.run.id, turnReported);
+                threadCommands.undecidedPrompts.set(input.run.id, turnEnded);
               }
               return Deferred.succeed(
                 promptAccepted,

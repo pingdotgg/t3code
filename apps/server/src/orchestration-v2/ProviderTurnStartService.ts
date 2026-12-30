@@ -966,19 +966,23 @@ export const layer: Layer.Layer<
         threadId,
         ["runs", "attempts", "nodes", "messages"],
         {
-          runStatuses: ["queued"],
+          runIds: [run.id, ...steers.map(({ queued }) => queued.id)],
           attemptIds: steers.flatMap(({ queued }) => queued.activeAttemptId ?? []),
           nodeIds: steers.flatMap(({ queued }) => queued.rootNodeId ?? []),
           messageIds: steers.map(({ message }) => message.id),
         },
       );
+      // A rewind discarded the prompt, and the steers wait in the queue.
+      if (runs.some(({ id, status }) => id === run.id && status === "rolled_back")) return [];
       const now = yield* DateTime.now;
       const settled = { status: "cancelled" as const, completedAt: now };
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const steer of steers) {
         const queued = runs.find(
           (candidate) =>
-            candidate.id === steer.queued.id && candidate.steerWhenReadyRunId === run.id,
+            candidate.id === steer.queued.id &&
+            candidate.status === "queued" &&
+            candidate.steerWhenReadyRunId === run.id,
         );
         const attempt = attempts.find((candidate) => candidate.id === queued?.activeAttemptId);
         const node = nodes.find((candidate) => candidate.id === queued?.rootNodeId);
@@ -1046,9 +1050,24 @@ export const layer: Layer.Layer<
         if (steers.length === 0) return;
         const { threadId, providerInstanceId } = run;
         const now = yield* DateTime.now;
-        const queueHeld = yield* projectionStore.hasRunInterruptRequest(threadId, run.id);
+        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+          runIds: steers.map(({ queued }) => queued.id),
+        });
+        const waitingRuns = (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued"],
+        })).runs.filter((waiting) => waiting.queueHeld !== true);
+        const waitingMessages = yield* projectionStore.getMessagesById(
+          threadId,
+          waitingRuns.map((waiting) => waiting.userMessageId),
+        );
+        // A message the user sent after Stop released the queue, and these go ahead of it.
+        const queueHeld =
+          (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) &&
+          ![...waitingMessages.values()].some((waiting) => waiting.createdBy === "user");
         const events: Array<OrchestrationV2DomainEvent> = [];
         for (const { queued, attempt, node, message, item } of steers) {
+          // A rewind can discard them before the late report.
+          if (!runs.some(({ id, status }) => id === queued.id && status === "cancelled")) continue;
           const waiting: typeof item = {
             ...item,
             runId: queued.id,
@@ -1076,7 +1095,7 @@ export const layer: Layer.Layer<
               occurredAt: now,
             });
         }
-        yield* eventSink.write({ events });
+        if (events.length > 0) yield* eventSink.write({ events });
       },
     );
 
