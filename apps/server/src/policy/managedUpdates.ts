@@ -19,7 +19,8 @@ export function managedUpdateMirror(document: ManagedPolicyDocument | undefined)
 /**
  * Why the managed policy refuses an update a user or maintainer asked for, or `undefined` when it
  * allows it. Background downloads follow the same limits as explicit requests.
- * Pass `targetChannel` when the caller picks the release; the desktop app gates its own channel.
+ * Pass `targetChannel` when the caller picks the release, `null` when no channel offers it; the
+ * desktop app gates its own channel.
  */
 export function managedUpdateRefusal(
   document: ManagedPolicyDocument | undefined,

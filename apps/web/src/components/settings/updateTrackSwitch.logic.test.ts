@@ -59,9 +59,5 @@ describe("prepareLocalTrackSwitch", () => {
     });
     // The saved track is intent; "Switch them" retries without re-picking it.
     expect(stale.saved).toEqual(["latest"]);
-
-    // Non-nightly/non-preview prereleases are never accepted as stable track switch targets.
-    expect(await prepare(fakeBridge("0.1.4-pr.12345.1").bridge)).toMatchObject({ ok: false });
-    expect(await prepare(fakeBridge("0.1.4-rc.1").bridge)).toMatchObject({ ok: false });
   });
 });

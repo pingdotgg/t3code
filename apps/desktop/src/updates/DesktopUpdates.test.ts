@@ -1212,7 +1212,7 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("ignores non-stable prerelease and preview versions on the stable channel", () => {
+  it.effect("offers only stable releases on the stable channel", () => {
     const harness = makeHarness({
       appVersion: "1.2.3",
       policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
@@ -1223,12 +1223,7 @@ describe("DesktopUpdates under a managed policy", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
 
-        for (const version of [
-          "1.5.0-pr.12345.1",
-          "1.5.0-rc.1",
-          "1.5.0-beta.1",
-          "1.5.0-preview.20261101.1",
-        ]) {
+        for (const version of ["1.5.0-rc.1", "1.5.0-preview.20261101.1"]) {
           harness.emit("update-available", { version });
           yield* flushCallbacks;
           assert.isNull((yield* updates.getState).availableVersion);

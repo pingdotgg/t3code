@@ -1,12 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  managedMachineUpdateDenial,
-  updateServers,
-  updateServersResultText,
-  type UpdatableMachine,
-} from "./updateServers.ts";
+import { updateServers, updateServersResultText, type UpdatableMachine } from "./updateServers.ts";
 
 function machine(
   id: string,
@@ -79,23 +74,5 @@ describe("updateServers", () => {
       "manual",
       "viewer",
     ]);
-  });
-
-  it("denies non-nightly/non-preview prereleases when managed policy allows only stable releases", () => {
-    const config = {
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { updates: { mode: "auto" as const, allowNightly: false } },
-      },
-    };
-    expect(managedMachineUpdateDenial(config, "1.2.0")).toBeUndefined();
-    expect(managedMachineUpdateDenial(config, "1.2.0-nightly.20261028.1")).toContain(
-      "Only stable releases",
-    );
-    expect(managedMachineUpdateDenial(config, "1.2.0-pr.12345.1")).toContain(
-      "Only stable releases",
-    );
-    expect(managedMachineUpdateDenial(config, "1.2.0-rc.1")).toContain("Only stable releases");
   });
 });

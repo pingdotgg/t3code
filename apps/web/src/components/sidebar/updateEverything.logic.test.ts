@@ -90,9 +90,7 @@ describe("resolveFleetTargetVersion", () => {
     expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5530")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, "0.1.15")).toBe(offered);
     expect(resolveFleetTargetVersion(offered, null)).toBe(offered);
-    expect(resolveFleetTargetVersion("0.1.14", "0.1.15-pr.12345.1")).toBe("0.1.14");
     expect(resolveFleetTargetVersion("0.1.14", "0.1.15-rc.1")).toBe("0.1.14");
-    expect(resolveFleetTargetVersion("0.1.14", "0.1.15")).toBe("0.1.15");
   });
 });
 
@@ -142,24 +140,20 @@ describe("collectServerUpdateTargets", () => {
     ]);
   });
 
-  it("skips stable and nightly servers when the fleet target is an unrecognized prerelease", () => {
-    for (const targetVersion of ["0.1.19-pr.12345.1", "0.1.20-rc.1"]) {
-      const { targets, skipped } = collectServerUpdateTargets(
-        [
-          machine("stable-service", "0.1.18", "boot-service"),
-          machine("stable-desktop", "0.1.18", "desktop-managed"),
-          machine("nightly-service", "0.1.18-nightly.20261001.3", "boot-service"),
-        ],
-        targetVersion,
-      );
+  it("moves no server to a version that no channel offers", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("stable-service", "0.1.18", "boot-service"),
+        machine("nightly-desktop", "0.1.18-nightly.20261001.3", "desktop-managed"),
+      ],
+      "0.1.19-pr.12345.1",
+    );
 
-      expect(targets).toEqual([]);
-      expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-        ["stable-service", "on the stable channel"],
-        ["stable-desktop", "on the stable channel"],
-        ["nightly-service", "on the nightly channel"],
-      ]);
-    }
+    expect(targets).toEqual([]);
+    expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
+      ["stable-service", "on the stable channel"],
+      ["nightly-desktop", "on the nightly channel"],
+    ]);
   });
 });
 

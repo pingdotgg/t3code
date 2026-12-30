@@ -129,10 +129,13 @@ export function collectServerUpdateTargets(
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);
     // A desktop app installs its own track's newest release. Nightly builds run ahead of Stable, so a
-    // Nightly host behind a Stable target has something newer; a Stable host may not.
+    // Nightly host behind a Stable target has something newer; a Stable host may not. A target no
+    // channel offers, such as a pull request build, says nothing about what either track has.
     if (
       serverChannel !== targetChannel &&
-      (selfUpdate !== "desktop-managed" || serverChannel === "stable")
+      (targetChannel === undefined ||
+        selfUpdate !== "desktop-managed" ||
+        serverChannel === "stable")
     ) {
       skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
       continue;

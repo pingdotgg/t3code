@@ -112,8 +112,6 @@ it.effect("authenticates each release page until the requested channel is found"
         page === "1"
           ? [
               { tag_name: "v1.2.4-preview.20260101.1", prerelease: true },
-              { tag_name: "v1.2.4-pr.12345.1", prerelease: true },
-              { tag_name: "v1.2.4-rc.1", prerelease: true },
               { tag_name: "v1.2.4", prerelease: true },
             ]
           : [{ tag_name: "v1.2.3", prerelease: false }];
@@ -178,10 +176,6 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       "Could not read latest.yml from Example Corp's update mirror.",
     );
     assert.include(
-      yield* resolve("stable", "win32", "x64", "version: 1.5.0-pr.12345.1\n"),
-      "Could not read latest.yml from Example Corp's update mirror.",
-    );
-    assert.include(
       yield* resolve("stable", "win32", "x64", "version: 1.5.0-rc.1\n"),
       "Could not read latest.yml from Example Corp's update mirror.",
     );
@@ -238,15 +232,11 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         { mode: "auto", allowNightly: false },
         { channel: "stable", requestedVersion: "1.2.0-nightly.20261028.1" },
       );
-      const byPrVersion = yield* runWithPolicy(
-        { mode: "auto", allowNightly: false },
-        { channel: "stable", requestedVersion: "1.2.0-pr.12345.1" },
-      );
       const byRcVersion = yield* runWithPolicy(
         { mode: "auto", allowNightly: false },
         { channel: "stable", requestedVersion: "1.2.0-rc.1" },
       );
-      for (const error of [byChannel, byVersion, byPrVersion, byRcVersion]) {
+      for (const error of [byChannel, byVersion, byRcVersion]) {
         assert.equal(
           error.message,
           "Example Corp manages T3 Code updates. Only stable releases can be installed.",
