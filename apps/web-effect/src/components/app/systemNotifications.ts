@@ -1,10 +1,18 @@
 import { isWindowsPlatform } from "@t3tools/client-runtime/state/projects";
 import type { NotificationMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopThreadNotification,
+  DesktopThreadNotificationTarget,
+} from "@t3tools/contracts/ipc";
 import { desktopBridge } from "../../lib/desktop.ts";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
@@ -86,13 +94,15 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     }
   }
 
-  const pending = new Map<string, Notification>();
+  /** A shown notification; on Windows desktop it lives in the main process, with its `nativeId`. */
+  type PendingNotification = Pick<Notification, "close"> & { readonly nativeId?: string };
+  const pending = new Map<string, PendingNotification>();
   /** The shown notifications the badge still counts; on macOS focus clears it, not them. */
   const badged = new Set<string>();
   const macDesktop = bridge?.getClientPlatform() === "darwin";
   let notificationSequence = 0;
 
-  function forgetNotification(tag: string, notification: Notification) {
+  function forgetNotification(tag: string, notification: PendingNotification) {
     if (pending.get(tag) !== notification) return;
     pending.delete(tag);
     if (badged.delete(tag)) setNotificationBadge(badged.size);
@@ -142,6 +152,25 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
   /** Whether the page is out of view, where a toast would go unseen. */
   const pageInBackground = () => document.visibilityState !== "visible" || !document.hasFocus();
 
+  // Electron on Windows drops clicks on a web notification that timed out, so the desktop shows
+  // thread notifications itself there, and says when one is clicked.
+  const native = bridge?.getClientPlatform() === "win32" ? bridge.threadNotifications : undefined;
+  const activationListeners = new Set<
+    (target: Omit<DesktopThreadNotificationTarget, "id">) => void
+  >();
+  const activate = (target: Omit<DesktopThreadNotificationTarget, "id">) => {
+    for (const listener of activationListeners) listener(target);
+  };
+  const track = (tag: string, notification: PendingNotification) => {
+    pending.get(tag)?.close();
+    pending.set(tag, notification);
+    badged.add(tag);
+  };
+  const nativeHandle = (nativeId: string): PendingNotification => ({
+    nativeId,
+    close: () => void native?.close(nativeId).catch(() => undefined),
+  });
+
   /**
    * Shows a browser notification while the page is in the background and permission is granted;
    * `onClick` runs when the user clicks it. Returns false when nothing was shown. A new one for
@@ -151,17 +180,85 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     readonly title: string;
     readonly body: string;
     readonly tag: string;
+    readonly thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+    readonly sideChatOf?: ThreadId | undefined;
     /** Keeps the toast up until clicked, where Windows would move it unclickable into its center. */
     readonly sticky: boolean;
     readonly onClick: () => void;
     readonly onClose: () => void;
+  }): "shown" | "native" | "none" {
+    if (!pageInBackground()) return "none";
+    if (native === undefined) return showBrowserNotification(input) ? "shown" : "none";
+    const shown: DesktopThreadNotification = {
+      id: SecureRandom.uuidV4Unsafe(),
+      environmentId: input.thread.environmentId,
+      threadId: input.thread.threadId,
+      sideChatParentId: input.sideChatOf ?? null,
+      visitedAtMs: null,
+      completion: input.sticky,
+      tag: input.tag,
+      title: input.title.slice(0, 128),
+      body: input.body.slice(0, 1024),
+    };
+    track(input.tag, nativeHandle(shown.id));
+    setNotificationBadge(badged.size);
+    void native
+      .show(shown)
+      .then((accepted) => {
+        if (!accepted) fallback(shown);
+      })
+      .catch(() => fallback(shown));
+    return "native";
+  }
+
+  /** A native notification Windows could not show becomes a browser one, if it is still due. */
+  function fallback(shown: DesktopThreadNotification) {
+    const current = pending.get(shown.tag);
+    if (current?.nativeId !== shown.id) return;
+    forgetNotification(shown.tag, current);
+    const target = {
+      environmentId: shown.environmentId,
+      threadId: shown.threadId,
+      sideChatParentId: shown.sideChatParentId,
+    };
+    showBrowserNotification({
+      title: shown.title,
+      body: shown.body,
+      tag: shown.tag,
+      sticky: shown.completion,
+      onClick: () => activate(target),
+      onClose: () => {},
+    });
+  }
+
+  const stopNativeEvents = native?.onEvent((event) => {
+    if (event.type === "failed") return fallback(event.notification);
+    if (event.type === "restore") {
+      // Shown before this page loaded; opening or reading their threads closes them as usual.
+      for (const input of event.notifications) {
+        if (!pending.has(input.tag)) track(input.tag, nativeHandle(input.id));
+      }
+      setNotificationBadge(badged.size);
+      return;
+    }
+    const { id, ...target } = event.target;
+    const tag = threadNotificationTag(target.environmentId, target.threadId);
+    const current = pending.get(tag);
+    if (current?.nativeId === id) forgetNotification(tag, current);
+    void bridge?.revealWindow().catch(() => undefined);
+    activate(target);
+  });
+  void native?.setReady(true).catch(() => undefined);
+
+  function showBrowserNotification(input: {
+    readonly title: string;
+    readonly body: string;
+    readonly tag: string;
+    readonly sticky: boolean;
+    readonly onClick: () => void;
+    readonly onClose: () => void;
   }): boolean {
-    if (
-      !pageInBackground() ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
-    )
-      return false;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
     const windows = isWindowsPlatform(navigator.platform);
     try {
       const notification = new Notification(input.title, {
@@ -173,9 +270,7 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
         silent: true,
         requireInteraction: input.sticky && windows,
       });
-      pending.get(input.tag)?.close();
-      pending.set(input.tag, notification);
-      badged.add(input.tag);
+      track(input.tag, notification);
       setNotificationBadge(badged.size);
       notification.addEventListener("click", () => {
         notification.close();
@@ -252,6 +347,23 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
 
   return {
     clearPending: Effect.sync(clearPendingNotifications),
+    /** Stops hearing the desktop's notifications, as the page goes. */
+    release: Effect.sync(() => {
+      stopNativeEvents?.();
+      void native?.setReady(false).catch(() => undefined);
+    }),
+    /** Windows desktop notifications clicked, also ones shown before this page loaded. */
+    activations: Stream.callback<Omit<DesktopThreadNotificationTarget, "id">>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = (target: Omit<DesktopThreadNotificationTarget, "id">) =>
+            Queue.offerUnsafe(queue, target);
+          activationListeners.add(listener);
+          return listener;
+        }),
+        (listener) => Effect.sync(() => activationListeners.delete(listener)),
+      ),
+    ),
     clearOnFocus: Effect.sync(clearOnFocus),
     closeThread: (tag: string, reason: Parameters<typeof closeThreadNotification>[1]) =>
       Effect.sync(() => closeThreadNotification(tag, reason)),
@@ -274,7 +386,7 @@ export class SystemNotifications extends Context.Service<
     SystemNotifications,
     Effect.acquireRelease(
       Effect.sync(() => makeSystemNotifications()),
-      (service) => service.clearPending,
+      (service) => Effect.andThen(service.clearPending, service.release),
     ),
   );
 }

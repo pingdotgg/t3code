@@ -294,6 +294,8 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
               title,
               body,
               tag: threadNotificationTag(thread.environmentId, thread.threadId),
+              thread,
+              sideChatOf,
               // Windows drops clicks after a toast moves into Notification Center.
               sticky: kind === "completion",
               onClick: () =>
@@ -307,7 +309,8 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
                 ),
               onClose: () => resume(Effect.succeed(Component.noop)),
             });
-            if (!shown) resume(Effect.succeed(Component.noop));
+            // A Windows desktop notification's click arrives through `activations`.
+            if (shown !== "shown") resume(Effect.succeed(Component.noop));
           }),
     ),
   );
@@ -607,6 +610,23 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           ),
         ),
       ),
+    // A Windows desktop notification opens its thread, also one shown before this page loaded.
+    isElectron &&
+      Subscription.make(
+        "native-activations",
+        Stream.unwrap(
+          Effect.map(SystemNotifications, (notifications) =>
+            notifications.activations.pipe(
+              Stream.map(({ environmentId, threadId, sideChatParentId }) =>
+                ThreadNotificationsMessage.ClickedSystemNotification({
+                  thread: { environmentId, threadId },
+                  ...(sideChatParentId === null ? {} : { sideChatOf: sideChatParentId }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
     // Electron's autoplay policy needs no gesture, so sound is ready from the start.
     isElectron &&
       hasNotificationSound(props.notificationMode) &&
@@ -632,6 +652,6 @@ export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
       CloseThreadNotification.layer,
       CheckPageInView.layer,
       ShowSystemNotification.layer,
-    ).pipe(Layer.provide(SystemNotifications.layer)),
+    ).pipe(Layer.provideMerge(SystemNotifications.layer)),
   ),
 );

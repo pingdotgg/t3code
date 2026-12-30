@@ -1,8 +1,15 @@
-import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopThreadNotification,
+  DesktopThreadNotificationEvent,
+} from "@t3tools/contracts/ipc";
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 
-import { makeSystemNotifications } from "./systemNotifications.ts";
+import { makeSystemNotifications, threadNotificationTag } from "./systemNotifications.ts";
 
 class TestNotification extends EventTarget {
   static permission = "granted";
@@ -45,11 +52,13 @@ const show = (
   notifications: ReturnType<typeof makeSystemNotifications>,
   tag: string,
   onClick = () => {},
+  threadId = tag,
 ) =>
   notifications.show({
     title: "Approval needed",
     body: "thread",
     tag,
+    thread: { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make(threadId) },
     sticky: false,
     onClick,
     onClose: () => {},
@@ -61,7 +70,10 @@ it.effect(
     Effect.gen(function* () {
       const { notifications, badges } = macDesktop();
       let clicked = 0;
-      assert.isTrue(show(notifications, "one", () => (clicked += 1)));
+      assert.strictEqual(
+        show(notifications, "one", () => (clicked += 1)),
+        "shown",
+      );
       const first = TestNotification.sent[0]!;
       yield* notifications.clearOnFocus;
       assert.strictEqual(badges.at(-1), 0);
@@ -92,5 +104,96 @@ it.effect(
       assert.strictEqual(replacement.closed, 0);
       yield* notifications.closeThread("two", { _tag: "opened" });
       assert.strictEqual(replacement.closed, 1);
+    }),
+);
+
+it.effect(
+  "on Windows the desktop shows thread notifications, falls back to the browser's, and opens a clicked one's thread, as apps/web (#64944)",
+  () =>
+    Effect.gen(function* () {
+      const badges: Array<number> = [];
+      const shown: Array<DesktopThreadNotification> = [];
+      const closed: Array<string> = [];
+      let accept = true;
+      let lastShow = Promise.resolve(true);
+      let emit: (event: DesktopThreadNotificationEvent) => void = () => {};
+      const bridge = {
+        getClientPlatform: () => "win32",
+        setNotificationBadge: async ({ count }: { count: number }) => void badges.push(count),
+        revealWindow: async () => {},
+        threadNotifications: {
+          show: (notification: DesktopThreadNotification) => {
+            shown.push(notification);
+            lastShow = Promise.resolve(accept);
+            return lastShow;
+          },
+          close: async (id: string) => void closed.push(id),
+          setReady: async () => {},
+          onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => {
+            emit = listener;
+            return () => {};
+          },
+        },
+      } as unknown as DesktopBridge;
+      vi.stubGlobal("Notification", TestNotification);
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      const notifications = makeSystemNotifications(bridge);
+      const opened = yield* notifications.activations.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Effect.yieldNow;
+
+      const tag = threadNotificationTag("env-1", "one");
+      assert.strictEqual(show(notifications, tag, undefined, "one"), "native");
+      // The desktop's answer settles first, as the page waits on it before anything else.
+      yield* Effect.promise(() => lastShow.then(() => undefined));
+      assert.lengthOf(TestNotification.sent, 0);
+      assert.deepInclude(shown[0], {
+        tag,
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("one"),
+      });
+      assert.strictEqual(badges.at(-1), 1);
+      emit({
+        type: "activated",
+        target: {
+          id: shown[0]!.id,
+          environmentId: shown[0]!.environmentId,
+          threadId: shown[0]!.threadId,
+          sideChatParentId: null,
+        },
+      });
+      assert.strictEqual(badges.at(-1), 0);
+
+      // One Windows refuses shows in the browser instead, and its click opens the thread too.
+      accept = false;
+      const other = threadNotificationTag("env-1", "two");
+      show(notifications, other, undefined, "two");
+      yield* Effect.promise(() => lastShow.then(() => undefined));
+      assert.lengthOf(TestNotification.sent, 1);
+      TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+      assert.deepStrictEqual(
+        (yield* Fiber.join(opened)).map((target) => target.threadId),
+        ["one", "two"],
+      );
+
+      // Ones shown before this page loaded count on the badge, and close with their thread.
+      emit({
+        type: "restore",
+        notifications: [
+          {
+            id: "native-old",
+            tag: other,
+            environmentId: EnvironmentId.make("env-1"),
+            threadId: ThreadId.make("two"),
+            visitedAtMs: null,
+          },
+        ],
+      });
+      assert.strictEqual(badges.at(-1), 1);
+      yield* notifications.closeThread(other, { _tag: "opened" });
+      assert.include(closed, "native-old");
     }),
 );
