@@ -20,11 +20,14 @@ export interface ApprovalRecord {
   readonly approval: TandemApproval;
   /** Every version so far, the current one last. */
   readonly versions: ReadonlyArray<Step>;
-  /** A yes that rests on words that can still change, up to and without word `words`. */
+  /** An instruction on words that can still change, up to and without word `words`, or a yes in a
+   * sentence that goes on. */
   readonly held?: {
     readonly via: TandemApprovalVia;
     readonly version: number;
     readonly words: number;
+    /** For a yes: how far the model had read when it last meant it. */
+    readonly read: number;
     readonly said: number;
     readonly by?: By;
   };
@@ -272,6 +275,8 @@ export interface Grounds {
   readonly seen?: (approvalId: string) => number | undefined;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
+  /** For a yes: how far the model has read. */
+  readonly read?: number | undefined;
   /** They were rewritten since, so it was none. */
   readonly stale?: boolean | undefined;
 }
@@ -280,7 +285,7 @@ export interface Grounds {
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by: quoted, seen, unsettled: words, stale = false }: Grounds,
+  { said, by: quoted, seen, unsettled: words, read = words, stale = false }: Grounds,
   step?: Step,
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
@@ -289,7 +294,9 @@ export const approve = (
     via === "spoken-yes"
       ? asking(records)
       : records.findLast((one) => isPending(one) && (step === undefined || isFor(step)(one)));
-  if (record === undefined || record.held !== undefined) return { records, told: undefined };
+  if (record === undefined || record.held?.via === "instruction") {
+    return { records, told: undefined };
+  }
   if (stale) {
     return {
       records: via === "instruction" ? records.filter((one) => one !== record) : records,
@@ -298,10 +305,12 @@ export const approve = (
   }
   const { id, version: current } = record.approval;
   const version = via === "instruction" ? current : (seen?.(id) ?? current);
-  if (words === undefined) return count(records, record, via, version, { said, by });
+  if (words === undefined || read === undefined) {
+    return count(records, record, via, version, { said, by });
+  }
   return {
     records: records.map((one) =>
-      one === record ? { ...record, held: { via, version, words, said, by } } : one,
+      one === record ? { ...record, held: { via, version, words, read, said, by } } : one,
     ),
     told: undefined,
   };
@@ -311,19 +320,27 @@ export const approve = (
 const dropped = ({ held, ...asked }: ApprovalRecord): Records =>
   held?.via === "instruction" ? [] : [asked];
 
-/** Nobody could read how the user went on, so an instruction still being heard is theirs to confirm. */
+/** Nobody could read how the user went on, so what they were still saying is theirs to confirm. */
 export const unreadable = (records: Records): Records =>
-  records.map((record) => {
-    if (record.held?.via !== "instruction") return record;
-    const { held: _, ...asked } = record;
-    return asked;
-  });
+  records.map(({ held: _, ...asked }) => asked);
 
 /** The words from here on changed, and an approval that rested on one of them was none. */
 export const rewritten = (records: Records, from: number): Records =>
-  records.some(({ held }) => held !== undefined && held.words > from)
+  records.some(({ held }) => held !== undefined && held.read > from)
+    ? records.flatMap((record): Records => {
+        const { held } = record;
+        if (held === undefined || held.read <= from) return [record];
+        return held.words > from
+          ? dropped(record)
+          : [{ ...record, held: { ...held, read: Math.min(held.read, from) } }];
+      })
+    : records;
+
+/** The model read on this far, so a yes that waits for the end counts only if it gives it again. */
+export const takeYesBack = (records: Records, read: number): Records =>
+  records.some(({ held }) => held?.via === "spoken-yes" && held.read <= read)
     ? records.flatMap((record) =>
-        record.held !== undefined && record.held.words > from ? dropped(record) : [record],
+        record.held?.via === "spoken-yes" && record.held.read <= read ? dropped(record) : [record],
       )
     : records;
 
@@ -334,22 +351,28 @@ export interface Hearing {
   readonly readTo?: number | undefined;
   /** No more words are coming, so whatever has not settled is dropped. */
   readonly over?: boolean;
+  /** Where the sentence with a word ends. */
+  readonly endOf: (word: number) => number | "open" | "lost";
 }
 
 /** The words moved on. */
-export const settle = (records: Records, { settled, readTo, over = false }: Hearing): Approved => {
+export const settle = (
+  records: Records,
+  { settled, readTo, over = false, endOf }: Hearing,
+): Approved => {
   let next = records;
   const told: Array<string> = [];
   for (const record of records) {
     if (record.held === undefined) continue;
-    const { via, version, words } = record.held;
+    const { via, version, words, read } = record.held;
+    const end = via === "spoken-yes" ? endOf(words - 1) : undefined;
     // More may belong to an instruction, until the model read on and left it as it was.
-    const whole = via === "spoken-yes" || readTo === undefined || readTo > words;
-    if (settled >= words && whole) {
+    const whole = end !== undefined || readTo === undefined || readTo > words;
+    if (typeof end === "number" ? end <= read : end === undefined && settled >= words && whole) {
       const counted = count(next, record, via, version, record.held);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
-    } else if (over) {
+    } else if (over || end === "lost") {
       // Nobody will read the rest of an instruction, so it is the user's to confirm.
       const { held: _, ...asked } = record;
       next = next.flatMap((one) => (one !== record ? [one] : whole ? dropped(record) : [asked]));
