@@ -88,8 +88,8 @@ Builds from before the three levels ignore the saved setting. Use `T3CODE_TELEME
 These go to a different place than usage events.
 
 - **T3 Connect connection diagnostics.** At Minimal and Full, the server, desktop and web apps send connection traces to the T3 Connect relay, which stores them in Axiom. They contain step timings, request paths, environment and thread IDs, error types, an app session ID, and the app version. They leave out addresses, logs, error messages, and stack frames. Off, the server environment variables above, or `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED` stop them. Traces that are waiting to be sent when you choose Off are dropped.
-- **Mobile crash reports and connection traces.** The mobile app sends crash and error reports and its own connection traces through the T3 Connect relay to Axiom. Crash reports contain the error message, the stack trace, session and install IDs, app and device details, and startup and screen timing. **Send crash reports** and **Send connection traces** in **Settings → About T3 Code → Diagnostics** turn them off. A computer's telemetry level does not change them.
-- **On-device crash details.** The phone can keep raw crash details, including error messages, on the device. **Copy crash report** in **Settings → About T3 Code → Diagnostics** copies them for you to share. Read the report before you share it.
+- **Mobile crash reports and connection traces.** The mobile app sends crash and error reports and its own connection traces through the T3 Connect relay to Axiom. Crash reports contain the error message, the stack trace, session and install IDs, app and device details, and startup and screen timing. **Send crash reports** and **Send connection traces** in **Settings → About → Diagnostics** turn them off. A computer's telemetry level does not change them.
+- **On-device crash details.** The phone can keep raw crash details, including error messages, on the device. **Copy crash report** in **Settings → About → Diagnostics** copies them for you to share. Read the report before you share it.
 
 ## Where data goes and how long we keep it
 
