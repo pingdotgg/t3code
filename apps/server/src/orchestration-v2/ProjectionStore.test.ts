@@ -63,7 +63,7 @@ import {
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
-  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  inlineWorkItemLimit,
   THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -4835,7 +4835,7 @@ it.effect("a fork reads older local history without indexing its parent", () =>
         RunId.make(`run:fork-local-older:${turn}`),
         turn,
         // The first turn holds more work than stays inline, so it folds into a group.
-        turn === 0 ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT + 10 : 0,
+        turn === 0 ? inlineWorkItemLimit("turn") + 10 : 0,
       );
 
     const window = yield* store.getThreadSnapshotWindow(forkId, {
@@ -13728,8 +13728,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isUndefined(legacyAnchor!.item.deferredWork!.deferredTurn);
         assert.isUndefined(decodeThreadHistoryCursor(legacyAnchor!.item.deferredWork!.cursor).dt);
 
-        // Opt-in deferWork="turn" folds intermediate replies and mid-turn checkpoints, while
-        // keeping latest-run and workflow subagent turn items inline.
+        // Completed turns fold intermediate replies, ordinary subagent cards, and checkpoints.
         const v2Window = yield* store.getThreadSnapshotWindow(threadId, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
@@ -13740,8 +13739,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isFalse(v2ItemIds.has(String(run1.midItem1)));
         assert.isFalse(v2ItemIds.has(String(run1.midItem2)));
-        assert.isTrue(v2ItemIds.has(String(run1.subagentItem1)));
-        assert.isTrue(v2ItemIds.has(String(run1.subagentItem2)));
+        assert.isFalse(v2ItemIds.has(String(run1.subagentItem1)));
+        assert.isFalse(v2ItemIds.has(String(run1.subagentItem2)));
         assert.isTrue(v2ItemIds.has(String(run1.workflowSubagentItem)));
         assert.isFalse(v2ItemIds.has(String(run1.checkpointItemId)));
         assert.isTrue(v2ItemIds.has(String(run1.preSteerItem)));
@@ -13866,8 +13865,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const afterFollowupItemIds = new Set(
           afterFollowup.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
         );
-        // Once run1 is no longer the latest started run, its non-workflow completed subagent
-        // turn items defer while workflow subagent turn items stay visible inline.
+        // The same cards remain deferred after a follow-up.
         assert.isFalse(afterFollowupItemIds.has(String(run1.subagentItem1)));
         assert.isFalse(afterFollowupItemIds.has(String(run1.subagentItem2)));
         assert.isTrue(afterFollowupItemIds.has(String(run1.workflowSubagentItem)));
@@ -14928,7 +14926,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* createCompletedRun(indexThread, runSel, nodeSel, promptSel, 2);
         yield* addUserPrompt(indexThread, runSel, nodeSel, promptSel, ord++, "Selected run");
         const selAnchorOrd = ord;
-        for (let i = 0; i < THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT; i += 1) {
+        for (let i = 0; i < inlineWorkItemLimit("turn"); i += 1) {
           yield* addWork(indexThread, runSel, nodeSel, ord++);
         }
         const selIntermediate = yield* addAssistant(

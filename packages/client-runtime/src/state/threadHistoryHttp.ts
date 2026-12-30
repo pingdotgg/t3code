@@ -37,6 +37,7 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       dedupeBodies: "1",
       compactIds: "1",
       compactItemBodies: "1",
+      compactRows: "1" as const,
       ...(input.view === undefined
         ? { deferWork: "1", ...(input.deferTurns === false ? {} : { deferTurns: "1" }) }
         : {}),

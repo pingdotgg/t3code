@@ -153,7 +153,7 @@ describe("HTTP compression and SSE stream delivery", () => {
   );
 
   it.effect(
-    "keeps SSE no-transform so relays and proxies cannot buffer it and flushes events before EOF",
+    "compresses SSE at the origin while preserving no-transform and flushing before EOF",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -165,7 +165,7 @@ describe("HTTP compression and SSE stream delivery", () => {
             HttpRouter.add(
               "GET",
               "/events",
-              Effect.sync(() => eventStreamResponse(Stream.fromQueue(events), encodeEvent)),
+              eventStreamResponse(Stream.fromQueue(events), encodeEvent),
             ),
             ServerHttp.layerHttpCompression,
           ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
@@ -198,12 +198,14 @@ describe("HTTP compression and SSE stream delivery", () => {
             catch: (cause) => new HttpCompressionTestError({ cause }),
           });
           expect(response.statusCode).toBe(200);
-          expect(response.headers["content-encoding"]).toBeUndefined();
+          expect(response.headers["content-encoding"]).toBe("zstd");
           expect(response.headers["cache-control"]).toBe("no-store, no-transform");
           expect(response.headers["x-accel-buffering"]).toBe("no");
 
           let buffer = "";
-          response.on("data", (chunk: Buffer) => {
+          const decompressor = decompressStreamFor("zstd");
+          response.pipe(decompressor);
+          decompressor.on("data", (chunk: Buffer) => {
             buffer += chunk.toString("utf8");
             for (;;) {
               const delimiter = buffer.indexOf("\n\n");
@@ -215,7 +217,7 @@ describe("HTTP compression and SSE stream delivery", () => {
               }
             }
           });
-          response.once("end", () => {
+          decompressor.once("end", () => {
             Queue.endUnsafe(receivedFrames);
           });
 

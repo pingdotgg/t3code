@@ -21,6 +21,7 @@ import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
   type DetachedPrompt,
+  type ThreadHistoryPagePolicy,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
@@ -97,12 +98,14 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
   readonly detachedPrompt?: DetachedPrompt | undefined;
+  readonly policy?: ThreadHistoryPagePolicy | undefined;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
     detachedPrompt: input.detachedPrompt,
+    policy: input.policy,
   });
   return {
     kind: "snapshot",

@@ -31,7 +31,14 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   trimUnmatchedTurn: true,
 } as const;
 
-export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
+export const COLD_THREAD_HISTORY_POLICY = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxUserTurns: 1,
+  maxItems: 16,
+} as const;
+
+const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
+const THREAD_HISTORY_INLINE_TURN_ITEM_LIMIT = 24;
 
 /**
  * Folding reads every item of a run. A run past this size stays unfolded, like a live or stopped
@@ -89,6 +96,12 @@ export type ThreadHistoryPagePolicy = {
 };
 
 export type DeferredWorkMode = "work" | "turn";
+
+export function inlineWorkItemLimit(mode: DeferredWorkMode | undefined): number {
+  return mode === "turn"
+    ? THREAD_HISTORY_INLINE_TURN_ITEM_LIMIT
+    : THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+}
 
 export function normalizeDeferredWorkMode(
   deferWork: boolean | DeferredWorkMode | undefined,
@@ -560,7 +573,7 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
 }): ReadonlyArray<TurnFoldCandidateRun> {
   const cursorEnd = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
   if (cursorEnd <= 0) return [];
-  const inlineLimit = input.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const inlineLimit = input.inlineLimit ?? inlineWorkItemLimit("turn");
   const blocked = blockedTurnFoldRunIds(input.items, input.unfoldedRunIds);
   const segments = new Map<string, number>();
   const groups = new Map<
@@ -673,7 +686,6 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   options?: {
     readonly inlineLimit?: number | undefined;
     readonly mode?: DeferredWorkMode | undefined;
-    readonly latestStartedRunId?: string | null | undefined;
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
     readonly unfoldedRunIds?: ReadonlySet<string> | undefined;
@@ -681,9 +693,8 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly onUnreadWorkRow?: ((row: Row) => void) | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
-  const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const inlineLimit = options?.inlineLimit ?? inlineWorkItemLimit(options?.mode);
   const mode = options?.mode ?? "work";
-  const latestStartedRunId = options?.latestStartedRunId ?? null;
   const subagentMode = options?.subagentMode ?? "normal";
   const blocked = blockedTurnFoldRunIds(items, options?.unfoldedRunIds);
   const runInfoByKey =
@@ -728,8 +739,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
                 ? item.isWorkflowSubagent !== true
                 : !runInfo.hasLiveSubagent &&
                   isTerminalSubagentStatus(item.status) &&
-                  item.isWorkflowSubagent !== true &&
-                  (latestStartedRunId === null || item.runId !== latestStartedRunId);
+                  item.isWorkflowSubagent !== true;
         } else if (item.type === "checkpoint") {
           eligible = runInfo.hasTerminalAssistant;
         }
@@ -763,17 +773,15 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
 
 export function deferWorkHistoryRows<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
-  inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  inlineLimit?: number,
   retainEntryId?: string,
   mode: DeferredWorkMode = "work",
-  latestStartedRunId?: string | null,
   turnFoldRunKeys?: ReadonlySet<string>,
   unfoldedRunIds?: ReadonlySet<string>,
 ): Row[] {
   const groups = planDeferredWorkGroups(items, {
     inlineLimit,
     mode,
-    latestStartedRunId,
     turnFoldRunKeys,
     unfoldedRunIds,
   });

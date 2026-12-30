@@ -115,7 +115,7 @@ const streamRoute = HttpRouter.add(
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
-      eventStreamResponse(
+      yield* eventStreamResponse(
         items.value.pipe(
           // A failed read closes the response; the linking environment reports it and reconnects.
           Stream.catchCause(() => Stream.empty),

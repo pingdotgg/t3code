@@ -175,7 +175,7 @@ import {
   selectHistoryPageFromCursor,
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
-  THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  inlineWorkItemLimit,
   THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS,
   THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -3338,15 +3338,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ) THEN 1 ELSE 0 END
     `;
 
-    const readLatestStartedRunId = (threadId: ThreadId) =>
-      sql<{ readonly run_id: string }>`
-        SELECT run_id FROM orchestration_v2_projection_runs
-        WHERE thread_id = ${threadId}
-          AND status <> 'rolled_back'
-          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-        ORDER BY ordinal DESC LIMIT 1
-      `.pipe(Effect.map((rows) => rows[0]?.run_id ?? null));
-
     const TURN_FOLD_LONG_TEXT_SENTINEL = "x".repeat(TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS);
     const boundAssistantFoldTextSql = (rawExpr: Statement.Fragment) => sql`
       CASE
@@ -4697,6 +4688,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
+      const inlineLimit = inlineWorkItemLimit(deferWorkMode);
       const foldableSize = (runId: Statement.Fragment) =>
         sql`${runId} NOT IN (${oversizedRuns(sql`${threadId}`)})`;
       const runCanFold = (runId: Statement.Fragment) => sql`(
@@ -4711,7 +4703,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const shortRun = (runId: Statement.Fragment) => sql`EXISTS (
         SELECT 1 FROM orchestration_v2_projection_turn_item_counts AS counts
         WHERE counts.thread_id = ${threadId} AND counts.run_key = ${runId}
-          AND counts.item_count <= ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+          AND counts.item_count <= ${inlineLimit}
       )`;
       const eligibleItems = (index = sql``, indexPredicate = sql`1`) => sql`
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -4895,7 +4887,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   -- Each fold fits in one run. If we hit the count limit, a large run may be unseen.
                   CASE WHEN run_count > ${THREAD_HISTORY_PAGE_POLICY.maxTurnItems} THEN 1 ELSE EXISTS (
                     SELECT 1 FROM run_sizes WHERE run_key <> ''
-                      AND item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+                      AND item_count > ${inlineLimit}
                       AND ${runCanFold(sql`run_sizes.run_key`)}
                   ) END AS can_fold
                 FROM boundary CROSS JOIN totals
@@ -5009,7 +5001,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         ? sql`run_id NOT IN (
                             SELECT run_key FROM orchestration_v2_projection_turn_item_counts AS counts
                             WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
-                              AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+                              AND counts.item_count > ${inlineLimit}
                               AND ${runCanFold(sql`counts.run_key`)}
                           )`
                         : sql`${shortRun(sql`eligible_scan.run_id`)}
@@ -5078,7 +5070,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT counts.run_key AS run_id
             FROM orchestration_v2_projection_turn_item_counts AS counts
             WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
-              AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+              AND counts.item_count > ${inlineLimit}
               AND counts.item_count <= ${THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS}
               AND ${
                 boundedRuns
@@ -5110,8 +5102,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           .map((row) => row.run_id);
         needsWorkFold = completedRunIds.length !== candidateRuns.length;
         if (completedRunIds.length > 0) {
-          const [latestStartedRunId, anchorCutoffRows, runMetaRows] = yield* Effect.all([
-            readLatestStartedRunId(threadId),
+          const [anchorCutoffRows, runMetaRows] = yield* Effect.all([
             window.anchorItemId === undefined
               ? Effect.succeed([] as ReadonlyArray<{ readonly ordinal: number }>)
               : sql<{ readonly ordinal: number }>`
@@ -5249,7 +5240,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 runId,
                 planDeferredWorkGroups(toPlanRows(runId, runMetaByRunId.get(runId)!), {
                   mode: "turn",
-                  latestStartedRunId,
                   onUnreadWorkRow: (row) => {
                     unreadItemIds.add(row.sourceItemId);
                     replan.add(runId);
@@ -5268,10 +5258,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 anchorCutoffOrdinal === undefined
                   ? group.rows
                   : group.rows.filter((row) => row.item.ordinal <= anchorCutoffOrdinal);
-              if (
-                visibleRows.length <= THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT ||
-                visibleRows[0] !== group.anchor
-              ) {
+              if (visibleRows.length <= inlineLimit || visibleRows[0] !== group.anchor) {
                 continue;
               }
               const anchor = visibleRows[0]!;
@@ -5356,7 +5343,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT run_id, segment, attempt_id, MIN(ordinal) AS first_ordinal,
                     MAX(ordinal) AS last_ordinal, COUNT(*) AS item_count
                   FROM work_segments WHERE can_defer = 1
-                  GROUP BY run_id, segment, attempt_id HAVING COUNT(*) > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+                  GROUP BY run_id, segment, attempt_id HAVING COUNT(*) > ${inlineLimit}
                 ), window_items AS NOT MATERIALIZED (
                   SELECT item.item_rowid, item.ordinal, item.turn_item_id, item.run_id, item.type
                   FROM work_segments item LEFT JOIN deferred_work deferred
@@ -12074,12 +12061,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_events WHERE application_event_version = 2
           AND aggregate_kind = 'thread' AND stream_id = ${threadId}`;
             const snapshotSequence = revisions[0]?.sequence ?? 0;
-            const latestStartedRunId =
-              workMode === "deferred" && deferWorkMode === "turn"
-                ? yield* readLatestStartedRunId(threadId)
-                : null;
             const inlineLimit =
-              throughEntryId === undefined || detach ? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT : 1;
+              throughEntryId === undefined || detach ? inlineWorkItemLimit(deferWorkMode) : 1;
             const workDetailsById = new Map<string, TurnFoldWorkDetails>();
             const loadedTurnFoldMetaByRun = new Map<
               string,
@@ -12167,7 +12150,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const indexed = isDeferredTurnWork ? restoreInheritedTurnFoldRun(rows) : rows;
               // A jump that cannot leave a gap folds every run, whatever its size.
               const unfoldedRunIds =
-                workMode === "deferred" && inlineLimit === THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT
+                workMode === "deferred" && inlineLimit === inlineWorkItemLimit(deferWorkMode)
                   ? yield* readOversizedRunIds([
                       ...new Set(indexed.map((row) => row.sourceThreadId)),
                     ]).pipe(
@@ -12231,7 +12214,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           inlineLimit,
                           retainEntryId,
                           deferWorkMode,
-                          latestStartedRunId,
                           turnFoldRunKeys,
                           unfoldedRunIds,
                         )

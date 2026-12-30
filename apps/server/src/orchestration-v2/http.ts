@@ -1,7 +1,10 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { OrchestrationV2ThreadBoundedSnapshot } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ThreadBoundedSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -27,9 +30,9 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
   buildBoundedThreadProjection,
+  COLD_THREAD_HISTORY_POLICY,
   decodeThreadHistoryCursor,
   InvalidThreadHistoryCursorError,
-  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   OLDER_THREAD_USER_TURN_LIMIT,
   type DeferredWorkMode,
@@ -53,6 +56,9 @@ const isThreadTranscriptTooLargeError = Schema.is(
 
 const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
+);
+const encodeShellSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ShellHttpSnapshot),
 );
 
 function isThreadNotFound(error: unknown): boolean {
@@ -182,16 +188,16 @@ export const layer = HttpApiBuilder.group(
         pruneOffWindowMessages = false,
         detachPrompt = false,
       ) {
+        const policy =
+          deferWork === "turn" ? COLD_THREAD_HISTORY_POLICY : THREAD_HISTORY_PAGE_POLICY;
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
-            rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+            rowLimit: policy.maxItems + 2,
             deferWork,
             pruneOffWindowMessages,
             detachPrompt,
             userTurnLimit:
-              anchorItemId === undefined
-                ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
-                : OLDER_THREAD_USER_TURN_LIMIT,
+              anchorItemId === undefined ? policy.maxUserTurns : OLDER_THREAD_USER_TURN_LIMIT,
             ...(anchorItemId === undefined ? {} : { anchorItemId }),
             ...(anchorThreadId === undefined ? {} : { anchorThreadId }),
           })
@@ -218,12 +224,28 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* answerShellSnapshot(args.query).pipe(
+          const snapshot = yield* answerShellSnapshot(args.query).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),
             ),
           );
+          if ("resumable" in snapshot) return snapshot;
+          const body = yield* encodeShellSnapshotJson(snapshot).pipe(
+            Effect.catch((cause) =>
+              Effect.die(new HttpApiError.HttpApiSchemaError({ kind: "Body", cause })),
+            ),
+          );
+          const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(body));
+          const etag = `W/"shs-${hash.slice(0, 32)}"`;
+          const headers = { etag, "cache-control": "private, no-cache" };
+          if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
+            return HttpServerResponse.empty({
+              status: 304,
+              headers: { ...headers, vary: "Accept-Encoding" },
+            });
+          }
+          return HttpServerResponse.text(body, { contentType: "application/json", headers });
         }),
       )
       .handle(
@@ -282,6 +304,7 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const deferWork = args.query.deferWork === "1";
+          const deferTurns = deferWork && args.query.deferTurns === "1";
           const compactTurnItems = args.query.compactTurnItems === "1";
           const dedupeBodies = args.query.dedupeBodies === "1";
           const compactIds = args.query.compactIds === "1";
@@ -291,7 +314,7 @@ export const layer = HttpApiBuilder.group(
             args.params.threadId,
             undefined,
             undefined,
-            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
+            deferTurns ? "turn" : deferWork,
             pruneOffWindowMessages,
             args.query.historyGap === "1",
           ).pipe(traceLocalHandlerWork);
@@ -300,6 +323,7 @@ export const layer = HttpApiBuilder.group(
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
             detachedPrompt: snapshot.detachedPrompt,
+            ...(deferTurns ? { policy: COLD_THREAD_HISTORY_POLICY } : {}),
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,
@@ -379,9 +403,11 @@ export const layer = HttpApiBuilder.group(
                   args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
                 const deduped =
                   args.query.dedupeBodies === "1" ? dedupeHistoryPageBodies(compacted) : compacted;
-                return args.query.compactIds === "1"
-                  ? { ...deduped, idTable: true as const }
-                  : deduped;
+                return {
+                  ...deduped,
+                  ...(args.query.compactIds === "1" ? { idTable: true as const } : {}),
+                  ...(args.query.compactRows === "1" ? { compactRows: true as const } : {}),
+                };
               }),
               traceLocalHandlerWork,
               Effect.catch(

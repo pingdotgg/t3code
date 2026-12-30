@@ -1,5 +1,6 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
+import { withCompactHistoryRows } from "./orchestrationV2HistoryWire.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -4981,31 +4982,34 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
 );
 export type OrchestrationV2ThreadBoundedSnapshot = typeof OrchestrationV2ThreadBoundedSnapshot.Type;
 
-export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
-  Schema.Struct({
-    snapshotSequence: NonNegativeInt,
-    items: projectedTurnItemArray(
-      OrchestrationV2ProjectedTurnItem,
-      OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
-        ...fields,
-        item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
-      })),
-    ),
-    nextCursor: Schema.NullOr(TrimmedNonEmptyString),
-    hasMoreHistory: Schema.Boolean,
-    /** Records of the page's subagent items, which a bounded snapshot can omit. */
-    subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
-    /** Records of the page's message items, which a bounded snapshot can omit. */
-    messages: Schema.optionalKey(Schema.Array(OrchestrationV2ConversationMessage)),
-    /** Present when a `view=work` page honored a deferred-turn (`dt`) cursor. */
-    deferredTurn: Schema.optionalKey(Schema.Literal(true)),
-    /** The page ends before the request's cursor: rows between them are not in it. */
-    detached: Schema.optionalKey(Schema.Literal(true)),
-    /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
-    hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
-    idTable: IdTableMarker,
-  }),
-  () => null,
+export const OrchestrationV2ThreadHistoryPage = withCompactHistoryRows(
+  withRecordIdTable(
+    Schema.Struct({
+      snapshotSequence: NonNegativeInt,
+      items: projectedTurnItemArray(
+        OrchestrationV2ProjectedTurnItem,
+        OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
+          ...fields,
+          item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
+        })),
+      ),
+      nextCursor: Schema.NullOr(TrimmedNonEmptyString),
+      hasMoreHistory: Schema.Boolean,
+      /** Records of the page's subagent items, which a bounded snapshot can omit. */
+      subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
+      /** Records of the page's message items, which a bounded snapshot can omit. */
+      messages: Schema.optionalKey(Schema.Array(OrchestrationV2ConversationMessage)),
+      /** Present when a `view=work` page honored a deferred-turn (`dt`) cursor. */
+      deferredTurn: Schema.optionalKey(Schema.Literal(true)),
+      /** The page ends before the request's cursor: rows between them are not in it. */
+      detached: Schema.optionalKey(Schema.Literal(true)),
+      /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
+      hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
+      idTable: IdTableMarker,
+      compactRows: Schema.optionalKey(Schema.Literal(true)),
+    }),
+    () => null,
+  ),
 );
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;
 

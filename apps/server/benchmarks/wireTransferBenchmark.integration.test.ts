@@ -152,6 +152,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   historyGap: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
+  compactRows: "1",
   dedupeBodies: "1",
   compactIds: "1",
   compactItemBodies: "1",
@@ -989,9 +990,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerSseRoute = HttpRouter.add(
         "GET",
         "/api/benchmark/sse",
-        Effect.succeed(
-          eventStreamResponse(Stream.fromIterable(SSE_BENCHMARK_EVENTS), encodeSseBenchmarkEvent),
-        ),
+        eventStreamResponse(Stream.fromIterable(SSE_BENCHMARK_EVENTS), encodeSseBenchmarkEvent),
       );
 
       const BenchmarkWsRpcGroup = Ws.ServerConfigWsRpcGroup.merge(
@@ -1365,7 +1364,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       yield* wsLifecycle.close;
 
-      // Shell snapshot cold + conditional re-fetch (tests ETag/304 automatically when added).
+      // Shell snapshot cold + conditional re-fetch.
       const shellColdHttp = yield* httpGet(`/api/orchestration/shell?${CLIENT_SHELL_QUERY}`);
       assert.equal(shellColdHttp.status, 200);
       const decodedShell = yield* decodeShellSnapshot(
@@ -1382,11 +1381,12 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
 
+      assert.isNotNull(shellColdHttp.etag);
       const shellConditionalHttp = yield* httpGet(
         `/api/orchestration/shell?${CLIENT_SHELL_QUERY}`,
         shellColdHttp.etag !== null ? { "if-none-match": shellColdHttp.etag } : undefined,
       );
-      assert.include([200, 304], shellConditionalHttp.status);
+      assert.equal(shellConditionalHttp.status, 304);
       scenarios.push(
         httpScenarioInput({
           bucket: "cold-connect-config",
@@ -1545,29 +1545,63 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
 
-      const workAnchor = foldedSnapshot.projection.visibleTurnItems.find(
+      // Measure expansion of the newest completed turn even if older turns have anchors too.
+      const workAnchor = foldedSnapshot.projection.visibleTurnItems.findLast(
         (row) => row.item.deferredWork !== undefined,
       );
       if (workAnchor?.item.deferredWork === undefined) {
         return yield* Effect.die("Expected folded thread to expose a deferred work anchor");
       }
-      const workPageHttp = yield* httpGet(
-        `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(workAnchor.item.deferredWork.cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1`,
-      );
-      assert.equal(workPageHttp.status, 200);
-      const decodedWorkPage = yield* decodeHistoryPage(
-        Buffer.from(workPageHttp.decodedBody).toString(),
-      );
-      assert.isAbove(decodedWorkPage.items.length, 0);
-      scenarios.push(
-        httpScenarioInput({
-          bucket: "thread-open-paging",
-          id: "thread-work-page",
-          label: "HTTP expanded work group page",
-          transport: "http-get",
-          measurement: workPageHttp,
-        }),
-      );
+      const { cursor: firstWorkCursor, itemCount } = workAnchor.item.deferredWork;
+      const loadWork = Effect.fn("wireBench.loadWork")(function* (compact: boolean) {
+        let cursor: string | null = firstWorkCursor;
+        const measurements: Array<WireScenarioInput> = [];
+        const pages: Array<OrchestrationV2ThreadHistoryPage> = [];
+        do {
+          assert.isBelow(pages.length, 10, "Expected deferred work to finish paging");
+          const response: HttpTransferMeasurement = yield* httpGet(
+            `/api/orchestration/threads/${FOLDED_THREAD_ID}/history?cursor=${encodeURIComponent(cursor)}&view=work&throughEntryId=${encodeURIComponent(workAnchor.sourceItemId)}&dedupeBodies=1&compactIds=1&compactItemBodies=1${compact ? "&compactRows=1" : ""}`,
+          );
+          assert.equal(response.status, 200);
+          const page = yield* decodeHistoryPage(Buffer.from(response.decodedBody).toString());
+          assert.isAbove(page.items.length, 0);
+          assert.notEqual(page.nextCursor, cursor);
+          cursor = page.nextCursor;
+          pages.push(page);
+          measurements.push(
+            httpScenarioInput({
+              bucket: "thread-open-paging",
+              id: "thread-work-page",
+              label: "HTTP full deferred work expansion",
+              transport: "http-get",
+              measurement: response,
+            }),
+          );
+        } while (cursor !== null);
+        assert.equal(
+          new Set(pages.flatMap((page) => page.items.map((row) => row.sourceItemId))).size,
+          itemCount,
+        );
+        return {
+          pages,
+          totals: measurements.reduce((total, page) => ({
+            ...page,
+            rxWireBytes: total.rxWireBytes + page.rxWireBytes,
+            txWireBytes: total.txWireBytes + page.txWireBytes,
+            totalWireBytes: total.totalWireBytes + page.totalWireBytes,
+            rxDecodedBytes: total.rxDecodedBytes + page.rxDecodedBytes,
+            txDecodedBytes: total.txDecodedBytes + page.txDecodedBytes,
+            totalDecodedBytes: total.totalDecodedBytes + page.totalDecodedBytes,
+            rxMessages: total.rxMessages + page.rxMessages,
+            txMessages: total.txMessages + page.txMessages,
+          })),
+        };
+      });
+      const compactWork = yield* loadWork(true);
+      const plainWork = yield* loadWork(false);
+      assert.deepEqual(compactWork.pages, plainWork.pages);
+      assert.isBelow(compactWork.totals.totalWireBytes, plainWork.totals.totalWireBytes);
+      scenarios.push(compactWork.totals);
 
       // ── Bucket 3: Active Streaming Turn & WS Framing ──────────────────────────────────────
       const wsStream = yield* openWs();
@@ -2326,6 +2360,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       // Real eventStreamResponse SSE route (peer & guest SSE compression visibility).
       const sseHttp = yield* httpGet("/api/benchmark/sse");
       assert.equal(sseHttp.status, 200);
+      assert.equal(sseHttp.contentEncoding, remote ? "zstd" : null);
       const sseBody = Buffer.from(sseHttp.decodedBody).toString();
       assert.include(sseBody, "Peer relay status update 25");
       scenarios.push(

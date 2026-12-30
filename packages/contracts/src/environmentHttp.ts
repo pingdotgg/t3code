@@ -710,7 +710,7 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
 export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct({
   /** "1" defers completed work items behind Worked-for anchors. */
   deferWork: Schema.optionalKey(Schema.String),
-  /** "1" (with deferWork="1") also defers folded completed turn replies, older settled subagent items, and checkpoints. */
+  /** "1" (with deferWork="1") opens the recent window and defers work inside completed turns. */
   deferTurns: Schema.optionalKey(Schema.String),
   compactTurnItems: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
@@ -730,7 +730,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   view: Schema.optional(Schema.Literals(["conversation", "activity", "work"])),
   /** "1" defers completed work items behind Worked-for anchors. */
   deferWork: Schema.optionalKey(Schema.String),
-  /** "1" (with deferWork="1") also defers folded completed turn replies, older settled subagent items, and checkpoints. */
+  /** "1" (with deferWork="1") also defers folded completed turn replies, settled subagent items, and checkpoints. */
   deferTurns: Schema.optionalKey(Schema.String),
   /**
    * With a target: the client can hold a page that does not reach `cursor`, so a
@@ -740,6 +740,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
   compactItemBodies: Schema.optionalKey(Schema.String),
+  compactRows: Schema.optionalKey(Schema.Literal("1")),
 });
 
 const EnvironmentOrchestrationThreadHistoryErrors = [
@@ -754,7 +755,11 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OrchestrationProtocolHeaders,
       query: EnvironmentOrchestrationShellSnapshotQuery,
-      success: [OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable],
+      success: [
+        OrchestrationV2ShellHttpSnapshot,
+        OrchestrationV2ShellResumable,
+        HttpApiSchema.Empty(304),
+      ],
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

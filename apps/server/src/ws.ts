@@ -240,6 +240,7 @@ import {
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
+  COLD_THREAD_HISTORY_POLICY,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./orchestration-v2/threadHistoryPaging.ts";
@@ -1679,19 +1680,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     const snapshotThenLive = Effect.fn("ws.orchestrationV2.threadSnapshotThenLive")(function* () {
       const useBoundedSnapshot = shouldUseBoundedThreadSnapshot(input);
+      const deferTurns = input.acceptDeferredWork === true && input.acceptDeferredTurns === true;
+      const policy = deferTurns ? COLD_THREAD_HISTORY_POLICY : THREAD_HISTORY_PAGE_POLICY;
       const snapshot = yield* (
         useBoundedSnapshot
           ? threadManagement.getThreadSnapshotWindow(input.threadId, {
-              rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-              deferWork:
-                input.acceptDeferredWork === true
-                  ? input.acceptDeferredTurns === true
-                    ? "turn"
-                    : true
-                  : false,
+              rowLimit: policy.maxItems + 2,
+              deferWork: deferTurns ? "turn" : input.acceptDeferredWork === true,
               pruneOffWindowMessages,
               detachPrompt: input.acceptHistoryGap === true,
-              userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+              userTurnLimit: policy.maxUserTurns,
             })
           : threadManagement.getThreadSnapshot(input.threadId)
       ).pipe(
@@ -1708,6 +1706,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactIds: input.acceptCompactIds === true,
             compactItemBodies,
             pruneOffWindowMessages,
+            policy,
           })
         : (() => {
             const projection = projectThreadProjectionForWire(snapshot.projection, {

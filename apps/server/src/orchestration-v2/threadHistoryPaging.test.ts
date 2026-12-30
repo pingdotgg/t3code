@@ -29,6 +29,7 @@ import {
   selectRecentTimelineWindow,
   selectTurnFoldCandidateRuns,
   type SelectTimelinePageResult,
+  inlineWorkItemLimit,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -180,12 +181,15 @@ describe("threadHistoryPaging", () => {
     expect(crowded.historyGapCursor).toBeUndefined();
   });
 
-  it("defers completed work above 150 items and keeps conversation and persistent rows", () => {
+  it("defers completed work above the inline limit and keeps conversation and persistent rows", () => {
     const work = Array.from({ length: 151 }, (_, index) => {
       const row = makeRow(index);
       return { ...row, item: { ...row.item, runId: RUN, runStatus: "completed" } };
     });
-    expect(deferWorkHistoryRows(work.slice(0, 150))).toHaveLength(150);
+    expect(deferWorkHistoryRows(work.slice(0, inlineWorkItemLimit("work")))).toHaveLength(
+      inlineWorkItemLimit("work"),
+    );
+    expect(deferWorkHistoryRows(work.slice(0, inlineWorkItemLimit("work") + 1))).toHaveLength(1);
     // A jump to an entry folds the smaller groups on its way too.
     const folded = deferWorkHistoryRows(work.slice(0, 2), 1);
     expect(folded.map((row) => row.item.deferredWork?.itemCount)).toEqual([2]);
@@ -196,7 +200,7 @@ describe("threadHistoryPaging", () => {
     ]);
     expect(deferWorkHistoryRows(work.slice(0, 1), 1)[0]!.item.deferredWork).toBeUndefined();
     const deferredWork = deferWorkHistoryRows(work)[0]!.item.deferredWork!;
-    expect(deferredWork.itemCount).toBe(151);
+    expect(deferredWork.itemCount).toBe(work.length);
     expect(decodeThreadHistoryCursor(deferredWork.cursor).p).toBe(151);
     const superseded = work.map((row) => ({
       ...row,
@@ -1501,7 +1505,7 @@ describe("threadHistoryPaging", () => {
     expect(retainedAnchor!.item.deferredWork!.deferredTurn).toBeUndefined();
   });
 
-  it("keeps attachment-bearing replies, workflow/latest-run subagents, async replies, and replyless end checkpoints inline", () => {
+  it("keeps attachment-bearing replies, workflow subagents, async replies, and replyless end checkpoints inline", () => {
     const workItem = (index: number) => ({
       ...makeRow(index),
       item: { ...makeRow(index).item, runId: RUN, runStatus: "completed" },
@@ -1580,7 +1584,7 @@ describe("threadHistoryPaging", () => {
     expect(attachmentIds.has("item-83")).toBe(true);
     expect(attachmentIds.has("item-164")).toBe(true);
 
-    // 2. Workflow subagents and latest-run subagents stay inline.
+    // 2. Only workflow subagent cards stay inline after a turn settles.
     const withSubagents = [
       userRow(0),
       ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
@@ -1589,13 +1593,7 @@ describe("threadHistoryPaging", () => {
       ...Array.from({ length: 80 }, (_, i) => workItem(83 + i)),
       assistantRow(163, "All done."),
     ];
-    const olderRunFolded = deferWorkHistoryRows(
-      withSubagents,
-      undefined,
-      undefined,
-      "turn",
-      RunId.make("run:newer"),
-    );
+    const olderRunFolded = deferWorkHistoryRows(withSubagents, undefined, undefined, "turn");
     const olderSubagentIds = new Set(olderRunFolded.map((row) => String(row.sourceItemId)));
     expect(olderSubagentIds.has("item-81")).toBe(false);
     expect(olderSubagentIds.has("item-82")).toBe(true);
@@ -1622,11 +1620,6 @@ describe("threadHistoryPaging", () => {
     expect(olderExpanded).toHaveLength(olderAnchor.item.deferredWork!.itemCount);
     expect(olderExpanded).toContain("item-81");
     expect(olderExpanded).not.toContain("item-82");
-
-    const latestRunFolded = deferWorkHistoryRows(withSubagents, undefined, undefined, "turn", RUN);
-    const latestSubagentIds = new Set(latestRunFolded.map((row) => String(row.sourceItemId)));
-    expect(latestSubagentIds.has("item-81")).toBe(true);
-    expect(latestSubagentIds.has("item-82")).toBe(true);
 
     // 3. Completed run ending with a checkpoint and no terminal assistant reply keeps the checkpoint inline.
     const noReplyWithEndCheckpoint = [
