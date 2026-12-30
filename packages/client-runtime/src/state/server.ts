@@ -2411,6 +2411,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:set-telemetry-tier",
       tag: WS_METHODS.serverSetTelemetryTier,
     }),
+    snoozeTandemTelemetry: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:snooze-tandem-telemetry",
+      tag: WS_METHODS.serverSnoozeTandemTelemetry,
+    }),
     reportClientError: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:report-client-error",
       tag: WS_METHODS.serverReportClientError,

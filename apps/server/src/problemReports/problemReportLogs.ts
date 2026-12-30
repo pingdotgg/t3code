@@ -19,7 +19,7 @@ const CAUSE_MAX_CHARS = 300;
 const utf8 = new TextEncoder();
 
 /** A line's bytes once its excerpt is a JSON string: escaped, UTF-8, plus its `\\n` separator. */
-const encodedBytes = (line: string) => utf8.encode(JSON.stringify(line)).length;
+export const encodedBytes = (line: string) => utf8.encode(JSON.stringify(line)).length;
 
 export const REPORT_LOG_FILES = [
   "server.trace.ndjson",

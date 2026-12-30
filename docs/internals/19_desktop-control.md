@@ -59,7 +59,9 @@ later keeps its notice in the file that holds it.
   still unanswered after a second asks how many people are on it, and the pill says so while other
   people's clicks hold it up. The wait has to end before Google's 30 s limit on a request.
   A URL that doesn't parse turns the click finder off rather than sending the screen to TruSphere,
-  and so does being signed out.
+  and so does being signed out. While one that does
+  parse doesn't answer, each click still tries it first and then goes through TruSphere, if that is
+  on; moves and streamed frames never do. Streamed frames wait 30 s between tries.
 - **Late answers.** If something acted on the screen after the frame was taken, or is still acting,
   `locate` looks once more, then fails the line. A stop while it looks means no click, no closer
   look and no notice, even if a new run has started since.

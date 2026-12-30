@@ -537,6 +537,17 @@ export const lowerTelemetryTier = (a: TelemetryTier, b: TelemetryTier): Telemetr
 export const isTelemetryTierBelow = (a: TelemetryTier, b: TelemetryTier): boolean =>
   TELEMETRY_TIER_RANK[a] < TELEMETRY_TIER_RANK[b];
 
+export const TANDEM_TELEMETRY_SNOOZE_MS = 24 * 60 * 60_000;
+
+/**
+ * When the Tandem telemetry snooze ends, or null when none is active. An end further off than a
+ * snooze can last is a changed clock or an edited file, and does not count.
+ */
+export function tandemTelemetrySnoozeEnd(until: string | null, now: number): number | null {
+  const end = until === null ? Number.NaN : Date.parse(until);
+  return end > now && end - now <= TANDEM_TELEMETRY_SNOOZE_MS ? end : null;
+}
+
 /**
  * A saved tier. Only a missing key reads the default. A value this build cannot read may be a
  * newer or hand-edited opt-out, so it decodes as `off`.
@@ -1701,6 +1712,10 @@ export const ServerSettings = Schema.Struct({
   /** This host's telemetry choice. Set it through `server.setTelemetryTier`, which checks locks. */
   telemetryTier: SavedTelemetryTier,
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
+  /** Read it with `tandemTelemetrySnoozeEnd`. Set it through `server.snoozeTandemTelemetry`. */
+  tandemTelemetrySnoozedUntil: Schema.NullOr(IsoDateTime).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
@@ -1733,7 +1748,8 @@ export const ServerSettings = Schema.Struct({
   ),
   tandemVoiceSpeed: TandemVoiceSpeed.pipe(Schema.withDecodingDefault(Effect.succeed(1))),
   /**
-   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
+   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set, or
+   * when the one that is set does not answer.
    * On by default so signed-in Hub users outside the office network can click by description.
    */
   desktopControlClickFinderViaTruSphere: Schema.Boolean.pipe(
@@ -1944,6 +1960,34 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Keep a tunnel to the Team Relay open, so this person's phone can reach this server. */
   teamRelayRemoteAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Shared server mode (docs/internals/27_shared-factory-server.md): authenticates authorized
+   * teammates as distinct `user:<email>` sessions, auto-provisions isolated per-user provider
+   * instances, and isolates personal subscriptions from the dedicated factory subscription pool.
+   */
+  sharedEnvironment: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Accept Tailscale Serve identity headers on loopback for `sharedEnvironmentAllowedEmails`. */
+  sharedEnvironmentTailscaleAuth: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Authorized emails for direct Tailscale identity sign-in on a shared server. */
+  sharedEnvironmentAllowedEmails: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Allow engineers on a shared server to pick dedicated `factory` provider instances interactively. */
+  sharedEnvironmentAllowInteractiveFactorySubscription: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Provider drivers auto-provisioned per user on first connect to a shared server. */
+  sharedEnvironmentUserDrivers: Schema.Array(ProviderDriverKind).pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed([
+        ProviderDriverKind.make("claudeAgent"),
+        ProviderDriverKind.make("codex"),
+        ProviderDriverKind.make("antigravity"),
+      ]),
+    ),
+  ),
   /** Send read receipts, and see others'; off is reciprocal (docs/operations/messaging-presence-and-receipts.md). */
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
@@ -2657,6 +2701,7 @@ export const ServerSettingsPatch = Schema.Struct({
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
   telemetryTier: Schema.optionalKey(TelemetryTier),
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
+  tandemTelemetrySnoozedUntil: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
@@ -2767,6 +2812,11 @@ export const ServerSettingsPatch = Schema.Struct({
   teamRelayGoogleClientId: Schema.optionalKey(Schema.String),
   teamRelayTruSphereUrl: Schema.optionalKey(Schema.String),
   teamRelayRemoteAccess: Schema.optionalKey(Schema.Boolean),
+  sharedEnvironment: Schema.optionalKey(Schema.Boolean),
+  sharedEnvironmentTailscaleAuth: Schema.optionalKey(Schema.Boolean),
+  sharedEnvironmentAllowedEmails: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  sharedEnvironmentAllowInteractiveFactorySubscription: Schema.optionalKey(Schema.Boolean),
+  sharedEnvironmentUserDrivers: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
@@ -2883,13 +2933,15 @@ export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /**
  * Clients choose approvals through the request that offered them. Theme tools validate their
- * defaults. Only server.setTelemetryTier checks locks and clears the queue.
+ * defaults. Only server.setTelemetryTier checks locks and clears the queue, and only
+ * server.snoozeTandemTelemetry decides when a snooze ends.
  */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
   Struct.omit([
     "rememberCodexMcpToolApproval",
     "telemetryTier",
     "telemetryTierUpdatedAt",
+    "tandemTelemetrySnoozedUntil",
     "defaultTheme",
     "defaultThemeSetAt",
     "defaultAppearance",
@@ -2925,7 +2977,12 @@ export function requiredScopesForServerSettingsPatch(
       // The relay says whose phones may connect, and TruSphere says who this server's person is.
       key === "teamRelayUrl" ||
       key === "teamRelayTruSphereUrl" ||
-      key === "teamRelayRemoteAccess"
+      key === "teamRelayRemoteAccess" ||
+      key === "sharedEnvironment" ||
+      key === "sharedEnvironmentTailscaleAuth" ||
+      key === "sharedEnvironmentAllowedEmails" ||
+      key === "sharedEnvironmentAllowInteractiveFactorySubscription" ||
+      key === "sharedEnvironmentUserDrivers"
     ) {
       changesAccess = true;
     } else if (

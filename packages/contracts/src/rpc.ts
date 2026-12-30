@@ -489,6 +489,7 @@ import {
   ServerSignalProcessInput,
   ServerSignalProcessResult,
   ServerSetTelemetryTierInput,
+  ServerSnoozeTandemTelemetryInput,
   ServerReportClientErrorInput,
   ServerTelemetryStatus,
   TelemetryLockedError,
@@ -867,6 +868,7 @@ export const WS_METHODS = {
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverSetTelemetryTier: "server.setTelemetryTier",
+  serverSnoozeTandemTelemetry: "server.snoozeTandemTelemetry",
   serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
@@ -1660,6 +1662,11 @@ const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, 
   payload: ServerSetTelemetryTierInput,
   success: ServerTelemetryStatus,
   error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSnoozeTandemTelemetryRpc = Rpc.make(WS_METHODS.serverSnoozeTandemTelemetry, {
+  payload: ServerSnoozeTandemTelemetryInput,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
 /** Answers whether the report was queued; false below Full or when throttled. */
@@ -3709,6 +3716,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
   WsServerSetTelemetryTierRpc,
+  WsServerSnoozeTandemTelemetryRpc,
   WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,

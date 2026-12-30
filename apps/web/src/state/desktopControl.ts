@@ -5,12 +5,15 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import { takesTandemReports } from "@t3tools/client-runtime/problem-reports";
+import { isTandemEnabled } from "@t3tools/client-runtime/tandem-settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "./environments";
-import { primaryServerConfigAtom } from "./server";
+import { primaryServerConfigAtom, serverEnvironment } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
 const desktopOpenLauncher = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -88,4 +91,12 @@ export function useTandemThread(thread: ScopedThreadRef | null): (() => void) | 
     return null;
   }
   return () => void use({ environmentId, input: { threadId: thread.threadId } });
+}
+
+/** This machine, when its Tandem is on and this client may report a problem with it. */
+export function useTandemReportEnvironmentId(): EnvironmentId | null {
+  const environmentId = usePrimaryEnvironmentId();
+  const config = useAtomValue(primaryServerConfigAtom);
+  const allowed = useAtomValue(serverEnvironment.submitProblemReport.permissionAtom(environmentId));
+  return isTandemEnabled(config) && takesTandemReports(config) && allowed ? environmentId : null;
 }

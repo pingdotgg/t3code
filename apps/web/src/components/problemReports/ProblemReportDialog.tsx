@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerMenuAction } from "../../shortcuts/dispatcher";
-import { usePrimaryEnvironment } from "../../state/environments";
+import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import {
@@ -67,12 +67,14 @@ async function offerPending(): Promise<void> {
 export function ProblemReportDialog() {
   const gt = useGT();
   const m = useMessages();
-  const { open, reportId, detected, close, openManual } = useProblemReportDialogStore();
-  const primary = usePrimaryEnvironment();
-  const environmentId = primary?.environmentId ?? null;
+  const { open, reportId, detected, tandemOn, close, openManual } = useProblemReportDialogStore();
+  const primaryId = usePrimaryEnvironmentId();
+  // Tandem's timeline is on the machine it runs on.
+  const target = useEnvironment(tandemOn ?? primaryId);
+  const environmentId = target?.environmentId ?? null;
   const state = problemReportRowState(
-    primary?.serverConfig?.environment.capabilities.problemReports,
-    primary?.serverConfig?.settings.problemReportsEnabled === true,
+    target?.serverConfig?.environment.capabilities.problemReports,
+    target?.serverConfig?.settings.problemReportsEnabled === true,
   );
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
@@ -114,7 +116,15 @@ export function ProblemReportDialog() {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.submitProblemReport,
-      { environmentId, input: { reportId, note, detected } },
+      {
+        environmentId,
+        input: {
+          reportId,
+          note,
+          detected,
+          ...(tandemOn === null ? {} : { area: "tandem" as const }),
+        },
+      },
       { reportFailure: false },
     );
     setSending(false);
@@ -145,11 +155,20 @@ export function ProblemReportDialog() {
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>
-            {detected === null ? m(PROBLEM_REPORT_COPY.reportTitle) : <T>The Hub hit a problem</T>}
+            {detected !== null ? (
+              <T>The Hub hit a problem</T>
+            ) : (
+              m(
+                tandemOn === null
+                  ? PROBLEM_REPORT_COPY.reportTitle
+                  : PROBLEM_REPORT_COPY.tandemReportTitle,
+              )
+            )}
           </DialogTitle>
           <DialogDescription>
             {detected === null ? null : `${describeDetected(detected, m)} `}
             {m(WHAT_IS_SENT)}
+            {tandemOn === null ? null : ` ${m(PROBLEM_REPORT_COPY.tandemReportDescription)}`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

@@ -3,6 +3,10 @@ import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import {
+  TAILSCALE_AUTH_CONNECT_PATH,
+  TailscaleConnectResponse,
+} from "@t3tools/contracts/teamRelayTunnel";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import {
   bootstrapRemoteBearerSession,
@@ -118,8 +123,111 @@ export class ConnectionOnboarding extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
 
+const decodeTailscaleConnectResponse = Schema.decodeUnknownEffect(TailscaleConnectResponse);
+
+export function isTailscaleServeHost(httpBaseUrl: string): boolean {
+  try {
+    const parsed = new URL(httpBaseUrl);
+    return parsed.protocol === "https:" && parsed.hostname.toLowerCase().endsWith(".ts.net");
+  } catch {
+    return false;
+  }
+}
+
+const requestTailscaleCredential = Effect.fn(
+  "clientRuntime.connection.onboarding.requestTailscaleCredential",
+)(function* (httpBaseUrl: string) {
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isNone(signer)) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This device cannot sign a Tailscale session. Enter a pairing code instead."),
+      ),
+    });
+  }
+  const clientProofKeyThumbprint = yield* signer.value.thumbprint.pipe(
+    Effect.mapError(
+      () =>
+        new ConnectionBlockedError({
+          reason: "configuration",
+          ...translatableDetail(msg("Could not read this device's key for Tailscale sign-in.")),
+        }),
+    ),
+  );
+  const http = yield* HttpClient.HttpClient;
+  const url = environmentEndpointUrl(httpBaseUrl, TAILSCALE_AUTH_CONNECT_PATH);
+  const request = HttpClientRequest.post(url).pipe(
+    HttpClientRequest.bodyJsonUnsafe({ clientProofKeyThumbprint }),
+  );
+  const response = yield* http.execute(request).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.mapError(
+      () =>
+        new ConnectionTransientError({
+          reason: "network",
+          ...translatableDetail(msg("Could not reach the server for Tailscale sign-in.")),
+        }),
+    ),
+  );
+  if (response.status !== 200) {
+    const detail = yield* response.json.pipe(
+      Effect.map((body) =>
+        body && typeof body === "object" && "message" in body && typeof body.message === "string"
+          ? body.message
+          : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return yield* new ConnectionBlockedError({
+      reason: "authentication",
+      ...translatableDetail(
+        detail ?? msg("Tailscale sign-in was refused. Enter a pairing code instead."),
+      ),
+    });
+  }
+  return yield* response.json.pipe(
+    Effect.flatMap(decodeTailscaleConnectResponse),
+    Effect.mapError(
+      () =>
+        new ConnectionBlockedError({
+          reason: "configuration",
+          ...translatableDetail(msg("The server's Tailscale sign-in reply was not understood.")),
+        }),
+    ),
+  );
+});
+
 const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.resolvePairingTarget")(
   function* (input: PairingConnectionInput) {
+    const rawDirectHost =
+      input.host?.trim() ||
+      (input.pairingUrl && !input.pairingUrl.includes("#") && !input.pairingUrl.includes("?")
+        ? input.pairingUrl.trim()
+        : "");
+    if (rawDirectHost.length > 0 && !input.pairingCode?.trim()) {
+      const normalized = yield* Effect.try({
+        try: () => {
+          const withScheme = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(rawDirectHost)
+            ? rawDirectHost
+            : `https://${rawDirectHost}`;
+          return normalizeHttpBaseUrl(withScheme);
+        },
+        catch: () =>
+          new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(msg("The server address is invalid.")),
+          }),
+      });
+      if (isTailscaleServeHost(normalized)) {
+        const tailscale = yield* requestTailscaleCredential(normalized);
+        return {
+          httpBaseUrl: normalized,
+          wsBaseUrl: deriveWsBaseUrl(normalized),
+          credential: tailscale.credential,
+        };
+      }
+    }
     return yield* Effect.try({
       try: () => resolveRemotePairingTarget(input),
       catch: (cause) =>

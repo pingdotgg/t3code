@@ -51,6 +51,7 @@ const setup = (
           ? `${traceLine(NOW - 60_000)}\n${traceLine(NOW - 60 * 60_000)}`
           : "",
       ),
+    tandemTimeline: Effect.succeed('{"event":"tandem.stop","how":"escape"}'),
     facts: {
       version: "0.4.10",
       platform: "darwin",
@@ -165,5 +166,25 @@ it.effect("maps TruSphere's answers to reasons", () =>
       const error = yield* service.submit(crashInput).pipe(Effect.flip);
       assert.strictEqual(error.reason, reason);
     }
+  }),
+);
+
+it.effect("adds Tandem's timeline to a report about Tandem, and to no other", () =>
+  Effect.gen(function* () {
+    const { service, sent } = yield* setup(() => Effect.succeed(reply));
+    const manual = { reportId: REPORT_ID, note: "It never answered", detected: null };
+    yield* service.submit({ ...manual, area: "tandem" });
+    yield* service.submit(manual);
+    const [tandem, other] = sent.map(
+      ({ json }) =>
+        json as { title: string; logs: ReadonlyArray<{ readonly name: string; text: string }> },
+    );
+    assert.equal(tandem!.title, "Tandem problem: It never answered");
+    assert.deepEqual(tandem!.logs.at(-1), {
+      name: "tandem-timeline.ndjson",
+      text: '{"event":"tandem.stop","how":"escape"}',
+    });
+    assert.equal(other!.title, "Problem report: It never answered");
+    assert.isFalse(other!.logs.some(({ name }) => name === "tandem-timeline.ndjson"));
   }),
 );

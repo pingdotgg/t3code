@@ -12,6 +12,7 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProblemReportSubmitInput } from "@t3tools/contracts/problemReports";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   PullRequestActor,
@@ -426,7 +427,10 @@ export type SettingsRoutes = {
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
   /** The form that sends a problem report to one environment's server. */
-  ReportProblem: { readonly environmentId: EnvironmentId };
+  ReportProblem: {
+    readonly environmentId: EnvironmentId;
+    readonly area?: ProblemReportSubmitInput["area"];
+  };
   /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
   TextSetting: {
     readonly setting: TextSettingKey;

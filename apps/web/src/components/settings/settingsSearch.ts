@@ -84,6 +84,7 @@ export interface SettingsSearchItem {
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly desktopControlOnly?: boolean;
   readonly tandemEnabledOnly?: boolean;
+  readonly tandemTelemetryOnly?: boolean;
   readonly deleteOldToolCallsOnly?: boolean;
   /** Listed only while the hidden Labs section shows. */
   readonly hiddenOnly?: boolean;
@@ -106,6 +107,7 @@ export interface SettingsSearchAvailability {
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDesktopControlEnvironment?: boolean;
   readonly hasTandemEnabledEnvironment?: boolean;
+  readonly hasTandemTelemetryEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
@@ -946,6 +948,22 @@ const SETTINGS_ROWS = [
     scope: "environment",
     tandemEnabledOnly: true,
     searchTerms: [msg("tandem click finder api key bearer token secret")],
+  },
+  {
+    id: "tandem-report-problem",
+    title: msg("Report a problem with Tandem"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem bug broken slow feedback voice trusphere help send")],
+  },
+  {
+    id: "tandem-usage-data",
+    title: msg("Tandem usage data"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemTelemetryOnly: true,
+    searchTerms: [msg("tandem telemetry privacy tracking snooze pause collect data opt out")],
   },
   {
     id: "tandem-stream-fps",
@@ -2257,6 +2275,10 @@ const SETTINGS_SUBSECTIONS = {
       "tandem-stream-fps",
     ],
   },
+  "tandem-report": {
+    title: msg("Help and usage data"),
+    rows: ["tandem-report-problem", "tandem-usage-data"],
+  },
   workspace: { title: msg("Workspace"), rows: ["workspace-focus"] },
   notifications: {
     title: msg("Notifications"),
@@ -2668,6 +2690,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.desktopControlOnly || availability.hasDesktopControlEnvironment === true) &&
       (!item.tandemEnabledOnly || availability.hasTandemEnabledEnvironment === true) &&
+      (!item.tandemTelemetryOnly || availability.hasTandemTelemetryEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );

@@ -107,6 +107,9 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayHttp from "./teamRelay/http.ts";
+import * as TailscaleIdentityAuth from "./auth/TailscaleIdentityAuth.ts";
+import * as SharedUserSubscriptionService from "./provider/SharedUserSubscriptionService.ts";
+import * as FactorySubscriptionPool from "./provider/FactorySubscriptionPool.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
@@ -130,6 +133,7 @@ import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import * as TandemTelemetry from "./telemetry/TandemTelemetry.ts";
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -1179,7 +1183,11 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
-      Layer.provide(TeamRelayHttp.layer.pipe(Layer.provide(TeamRelayConnect.layer))),
+      Layer.provide(
+        TeamRelayHttp.layer.pipe(
+          Layer.provide(Layer.merge(TeamRelayConnect.layer, TailscaleIdentityAuth.layer)),
+        ),
+      ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -1353,7 +1361,13 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
     ),
   ),
-  Layer.provide(ProviderMaintenanceRunner.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      ProviderMaintenanceRunner.layer,
+      SharedUserSubscriptionService.layer,
+      FactorySubscriptionPool.layer,
+    ),
+  ),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
@@ -1729,7 +1743,12 @@ export const layerApplication = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(
-        Layer.mergeAll(layerTruSphereSignedHttp, KevBinding.layerLive, layerTeamRelay),
+        // Under Tandem's own layers, which record to it as they are built.
+        TandemTelemetry.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(layerTruSphereSignedHttp, KevBinding.layerLive, layerTeamRelay),
+          ),
+        ),
       ),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.

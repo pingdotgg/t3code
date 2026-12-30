@@ -62,6 +62,8 @@ const setup = (options: {
   readonly canSteer?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly info?: DesktopControl.HelperInfo;
+  /** What the helper answers a tandem tool. */
+  readonly read?: object;
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -214,7 +216,7 @@ const setup = (options: {
         };
       }),
     stop: Effect.void,
-    extended: () => Effect.succeed({ result: {} }),
+    extended: () => Effect.succeed({ result: options.read ?? {} }),
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
@@ -1589,6 +1591,29 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const click = sent[0]![0]!;
       expect(click.kind === "click" && click.at).toEqual({ x: 2360, y: 480 });
       expect(result.results[0]!.status).toBe("done");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("a screen reading names each display as desktop_observe takes it", () => {
+    const [main, second] = [{ id: 1 }, { id: 5 }];
+    const { layer } = setup({
+      info: { ...info, displays: [info.displays[0]!, { ...info.displays[1]!, id: 5 }] },
+      read: { activeDisplay: second, displays: [main, second], url: null },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const reply = yield* desktop.extended("read_screen", {}, thread);
+      expect(reply).toEqual({
+        result: {
+          activeDisplay: { id: 5, index: 1 },
+          displays: [
+            { id: 1, index: 0 },
+            { id: 5, index: 1 },
+          ],
+          url: null,
+        },
+      });
+      expect((yield* desktop.observe({ display: 1 }, thread)).display).toBe(1);
     }).pipe(Effect.provide(layer));
   });
 

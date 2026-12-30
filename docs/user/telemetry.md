@@ -83,6 +83,14 @@ These take precedence over the saved setting and lock it. In the desktop app and
 
 Builds from before the three levels ignore the saved setting. Use `T3CODE_TELEMETRY_ENABLED=false` for those.
 
+## Tandem usage data
+
+This covers The Hub on Truly Free accounts. It is separate from the levels above: Off, the environment variables and `DO_NOT_TRACK` do not stop it. Managed policy and CI do.
+
+While Tandem is on and collection is enabled for your TruSphere account, your computer sends Truly Free what Tandem does: steps, times, errors and counts, tied to your TruSphere user ID. It never sends audio, what you said, message text, contact names, what is on your screen, window titles, web addresses or file paths. Records are deleted after 90 days.
+
+To pause it, choose **Snooze for 24 hours** in **Settings → Tandem → Tandem usage data**, on desktop, web or mobile. It turns back on by itself 24 hours later. There is no permanent off switch.
+
 ## Separate diagnostics
 
 These go to a different place than usage events.

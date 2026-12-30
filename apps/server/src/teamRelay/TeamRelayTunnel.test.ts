@@ -472,6 +472,80 @@ describe("Team Relay tunnel", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live(
+    "authenticates teammates on a shared server with user:<email> subject and revokes on disown",
+    () =>
+      Effect.gen(function* () {
+        let allowed = true;
+        const checked: unknown[] = [];
+        const relay = yield* makeFakeRelay({
+          clientIp: "100.101.102.104",
+          answer: (method, params) => {
+            if (method !== "teamrelay.checktunnelkey") return {};
+            checked.push(params);
+            return allowed
+              ? {
+                  allowed: true,
+                  owner: false,
+                  phone: false,
+                  personId: "person-michael",
+                  email: "Michael.Holloway@trulyfreehome.com",
+                  displayName: "Michael Holloway",
+                }
+              : {
+                  allowed: false,
+                  owner: false,
+                  phone: false,
+                  personId: null,
+                  email: null,
+                  displayName: null,
+                };
+          },
+        });
+        const { auth, connect, sessions, settings } = yield* serve(relay.relayUrl);
+        yield* settings.updateSettings({ sharedEnvironment: true });
+
+        const { headers } = yield* Queue.take(relay.hosts);
+        const envId = String(headers["x-hub-environment"]);
+        const { thumbprint } = makeDpopKey();
+        const req = connectRequest(relay, thumbprint, yield* nowSeconds, envId);
+        const response = yield* send(`${relay.phoneUrl}${TEAM_RELAY_CONNECT_PATH}`, req.init);
+        expect(response.status).toBe(200);
+        const { credential } = decodeConnected(yield* Effect.promise(() => response.json()));
+        expect(checked).toEqual([[envId, req.pubkey]]);
+
+        const paired = yield* auth.issuePairingCredential();
+        for (const code of [credential, paired.credential]) {
+          yield* auth.exchangeBootstrapCredentialForAccessToken(
+            code,
+            undefined,
+            { deviceType: "desktop" },
+            { proofKeyThumbprint: thumbprint },
+          );
+        }
+
+        const subjects = Effect.map(auth.listSessions(), (active) =>
+          active.map((session) => session.subject).toSorted(),
+        );
+        const both = yield* subjects;
+        expect(both).toContain("user:michael.holloway@trulyfreehome.com");
+        expect(both).toHaveLength(2);
+
+        const removed = yield* sessions.streamChanges.pipe(
+          Stream.filter((change) => change.type === "clientRemoved"),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        allowed = false;
+        yield* connect.recheckPhones;
+        yield* Fiber.join(removed);
+        expect(yield* subjects).toEqual(
+          both.filter((subject) => subject !== "user:michael.holloway@trulyfreehome.com"),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.live("closes when the setting is turned off or the server signs out", () =>
     Effect.gen(function* () {
       const relay = yield* makeFakeRelay({ answer: () => ({}) });
