@@ -25,13 +25,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
 import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 import { Icons } from "../Icons.ts";
-import {
-  AnchorEndSpace,
-  PrefetchEarlierHistory,
-  SelectedItems,
-  TrackSelectedItems,
-  TrackTimelineNavigation,
-} from "./mounts.ts";
+import { AnchorEndSpace, PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { LoadThreadFindText } from "../../queries/LoadThreadFindText.ts";
 import { findInRows } from "./threadFind.ts";
 import { activeAgentsLabel, AgentRequest, agentLayout } from "./timelineAgents.ts";
@@ -172,7 +166,6 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   NearedUnloadedHistory: { seamItemId: Schema.NullOr(Schema.String) },
   /** Read aloud's Jump to current asked for a reply virtualization dropped. */
   RequestedReadAloudReveal: { messageId: Schema.String },
-  ChangedSelectedItems: { selected: Schema.NullOr(SelectedItems) },
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -734,8 +727,6 @@ export const ThreadTimeline = Html.component({
     placement: Schema.Literals(["waiting", "scrolling", "placed"]),
     /** apps/web fullscreenAppRowId: the app or page row in full screen stays rendered. */
     fullscreenRowId: Schema.NullOr(Schema.String),
-    /** apps/web useSelectedTimelineRowIds: the items a text selection spans stay rendered. */
-    selectedItems: Schema.NullOr(SelectedItems),
     readAloudReveal: Schema.NullOr(ReadAloudReveal),
     /** The latest run last seen; undefined until the first is seen. */
     observedRun: Schema.optional(Schema.NullOr(LatestRun)),
@@ -764,7 +755,6 @@ export const ThreadTimeline = Html.component({
     reopened: model.reopened + 1,
     placement: "waiting" as const,
     fullscreenRowId: null,
-    selectedItems: null,
     readAloudReveal: null,
   }),
 })
@@ -781,7 +771,6 @@ export const ThreadTimeline = Html.component({
       placement: $.props.rows.length === 0 ? "placed" : "waiting",
       reopened: 0,
       fullscreenRowId: null,
-      selectedItems: null,
       released: false,
       readAloudReveal: null,
     }),
@@ -869,7 +858,6 @@ export const ThreadTimeline = Html.component({
             : held.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway())
         ).emit(ThreadTimelineEvents.RequestedScrollToStart({ loadHistory: $.props.hasEarlier }));
       },
-      ChangedSelectedItems: ($, { selected }) => $.evolve({ selectedItems: selected }),
       PressedLoadGap: ($, { seamItemId }) =>
         $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
       RequestedReadAloudReveal: ($, { messageId }) => {
@@ -955,13 +943,6 @@ export const ThreadTimeline = Html.component({
       const fullscreenKey =
         model.fullscreenRowId === null ? undefined : itemKeyOfRow.get(model.fullscreenRowId);
       const fullscreenIndex = fullscreenKey === undefined ? -1 : keys.indexOf(fullscreenKey);
-      const selectedIndices =
-        model.selectedItems === null
-          ? []
-          : [
-              keys.indexOf(model.selectedItems.first),
-              keys.indexOf(model.selectedItems.last),
-            ].filter((index) => index >= 0);
       const anchorKey = props.anchorRowId == null ? undefined : itemKeyOfRow.get(props.anchorRowId);
       const scrollContainer = props.scrollContainer ?? null;
       const gapsByKey = new Map<string | null, Array<string>>();
@@ -1025,14 +1006,6 @@ export const ThreadTimeline = Html.component({
               ),
             ),
           ),
-        h.span
-          .key("selected-items")
-          .attr("hidden", "")
-          .onMount(
-            TrackSelectedItems({}).pipe(
-              Mount.map((selected) => ThreadTimelineMessage.ChangedSelectedItems({ selected })),
-            ),
-          ),
         h.div
           .key("history-prefetch")
           .attr("aria-hidden", "true")
@@ -1093,14 +1066,8 @@ export const ThreadTimeline = Html.component({
                 ? false
                 : { threshold: FOLLOW_THRESHOLD_PX },
             ...(fullscreenIndex < 0 ? {} : { sticky: [fullscreenIndex] }),
-            ...(selectedIndices.length === 0
-              ? {}
-              : {
-                  keepRange: [
-                    Math.min(...selectedIndices),
-                    Math.max(...selectedIndices) + 1,
-                  ] as const,
-                }),
+            // As apps/web pins them, the rows a text selection spans stay mounted.
+            keepSelection: true,
             scrollTo: {
               target:
                 target.key === undefined
