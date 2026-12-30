@@ -779,7 +779,7 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-        captureReleases = captures && holdEnds && latestRun.status === "completed";
+        captureReleases = captures && holdEnds && isSettledRun(latestRun);
         stepWaits =
           captureReleases || (continues && continueAfterRestart)
             ? []
