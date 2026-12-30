@@ -41,17 +41,17 @@ const HTML_TAG_BODY = String.raw`(?:[^"'<>]|"[^"]*"|'[^']*')*`;
 const HTML_MARKUP = new RegExp(
   [
     String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))`,
-    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*>|$)`,
+    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*>|$)`,
     String.raw`<(\?xml|[a-z][^\s"'<>/]*)(?=[\s/>]|$)(${HTML_TAG_BODY})`,
   ].join("|"),
   "gi",
 );
-const HTML_ATTRIBUTE = /([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+)|"[^"]*"|'[^']*'/g;
+const HTML_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+))?|"[^"]*"|'[^']*'/g;
 
 function htmlTagAttributes(body: string) {
   const attributes = new Map<string, string>();
-  for (const [, name, value = ""] of body.matchAll(HTML_ATTRIBUTE)) {
-    if (name === undefined) continue;
+  for (const [, name, value] of body.matchAll(HTML_ATTRIBUTE)) {
+    if (name === undefined || value === undefined) continue;
     const key = name.toLowerCase();
     if (!attributes.has(key)) attributes.set(key, value.replace(/^["']|["']$/g, ""));
   }

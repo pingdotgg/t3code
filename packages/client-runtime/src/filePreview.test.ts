@@ -16,13 +16,14 @@ describe("decodeUndeclaredUtf8Html", () => {
   it.each([
     ["a quoted attribute", '<x-preview.v2 data-example="<!--"></x-preview.v2>'],
     ["a title", "<title>What <!-- means</title>"],
+    ["a noscript fallback", "<noscript><!-- Enable JavaScript.</noscript>"],
   ])("keeps a declaration after comment syntax in %s", (_, prefix) => {
     const html = `${prefix}<meta charset = "iso-2022-jp"><p>\x1b$BF|K\\8l\x1b(B</p>`;
     expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
   });
 
   it("ignores charset text in a description but honors a legacy Content-Type declaration", () => {
-    const description = '<meta name="description"content="Headers > charset=windows-1252">';
+    const description = '<meta charset name="description"content="Headers > charset=windows-1252">';
     const html = `${description}<p>caffè</p>`;
     const declaration = '<meta content="text/html; charset=windows-1252"http-equiv="Content-Type">';
     const encode = (text: string) => new TextEncoder().encode(text);
