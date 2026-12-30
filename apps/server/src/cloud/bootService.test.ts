@@ -115,7 +115,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     taskUnloadable?: boolean;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
+    computerName: string;
   } = {
+    computerName: "PC",
     failCommand: undefined,
     linger: "yes",
     managerReachable: true,
@@ -310,7 +312,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: xdgConfigHome }),
                 USERPROFILE: home,
                 LOCALAPPDATA: path.join(home, "AppData", "Local"),
-                USERDOMAIN: "PC",
+                USERDOMAIN: control.computerName,
                 windir: "D:\\WinNT",
                 USERNAME: "theo",
                 ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
@@ -1322,6 +1324,41 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
       expect(control.task).toMatchObject({ enabled: true });
       expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+    }),
+  );
+
+  // regression: #67843
+  it.effect("restarts the Windows service after the computer is renamed", () =>
+    Effect.gen(function* () {
+      const { service, control, makeService } = yield* makeHarness("win32");
+      yield* service.install();
+      control.computerName = "RENAMED";
+      const renamed = yield* makeService();
+
+      expect(yield* renamed.restart).toBe("restarted");
+      // Task Scheduler rejects a definition that names an account it cannot resolve.
+      expect(control.task?.xml).not.toContain("PC\\theo");
+    }),
+  );
+
+  // regression: #67843
+  it.effect("install leaves one Windows task after the computer is renamed", () =>
+    Effect.gen(function* () {
+      const { service, control, commands, makeService } = yield* makeHarness("win32");
+      yield* service.install();
+      control.computerName = "RENAMED";
+      const renamed = yield* makeService();
+      yield* renamed.install();
+
+      const registered = new Set<string>();
+      for (const command of commands) {
+        const [, verb, name] =
+          /schtasks\.exe (\/Create|\/Delete) .*?\/TN (\S+)/.exec(command) ?? [];
+        if (name === undefined) continue;
+        if (verb === "/Create") registered.add(name);
+        else registered.delete(name);
+      }
+      expect(registered.size).toBe(1);
     }),
   );
 

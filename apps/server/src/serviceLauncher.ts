@@ -29,8 +29,11 @@ import {
   decodeServiceUnit,
   disabledServiceTask,
   encodeServiceTask,
+  isSameWindowsAccount,
   parseServiceState,
+  serviceTaskForUserId,
   serviceTaskIsDisabled,
+  serviceTaskUserIdOf,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
   SERVICE_ENV_FILE,
@@ -155,25 +158,39 @@ const runSchtasks = (...args: ReadonlyArray<string>) =>
 /**
  * Registering replaces the task, so one the CLI disabled to keep the service stopped is
  * registered disabled. The caller holds the unit lease, as the CLI does to disable it.
+ *
+ * After the computer or account is renamed, the unit still names the old account. The task keeps
+ * the name it was registered under, and its definition gets the account's current name.
  */
 export async function registerServiceTask(
   unitPath: string,
-  taskName: string,
+  userId: string,
   schtasks: (...args: ReadonlyArray<string>) => Promise<{ readonly stdout: string }> = runSchtasks,
 ): Promise<void> {
+  const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
+  const unitUserId = serviceTaskUserIdOf(unit) ?? userId;
+  const renamed = !isSameWindowsAccount(unitUserId, userId);
+  let taskName = serviceTaskName(renamed ? unitUserId : userId);
+  const query = () => schtasks("/Query", "/TN", taskName, "/XML");
+  const registered = await query().catch((error: unknown) => {
+    if (!renamed) throw error;
+    // The old task was deleted, and the CLI registered this one under the current name.
+    taskName = serviceTaskName(userId);
+    return query();
+  });
   const register = (xmlPath: string) => schtasks("/Create", "/XML", xmlPath, "/TN", taskName, "/F");
-  const registered = await schtasks("/Query", "/TN", taskName, "/XML");
-  if (!serviceTaskIsDisabled(registered.stdout)) {
+  const current = renamed ? serviceTaskForUserId(unit, userId) : unit;
+  const task = serviceTaskIsDisabled(registered.stdout) ? disabledServiceTask(current) : current;
+  if (task === unit) {
     await register(unitPath);
     return;
   }
-  const disabledPath = `${unitPath}.${process.pid}.disabled`;
+  const taskPath = `${unitPath}.${process.pid}.task`;
   try {
-    const unit = decodeServiceUnit(await NodeFSP.readFile(unitPath));
-    await NodeFSP.writeFile(disabledPath, encodeServiceTask(disabledServiceTask(unit)));
-    await register(disabledPath);
+    await NodeFSP.writeFile(taskPath, encodeServiceTask(task));
+    await register(taskPath);
   } finally {
-    await NodeFSP.rm(disabledPath, { force: true });
+    await NodeFSP.rm(taskPath, { force: true });
   }
 }
 
@@ -211,8 +228,7 @@ async function serviceUnitFromEnvironment(
     const localAppData = env.LOCALAPPDATA?.trim();
     if (!localAppData) return undefined;
     const path = NodePath.win32.join(localAppData, "t3code", unitName);
-    const taskName = serviceTaskName(env.USERDOMAIN ?? "", env.USERNAME ?? "");
-    return { path, reload: () => registerServiceTask(path, taskName) };
+    return { path, reload: () => registerServiceTask(path, windowsUserId(env)) };
   }
   const home = env.HOME?.trim();
   if (!home) return undefined;
@@ -1407,7 +1423,9 @@ async function terminateChild(
 }
 
 /** Task Scheduler names are machine-wide, so each Windows account runs its own task. */
-export const serviceTaskName = (domain: string, userName: string) => `t3code-${domain}-${userName}`;
+export const serviceTaskName = (userId: string) => `t3code-${userId.replace("\\", "-")}`;
+
+const windowsUserId = (env: NodeJS.ProcessEnv) => `${env.USERDOMAIN ?? ""}\\${env.USERNAME ?? ""}`;
 
 export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
@@ -2360,6 +2378,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const windows = process.platform === "win32";
   let logTimer: NodeJS.Timeout | undefined;
+  let serviceUnit: ServiceUnit | undefined;
   // A failed stderr write (ENOSPC on a redirected log) is emitted asynchronously; without a listener it is fatal.
   process.stderr.on("error", () => undefined);
   try {
@@ -2372,7 +2391,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     };
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
-    const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
+    serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
     const contents =
       (await readStateContents(statePath)) ??
       (await recoverServiceState(baseDir, statePath, serviceUnit));
@@ -2424,11 +2443,19 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     // Agents the server left behind keep the console host, and so the task, running; ending it
     // lets the next repeating trigger start the service again.
     if (windows && options.serviceUnit !== undefined) {
-      const taskName = serviceTaskName(process.env.USERDOMAIN ?? "", process.env.USERNAME ?? "");
-      NodeChildProcess.spawnSync(SCHTASKS(), ["/End", "/TN", taskName], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
+      const unit =
+        serviceUnit &&
+        (await NodeFSP.readFile(serviceUnit.path).then(decodeServiceUnit, () => undefined));
+      const userId = windowsUserId(process.env);
+      // After a rename the task usually keeps the name in the unit.
+      for (const taskUserId of new Set([(unit && serviceTaskUserIdOf(unit)) ?? userId, userId])) {
+        const ended = NodeChildProcess.spawnSync(
+          SCHTASKS(),
+          ["/End", "/TN", serviceTaskName(taskUserId)],
+          { stdio: "ignore", windowsHide: true },
+        );
+        if (ended.status === 0) break;
+      }
     }
     throw cause;
   } finally {
