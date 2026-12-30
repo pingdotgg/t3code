@@ -730,20 +730,28 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     visibleText: cutText(metadata.visibleText, visibleTextChars),
     ...lists,
   });
+  const hasDiagnostics =
+    bounded.consoleEntries.some((entry) => entry.level === "error" || entry.level === "warn") ||
+    bounded.networkEntries.some((entry) => entry.failed || (entry.status ?? 0) >= 400);
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
-    // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
-    const key =
-      shedOrder.find((candidate) => lists[candidate].length > 0) ??
-      (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
-        ? "visibleText"
-        : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
-          ? "accessibilityTree"
-          : visibleTextChars > 0
+    const diagnosticSpace = hasDiagnostics &&
+      (ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS || visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS);
+    // Leave enough room for failure evidence before shedding the diagnostic lists.
+    const key = lists.actionTimeline.length > 0
+      ? "actionTimeline"
+      : diagnosticSpace
+        ? ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS ? "accessibilityTree" : "visibleText"
+        : shedOrder.find((candidate) => lists[candidate].length > 0) ??
+          (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
             ? "visibleText"
-            : ariaTreeChars > 0
+            : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
               ? "accessibilityTree"
-              : undefined);
+              : visibleTextChars > 0
+                ? "visibleText"
+                : ariaTreeChars > 0
+                  ? "accessibilityTree"
+                  : undefined);
     if (key === undefined) break;
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
