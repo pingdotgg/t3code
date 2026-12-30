@@ -519,6 +519,14 @@ export interface AcpAdapterFlavor {
     check: AcpPromptOutcomeCheck,
     text: string,
   ) => Effect.Effect<boolean> | undefined;
+  /**
+   * For `steersWithPrompt` agents that end their prompt on a refusal without asking the model
+   * again: what the turn sends next, so declining one action does not end it. `undefined` when
+   * the refused call is not the root agent's own.
+   */
+  readonly resumeAfterDecline?: (
+    request: EffectAcpSchema.RequestPermissionRequest,
+  ) => string | undefined;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2179,6 +2187,8 @@ interface ActiveAcpTurn {
   openingInstructions: AcpDeliveredInstructions | undefined;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** `resumeAfterDecline` text the turn still owes the agent; `null` once the user cancelled. */
+  declineResume: string | null | undefined;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -4992,6 +5002,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0) return;
+          // The agent went on by itself after the refusal.
+          if (kind !== "user" && context.declineResume !== null) context.declineResume = undefined;
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
@@ -9907,6 +9919,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return Option.isSome(checked) ? checked.value : yield* Effect.never;
               }
               const { context, decision: pendingDecision, requestId } = admitted.value.pending;
+              const promptSequence = context.promptSequence;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
                 Effect.ensuring(
@@ -9944,7 +9957,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
-                Effect.succeed(response),
+                Effect.sync(() => {
+                  // A card can outlive the prompt that asked; its answer then changes nothing.
+                  if (context.promptSequence === promptSequence) {
+                    if (decision === "cancel") context.declineResume = null;
+                    else if (decision === "decline" && context.declineResume !== null) {
+                      context.declineResume =
+                        flavor.resumeAfterDecline?.(params) ?? context.declineResume;
+                    }
+                  }
+                  return response;
+                }),
               );
               if (Option.isNone(checked)) return yield* Effect.never;
               yield* acknowledgeNativeResponse(handlerGeneration);
@@ -11567,6 +11590,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
+            if (
+              status === "completed" &&
+              (yield* resumeDeclinedTurn(context, yield* Ref.get(runtimeCallbackGeneration)))
+            )
+              return;
             yield* finalizeTurn(context, status);
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
@@ -12376,6 +12404,50 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
+        /** Carries the turn on after a refusal ended the agent's prompt; false when none did. */
+        const resumeDeclinedTurn = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          generation: number,
+        ) {
+          const text = context.declineResume;
+          if (typeof text !== "string" || !steersWithPrompt || context.interrupted) return false;
+          context.declineResume = undefined;
+          const sequence = context.promptSequence;
+          // A message the user sent meanwhile already carries the turn on.
+          const superseded = () => context.promptSequence !== sequence;
+          yield* steerWithPrompt(
+            {
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              providerThread: context.input.providerThread,
+              providerTurnId: context.providerTurnId,
+              message: { ...context.input.message, text, attachments: [] },
+            },
+            false,
+            superseded,
+          ).pipe(
+            Effect.catchCause((cause) =>
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.suspend(() =>
+                  context.finalized || context.interrupted || superseded()
+                    ? Effect.void
+                    : finalizeTurn(
+                        context,
+                        "failed",
+                        makeProviderFailure({
+                          cause: Cause.squash(cause),
+                          class: "provider_error",
+                        }),
+                      ),
+                ),
+              ),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          return true;
+        });
+
         /** Follows a turn's `session/prompt`; a prompt-steer's prompt supersedes the one before. */
         const followPrompt = (
           context: ActiveAcpTurn,
@@ -12553,6 +12625,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return;
                   }
+                  if (
+                    hiddenFailure === undefined &&
+                    result.stopReason === "end_turn" &&
+                    (yield* resumeDeclinedTurn(context, settle.generation))
+                  )
+                    return;
                   // The agent still takes prompts after these errors, and a restart ends its commands.
                   const keepsRunningCommands =
                     hiddenFailure?.threadDisposition === "reusable" &&
@@ -13020,6 +13098,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptSequence: 0,
               openingInstructions: promptParts?.sentInstructions,
               outcomeResumed: false,
+              declineResume: undefined,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -13324,6 +13403,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
+          superseded: () => boolean = () => false,
         ) {
           const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
             turnInput.message.text.trimStart(),
@@ -13373,7 +13453,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
-                  if (context.finalized || context.interrupted) return false;
+                  if (context.finalized || context.interrupted || superseded()) return false;
                   const noticeWasRead =
                     turnInput.requeuedIfUnread === true && checkPromptOutcome !== undefined
                       ? flavor.steerWasRead?.(checkPromptOutcome, text)
@@ -13427,6 +13507,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
+                  context.declineResume = undefined;
                   // The steer prompt carries the turn on, also past a prompt that already settled.
                   context.turnOutcomeCheck ??= checkPromptOutcome;
                   const released = context.foregroundIdle;

@@ -192,6 +192,9 @@ interface AntigravityFlavorServices {
   readonly host: ProviderHost.ProviderHost["Service"];
 }
 
+const DECLINED_PROMPT =
+  "The user declined this request. Do not retry it; continue without it with the rest of the task.";
+
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
@@ -474,6 +477,11 @@ export function makeAntigravityAcpAdapterFlavor(
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
+    // `agy` answers `end_turn` right after a refusal. A child's refusal leaves the root running.
+    resumeAfterDecline: (request) =>
+      antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) === undefined
+        ? DECLINED_PROMPT
+        : undefined,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
