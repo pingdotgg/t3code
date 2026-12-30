@@ -249,7 +249,16 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
+          const droppedBindings = bindingsBySession.get(sessionId);
           bindingsBySession.delete(sessionId);
+          if (droppedBindings) {
+            for (const name of droppedBindings) {
+              const stillHeld = [...bindingsBySession.values()].some((names) => names.has(name));
+              if (!stillHeld) {
+                void target.send("Runtime.removeBinding", { name }, undefined).catch(() => {});
+              }
+            }
+          }
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
@@ -291,6 +300,9 @@ export function createCdpRelayConnection(
         bindingsBySession.set(sessionId, names.add(binding));
       } else if (command.method === "Runtime.removeBinding") {
         bindingsBySession.get(sessionId)?.delete(binding);
+        if ([...bindingsBySession.values()].some((names) => names.has(binding))) {
+          return Promise.resolve({});
+        }
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.

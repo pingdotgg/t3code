@@ -114,8 +114,14 @@ const trackFrameSession = (
   return undefined;
 };
 
+const READ_ONLY_CDP_METHODS = new Set([
+  "DOM.describeNode",
+  "Runtime.getProperties",
+  "Runtime.releaseObjectGroup",
+]);
+
 /**
- * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
+ * A worker has no frame to wait on, and target/accessibility reads never wait on one. Playwright sets up
  * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
  * focus hold takes it again, so holding focus for these kept the display awake beside idle pages.
  */
@@ -125,6 +131,8 @@ const mayWaitOnFrame = (
   sessionId: string | undefined,
 ) =>
   !method.startsWith("Target.") &&
+  !method.startsWith("Accessibility.") &&
+  !READ_ONLY_CDP_METHODS.has(method) &&
   (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
 
 const watchFrameDetach =
@@ -212,6 +220,7 @@ interface AttachedTab {
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
   /** Sessions reading the accessibility tree; they share the debugger's one enabled state. */
   readonly accessibility: Set<string | undefined>;
+  accessibilityEnabling: Promise<unknown> | null;
   readonly onMessage: (
     event: Electron.Event,
     method: string,
@@ -580,6 +589,7 @@ export const make = Effect.gen(function* () {
   };
 
   const dropAccessibility = (tab: AttachedTab) => {
+    tab.accessibilityEnabling = null;
     if (tab.accessibility.size === 0) return;
     tab.accessibility.clear();
     void tab.debuggee.debugger.sendCommand("Accessibility.disable").catch(() => {});
@@ -746,9 +756,22 @@ export const make = Effect.gen(function* () {
         send: (method, params, sessionId, owner, received) => {
           // Sent at once, so an enable that waited on focus cannot land after its owner's detach.
           if (sessionId === undefined && method === "Accessibility.enable") {
-            const enabled = tab.accessibility.size > 0;
+            const hadHolder = tab.accessibility.size > 0;
             tab.accessibility.add(owner);
-            return enabled ? Promise.resolve({}) : debuggee.sendCommand(method);
+            if (hadHolder) return tab.accessibilityEnabling ?? Promise.resolve({});
+            const pending = debuggee.sendCommand(method).then(
+              (result) => {
+                if (tab.accessibilityEnabling === pending) tab.accessibilityEnabling = null;
+                return result;
+              },
+              (cause: unknown) => {
+                if (tab.accessibilityEnabling === pending) tab.accessibilityEnabling = null;
+                tab.accessibility.delete(owner);
+                throw cause;
+              },
+            );
+            tab.accessibilityEnabling = pending;
+            return pending;
           }
           if (sessionId === undefined && method === "Accessibility.disable") {
             leaveAccessibility(tab, owner);
@@ -987,6 +1010,7 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       accessibility: new Set(),
+      accessibilityEnabling: null,
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;

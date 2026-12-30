@@ -403,9 +403,6 @@ export function createPreviewStreamClient(
       if (type === "frameCapSupported") {
         frameCapSupported = true;
       } else if (type === "accessibility") {
-        if (events.onAccessibility && page !== null && page !== "moving") {
-          ws.send(JSON.stringify({ type: "accessibilityAck" }));
-        }
         if (!paused && target.interactive !== false && control?.canOperate && !control.dialog) {
           events.onAccessibility?.(
             page === "moving" ||
@@ -413,6 +410,14 @@ export function createPreviewStreamClient(
               ? page
               : null,
           );
+        }
+        if (
+          events.onAccessibility &&
+          page !== null &&
+          page !== "moving" &&
+          ws.readyState === WebSocket.OPEN
+        ) {
+          ws.send(JSON.stringify({ type: "accessibilityAck" }));
         }
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);

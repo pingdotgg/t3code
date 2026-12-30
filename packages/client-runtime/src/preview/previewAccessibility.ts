@@ -6,14 +6,47 @@ import type {
 import type { PreviewStreamInput } from "./serverBrowserStream.ts";
 
 const FONT = "24px Arial, sans-serif";
+const MEASURE_CACHE_MAX = 4096;
+const FOCUSABLE_WIDGET_ROLES = new Set([
+  "textbox",
+  "combobox",
+  "searchbox",
+  "spinbutton",
+  "slider",
+  "checkbox",
+  "radio",
+  "switch",
+  "tab",
+  "option",
+  "menuitem",
+  "treeitem",
+]);
+
+let instanceCounter = 0;
+
+function createLineSpan(doc: Document): HTMLSpanElement {
+  const span = doc.createElement("span");
+  span.dir = "auto";
+  Object.assign(span.style, {
+    position: "absolute",
+    lineHeight: "24px",
+    whiteSpace: "pre",
+    pointerEvents: "var(--t3-hit, auto)",
+    transformOrigin: "top left",
+  });
+  return span;
+}
 
 // Text is transparent but must remain hit-testable: Windows queries the local
 // browser's accessibility tree at a screen coordinate, even without a click event.
 function renderNode(
   group: HTMLElement,
   node: PreviewAccessibleNode,
-  measure: CanvasRenderingContext2D,
+  measureWidth: (text: string) => number,
 ) {
+  const doc = group.ownerDocument;
+  // Pop-out windows have their own realm; compare against the owning window's constructor.
+  const HTMLEl = doc.defaultView?.HTMLElement ?? HTMLElement;
   // Chromium turns a screen reader's press into pointer events at the center of this box. Around
   // every line of a wrapped link, that center can be other text, so the box is the first line.
   const [x, y, width, height] = node.lines[0]!;
@@ -55,10 +88,10 @@ function renderNode(
   const first = group.firstElementChild;
   let content = group;
   if (node.role === "link" && node.level) {
-    if (first instanceof HTMLElement && first.getAttribute("role") === "heading") {
+    if (first instanceof HTMLEl && first.getAttribute("role") === "heading") {
       content = first;
     } else {
-      content = group.ownerDocument.createElement("span");
+      content = doc.createElement("span");
       content.setAttribute("role", "heading");
       Object.assign(content.style, { position: "absolute", inset: "0" });
       group.replaceChildren(content);
@@ -68,25 +101,21 @@ function renderNode(
   while (content.children.length > node.lines.length) content.lastElementChild?.remove();
   for (const [index, [left, top, w, h, text]] of node.lines.entries()) {
     const current = content.children.item(index);
-    const span =
-      current instanceof HTMLElement
-        ? current
-        : content.appendChild(group.ownerDocument.createElement("span"));
-    span.dir = "auto";
+    const span = current instanceof HTMLEl ? current : content.appendChild(createLineSpan(doc));
     if (span.textContent !== text) span.textContent = text;
-    const natural = Math.max(1, measure.measureText(text).width);
-    Object.assign(span.style, {
-      position: "absolute",
-      left: left - x + "px",
-      top: top - y + "px",
-      width: natural + "px",
-      height: "24px",
-      lineHeight: "24px",
-      whiteSpace: "pre",
-      pointerEvents: "auto",
-      transformOrigin: "top left",
-      transform: "scale(" + w / natural + "," + h / 24 + ")",
-    });
+    span.style.left = left - x + "px";
+    span.style.top = top - y + "px";
+    if (text === "") {
+      // Empty inputs and password boxes use their direct box size instead of scaling a 1px span.
+      span.style.width = w + "px";
+      span.style.height = h + "px";
+      span.style.transform = "";
+    } else {
+      const natural = measureWidth(text);
+      span.style.width = natural + "px";
+      span.style.height = "24px";
+      span.style.transform = "scale(" + w / natural + "," + h / 24 + ")";
+    }
   }
   return content;
 }
@@ -98,6 +127,7 @@ export function createPreviewAccessibility(
   send: (message: PreviewStreamInput) => void,
 ) {
   const doc = canvas.ownerDocument;
+  const idPrefix = `t3-a11y-${++instanceCounter}-`;
   const layer = doc.createElement("div");
   layer.setAttribute("role", "document");
   const label = canvas.getAttribute("aria-label") ?? input.getAttribute("aria-label");
@@ -107,6 +137,7 @@ export function createPreviewAccessibility(
     left: "0",
     top: "0",
     overflow: "hidden",
+    contain: "layout style size",
     pointerEvents: "none",
     touchAction: "none",
     color: "transparent",
@@ -122,14 +153,32 @@ export function createPreviewAccessibility(
   });
   const measure = doc.createElement("canvas").getContext("2d")!;
   measure.font = FONT;
+  const measureCache = new Map<string, number>();
+  const measureWidth = (text: string) => {
+    const cached = measureCache.get(text);
+    if (cached !== undefined) return cached;
+    if (measureCache.size >= MEASURE_CACHE_MAX) measureCache.clear();
+    const width = Math.max(1, measure.measureText(text).width);
+    measureCache.set(text, width);
+    return width;
+  };
   const entries = new Map<number, { key: string; element: HTMLElement }>();
   let page: PreviewAccessibility | null = null;
+  let moving = false;
+  let focusedId: string | null = null;
   let frameWidth = 0;
   let frameHeight = 0;
+
+  function syncActiveDescendant() {
+    if (!layer.hidden && focusedId) input.setAttribute("aria-activedescendant", focusedId);
+    else input.removeAttribute("aria-activedescendant");
+  }
+
   // A screen reader can invoke a control without pointer events. Physical clicks
   // have a click count and already went through the stage's pointer handlers.
   function invoke(event: MouseEvent, group: HTMLElement, node: PreviewAccessibleNode) {
     if (
+      moving ||
       event.detail !== 0 ||
       event.button !== 0 ||
       event.ctrlKey ||
@@ -151,17 +200,29 @@ export function createPreviewAccessibility(
     if (doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) !== span)
       return;
     const [left, top, width, height] = line;
+    const x = left + width / 2;
+    const y = top + height / 2;
     const at = {
       type: "mouse",
-      x: left + width / 2,
-      y: top + height / 2,
+      x,
+      y,
       button: "left",
       modifiers: 0,
       clickCount: 1,
     } as const;
-    if (["textbox", "combobox", "searchbox", "spinbutton"].includes(node.role)) {
+    if (FOCUSABLE_WIDGET_ROLES.has(node.role)) {
       input.focus({ preventScroll: true });
     }
+    send({
+      type: "mouse",
+      action: "move",
+      x,
+      y,
+      button: "none",
+      buttons: 0,
+      modifiers: 0,
+      clickCount: 0,
+    });
     send({ ...at, action: "down", buttons: 1 });
     send({ ...at, action: "up", buttons: 0 });
   }
@@ -174,11 +235,14 @@ export function createPreviewAccessibility(
       !h ||
       !frameWidth ||
       !frameHeight ||
+      // Scale tolerance by both frame and page dimensions so 2x HiDPI + browser zoom
+      // (150-300%) rounding never hides the overlay.
       Math.abs(frameWidth * page.height - frameHeight * page.width) >
-        2 * Math.max(page.width, page.height)
+        2 * (Math.max(frameWidth, frameHeight) + Math.max(page.width, page.height))
     ) {
       layer.hidden = true;
       canvas.removeAttribute("aria-hidden");
+      syncActiveDescendant();
       return;
     }
     // Match object-fit: contain, including letterboxing and downsampled motion frames.
@@ -199,6 +263,7 @@ export function createPreviewAccessibility(
       ")";
     layer.hidden = false;
     canvas.setAttribute("aria-hidden", "true");
+    syncActiveDescendant();
   }
   // A pop-out window's resize reaches only an observer made by that window.
   const observer = new (doc.defaultView ?? window).ResizeObserver(align);
@@ -214,11 +279,16 @@ export function createPreviewAccessibility(
     },
     update(next: PreviewAccessibilityUpdate) {
       if (next === "moving") {
-        page = null;
-        align();
+        // Keep the accessibility tree mounted so screen readers retain their place during
+        // scrolling, while disabling hit testing and synthetic presses until layout settles.
+        moving = true;
+        layer.style.setProperty("--t3-hit", "none");
         return;
       }
+      moving = false;
+      layer.style.removeProperty("--t3-hit");
       page = next;
+      focusedId = null;
       const stale = new Set(entries.keys());
       let cursor = layer.firstChild;
       for (const node of next?.nodes ?? []) {
@@ -227,8 +297,11 @@ export function createPreviewAccessibility(
         const key = JSON.stringify(node);
         const old = entries.get(node.id);
         const element = old?.element ?? doc.createElement("span");
+        const domId = idPrefix + node.id;
+        if (element.id !== domId) element.id = domId;
+        if (node.focused) focusedId = domId;
         if (old?.key !== key) {
-          const content = renderNode(element, node, measure);
+          const content = renderNode(element, node, measureWidth);
           element.onclick =
             node.disabled || ["text", "heading", "img"].includes(node.role)
               ? null
@@ -246,9 +319,11 @@ export function createPreviewAccessibility(
     },
     stop() {
       observer.disconnect();
+      input.removeAttribute("aria-activedescendant");
       canvas.removeAttribute("aria-hidden");
       layer.remove();
       entries.clear();
+      measureCache.clear();
       page = null;
     },
   };

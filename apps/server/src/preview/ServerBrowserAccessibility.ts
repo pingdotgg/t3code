@@ -14,17 +14,23 @@ import { rawAsset } from "../rawAsset.ts";
 const visibleText = rawAsset("preview/visibleText.raw.js");
 const WORLD = "t3-preview-accessibility";
 const SCROLL_BINDING = "t3PreviewScrolled";
+const MUTATION_BINDING = "t3PreviewMutated";
+const MAX_MOVING_MS = 500;
 const isNode = Schema.is(PreviewAccessibleNode);
 const isRole = Schema.is(PreviewAccessibleRole);
 
 interface Geometry {
+  readonly id?: number;
+  readonly handle?: number;
   readonly box: readonly [number, number, number, number] | null;
   readonly lines: PreviewAccessibleNode["lines"];
   readonly nested?: boolean;
   readonly masked?: boolean;
   readonly password?: boolean;
+  readonly partial?: boolean;
   readonly hasMin?: boolean;
   readonly hasMax?: boolean;
+  readonly needsAncestors?: boolean;
   readonly floating?: boolean;
   /** Loose page text rather than a control, heading or image. */
   readonly plain?: boolean;
@@ -35,26 +41,38 @@ interface Geometry {
 const readNode = async (
   session: CDPSession,
   objectId: string,
-  { box, lines, nested, masked, password, hasMin, hasMax, floating, plain, labelledLink }: Geometry,
+  {
+    box,
+    lines,
+    nested,
+    masked,
+    password,
+    partial,
+    hasMin,
+    hasMax,
+    needsAncestors,
+    floating,
+    labelledLink,
+  }: Geometry,
 ): Promise<PreviewAccessibleNode | null> => {
   if (masked) return null;
-  if (plain) {
-    // Its accessible node would add nothing, and building one for a long log takes seconds.
-    const { node } = await session.send("DOM.describeNode", { objectId });
-    return { id: node.backendNodeId, role: "text", lines, ...(floating && { floating }) };
-  }
-  // This also subscribes the session to the control's nonvisual changes (e.g. aria-label).
-  const { nodes } = await session.send("Accessibility.getAXNodeAndAncestors", { objectId });
+  // Only linked headings need ancestor chains; regular controls use getPartialAXTree
+  // (avoids ~50x CDP JSON bloat from ancestors' childIds arrays).
+  const { nodes } = needsAncestors
+    ? await session.send("Accessibility.getAXNodeAndAncestors", { objectId })
+    : await session.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false });
   const node = nodes[0];
   if (!node?.backendDOMNodeId) return null;
   const id = node.backendDOMNodeId;
   // The inner element owns the text geometry. Preserve both roles for a linked
   // headline, whichever way around the author nested the heading and link.
-  const parent = nodes.slice(1).find((n) => !n.ignored && n.role?.value !== "generic");
+  const parent = needsAncestors
+    ? nodes.slice(1).find((n) => !n.ignored && n.role?.value !== "generic")
+    : undefined;
   const control = node.role?.value === "heading" && parent?.role?.value === "link" ? parent : node;
   const roleName: unknown = control.role?.value;
   const role = roleName === "image" ? "img" : roleName;
-  const rawName: unknown = (labelledLink ? control : node).name?.value;
+  const rawName: unknown = partial ? "" : (labelledLink ? control : node).name?.value;
   const name = typeof rawName === "string" ? rawName.trim().slice(0, 2048) : "";
   // Label text may be ignored by Chromium because it also names its associated input.
   if (node.ignored || !isRole(role)) {
@@ -81,7 +99,7 @@ const readNode = async (
   const level = property("level", levelOwner);
   const expanded = property("expanded");
   const selected = property("selected");
-  const value: unknown = node.value?.value;
+  const value: unknown = partial ? undefined : node.value?.value;
   const field =
     role === "textbox" ||
     role === "searchbox" ||
@@ -97,11 +115,14 @@ const readNode = async (
   const min = hasMin ? number(property("valuemin")) : NaN;
   const max = hasMax ? number(property("valuemax")) : NaN;
   const validRange = !Number.isFinite(min) || !Number.isFinite(max) || max > min;
-  // Password fields expose their accessible label and box so assistive tech can find them,
-  // but never read or transmit their value.
-  const label =
-    !password && field && (typeof value === "string" || typeof value === "number") && String(value)
-      ? String(value).slice(0, 2048)
+  // Password fields and empty inputs expose their label via `name` (`aria-label`) rather than
+  // repeating it as text content, so screen readers do not announce the label as a typed value.
+  const label = password
+    ? ""
+    : field
+      ? typeof value === "string" || typeof value === "number"
+        ? String(value).slice(0, 2048)
+        : ""
       : name;
   // An unnamed control is still something to find and operate.
   const operable =
@@ -137,16 +158,28 @@ interface IsolatedWorldCache {
   executionContextId: number | undefined;
 }
 
-async function resolveWorld(session: CDPSession, cache?: IsolatedWorldCache): Promise<number> {
+async function resolveWorld(
+  session: CDPSession,
+  current: () => boolean,
+  cache?: IsolatedWorldCache,
+): Promise<number> {
   if (cache?.executionContextId !== undefined) return cache.executionContextId;
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
     worldName: WORLD,
   });
-  // Without Runtime.enable, a binding reaches only the worlds that exist when it is added.
-  await session.send("Runtime.addBinding", { name: SCROLL_BINDING, executionContextName: WORLD });
-  if (cache) cache.executionContextId = executionContextId;
+  // Install the walker once per world instead of resending its source on every scan,
+  // and bind both scroll and ARIA-attribute mutation notifications for this world.
+  await Promise.all([
+    session.send("Runtime.evaluate", {
+      contextId: executionContextId,
+      expression: `globalThis.__t3PreviewVisibleText = (${visibleText});`,
+    }),
+    session.send("Runtime.addBinding", { name: SCROLL_BINDING, executionContextName: WORLD }),
+    session.send("Runtime.addBinding", { name: MUTATION_BINDING, executionContextName: WORLD }),
+  ]);
+  if (cache && current()) cache.executionContextId = executionContextId;
   return executionContextId;
 }
 
@@ -159,11 +192,12 @@ async function readPreviewAccessibility(
   // Viewers of a desktop tab share its debugger, so releasing a group must free only this read's.
   const objectGroup = `t3-preview-visible-${++reads}`;
   const invoke = async () => {
-    const executionContextId = await resolveWorld(session, world);
+    const executionContextId = await resolveWorld(session, current, world);
     return session.send("Runtime.callFunctionOn", {
       executionContextId,
       objectGroup,
-      functionDeclaration: visibleText,
+      functionDeclaration:
+        "function(maxNodes, roles) { return globalThis.__t3PreviewVisibleText(maxNodes, roles); }",
       arguments: [
         { value: PREVIEW_ACCESSIBILITY_MAX_NODES },
         { value: PreviewAccessibleRole.literals },
@@ -203,8 +237,18 @@ async function readPreviewAccessibility(
     for (let start = 0; start < items.length; start += 24) {
       if (!current()) return null;
       const batch = await Promise.all(
-        items.slice(start, start + 24).map((geometry, i) => {
-          const handle = handles.get(start + i);
+        items.slice(start, start + 24).map((geometry) => {
+          if (geometry.plain && typeof geometry.id === "number") {
+            return geometry.lines.length
+              ? ({
+                  id: geometry.id,
+                  role: "text",
+                  lines: geometry.lines,
+                  ...(geometry.floating && { floating: true }),
+                } satisfies PreviewAccessibleNode)
+              : null;
+          }
+          const handle = geometry.handle !== undefined ? handles.get(geometry.handle) : undefined;
           // A single element can disappear while the rest of the page stays readable.
           return handle ? readNode(session, handle, geometry).catch(() => null) : null;
         }),
@@ -236,8 +280,10 @@ export function watchPreviewAccessibility(
   let last: string | undefined;
   let offset: { x: number; y: number } | undefined;
   let moving = false;
+  let movingSince = 0;
   let settling = false;
   let failed = false;
+  let unchanged = 0;
   let cost = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const world: IsolatedWorldCache = { executionContextId: undefined };
@@ -245,15 +291,17 @@ export function watchPreviewAccessibility(
     if (!active || blocked) return;
     dirty = true;
     if (busy || timer !== null) return;
-    timer = setTimeout(
-      () => {
-        timer = null;
-        void read();
-      },
-      // Reads share the page's main thread, so they wait for a pause in scrolling and typing. An
-      // animated page changes on every frame: rest in proportion to what a read costs it.
-      settling ? 200 : last === undefined && !failed ? 0 : Math.max(120, cost * 4),
-    );
+    const base = Math.max(120, cost * 4);
+    // Back off when repeated frames produce identical snapshots (e.g. a CSS spinner).
+    const delay = settling
+      ? 200
+      : last === undefined && !failed
+        ? 0
+        : Math.min(2_000, base * 2 ** Math.min(unchanged, 4));
+    timer = setTimeout(() => {
+      timer = null;
+      void read();
+    }, delay);
   }
   async function read() {
     const before = generation;
@@ -276,8 +324,12 @@ export function watchPreviewAccessibility(
       if (moving || key !== last) {
         publish(snapshot);
         last = key;
+        unchanged = 0;
+      } else {
+        unchanged += 1;
       }
       moving = false;
+      movingSince = 0;
       // A live navigation may lose its isolated world after the final frame.
       if (!snapshot && !failed) dirty = true;
       failed = !snapshot;
@@ -291,6 +343,11 @@ export function watchPreviewAccessibility(
     timer = null;
     dirty = false;
     last = undefined;
+    unchanged = 0;
+  }
+  function resetBackoffAndSchedule() {
+    unchanged = 0;
+    schedule();
   }
   // Only a new document. Sites rewrite the URL's hash while scrolling, and clearing the text for
   // that would lose a screen reader's place.
@@ -299,7 +356,8 @@ export function watchPreviewAccessibility(
     world.executionContextId = undefined;
     invalidate();
     offset = undefined;
-    moving = settling = false;
+    moving = settling = failed = false;
+    movingSince = 0;
     if (!blocked) {
       publish(null);
       schedule();
@@ -307,20 +365,32 @@ export function watchPreviewAccessibility(
   }
   function moved() {
     if (!active || blocked) return;
+    unchanged = 0;
+    const now = performance.now();
+    if (!moving) {
+      moving = true;
+      movingSince = now;
+      publish("moving");
+    }
+    // Bound how long continuous auto-scrolling (e.g. a live log pane) can defer reads.
+    if (now - movingSince >= MAX_MOVING_MS && (busy || timer !== null)) {
+      dirty = true;
+      return;
+    }
     invalidate();
-    if (!moving) publish("moving");
-    moving = settling = true;
+    settling = true;
     schedule();
   }
-  // Reports nested scrollers, which the video's scroll offset leaves out.
+  // Reports nested scrollers and ARIA attribute mutations from the isolated world.
   function called({ name }: { name: string }) {
     if (name === SCROLL_BINDING) moved();
+    else if (name === MUTATION_BINDING) resetBackoffAndSchedule();
   }
   return {
     frame() {
       if (!active) {
         active = true;
-        session.on("Accessibility.nodesUpdated", schedule);
+        session.on("Accessibility.nodesUpdated", resetBackoffAndSchedule);
         session.on("Page.frameNavigated", navigate);
         session.on("Runtime.bindingCalled", called);
         void session.send("Page.enable").catch(() => undefined);
@@ -335,11 +405,12 @@ export function watchPreviewAccessibility(
     },
     /** The viewer is typing, pressing or scrolling: put off a read that would compete with it. */
     input() {
+      unchanged = 0;
+      settling = true;
       if (!busy && timer === null) return;
       generation++;
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      settling = true;
       schedule();
     },
     setBlocked(value: boolean) {
@@ -347,19 +418,36 @@ export function watchPreviewAccessibility(
       blocked = value;
       invalidate();
       moving = false;
+      movingSince = 0;
       if (active)
         void session
           .send(blocked ? "Accessibility.disable" : "Accessibility.enable")
           .catch(() => undefined);
-      if (!blocked) schedule();
+      if (!blocked) {
+        failed = false;
+        schedule();
+      }
     },
     stop() {
       active = false;
+      const contextId = world.executionContextId;
       world.executionContextId = undefined;
       invalidate();
-      session.off("Accessibility.nodesUpdated", schedule);
+      moving = false;
+      movingSince = 0;
+      session.off("Accessibility.nodesUpdated", resetBackoffAndSchedule);
       session.off("Page.frameNavigated", navigate);
       session.off("Runtime.bindingCalled", called);
+      if (contextId !== undefined) {
+        void session
+          .send("Runtime.evaluate", {
+            contextId,
+            expression: "globalThis.__t3PreviewA11yStop?.();",
+          })
+          .catch(() => undefined);
+      }
+      void session.send("Runtime.removeBinding", { name: SCROLL_BINDING }).catch(() => undefined);
+      void session.send("Runtime.removeBinding", { name: MUTATION_BINDING }).catch(() => undefined);
       // The per-viewer CDP session is detached by the viewer scope.
     },
   };
