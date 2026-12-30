@@ -1105,6 +1105,41 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Tried to change 1 file");
   });
 
+  it.each([
+    ["Dockerfile", "/repo/other.ts", "Changed 1 file"],
+    ["Dockerfile", undefined, "Changed 1 file"],
+    ["Dockerfile", JSON.stringify({ target: "other" }, null, 2), "Changed 1 file"],
+    ["Dockerfile", "/repo/Dockerfile", "Tried to change 1 file"],
+    ["apply_patch", "notes.txt", "Tried to change 1 file"],
+  ])("a stopped edit of %s beside another call's approval for %s: %s", (file, prompt, expected) => {
+    const at = "2026-06-20T00:00:04.000Z";
+    const ref = (nativeId: string) => ({
+      driver: ProviderDriverKind.make("cursor"),
+      nativeId,
+      strength: "weak" as const,
+    });
+    const edit: OrchestrationV2TurnItem = {
+      ...base("edit-a", at, 1),
+      type: "file_change",
+      status: "interrupted",
+      nativeItemRef: ref("call-a"),
+      fileName: file,
+    };
+    const approval: OrchestrationV2TurnItem = {
+      ...base("approval-b", at, 2),
+      type: "approval_request",
+      status: "cancelled",
+      nativeItemRef: ref("call-b"),
+      requestId: RuntimeRequestId.make("approval-b"),
+      requestKind: "file-change",
+      ...(prompt === undefined ? {} : { prompt }),
+    };
+    const entries = buildThreadFeed([projected(edit, 0), projected(approval, 1)])
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .map((activity) => activity.workEntry);
+    expect(summarizeToolGroup(entries).summary).toBe(expected);
+  });
+
   it("matches Pi's JSON approval prompt after the approval settles behind a cached prefix", () => {
     const at = "2026-06-20T00:00:04.000Z";
     const ref = (nativeId: string) => ({

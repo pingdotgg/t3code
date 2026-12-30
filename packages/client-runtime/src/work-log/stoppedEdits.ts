@@ -43,9 +43,10 @@ function approvalCoversFile(asked: string, fileName: string): boolean {
 }
 
 /** A patch stopped before it ran carries its tool's name in place of a file. */
-function namesNoFile(edit: FileChange): boolean {
-  return !/[./\\]/.test(edit.fileName);
-}
+const PATCH_TOOL_NAMES: ReadonlySet<string> = new Set(["apply_patch", "patch"]);
+
+/** Pi cuts long tool inputs, which can drop the path. */
+const CUT_PROMPT = /\n\.\.\. \d+ more characters not shown/;
 
 /** Edits that never ran, because the turn stopped while their approval was still waiting. */
 function editsStoppedBeforeApproval(
@@ -68,16 +69,15 @@ function editsStoppedBeforeApproval(
         ? undefined
         : candidates.find((candidate) => candidate.nativeItemRef?.nativeId === nativeId);
     // Some providers give the approval an id of its own; its prompt then lists the paths.
-    if (edit === undefined && approval.requestKind === "file-change") {
-      const asked = promptPaths(approval.prompt ?? "{");
+    if (edit === undefined && approval.requestKind === "file-change" && approval.prompt) {
+      const asked = promptPaths(approval.prompt);
       const earlier = candidates.filter((candidate) => candidate.ordinal < approval.ordinal);
-      edit =
-        earlier.findLast((candidate) =>
-          asked.some((path) => approvalCoversFile(path, candidate.fileName)),
-        ) ??
-        (earlier.length === 1
-          ? earlier.find((candidate) => asked.length === 0 || namesNoFile(candidate))
-          : undefined);
+      edit = earlier.findLast((candidate) =>
+        asked.some((path) => approvalCoversFile(path, candidate.fileName)),
+      );
+      const pathUnknown = asked.length === 0 && CUT_PROMPT.test(approval.prompt);
+      const only = earlier.length === 1 ? earlier[0] : undefined;
+      if (only && (pathUnknown || PATCH_TOOL_NAMES.has(only.fileName))) edit ??= only;
     }
     if (edit) stopped.add(edit.id);
   }

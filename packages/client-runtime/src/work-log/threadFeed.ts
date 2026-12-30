@@ -3661,6 +3661,7 @@ export function buildThreadFeed(
   // before its provider started has no such row, so it keeps the interrupted one.
   const compactPromptRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
+  const cancelledApprovalRows: number[] = [];
   for (let i = 0; i < visibleTurnItems.length; i += 1) {
     const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
@@ -3678,6 +3679,13 @@ export function buildThreadFeed(
       compactPromptRunIds.add(item.runId);
     } else if (item.type === "compaction" && item.runId !== null) {
       compactedRunIds.add(item.runId);
+    } else if (
+      item.type === "approval_request" &&
+      item.status === "cancelled" &&
+      previous !== null &&
+      previous.rows[i] !== visibleTurnItems[i]
+    ) {
+      cancelledApprovalRows.push(i);
     }
   }
 
@@ -3695,9 +3703,8 @@ export function buildThreadFeed(
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
       firstChangedIndex(previous.rows, visibleTurnItems);
     // A cancelled approval changes what an earlier edit in its turn says.
-    for (let row = firstChanged; row < visibleTurnItems.length; row += 1) {
-      if (visibleTurnItems[row]!.item.type === "user_message") break;
-      if (visibleTurnItems[row] === previous.rows[row]) continue;
+    for (const row of cancelledApprovalRows) {
+      if (firstChanged === 0) break;
       const earliest = stoppedEditsBeforeApproval(visibleTurnItems, row).at(-1);
       if (earliest !== undefined) firstChanged = Math.min(firstChanged, earliest);
     }
