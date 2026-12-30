@@ -7,11 +7,8 @@ import {
   issueThreadListAtom,
 } from "@t3tools/client-runtime/issue-agent-tasks";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthOrchestrationOperateScope,
-  type IssueDetail,
-  type IssueLinkedThreadsResult,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { IssueDetail, IssueLinkedThreadsResult } from "@t3tools/contracts/issue";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 

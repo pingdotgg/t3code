@@ -1,4 +1,4 @@
-import type { DesktopPreviewRecordingInput } from "@t3tools/contracts";
+import type { DesktopPreviewRecordingInput } from "@t3tools/contracts/ipc";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 
@@ -8,7 +8,7 @@ interface RecordingDecorationOptions {
   readonly frameRate: number;
 }
 
-export async function createRecordingCompositor(
+export function createRecordingCompositor(
   source: MediaStream,
   options: RecordingDecorationOptions,
   subscribe: (listener: (input: DesktopPreviewRecordingInput) => void) => () => void,
@@ -82,9 +82,7 @@ export async function createRecordingCompositor(
       draw();
     });
     frameId = video.requestVideoFrameCallback(frame);
-    await video.play();
-    draw();
-    return { stream: output, dispose };
+    return { stream: output, ready: video.play().then(draw), dispose };
   } catch (error) {
     dispose();
     throw error;

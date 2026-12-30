@@ -16,6 +16,10 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real browser loads its page from this server, outside the Effect runtime.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -97,7 +101,12 @@ describe("server browser capture deadlines", () => {
           outcome = cause;
         });
       const evaluation = control.agent("agent", () =>
-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+        ServerBrowserPage.evaluate(
+          new NodeEvents.EventEmitter() as unknown as Page,
+          cdp,
+          { expression: "document.title" },
+          1_000,
+        ),
       );
 
       await vi.advanceTimersByTimeAsync(3_000);
@@ -185,6 +194,27 @@ describe("server browser element refs", () => {
     ]);
   });
 
+  it("captures only pixels without revoking the refs the agent holds", async () => {
+    await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
+    const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
+    const ariaSnapshot = vi.spyOn(page, "ariaSnapshot");
+    const pixels = await ServerBrowserPage.snapshotPixels({
+      page,
+      cdp,
+      renderScale: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+    expect(pixels).toEqual({
+      url: "about:blank",
+      screenshot: { mimeType: "image/png", data: expect.any(String), width: 1280, height: 720 },
+    });
+    expect(ariaSnapshot).not.toHaveBeenCalled();
+    await ServerBrowserPage.click(page, { locator, timeoutMs: 1_000 });
+    expect(await page.locator("button").textContent()).toBe("clicked");
+  });
+
   it("returns from a click once it opens a dialog", async () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
@@ -251,6 +281,52 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
+  it("reports iframe element boxes where a click by coordinates reaches them", async () => {
+    await page.setContent(
+      `<body style="margin:0"><header style="height:48px"></header>
+      <iframe style="border:0" srcdoc="<body style='margin:0'><button onclick='top.hit=1'>Save</button>"></iframe>`,
+    );
+    await page.frameLocator("iframe").getByRole("button").waitFor();
+    const { accessibilityTree } = await takeSnapshot();
+    const box = /button "Save".*\[box=([^\]]+)\]/.exec(String(accessibilityTree))?.[1];
+    const [x, y, width, height] = box!.split(",").map(Number) as [number, number, number, number];
+    await ServerBrowserPage.click(page, { x: x + width / 2, y: y + height / 2 });
+    expect(await page.evaluate("window.hit")).toBe(1);
+  });
+
+  it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
+    await page.route("http://widget.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<div role=textbox aria-label=Ask contenteditable><p><br></p></div><output></output>
+          <script>document.querySelector("div").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();document.querySelector("output").textContent=e.target.innerText.trim()}}</script>`,
+      }),
+    );
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="http://widget.example/"></iframe>',
+      }),
+    );
+    await page.goto("http://parent.test/");
+    const widget = page.frameLocator("iframe");
+    await widget.getByRole("textbox").waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
+
+    await widget.locator("p").click();
+    await ServerBrowserPage.type(page, { text: "hello" });
+    await ServerBrowserPage.type(page, { locator: paragraph, text: " world" });
+    await ServerBrowserPage.press(page, { key: "Enter" });
+    expect(await widget.locator("output").textContent()).toBe("hello world");
+
+    // Once the frame loses focus, typing without a target must not reach back into it.
+    await page.locator("iframe").blur();
+    await expect(ServerBrowserPage.type(page, { text: "!" })).rejects.toThrow(
+      "not an enabled text field",
+    );
+  });
+
   it("types into a field that builds its value from keydown, with and without clear", async () => {
     await page.setContent(
       `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
@@ -289,6 +365,16 @@ describe("server browser element refs", () => {
     expect(await page.locator("input").inputValue()).toBe("inside");
   });
 
+  it.each([
+    { caret: "in another paragraph", focusFirst: true },
+    { caret: "outside the editor", focusFirst: false },
+  ])("types into the targeted paragraph when the caret starts $caret", async ({ focusFirst }) => {
+    await page.setContent("<div contenteditable><p id=a>first</p><p id=b>second</p></div>");
+    if (focusFirst) await page.locator("#a").click();
+    await ServerBrowserPage.type(page, { locator: "#b", text: "X" });
+    expect(await page.locator("p").allTextContents()).toEqual(["first", "secondX"]);
+  });
+
   it("stops typing when clearing the target or typing a character moves focus", async () => {
     await page.setContent(
       `<label for=a>Title</label><input id=a value=old oninput="b.focus()"><input id=b value=keep onkeydown="this.value+=event.key">`,
@@ -303,9 +389,11 @@ describe("server browser element refs", () => {
 
     expect(await page.locator("#a").inputValue()).toBe("");
     await page.locator("#a").focus();
+    // Only the first key re-checks focus; later keys learn of the blur asynchronously, so a slow
+    // runner can count blocked keys as sent. The field values show what really landed.
     await expect(ServerBrowserPage.type(page, { text: "draft" })).rejects.toMatchObject({
       tag: "PreviewAutomationExecutionError",
-      message: expect.stringContaining("1 of 5"),
+      message: expect.stringMatching(/Sent [1-5] of 5/),
     });
     expect(await page.locator("#a").inputValue()).toBe("d");
     expect(await page.locator("#b").inputValue()).toBe("keep");
@@ -318,6 +406,17 @@ describe("server browser element refs", () => {
     expect(await page.locator("#b").inputValue()).toBe("keep");
     await ServerBrowserPage.type(page, { text: "!" });
     expect(await page.locator("#b").inputValue()).toContain("!");
+
+    // The last keydown can also remove the field, so its character never arrives.
+    await page.setContent(
+      `<input id=a onkeydown="this.remove()"><script>keys="";onkeypress=e=>keys+=e.key</script>`,
+    );
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.evaluate("keys")).toBe("");
+    await page.setContent(`<input id=a oninput="if(this.value==='xy')this.remove()">`);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "xy" });
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
@@ -428,9 +527,16 @@ describe("server browser element refs", () => {
     ).resolves.toEqual({ selected: ["b", "late"] });
   });
 
+  it("waits for text shown inside an iframe", async () => {
+    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
+    await page.frameLocator("iframe").getByText("Hello").waitFor();
+    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
+  });
+
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
@@ -440,6 +546,7 @@ describe("server browser element refs", () => {
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
@@ -455,6 +562,7 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       {
         expression:
@@ -705,4 +813,63 @@ describe("recording encoder cursor", () => {
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
   });
+});
+
+it("earlier requests leave out recorded ones and name each failure", async () => {
+  const server = NodeHttp.createServer((request, response) => {
+    const send = () => {
+      response.statusCode = request.url === "/bad.js" ? 404 : 200;
+      response.end();
+    };
+    if (request.url === "/slow") slow.resolve(send);
+    else send();
+  });
+  const slow = Promise.withResolvers<() => void>();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const [origin, other] = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+    const page = await browser.newPage();
+    await page.goto(`${origin}/`);
+    await page.evaluate(`Promise.all([
+      ...["/twice", "${other}/blocked"].map((url) => fetch(url).catch(() => {})),
+      new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = "${other}/bad.js";
+        script.onerror = resolve;
+        document.head.append(script);
+      }),
+    ]).then(() => fetch("/twice")).then(() => void fetch("/slow"))`);
+    const timed = (count: number) =>
+      page.evaluate(`new Promise((resolve) => {
+        new PerformanceObserver((_, observer) => {
+          if (performance.getEntriesByType("resource").length < ${count}) return;
+          observer.disconnect();
+          resolve();
+        }).observe({ type: "resource", buffered: true });
+      })`);
+    const recorded = { url: `${origin}/twice`, method: "GET", status: 200, failed: false };
+    const read = async () =>
+      (await ServerBrowserPage.earlierRequests(page, [{ ...recorded, timestamp: "" }]))?.map(
+        (entry) => [entry.url, entry.status, entry.errorText],
+      );
+    const ended = [
+      [`${origin}/`, 200, undefined],
+      [`${origin}/twice`, 200, undefined],
+      [`${other}/blocked`, null, "net::ERR_FAILED"],
+      [`${other}/bad.js`, 404, undefined],
+    ];
+    await timed(4);
+    const first = await read();
+    expect(first).toHaveLength(ended.length);
+    expect(first).toEqual(expect.arrayContaining(ended));
+    const slowTimed = timed(5);
+    (await slow.promise)();
+    await slowTimed;
+    expect(await read()).toContainEqual([`${origin}/slow`, 200, undefined]);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });

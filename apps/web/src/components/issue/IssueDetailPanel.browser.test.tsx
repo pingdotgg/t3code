@@ -1,13 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type IssueDetail,
-  type IssueLinkedThreadsResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { IssueDetail, IssueLinkedThreadsResult } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -112,7 +107,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
 }));
 vi.mock(import("~/state/presentation"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-  const { EnvironmentId } = await import("@t3tools/contracts");
+  const { EnvironmentId } = await import("@t3tools/contracts/baseSchemas");
   const actual = await original();
   state.connectedEnvironmentIdsAtom = Atom.make<ReadonlyArray<EnvironmentId>>([
     EnvironmentId.make("env-1"),
@@ -132,6 +127,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
@@ -159,7 +155,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     AsyncResult.success({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
-        { name: "docs", color: "0075ca", description: null },
+        { name: "docs", color: "0075ca", description: "API مفتاح الوصول إلى الخدمة" },
       ],
       assignees: [
         { id: "1", login: "alice", name: null, avatarUrl: null },
@@ -167,6 +163,9 @@ vi.mock(import("~/state/issues"), async (original) => {
       ],
       truncated: false,
     }),
+  );
+  const failedAtom = Atom.make(
+    AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
   const allowed = Atom.make(true);
   const borrowedAtom = Atom.make(
@@ -188,9 +187,11 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : input.key === "8"
-              ? borrowedAtom
-              : detailAtom) as never,
+            : input.key === "404"
+              ? failedAtom
+              : input.key === "8"
+                ? borrowedAtom
+                : detailAtom) as never,
       linkedThreads: (({ input }: { input: { key: string } }) => {
         let atom = state.linkedThreadsAtoms.get(input.key);
         if (!atom) {
@@ -253,7 +254,7 @@ describe("IssueDetailPanel", () => {
     );
   });
 
-  it("leaves focus alone when it moved elsewhere while the title saved", async () => {
+  it("leaves focus and a newly opened editor alone when the title finishes saving", async () => {
     setup();
     const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
     state.update.mockImplementationOnce(() => saved.promise);
@@ -274,6 +275,18 @@ describe("IssueDetailPanel", () => {
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
+
+    // An editor opened after the save was sent stays open, even for the same field.
+    const savedAgain = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockImplementationOnce(() => savedAgain.promise);
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await userEvent.type(input, " again{Enter}");
+    await userEvent.click(editDescriptionButton);
+    await userEvent.click(page.getByRole("button", { name: "Edit title" }));
+    await expect.element(input).toBeDisabled();
+    await act(async () => savedAgain.resolve(AsyncResult.success(undefined)));
+    await expect.element(input).toBeEnabled();
+    await expect.element(input).toHaveValue("Something is broken again");
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
@@ -581,5 +594,30 @@ describe("IssueDetailPanel", () => {
     } finally {
       (detail as { title: string }).title = title;
     }
+  });
+
+  it("lays a mostly right-to-left label description out right to left", async () => {
+    setup();
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    await page.getByRole("combobox", { name: "Change labels" }).click();
+    const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
+    await expect.element(description).toBeVisible();
+    expect(getComputedStyle(description.element()).direction).toBe("rtl");
+  });
+
+  it("offers the issue on GitHub when it fails to load", async () => {
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
+      />,
+    );
+    await expect.element(page.getByText("Could not load this issue")).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: "Open on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
   });
 });

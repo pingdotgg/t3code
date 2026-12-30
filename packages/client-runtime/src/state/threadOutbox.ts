@@ -1,29 +1,27 @@
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { CommandId, EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  CommandId,
-  EnvironmentAuthorizationError,
-  EnvironmentId,
-  threadIssueKeysEqual,
-  type ModelSelection,
-  type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
-import { DraftLinkedIssue, draftLinkedIssueLinkInput } from "../issueAgentTasks.ts";
-import type { LinkThreadIssueInput } from "../operations/commands.ts";
-import { runAtomCommand, type AtomCommand } from "./runtime.ts";
-import * as DateTime from "effect/DateTime";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
+import { DraftLinkedIssue, draftLinkedIssueLinkInput } from "../issueAgentTasks.ts";
+import type { LinkThreadIssueInput } from "../operations/commands.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
+import { runAtomCommand, type AtomCommand } from "./runtime.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;

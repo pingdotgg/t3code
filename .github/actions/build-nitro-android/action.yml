@@ -1,0 +1,138 @@
+name: Build Nitro Android APK
+description: >
+  Builds the Nitro UI Android release APK (apps/mobile-nitro) from a checked-out
+  repository. Signs with the release key when one is given, else with the debug key.
+
+inputs:
+  task-cache-read-token:
+    description: Read token for the shared task cache.
+    required: false
+    default: ""
+  version-code:
+    description: Android versionCode.
+    required: true
+  version-name:
+    description: Android versionName. Empty keeps the project's default.
+    required: false
+    default: ""
+  abis:
+    description: Comma-separated ABIs. Empty builds the Nitro UI default (arm64-v8a and x86_64).
+    required: false
+    default: ""
+  keystore-base64:
+    description: Base64 release keystore. Empty signs with the debug key.
+    required: false
+    default: ""
+  keystore-password:
+    description: Release keystore password.
+    required: false
+    default: ""
+  key-alias:
+    description: Release key alias.
+    required: false
+    default: ""
+  key-password:
+    description: Release key password.
+    required: false
+    default: ""
+  google-services-json:
+    description: Firebase config for com.t3tools.nitrotrial. Empty builds without push.
+    required: false
+    default: ""
+
+outputs:
+  apk:
+    description: Path to the built APK.
+    value: ${{ steps.build.outputs.apk }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare Android build cache
+      shell: bash
+      run: |
+        cache="$HOME/.cache/t3-nitro-android-apk"
+        {
+          echo "GRADLE_USER_HOME=$cache/gradle"
+          echo "CCACHE_DIR=$cache/ccache"
+          echo "CCACHE_MAXSIZE=5G"
+          echo "CCACHE_COMPILERCHECK=%compiler% -v"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+
+    - name: Mount Android build cache
+      uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+      with:
+        key: ${{ github.repository }}-nitro-android-apk
+        path: ~/.cache/t3-nitro-android-apk
+
+    - name: Configure Gradle and ccache
+      shell: bash
+      run: |
+        mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
+        printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
+        sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+        sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
+        ccache --zero-stats
+
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+    - name: Setup Java
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup dependencies
+      uses: ./.github/actions/setup-ci-deps
+      with:
+        task-cache-read-token: ${{ inputs.task-cache-read-token }}
+        install-args: --filter=@t3tools/mobile-nitro...
+
+    - name: Cache T3Markdown vendor
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: apps/mobile-nitro/Modules/T3Markdown/vendor
+        key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+
+    - name: Prepare native Android project
+      shell: bash
+      run: vp run --filter @t3tools/mobile-nitro prepare:native
+
+    - name: Write the Firebase config
+      if: inputs.google-services-json != ''
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.google-services-json }}
+      run: printf '%s' "$CONFIG" > apps/mobile-nitro/android/app/google-services.json
+
+    - name: Build Android release APK
+      id: build
+      shell: bash
+      working-directory: apps/mobile-nitro/android
+      env:
+        VERSION_CODE: ${{ inputs.version-code }}
+        VERSION_NAME: ${{ inputs.version-name }}
+        ABIS: ${{ inputs.abis }}
+        KEYSTORE: ${{ inputs.keystore-base64 }}
+        NITRO_ANDROID_KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
+        NITRO_ANDROID_KEY_ALIAS: ${{ inputs.key-alias }}
+        NITRO_ANDROID_KEY_PASSWORD: ${{ inputs.key-password }}
+      run: |
+        keystore="$RUNNER_TEMP/nitro-release.jks"
+        trap 'rm -f "$keystore"' EXIT
+        args=(-PnitroVersionCode="$VERSION_CODE")
+        [ -n "$VERSION_NAME" ] && args+=(-PnitroVersionName="$VERSION_NAME")
+        [ -n "$ABIS" ] && args+=(-PnitroUIAbis="$ABIS")
+        if [ -n "$KEYSTORE" ]; then
+          (umask 077 && printf '%s' "$KEYSTORE" | base64 --decode > "$keystore")
+          export NITRO_ANDROID_KEYSTORE_PATH="$keystore"
+        fi
+        ./gradlew :app:assembleRelease --no-daemon "${args[@]}"
+        apk="$PWD/app/build/outputs/apk/release/app-release.apk"
+        apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+        "$apksigner" verify --print-certs "$apk" | grep -m1 'SHA-256' | sed 's/^/- Signing certificate /' >> "$GITHUB_STEP_SUMMARY"
+        echo "apk=$apk" >> "$GITHUB_OUTPUT"

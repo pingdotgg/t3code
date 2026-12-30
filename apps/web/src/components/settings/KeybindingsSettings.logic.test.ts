@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { assert, describe, expect, it } from "vite-plus/test";
-import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
@@ -39,6 +39,45 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
+  it("finds disabled and never-bound shortcuts by their Unassigned label, not their hidden default", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "preview.zoomIn", key: "mod++", when: "false" },
+        // Not the default key, so this row still shows its shortcut and condition.
+        { command: "chat.newLocal", key: "mod+alt+y", when: "false" },
+        { command: "chat.new", key: "mod+shift+o" },
+      ]),
+      "Linux x86_64",
+    );
+    const commandsFor = (query: string) =>
+      filterKeybindingRows(rows, query, undefined, "Linux x86_64").map((row) => row.command);
+
+    const unassigned = filterKeybindingRows(rows, "unassigned", undefined, "Linux x86_64");
+    expect(unassigned.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(unassigned.some((row) => row.binding === null)).toBe(true);
+    expect(unassigned.map((row) => row.command)).not.toContain("chat.new");
+
+    expect(commandsFor("Ctrl+K")).toEqual([]);
+    expect(commandsFor("+")).toEqual([]);
+    expect(commandsFor("false")).toEqual(["chat.newLocal"]);
+    expect(commandsFor("Command Palette: Toggle")).toEqual(["commandPalette.toggle"]);
+  });
+
+  it("finds shortcuts with no condition by their Always label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k" },
+        { command: "chat.new", key: "mod+shift+o", when: "terminalFocus" },
+      ]),
+      "Linux x86_64",
+    );
+    const always = filterKeybindingRows(rows, "always", undefined, "Linux x86_64");
+    expect(always.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(always.map((row) => row.command)).not.toContain("chat.new");
+    expect(always.some((row) => row.isUnassigned)).toBe(false);
+  });
+
   it("finds an accented label from an unaccented or decomposed query", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+o" }]),
@@ -70,20 +109,32 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
-  it("waits for a key when only a modifier, a bare dead key or an AltGr dead key is pressed", () => {
+  it("captures Insert like the other named keys", () => {
+    expect(
+      keybindingFromKeyboardEvent(
+        {
+          key: "Insert",
+          code: "Insert",
+          metaKey: false,
+          ctrlKey: true,
+          altKey: false,
+          shiftKey: false,
+        },
+        "Linux x86_64",
+        { layoutCharacter: true },
+      ),
+    ).toBe("mod+insert");
+  });
+
+  it("keeps recording after a modifier, a bare dead key or AltGr text input", () => {
     const released = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+    const altGraph = { ...released, getModifierState: (key: string) => key === "AltGraph" };
     for (const { platform, ...pressed } of [
       { ...released, key: "Meta", code: "MetaLeft", metaKey: true, platform: "MacIntel" },
       { ...released, key: "Dead", code: "KeyE", platform: "MacIntel" },
-      {
-        ...released,
-        key: "Dead",
-        code: "KeyE",
-        ctrlKey: true,
-        altKey: true,
-        getModifierState: (key: string) => key === "AltGraph",
-        platform: "Win32",
-      },
+      { ...altGraph, key: "Dead", code: "KeyE", ctrlKey: true, altKey: true, platform: "Win32" },
+      { ...altGraph, key: "@", code: "KeyQ", ctrlKey: true, altKey: true, platform: "Win32" },
+      { ...altGraph, key: "l", code: "KeyL", platform: "Linux" },
     ]) {
       expect(keybindingFromKeyboardEvent(pressed, platform)).toBeNull();
       expect(keybindingFromKeyboardEvent(pressed, platform, { layoutCharacter: true })).toBeNull();
@@ -195,6 +246,33 @@ describe("KeybindingsSettings.logic", () => {
         }),
       ).toBe("chat.new");
     }
+  });
+
+  describe("macOS Option+Space, which types a non-breaking space", () => {
+    const pressed = {
+      key: "\u00a0",
+      code: "Space",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+    };
+
+    it("is captured as alt+space", () => {
+      expect(keybindingFromKeyboardEvent(pressed, "MacIntel", { layoutCharacter: true })).toBe(
+        "alt+space",
+      );
+    });
+
+    it("runs an alt+space shortcut", () => {
+      const shortcut = parseKeybindingShortcut("alt+space");
+      assert(shortcut);
+      expect(
+        resolveShortcutCommand(pressed, [{ command: "chat.new", shortcut }], {
+          platform: "MacIntel",
+        }),
+      ).toBe("chat.new");
+    });
   });
 
   it("serializes shortcuts and when expressions for upserts", () => {

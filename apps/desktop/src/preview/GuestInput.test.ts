@@ -7,6 +7,7 @@ import {
   routeMouseToFrame,
   sendPageCommand,
   toKeyboardInputEvents,
+  trackHostComposition,
 } from "./GuestInput.ts";
 
 const makeGuest = ({ focused }: { readonly focused: boolean }) => {
@@ -68,7 +69,7 @@ describe("preview guest input", () => {
       const preview = { tagName: "WEBVIEW", getWebContentsId: () => 7 };
       const otherField = { tagName: "INPUT" };
       document.activeElement = composer;
-      const context = NodeVM.createContext({ document });
+      const context = NodeVM.createContext({ document, window: new EventTarget() });
       const host = {
         isDestroyed: () => false,
         executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
@@ -94,7 +95,7 @@ describe("preview guest input", () => {
       expect(document.activeElement).toBe(
         outcome === "other-field" ? otherField : outcome === "removed" ? preview : composer,
       );
-      expect(Object.keys(context)).toEqual(["document"]);
+      expect(Object.keys(context)).toEqual(["document", "window"]);
     },
   );
 
@@ -106,19 +107,22 @@ describe("preview guest input", () => {
       failPress: false,
     },
   ])(
-    "keeps $method releases behind presses waiting for host focus, failed press: $failPress",
+    "keeps $method presses and releases in order behind host IME composition",
     async ({ method, press, release, failPress }) => {
       const captureStarted = Promise.withResolvers<void>();
-      const finishCapture = Promise.withResolvers<void>();
+      const document = Object.assign(new EventTarget(), { activeElement: {} });
+      const window = new EventTarget();
+      const context = NodeVM.createContext({ document, window, setTimeout, clearTimeout });
       const events: Array<unknown> = [];
       const guest = {
         id: 7,
         focusedFrame: null,
         hostWebContents: {
           isDestroyed: () => false,
-          executeJavaScript: async () => {
+          executeJavaScript: async (script: string) => {
+            const result: unknown = NodeVM.runInContext(script, context);
             captureStarted.resolve();
-            await finishCapture.promise;
+            return result;
           },
         },
       };
@@ -136,10 +140,15 @@ describe("preview guest input", () => {
           method,
           { type },
         );
+      await trackHostComposition({
+        executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
+      } as unknown as Electron.WebContents);
+      document.dispatchEvent(new Event("compositionstart"));
       const pressed = send(press);
       await captureStarted.promise;
       const released = send(release);
-      finishCapture.resolve();
+      expect(context).not.toHaveProperty("__t3PreviewFocus");
+      document.dispatchEvent(new Event("compositionend"));
       const results = await Promise.allSettled([pressed, released]);
       expect(results.map((result) => result.status)).toEqual([
         failPress ? "rejected" : "fulfilled",

@@ -2,20 +2,21 @@ import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
+import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   isProviderNativeSubagentThread,
-  isRuntimeModeAbove,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   OrchestratorMcpFailure,
   orchestratorMcpReadOnlySubagentSend,
-  type ProjectId,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  isRuntimeModeAbove,
   type ProviderInteractionMode,
   type RuntimeMode,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
@@ -23,8 +24,10 @@ import {
   threadLinkRefs,
 } from "@t3tools/shared/threadLinks";
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
@@ -162,7 +165,8 @@ export const dispatchFailure = (
   error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-        error._tag === "OrchestratorSubagentThreadReadOnlyError"
+        error._tag === "OrchestratorSubagentThreadReadOnlyError" ||
+        error._tag === "OrchestratorThreadMovedError"
       ? new OrchestratorMcpFailure({ code: "thread_not_sendable", message: error.message })
       : (error._tag === "OrchestratorDispatchError" ||
             error._tag === "OrchestratorCommandRejectedError") &&
@@ -172,7 +176,12 @@ export const dispatchFailure = (
             code: "orchestration_error",
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
-        : unavailable();
+        : error._tag === "OrchestratorCommandPreviouslyRejectedError"
+          ? new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: Array.from(error.detail).slice(0, 1000).join(""),
+            })
+          : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
@@ -322,29 +331,32 @@ export const assertBroadestAccess = (context: Caller, what: string) => {
       );
 };
 
+/** A linked caller may be an agent in a thread of its own, which cannot supply a target here. */
+export const targetRequired = (
+  scope: McpInvocationContext.McpInvocationScope,
+  target: "projectId" | "threadId",
+) =>
+  new OrchestratorMcpFailure({
+    code: "target_required",
+    message:
+      scope.client?.linked === true
+        ? `Pass ${target} explicitly for calls to a linked environment.`
+        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
+  });
+
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
   projectId !== undefined
     ? Effect.succeed(projectId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass projectId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "projectId"));
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
     ? Effect.succeed(threadId)
     : context.caller !== undefined
       ? Effect.succeed(context.caller.id)
-      : Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "target_required",
-            message: "Pass threadId: this MCP client is not running inside a T3 thread.",
-          }),
-        );
+      : Effect.fail(targetRequired(context.scope, "threadId"));
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
@@ -404,6 +416,18 @@ export const validateThreadWaitTimeoutMs = (
   }
   return Effect.succeed(timeoutMs);
 };
+
+/** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
+export const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
+  namespace: string,
+  key: string,
+) {
+  const crypto = yield* Digest.Digest;
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
+  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
+  const digest = yield* crypto.digest(Digest.sha256, bytes).pipe(Effect.mapError(unavailable));
+  return CommandId.make(`mcp:launch:${Hex.encode(digest)}`);
+});
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;

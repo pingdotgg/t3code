@@ -14,23 +14,27 @@ import {
   setCloudSpeechKey,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
+  unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
-  AuthOrchestrationOperateScope,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type CloudSpeechModelId,
   type CloudSpeechProvider,
-  type EnvironmentId,
-  type SettingsSecretValue,
-  type VoiceTranscriptionDestination,
-} from "@t3tools/contracts";
-import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+} from "@t3tools/contracts/speech";
+import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { T3Voice } from "app-t3voice";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, type HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -212,6 +216,8 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const mode = voiceM4aMode(prepared.descriptor?.capabilities);
+  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -243,6 +249,9 @@ function makeEnvironmentTranscriber(
           )
         : "auto";
     },
+    readM4a: useM4a
+      ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
+      : undefined,
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
     upload: async (pcm, signal) =>
       (
@@ -361,6 +370,11 @@ export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRunti
   label: "nitro:voice:cancel-download",
   execute: ({ prepared, modelId }: ModelTarget) =>
     cancelEnvironmentSpeechModelDownload(prepared, modelId),
+});
+
+export const unloadVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:unload-model",
+  execute: (prepared: PreparedConnection) => unloadEnvironmentSpeechModel(prepared),
 });
 
 interface CloudKeyTarget {

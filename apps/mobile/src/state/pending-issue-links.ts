@@ -1,8 +1,9 @@
 import { PendingIssueLink } from "@t3tools/client-runtime/state/thread-outbox";
-import type { CommandId, EnvironmentId } from "@t3tools/contracts";
+import type { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { appAtomRegistry } from "./atom-registry";

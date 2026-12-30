@@ -4,12 +4,7 @@ import {
   Connectivity,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
-import {
-  ClientCapabilities,
-  Persistence,
-  PlatformConnectionSource,
-} from "@t3tools/client-runtime/platform";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -34,6 +29,7 @@ import {
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
 
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
@@ -120,6 +116,7 @@ const applicationActiveChanges = Stream.callback<
 );
 
 const layerWakeups = Wakeups.layer({
+  appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,
@@ -216,37 +213,12 @@ const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty }),
 );
 
-const environmentOwnedDataCleanups = new Set<(environmentId: EnvironmentId) => Promise<void>>();
-
-/** Clears a removed environment's data from stores that import this runtime, so cannot be imported here. */
-export function onEnvironmentRemoved(clear: (environmentId: EnvironmentId) => Promise<void>) {
-  environmentOwnedDataCleanups.add(clear);
-}
-
-const layerEnvironmentOwnedDataCleanup = Layer.succeed(
-  Persistence.EnvironmentOwnedDataCleanup,
-  Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      return Effect.forEach(
-        environmentOwnedDataCleanups,
-        (clear) =>
-          Effect.promise(() =>
-            clear(environmentId).catch((error: unknown) => {
-              console.warn("[environment-cleanup] could not clear environment data", error);
-            }),
-          ),
-        { concurrency: "unbounded", discard: true },
-      );
-    }),
-  }),
-);
-
 export const layer = Layer.mergeAll(
   layerConnectivity,
   layerWakeups,
   layerCapabilities,
   layerPlatformConnectionSource,
-  layerEnvironmentOwnedDataCleanup,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentOwnedData.layer,
 );
