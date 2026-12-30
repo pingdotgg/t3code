@@ -755,6 +755,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   },
                   { launchGroup: group },
                 ),
+              (threadId) =>
+                forwarding.value
+                  .readThread(scope, environmentId, {
+                    threadId,
+                    limit: 1,
+                    runLimit: 1,
+                    maxCharsPerItem: 1,
+                  })
+                  .pipe(Effect.map(({ thread }) => thread.group)),
             )
           : forward();
         if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)

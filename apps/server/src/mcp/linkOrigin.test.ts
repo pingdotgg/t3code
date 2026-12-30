@@ -701,8 +701,48 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             return { threadId: ThreadId.make("thread:lost-confirmation") };
           }),
         () => Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" })),
+        () => Effect.succeed(sentGroup),
       );
       assert.isDefined(sentGroup);
+      assert.deepEqual(yield* groupOf(parent), sentGroup);
+      yield* setGroup(parent, null);
+      // The worker survived a lost launch reply. The retry proposes a different group,
+      // and its first confirmation never reaches the worker.
+      let remoteGroup: ThreadGroup | undefined = sentGroup;
+      let attempts = 0;
+      yield* SpawnGroup.launchLinked(
+        agent(true),
+        threads,
+        parent,
+        EnvironmentId.make("environment:laptop"),
+        () => Effect.succeed({ threadId: ThreadId.make("thread:replayed-worker") }),
+        (_, group) =>
+          Effect.suspend(() => {
+            if (++attempts === 1)
+              return Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }));
+            remoteGroup = group;
+            return Effect.void;
+          }),
+        () => Effect.succeed(remoteGroup),
+      );
+      assert.notEqual(remoteGroup?.id, sentGroup?.id);
+      assert.deepEqual(yield* groupOf(parent), remoteGroup);
+      yield* setGroup(parent, null);
+      const lost = PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" });
+      const unverified = yield* SpawnGroup.launchLinked(
+        agent(true),
+        threads,
+        parent,
+        EnvironmentId.make("environment:laptop"),
+        (group) =>
+          Effect.sync(() => {
+            sentGroup = group;
+            return { threadId: ThreadId.make("thread:lost-readback") };
+          }),
+        () => Effect.fail(lost),
+        () => Effect.fail(lost),
+      ).pipe(Effect.flip);
+      assert.equal(unverified, lost);
       assert.deepEqual(yield* groupOf(parent), sentGroup);
       yield* setGroup(parent, null);
       const proposed = yield* Deferred.make<ThreadGroup | undefined>();
@@ -720,6 +760,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             return { threadId: ThreadId.make("thread:pending") };
           }),
         (_, group) => Deferred.succeed(confirmed, group),
+        () => Effect.die("Successful confirmation needs no read"),
       ).pipe(Effect.forkChild);
       const suggested = yield* Deferred.await(proposed);
       assert.isDefined(suggested);
@@ -741,6 +782,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           EnvironmentId.make("environment:laptop"),
           () => beforeReply.pipe(Effect.as({ threadId: ThreadId.make("thread:parent-removed") })),
           () => Effect.die("A removed parent must not move its worker"),
+          () => Effect.die("A removed parent needs no read"),
         );
       yield* delayed(setGroup(parent, null).pipe(Effect.orDie));
       assert.isNull(yield* groupOf(parent));

@@ -145,6 +145,7 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <
   environmentId: EnvironmentId,
   forward: (group?: ThreadGroup) => Effect.Effect<A, E, R>,
   confirm: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
+  readGroup: (threadId: ThreadId) => Effect.Effect<ThreadGroup | undefined, E2, R2>,
 ) {
   if (!scope.threadGroups) return yield* forward();
   return yield* Effect.acquireUseRelease(
@@ -166,11 +167,24 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <
           parentId,
           (current) =>
             confirm(result.threadId, current).pipe(
-              // The launch succeeded with this proposal. A lost confirmation is not a refusal:
-              // undoing the parent would strand a worker already created in the group.
-              Effect.catchIf(
-                (error) => current.id === group?.id && isPeerTransportFailure(error),
-                () => Effect.void,
+              // A replay can return a worker created with an earlier proposal. Check what
+              // landed before retrying only the guarded group change, never the launch.
+              Effect.catchIf(isPeerTransportFailure, (loss) =>
+                readGroup(result.threadId).pipe(
+                  Effect.mapError(() => loss),
+                  Effect.flatMap((actual) =>
+                    sameThreadGroup(actual, current)
+                      ? Effect.void
+                      : confirm(result.threadId, current),
+                  ),
+                ),
+              ),
+              // An unreachable peer may already have saved the worker in this group.
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (isPeerTransportFailure(error) && current.id === group?.id)
+                    batch.joined.add(current.id);
+                }),
               ),
             ),
           `${environmentId}:${result.threadId}`,
@@ -263,6 +277,9 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
       }),
     ),
-    Effect.ignore,
+    Effect.catchIf(
+      (error) => !isPeerTransportFailure(error),
+      () => Effect.void,
+    ),
   );
 });
