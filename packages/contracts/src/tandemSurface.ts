@@ -49,15 +49,19 @@ export const TandemSurfaceOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("helper-gone") }),
   Schema.Struct({
     op: Schema.Literal("session-pill"),
-    sleeping: Schema.optionalKey(Schema.Boolean),
-    asking: Schema.optionalKey(Schema.Boolean),
+    asking: Schema.Boolean,
   }),
   Schema.Struct({ op: Schema.Literal("status"), working: Schema.Boolean, text: Schema.String }),
   Schema.Struct({ op: Schema.Literal("card"), card: TandemCard }),
   Schema.Struct({ op: Schema.Literal("card-clear"), cardId: Schema.String }),
   /** Empty `text` closes it. */
   Schema.Struct({ op: Schema.Literal("reader"), title: Schema.String, text: Schema.String }),
-  Schema.Struct({ op: Schema.Literal("listening"), on: Schema.Boolean }),
+  /** In one, so that no word is taken between the microphone going on and falling asleep. */
+  Schema.Struct({
+    op: Schema.Literal("listening"),
+    on: Schema.Boolean,
+    sleeping: Schema.Boolean,
+  }),
   Schema.Struct({ op: Schema.Literal("control-key"), action: TandemControlKey }),
   Schema.Struct({ op: Schema.Literal("call"), line: TandemCallLine }),
   /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */

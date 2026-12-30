@@ -384,13 +384,31 @@ Decided by Braden:
 
 **Who owns the state.** The helper owns the microphone, so it is the truth about listening, sleeping
 and off, and reports every change as a `listening` event, whoever made it; the session's board
-follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
+follows. One `listening` request opens the microphone and says whether it sleeps, so no word is taken in
+between, and its answer is what the microphone then does.
 A decision never opens a microphone that is off, because a late one can still rest on words from
 before the user closed it. What it decides about one that is on goes to the helper as a line read at
 once, like the call's: behind a batch, "off" would leave the microphone open, and "sleeping" could
 reach one the user had since turned off and on.
 Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
 starts a new recognizer, because the old one's text still holds what was said while it slept.
+A held key opened a microphone that was off, so "go to sleep" during a hold turns it off again; it
+must not open by itself later.
+
+**When the call drops, the Mac hears on.** No words of the two recognizers are ever joined: they write
+the same words differently, so "don't" and "Don't delete it" once became one sentence. A finished
+utterance is never heard again. An unfinished one is heard again from its start and replaced as a
+whole, under the same id, but only when the call's own times (`starts` and `ends` on its transcript)
+show a gap of at least 240 ms before its first word, and that word is settled, as its time still moves
+until then. Hearing starts in the middle of that gap, no more than 400 ms into it. Otherwise, and if the
+Mac hears nothing in it, the call's version is final and hearing goes on after the last word it told.
+Nothing is sent until the Mac has heard all the call left, as a word that came later would be a new
+command. Apple's recognizer has no sign of its own for that: `volatileRange` only follows the audio it
+was given. It is done when all that was said is final, which happens by itself a second or two into a
+pause; or, while someone talks on, when words come from a second past what the call left; or when it was
+given 3 seconds past that and had nothing to say. It is never asked to finish: after
+`SpeechAnalyzer.finalize(through:)` in a pause, a sentence that began within half a second was often
+lost or garbled (Apple's recognizer on macOS 26, eight pairs of recorded sentences).
 
 **Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
 the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio

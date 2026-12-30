@@ -130,7 +130,7 @@ async function main() {
     return undefined;
   };
 
-  check("no session, no card", !tandem.handle({ op: "session-pill" }).ok);
+  check("no session, no card", !tandem.handle({ op: "session-pill", asking: false }).ok);
   tandem.handle({ op: "voice", session: true });
   const [pill, composer, cards] = made as [
     Electron.BrowserWindow,

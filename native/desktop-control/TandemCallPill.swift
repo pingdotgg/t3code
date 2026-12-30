@@ -1,13 +1,11 @@
 import Foundation
 
 /// The live session's pill on the cluster call: who hears the microphone, and what each side is told.
-/// The Mac hears until the call has joined, at a moment when nobody is speaking, and again from the
-/// last settled word when the call ends.
+/// The Mac hears until the call has joined, at a moment when nobody is speaking, and again when the
+/// call ends: from the start of what was being said, or after the last word the call told.
 extension Launcher {
   /// Speech on the Mac is over when nothing is being said and no words are on their way.
   private static let pause: TimeInterval = 0.4
-  /// How long the Mac may take to hear again what the call had shown but not settled.
-  private static let catchesUpWithin: TimeInterval = 2
 
   private var callListening: TandemCall.Listening {
     asleep ? .sleeping : listening ? .listening : .off
@@ -17,7 +15,7 @@ extension Launcher {
   func callLine(_ request: [String: Any]) {
     if let state = request["microphone"] as? String {
       guard sessionVoice, listening else { return }
-      if state == "off" { _ = setListening(false) } else { sessionMood.sleeping = state == "sleeping" }
+      _ = setListening(state != "off", sleeping: state == "sleeping")
       return
     }
     if request["accountChanged"] != nil {
@@ -68,13 +66,19 @@ extension Launcher {
     askToJoin()
   }
 
-  /// False while the Mac hears again what the call left, which must not be taken for a rewrite.
+  /// False while the Mac hears again what the call left.
   func caughtUp(at now: TimeInterval) -> Bool {
-    guard let catching = catchingUp else { return true }
-    let words = realtimeEndpointer.shown.split(whereSeparator: \.isWhitespace).count
-    guard words >= catching.words || now >= catching.until else { return false }
-    catchingUp = nil
+    guard isCatchingUp else { return true }
+    guard listener.catchUp?.isDone(quiet: now - lastLoud, isOpen: realtimeEndpointer.isOpen) == true
+    else { return false }
+    heardReplay(at: now)
     return true
+  }
+
+  func heardReplay(at now: TimeInterval) {
+    guard isCatchingUp else { return }
+    isCatchingUp = false
+    if let action = realtimeEndpointer.heardAgain(at: now) { performRealtime(action) }
   }
 
   private func askToJoin() {
@@ -83,7 +87,7 @@ extension Launcher {
   }
 
   private func pausedOnMac(at now: TimeInterval) -> Bool {
-    guard listening, !closing, catchingUp == nil else { return false }
+    guard listening, !closing, !isCatchingUp else { return false }
     return asleep || (realtimeEndpointer.shown.isEmpty && now - lastLoud > Self.pause)
   }
 
@@ -115,35 +119,36 @@ extension Launcher {
       if closing { stopListening() }
     case .frame(let frame):
       reply(["event": "call", "callId": call.callId, "frame": frame])
-    case .ended(let reason, let rest):
+    case .ended(let reason, let again):
       sessionMark.onCall = false
       callAsked = false
       reply(["event": "call", "callId": call.callId, "state": "ended", "reason": reason])
-      hearOnMac(rest)
+      hearOnMac(again)
     }
   }
 
-  private func hearOnMac(_ rest: TandemCallWords.Rest) {
-    guard listening else { return }
-    if asleep {
-      if closing { stopListening() }
-      return
-    }
+  private func hearOnMac(_ again: TandemCallWords.Utterance?) {
     let now = ProcessInfo.processInfo.systemUptime
-    if let from = call.audio.replayedFrom {
-      realtimeEndpointer.hearsAgain(from: from, until: now + Self.catchesUpWithin)
+    let start = call.audio.takeReplayStart()
+    if asleep { return }
+    if let start { realtimeEndpointer.hearsAgain(from: start) }
+    if let again { realtimeEndpointer.resume(again.id, shown: again.text, at: now) }
+    if start != nil, listening {
+      isCatchingUp = true
+    } else if let action = realtimeEndpointer.callStands(at: now) {
+      // The microphone went off just then.
+      performRealtime(action)
     }
-    if let id = rest.id {
-      realtimeEndpointer.resume(id, after: rest.stands, at: now)
-      let stands = rest.stands.split(whereSeparator: \.isWhitespace).count
-      catchingUp = (stands + rest.pending, now + Self.catchesUpWithin)
-    }
-    guard closing else { return }
-    // The key was let go, so no more audio brings the rest along.
+    if closing { finishListening() }
+  }
+
+  /// The key was let go, so no more audio brings along what the call left.
+  func finishListening() {
+    listener.closeMicrophone()
     listener.hear(call.audio.takeReplay())
     listener.finish { [weak self] in
       guard let self, self.closing else { return }
-      self.catchingUp = nil
+      self.heardReplay(at: ProcessInfo.processInfo.systemUptime)
       self.stopListening()
     }
   }

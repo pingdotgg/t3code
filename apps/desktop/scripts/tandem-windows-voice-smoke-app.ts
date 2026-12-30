@@ -139,7 +139,7 @@ async function main() {
   );
   check("the microphone starts off", state()?.state === "off");
 
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   check(
     "turning it on asks for a call",
     events.some((e) => e.event === "call" && e.state === "wanted"),
@@ -171,7 +171,7 @@ async function main() {
   await until("the call can wake it", () =>
     events.some((event) => event.event === "call" && event.frame !== undefined),
   );
-  tandem.handle({ op: "session-pill", sleeping: false });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
 
   tandem.handle({ op: "call", line: { microphone: "off" } });
   await quiet("off, nothing is sent", first);
@@ -203,7 +203,7 @@ async function main() {
     events.some((event) => event.event === "utterance" && event.text === "Open Mail"),
   );
 
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   first.socket.terminate();
   await until("a dropped call is reported", () =>
     events.some((event) => event.event === "call" && event.state === "ended"),
@@ -215,7 +215,7 @@ async function main() {
   voicePage()!.webContents.forcefullyCrashRenderer();
   await until("a crashed page turns it off", () => state()?.state === "off");
   await quiet("and sends nothing", second);
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   const again = second.bytes;
   await until("it can be turned on again", () => second.bytes > again);
 
@@ -229,13 +229,13 @@ async function main() {
 
   second.socket.close(4503);
   await until("with nobody to hear, it goes off", () => state()?.state === "off");
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   tandem.handle({ op: "call", line: { refused: "not-enabled" } });
   check("a refusal turns it off", state()?.state === "off");
   await sleep(500);
   await shoot("refused");
 
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   const stuck = await connect("stuck");
   await until("the call hears", () => stuck.bytes > 0);
   tandem.handle({ op: "helper-gone" });
@@ -243,7 +243,7 @@ async function main() {
   await quiet("and nothing more is sent", stuck);
   await shoot("helper-gone");
 
-  tandem.handle({ op: "listening", on: true });
+  tandem.handle({ op: "listening", on: true, sleeping: false });
   const third = await connect("c");
   await until("the call hears", () => third.bytes > 0);
   let closed = false;
