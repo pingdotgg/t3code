@@ -47,7 +47,17 @@ const CedarEmber = Schema.Struct({
   grants: Schema.optional(Schema.Array(Schema.Unknown)),
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
+const UsageWindow = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      utilization: Schema.NullOr(Schema.Finite),
+      resets_at: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
 const UsageResponse = Schema.Struct({
+  five_hour: UsageWindow,
+  seven_day: UsageWindow,
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
@@ -209,7 +219,7 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
+export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
   function* (configDir: string, version: string) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
@@ -222,10 +232,13 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
+    return {
+      rateLimits: { five_hour: body.five_hour ?? null, seven_day: body.seven_day ?? null },
+      resetCredits: claudeResetCreditsToContract(
+        body.cedar_ember,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      ),
+    };
   },
   Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),

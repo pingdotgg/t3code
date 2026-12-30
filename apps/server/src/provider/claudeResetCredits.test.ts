@@ -74,7 +74,7 @@ describe("claudeResetCreditsToContract", () => {
   });
 });
 
-effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
+effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
@@ -89,16 +89,18 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           HttpClientResponse.fromWeb(
             request,
             Response.json({
+              five_hour: { utilization: 42, resets_at: null },
               cedar_ember: { eligible: true, next_grant_id: "grant_a", grants: [grant({})] },
             }),
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const credits = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(credits?.rateLimits.five_hour?.utilization).toBe(42);
+      expect(credits?.resetCredits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
     }),
   );
 });

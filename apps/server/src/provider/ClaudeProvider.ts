@@ -836,7 +836,13 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveOAuthUsage?: (version: string) => Effect.Effect<
+    | {
+        readonly resetCredits: ServerProviderResetCredits | undefined;
+        readonly rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>;
+      }
+    | undefined
+  >,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1061,24 +1067,31 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       apiKeySource: capabilities.apiKeySource,
     });
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
-  const usageLimits = !capabilities.usage
+  const oauth =
+    resolveOAuthUsage &&
+    capabilities.subscriptionType &&
+    !capabilities.apiKeySource &&
+    !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+    capabilities.usage?.rate_limits_available &&
+    parsedVersion
+      ? yield* resolveOAuthUsage(parsedVersion)
+      : undefined;
+  const usage =
+    capabilities.usage && !capabilities.usage.rate_limits && oauth
+      ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
+      : capabilities.usage;
+  const usageLimits = !usage
     ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
     : scopedLimitNames
       ? yield* recordClaudeUsageResponse(scopedLimitNames, {
-          response: capabilities.usage,
+          response: usage,
           checkedAt: usageCheckedAt,
         })
       : claudeUsageResponseToLimits({
-          response: capabilities.usage,
+          response: usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const resetCredits =
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usageLimits.unavailable &&
-    parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
-      : undefined;
+  const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,

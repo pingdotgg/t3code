@@ -321,7 +321,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+                      ? ClaudeResetCredits.readClaudeOAuthUsage(configDir, version)
                       : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -390,15 +390,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           ...(auth ? { auth } : {}),
         };
       }
+      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
+      const oauth =
+        usesSavedOAuth &&
+        capabilities.usage.rate_limits_available &&
+        version &&
+        (yield* usageAccess)
+          ? yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, version)
+          : undefined;
       const usageLimits = yield* recordClaudeUsageResponse(scopedLimitNames, {
-        response: capabilities.usage,
+        response:
+          !capabilities.usage.rate_limits && oauth
+            ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
+            : capabilities.usage,
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-      const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-          : undefined;
+      const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
