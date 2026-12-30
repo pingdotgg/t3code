@@ -10,7 +10,10 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
+import type {
+  DesktopThreadNotification,
+  DesktopThreadNotificationTarget,
+} from "@t3tools/contracts/ipc";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
@@ -296,17 +299,19 @@ export function startThreadNotifications(
   // leaves an empty banner with no click target. Let the user open or dismiss it.
   const clearOnFocus = macDesktop ? clearBadge : clearPending;
   const openNotification = (
-    threadRef: { environmentId: EnvironmentId; threadId: ThreadId },
+    { environmentId, threadId, sideChatParentId }: Omit<DesktopThreadNotificationTarget, "id">,
     focusBrowser: boolean,
   ) => {
+    const threadRef = { environmentId, threadId };
     if (revealThreadPopout(threadRef)) return;
     if (focusBrowser) window.focus();
     void window.desktopBridge?.revealWindow().catch(() => undefined);
-    const entry = watched.get(threadRef.environmentId);
+    const entry = watched.get(environmentId);
+    // A notification can launch the app before this environment connects.
     const thread =
-      entry?.previous.get(threadRef.threadId)?.thread ??
-      entry?.restingSideChats.get(threadRef.threadId) ??
-      null;
+      entry?.previous.get(threadId)?.thread ??
+      entry?.restingSideChats.get(threadId) ??
+      (sideChatParentId ? { lineage: { sideChat: true, parentThreadId: sideChatParentId } } : null);
     void router.navigate({
       to: "/$environmentId/$threadId",
       params: resolveThreadOpenRoute(threadRef, thread, false),
@@ -314,7 +319,7 @@ export function startThreadNotifications(
   };
   const presentBrowserNotification = (input: Omit<DesktopThreadNotification, "id">) => {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    const { tag, environmentId, threadId } = input;
+    const { tag } = input;
     try {
       const notification = new Notification(input.title, {
         body: input.body,
@@ -331,7 +336,7 @@ export function startThreadNotifications(
       notification.addEventListener("click", () => {
         notification.close();
         forgetNotification(tag, notification);
-        openNotification({ environmentId, threadId }, true);
+        openNotification(input, true);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -376,7 +381,7 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, threadId);
     const entry = pending.get(tag);
     if (entry?.notification.nativeId === id) forgetNotification(tag, entry.notification);
-    openNotification({ environmentId, threadId }, false);
+    openNotification(event.target, false);
   });
 
   const present = (
@@ -475,6 +480,7 @@ export function startThreadNotifications(
       tag: threadNotificationTag(environmentId, thread.id),
       environmentId,
       threadId: thread.id,
+      sideChatParentId: thread.lineage.sideChat ? thread.lineage.parentThreadId : null,
       title,
       body: thread.title,
       visitedAtMs: thread.lastVisitedAt ? visitedAtMs(thread) : null,

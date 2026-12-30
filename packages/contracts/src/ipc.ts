@@ -1119,6 +1119,7 @@ export const DesktopThreadNotificationTarget = Schema.Struct({
   id: Schema.String.check(Schema.isUUID(4)),
   environmentId: EnvironmentId.check(Schema.isMaxLength(512)),
   threadId: ThreadId.check(Schema.isMaxLength(512)),
+  sideChatParentId: Schema.NullOr(ThreadId.check(Schema.isMaxLength(512))),
 });
 export type DesktopThreadNotificationTarget = typeof DesktopThreadNotificationTarget.Type;
 
@@ -1138,7 +1139,7 @@ export type DesktopThreadNotificationEvent =
   | {
       type: "restore";
       notifications: ReadonlyArray<
-        Omit<DesktopThreadNotification, "completion" | "title" | "body">
+        Pick<DesktopThreadNotification, "id" | "tag" | "environmentId" | "threadId" | "visitedAtMs">
       >;
     };
 

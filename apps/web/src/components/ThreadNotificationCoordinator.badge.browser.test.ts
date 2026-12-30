@@ -108,7 +108,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   setNotificationBadge: state.badge,
 }));
 
-import { useRightPanelStore } from "../rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
@@ -363,40 +363,52 @@ it("uses native Windows completion notifications without a persistent browser ba
     revealWindow,
     onNotificationBadgeClear: () => () => undefined,
   });
+  state.shells.set("one", sideChat(thread.latestTurn));
   app.start();
   using _timers = fakeTimers();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
+  const completed = sideChat({
+    turnId: "turn",
+    state: "completed",
+    completedAt: "2026-09-13T07:00:01.000Z",
+  });
+  state.shells.set("one", completed);
   await vi.runOnlyPendingTimersAsync();
   expect(show).toHaveBeenCalledWith(
     expect.objectContaining({
       environmentId: "one",
-      threadId: "thread",
+      threadId: "side-chat",
+      sideChatParentId: "parent",
       title: "Thread completed",
-      body: "Test thread",
+      body: "Side question",
     }),
   );
   expect(TestNotification.sent).toEqual([]);
   const shown = show.mock.calls[0]![0];
-  emit!({ type: "activated", target: shown });
+  const parent = { environmentId: shown.environmentId, threadId: ThreadId.make("parent") };
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => useRightPanelStore.getState().removeThread(parent));
+
+  // A saved remote can load before the primary environment and its threads.
+  app.setEnvironmentIds(["two"]);
+  close.mockClear();
+  const clicked = { ...shown, id: "c815595b-7739-4ff0-aef9-ec101a341639" };
+  emit!({ type: "restore", notifications: [clicked] });
+  emit!({ type: "activated", target: clicked });
   expect(revealWindow).toHaveBeenCalledTimes(1);
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
-    params: { environmentId: "one", threadId: "thread" },
+    params: parent,
   });
+  expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, parent)?.id).toBe(
+    "thread:side-chat",
+  );
   expect(state.badge).toHaveBeenLastCalledWith(0);
 
   const retained = { ...shown, id: "36dd0c75-70bf-4123-a79f-53444c5b3ab7" };
-  // A saved remote can load before the primary environment and its threads.
-  app.setEnvironmentIds(["two"]);
   emit!({ type: "restore", notifications: [retained] });
   state.shells.set("one", { status: "empty", snapshot: Option.none() });
   app.setEnvironmentIds(["two", "one"]);
-  state.shells.set("one", shell());
+  state.shells.set("one", completed);
   expect(close).not.toHaveBeenCalled();
   app.setEnvironmentIds(["two"]);
   expect(close).toHaveBeenCalledWith(retained.id);

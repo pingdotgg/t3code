@@ -18,6 +18,7 @@ const input: DesktopThreadNotification = {
   tag: "1234567890abcdef",
   environmentId: EnvironmentId.make("remote-environment"),
   threadId: ThreadId.make("thread-1"),
+  sideChatParentId: null,
   title: "Thread completed",
   visitedAtMs: null,
   completion: true,
@@ -133,17 +134,34 @@ it.effect(
         assert.deepStrictEqual(sent, [
           {
             type: "activated",
-            target: { id: input.id, environmentId: input.environmentId, threadId: input.threadId },
+            target: {
+              id: input.id,
+              environmentId: input.environmentId,
+              threadId: input.threadId,
+              sideChatParentId: null,
+            },
           },
         ]);
         assert.strictEqual(notification.closeCount, 1);
         webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-        const next = { ...input, id: "22f0be88-ea34-4cf3-b0da-b900710cd00a" };
+        const next = {
+          ...input,
+          id: "22f0be88-ea34-4cf3-b0da-b900710cd00a",
+          sideChatParentId: ThreadId.make("parent"),
+        };
         yield* service.show(next);
         native.activate!(activationFor(notifications[1]!));
         assert.strictEqual(sent.length, 1);
         yield* service.setRendererReady(true);
-        assert.strictEqual(sent.length, 2);
+        assert.deepStrictEqual(sent[1], {
+          type: "activated",
+          target: {
+            id: next.id,
+            environmentId: next.environmentId,
+            threadId: next.threadId,
+            sideChatParentId: next.sideChatParentId,
+          },
+        });
         assert.strictEqual(native.mainActivations, 2);
         // The renderer may raise a pop-out instead, so the main window stays as it is.
         yield* service.show({ ...input, id: "5b0c9c0e-3f2a-4d0e-9a55-0f2f6f7f3c11" });

@@ -41,6 +41,7 @@ function readActivation(arguments_: string): DesktopThreadNotificationTarget | n
     id: params.get("id"),
     environmentId: params.get("environment"),
     threadId: params.get("thread"),
+    sideChatParentId: params.get("parent"),
   };
   return isTarget(target) ? target : null;
 }
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
         id: input.id,
         environmentId: input.environmentId,
         threadId: input.threadId,
+        sideChatParentId: input.sideChatParentId,
       };
       const launch =
         PREFIX +
@@ -166,6 +168,7 @@ const make = Effect.gen(function* () {
           id: target.id,
           environment: target.environmentId,
           thread: target.threadId,
+          ...(target.sideChatParentId ? { parent: target.sideChatParentId } : {}),
         }).toString();
       const notification = yield* notifications.create({
         // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
