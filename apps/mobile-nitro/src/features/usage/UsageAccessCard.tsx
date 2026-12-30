@@ -20,9 +20,9 @@ import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { SwitchGlyph } from "../settings/controls.tsx";
 import { ProblemRow } from "../settings/ProblemRow.tsx";
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
@@ -148,7 +148,13 @@ function UsageAccessRow(props: {
           {usageAccessReadsLabel(agent.driver, m)}
         </Text>
       </View>
-      <SwitchGlyph on={props.allowed} disabled={props.disabled} />
+      <Switch
+        inRow
+        value={props.allowed}
+        disabled={props.disabled}
+        accessibilityTitle={agent.name}
+        onChange={props.onToggle}
+      />
     </Pressable>
   );
 }

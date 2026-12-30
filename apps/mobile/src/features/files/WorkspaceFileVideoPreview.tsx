@@ -2,11 +2,12 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";
-import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
+import { MediaVideoPlayer, type VideoPlayerRef } from "../../components/MediaVideoPlayer";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 
 export function WorkspaceFileVideoPreview(props: {
   readonly name: string;
+  readonly playerRef: VideoPlayerRef;
   readonly thumbnailKey: string;
   readonly uri: string | null;
   readonly source: MediaVideoPreviewSource | null;
@@ -22,6 +23,7 @@ export function WorkspaceFileVideoPreview(props: {
       style={{ marginTop: barOverlap, paddingBottom: Math.max(insets.bottom, 16) }}
     >
       <MediaVideoPlayer
+        playerRef={props.playerRef}
         uri={uri}
         resolvePlaybackUri={props.resolvePlaybackUri}
         name={props.name}

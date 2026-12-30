@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   decodePreferences,
@@ -55,12 +56,14 @@ describe("decodePreferences", () => {
       baseFontSize: 18,
       codeFontSize: 14,
       codeWordBreak: true,
+      diffIgnoreWhitespace: true,
+      diffFilesCollapsed: true,
+      diffColorScheme: "blue-orange",
       terminalFontSize: 12.5,
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
-      sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
@@ -104,9 +107,17 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      foldBackgroundUpdates: true,
       labsWarningAccepted: true,
+      hiddenSettingsUnlocked: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
+      lastModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "fable",
+        options: [{ id: "effort", value: "max" }],
+      },
+      modelOptionMemory: { claudeAgent: { fable: [{ id: "effort", value: "max" }] } },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       threadSwipes: { full: "pin", secondary: "copy-thread" },
@@ -135,6 +146,7 @@ describe("decodePreferences", () => {
         },
       ],
       dismissedStoreUpdate: "2.7.0",
+      openedWrapped2026: true,
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
         finishedRunIds: ["run-1"],
