@@ -31,6 +31,12 @@ describe("compileClaudeModelSelection", () => {
     });
   });
 
+  it("requests the standard Opus 4.6 context window when none is selected", () => {
+    expect(
+      compileClaudeModelSelection(selection("claude-opus-4-6", [{ id: "effort", value: "max" }])),
+    ).toMatchObject({ apiModelId: "claude-opus-4-6", effort: "max" });
+  });
+
   it("runs Ultracode at the chosen effort and reads the old Ultracode effort as xhigh", () => {
     expect(
       compileClaudeModelSelection(
