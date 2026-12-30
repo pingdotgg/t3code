@@ -1,4 +1,3 @@
-import { jsonStringBytes, streamingTextOf } from "@t3tools/provider-core/server/streamingText";
 import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
@@ -12,6 +11,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { type StreamingTextSource, streamingTextSource } from "./streamingText.ts";
+
 export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferError>()(
   "LiveStreamBufferError",
   { message: Schema.String },
@@ -23,6 +24,60 @@ const LIVE_STREAM_MAX_SERIALIZED_BYTES = 8 * 1024 * 1024;
 export interface RetainedLiveItem<A> {
   readonly value: A;
   readonly serializedBytes: number;
+}
+
+// Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
+const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
+
+export function jsonStringBytes(value: string): number {
+  const len = value.length;
+  // Short strings (object keys, IDs, statuses) avoid regex + native Buffer.byteLength FFI overhead;
+  // longer payloads use V8's SIMD-accelerated regex/Buffer/JSON.stringify paths.
+  if (len <= 64) {
+    let bytes = 2;
+    for (let i = 0; i < len; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code >= 0x20 && code <= 0x7f) {
+        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      } else if (code < 0x20) {
+        bytes +=
+          code === 0x0a || code === 0x0d || code === 0x09 || code === 0x08 || code === 0x0c ? 2 : 6;
+      } else if (code < 0x800) {
+        bytes += 2;
+      } else if (code >= 0xd800 && code <= 0xdfff) {
+        if (code <= 0xdbff && i + 1 < len) {
+          const next = value.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            bytes += 4;
+            i += 1;
+            continue;
+          }
+        }
+        bytes += 6;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
+  return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
+    ? Buffer.byteLength(JSON.stringify(value))
+    : 2 + Buffer.byteLength(value);
+}
+
+/** Sizes `text`, measuring only what its source has gained since it was last sized. */
+function appendedJsonStringBytes(source: StreamingTextSource, text: string): number {
+  const start = source.sizedLength;
+  if (text.length < start) return jsonStringBytes(text);
+  if (text.length > start) {
+    const before = start === 0 ? 0 : text.charCodeAt(start - 1);
+    const after = text.charCodeAt(start);
+    // Sized apart, the halves of a surrogate pair count six bytes each; the pair takes four.
+    const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+    source.sizedBytes += jsonStringBytes(text.slice(start)) - 2 - (splitPair ? 8 : 0);
+    source.sizedLength = text.length;
+  }
+  return source.sizedBytes;
 }
 
 const MAX_ESTIMATE_DEPTH = 32;
@@ -89,13 +144,16 @@ export function estimateJsonBytes(value: unknown, depth = 0, cacheNested = false
         }
         if (!first) total += 1;
         first = false;
-        const snapshot = key === "text" || key === "markdown" ? streamingTextOf(value) : undefined;
+        const source =
+          typeof entry === "string" && (key === "text" || key === "markdown")
+            ? streamingTextSource(value)
+            : undefined;
         total +=
           jsonStringBytes(key) +
           1 +
-          (snapshot && snapshot.text === entry
-            ? snapshot.jsonBytes
-            : estimateJsonBytes(entry, depth + 1, cacheNested));
+          (source === undefined
+            ? estimateJsonBytes(entry, depth + 1, cacheNested)
+            : appendedJsonStringBytes(source, entry as string));
       }
       if (shouldCache) serializedSizes.set(value, total);
       return total;

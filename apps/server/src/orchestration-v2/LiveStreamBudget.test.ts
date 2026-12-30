@@ -1,4 +1,3 @@
-import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +13,7 @@ import {
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
+import { makeStreamingTextSource, setStreamingTextSource } from "./streamingText.ts";
 
 describe("LiveStreamBudget", () => {
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
@@ -84,16 +84,13 @@ describe("estimateSerializedBytes", () => {
     for (const value of values) {
       expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
     }
-    const buffer = makeStreamingText();
-    for (const delta of ['"\\\n\t\u0000é漢\ud83d', "", "\ude00", "\udfff", "\ud800", "end"]) {
-      buffer.append(delta);
-      const snapshot = buffer.snapshot();
-      const value = trackStreamingText({ text: buffer.text }, snapshot);
-      expect(estimateSerializedBytes({ payload: value })).toBe(
-        Buffer.byteLength(JSON.stringify({ payload: value })),
-      );
-      const rewrite = trackStreamingText({ markdown: "changed" }, snapshot);
-      expect(estimateSerializedBytes(rewrite)).toBe(Buffer.byteLength(JSON.stringify(rewrite)));
+    // Text sized as it grows, with a surrogate pair split across two updates.
+    const source = makeStreamingTextSource();
+    let text = "";
+    for (const delta of ['"\\\n\u0000é漢\ud83d', "\ude00", "\udfff", "\ud800", "end"]) {
+      text += delta;
+      const event = { payload: setStreamingTextSource({ text }, source) };
+      expect(estimateSerializedBytes(event)).toBe(Buffer.byteLength(JSON.stringify(event)));
     }
     const sharedEvent = {
       type: "turn-item.updated",

@@ -1,4 +1,3 @@
-import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
@@ -14,6 +13,7 @@ import {
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { setStreamingTextSource } from "../streamingText.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
@@ -5329,15 +5329,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: trackStreamingText(
-                  {
-                    ...item,
-                    type: "reasoning",
-                    nativeItemRef,
-                    ...(interrupted ? { status: "interrupted" as const } : {}),
-                  },
-                  streamingTextOf(update),
-                ),
+                turnItem: {
+                  ...item,
+                  type: "reasoning",
+                  nativeItemRef,
+                  ...(interrupted ? { status: "interrupted" as const } : {}),
+                },
               });
             }),
         });
@@ -5436,7 +5433,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: trackStreamingText(artifacts.turnItem, streamingTextOf(update)),
+                turnItem: artifacts.turnItem,
               });
               if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
                 imageTurn(update.turnId).answer = message;
@@ -6129,12 +6126,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "plan.updated",
                 driver: CODEX_PROVIDER,
-                plan: trackStreamingText(artifacts.plan, streamingTextOf(update)),
+                plan: setStreamingTextSource(artifacts.plan, update.source),
               });
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: trackStreamingText(artifacts.turnItem, streamingTextOf(update)),
+                turnItem: setStreamingTextSource(artifacts.turnItem, update.source),
               });
             }, Effect.orDie),
         });

@@ -1,13 +1,16 @@
-import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { makeStreamingTextSource, type StreamingTextSource } from "../streamingText.ts";
+
 export interface ProviderTextDeltaUpdate {
   readonly turnId: string;
   readonly itemId: string;
   readonly text: string;
+  /** Set while `text` is exactly the deltas appended so far. */
+  readonly source?: StreamingTextSource;
   readonly completed: boolean;
   readonly discarded?: true;
   readonly interrupted?: true;
@@ -33,7 +36,8 @@ export interface ProviderTextDeltaCoalescer {
 interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
-  readonly buffer: ReturnType<typeof makeStreamingText>;
+  text: string;
+  readonly source: StreamingTextSource;
   dirty: boolean;
 }
 
@@ -70,20 +74,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             if (action === "skip") continue;
             matchedKeys.push(key);
             const discarded = action === "discard";
-            const snapshot = discarded ? undefined : message.buffer.snapshot();
-            updates.push(
-              trackStreamingText(
-                {
-                  turnId: message.turnId,
-                  itemId: message.itemId,
-                  text: snapshot?.text ?? "",
-                  completed: options.completed,
-                  ...(discarded ? { discarded: true as const } : {}),
-                  ...(action === "interrupt" ? { interrupted: true as const } : {}),
-                },
-                snapshot,
-              ),
-            );
+            updates.push({
+              turnId: message.turnId,
+              itemId: message.itemId,
+              text: discarded ? "" : message.text,
+              completed: options.completed,
+              ...(discarded ? { discarded: true as const } : { source: message.source }),
+              ...(action === "interrupt" ? { interrupted: true as const } : {}),
+            });
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
@@ -124,15 +122,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                     const key = providerTextBufferKey(turnId, itemId);
                     const existing = buffered.get(key);
                     if (existing !== undefined) {
-                      existing.buffer.append(delta);
+                      existing.text += delta;
                       existing.dirty = true;
                     } else {
-                      const buffer = makeStreamingText();
-                      buffer.append(delta);
                       buffered.set(key, {
                         turnId,
                         itemId,
-                        buffer,
+                        text: delta,
+                        source: makeStreamingTextSource(),
                         dirty: true,
                       });
                     }
@@ -155,7 +152,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           Effect.gen(function* () {
             const key = providerTextBufferKey(turnId, itemId);
             const existing = buffered.get(key);
-            const text = finalText !== undefined ? finalText : (existing?.buffer.text ?? "");
+            const text = finalText !== undefined ? finalText : (existing?.text ?? "");
             if (emitEmpty || text.length > 0) {
               yield* input.emit({ turnId, itemId, text, completed: true });
             }

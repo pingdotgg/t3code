@@ -1,4 +1,3 @@
-import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
@@ -6,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { setStreamingTextSource, streamingTextSource } from "./streamingText.ts";
 
 export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPositionStoreError>()(
   "TurnItemPositionStoreError",
@@ -154,7 +155,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           Effect.map((ordinal) =>
             item.ordinal === ordinal
               ? item
-              : trackStreamingText({ ...item, ordinal }, streamingTextOf(item)),
+              : setStreamingTextSource({ ...item, ordinal }, streamingTextSource(item)),
           ),
         );
       }),

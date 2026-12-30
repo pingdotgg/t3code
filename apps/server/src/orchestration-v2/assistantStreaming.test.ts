@@ -1,10 +1,10 @@
 import { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { type StreamingTextSource, streamingTextSource } from "./streamingText.ts";
 
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
@@ -59,6 +59,24 @@ const reasoning = (id: string, text: string, streaming: boolean) =>
       streaming,
     },
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
+// Subscribers send only the new tail when two deliveries share a source, so a rewrite must not.
+const checkSource = (
+  event: ProviderAdapter.ProviderAdapterEvent | null,
+  longest: Map<StreamingTextSource, string>,
+) => {
+  const payload =
+    event?.type === "message.updated"
+      ? event.message
+      : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
+        ? event.turnItem
+        : null;
+  if (payload === null || !payload.streaming) return;
+  const source = streamingTextSource(payload);
+  assert.isDefined(source);
+  const previous = longest.get(source) ?? "";
+  assert.isTrue(payload.text.startsWith(previous));
+  longest.set(source, payload.text);
+};
 const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated"
     ? event.message.text
@@ -239,41 +257,28 @@ const paragraphCases: ReadonlyArray<{
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-// Reports text the way an adapter does: appends to one buffer, and starts a new one on a rewrite.
-function trackedItems(item: typeof snapshot | typeof reasoning) {
-  const buffers = new Map<string, ReturnType<typeof makeStreamingText>>();
-  return (id: string, text: string, streaming: boolean) => {
-    let buffer = buffers.get(id);
-    if (buffer && text.startsWith(buffer.text)) buffer.append(text.slice(buffer.text.length));
-    else buffers.set(id, (buffer = makeStreamingText(text)));
-    const event = item(id, buffer.text, streaming);
-    trackStreamingText("message" in event ? event.message : event.turnItem, buffer.snapshot());
-    return event;
-  };
-}
-it.each(
-  paragraphCases.flatMap((row) => [
-    { ...row, tracked: false },
-    { ...row, tracked: true },
-  ]),
-)(
-  "paragraph streaming holds and idle-delivers $name (tracked: $tracked)",
-  ({ mode, reasoning: isReasoning, steps, tracked }) => {
+it.each(paragraphCases)(
+  "paragraph streaming holds and idle-delivers $name",
+  ({ mode, reasoning: isReasoning, steps }) => {
     const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-    const plain = isReasoning ? reasoning : snapshot;
-    const item = tracked ? trackedItems(plain) : plain;
+    const item = isReasoning ? reasoning : snapshot;
+    const longest = new Map<StreamingTextSource, string>();
+    const delivered = (event: ProviderAdapter.ProviderAdapterEvent | null) => {
+      checkSource(event, longest);
+      return shown(event);
+    };
     for (const step of steps) {
       if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
       else if ("idle" in step)
-        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(delivered), [...step.shows]);
       else if ("final" in step)
         assert.equal(
-          shown(filter.filter(item("m", step.final, false), step.at)),
+          delivered(filter.filter(item("m", step.final, false), step.at)),
           step.hidden ? null : step.final,
         );
       else
         assert.equal(
-          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          delivered(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
           step.shows,
         );
     }

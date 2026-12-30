@@ -1,4 +1,3 @@
-import { streamingTextOf } from "@t3tools/provider-core/server/streamingText";
 import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessage,
@@ -17,6 +16,7 @@ import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2Bounde
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
+import { streamingTextSource } from "./streamingText.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import {
   buildBoundedThreadProjection,
@@ -300,22 +300,12 @@ function sameTurnItemExceptStreamingFields(
   );
 }
 
-function appendedText(previous: object, next: object, prefix: string, text: string) {
-  const snapshot = streamingTextOf(next);
-  const before = streamingTextOf(previous);
-  if (
-    snapshot &&
-    before &&
-    snapshot.source === before.source &&
-    snapshot.text === text &&
-    before.text === prefix &&
-    text.length >= prefix.length
-  ) {
-    return text.length - prefix.length === snapshot.delta.length
-      ? snapshot.delta
-      : text.slice(prefix.length);
-  }
-  return extendsPrefix(text, prefix) ? text.slice(prefix.length) : null;
+/** Whether `next` extends `previous`, without comparing them when both come from one source. */
+function extendsText(next: object, text: string, previous: object, prefix: string): boolean {
+  const source = streamingTextSource(next);
+  return source !== undefined && source === streamingTextSource(previous)
+    ? text.length >= prefix.length
+    : extendsPrefix(text, prefix);
 }
 
 function matchMessageDelta(
@@ -330,15 +320,14 @@ function matchMessageDelta(
     !previous.streaming ||
     previous.id !== next.id ||
     previous.role !== next.role ||
+    !extendsText(next, next.text, previous, previous.text) ||
     !sameRecordExcept(previous, next, "text", "updatedAt", "streaming")
   ) {
     return null;
   }
-  const chunk = appendedText(previous, next, previous.text, next.text);
-  if (chunk === null) return null;
   return {
     offset: previous.text.length,
-    chunk,
+    chunk: next.text.slice(previous.text.length),
     done: !next.streaming,
     occurredAt: item.event.occurredAt,
     updatedAt: next.updatedAt,
@@ -380,13 +369,15 @@ function matchTurnItemDelta(
   }
   const previousText = turnItemText(previous);
   const nextText = turnItemText(next);
-  const chunk = appendedText(previous, next, previousText, nextText);
-  if (chunk === null || !sameTurnItemExceptStreamingFields(previous, next)) {
+  if (
+    !extendsText(next, nextText, previous, previousText) ||
+    !sameTurnItemExceptStreamingFields(previous, next)
+  ) {
     return null;
   }
   return {
     offset: previousText.length,
-    chunk,
+    chunk: nextText.slice(previousText.length),
     done,
     occurredAt: item.event.occurredAt,
     updatedAt: next.updatedAt,
@@ -405,15 +396,14 @@ function matchPlanDelta(
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
     previous.status !== next.status ||
+    !extendsText(next, next.markdown, previous, previous.markdown) ||
     !sameRecordExcept(previous, next, "markdown")
   ) {
     return null;
   }
-  const chunk = appendedText(previous, next, previous.markdown, next.markdown);
-  if (chunk === null) return null;
   return {
     offset: previous.markdown.length,
-    chunk,
+    chunk: next.markdown.slice(previous.markdown.length),
     occurredAt: item.event.occurredAt,
     next,
   } as const;

@@ -1,11 +1,11 @@
-import {
-  streamingTextOf,
-  streamingTextPrefix,
-  trackStreamingText,
-  type StreamingTextSnapshot,
-} from "@t3tools/provider-core/server/streamingText";
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+
+import {
+  makeStreamingTextSource,
+  setStreamingTextSource,
+  type StreamingTextSource,
+} from "./streamingText.ts";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
@@ -23,7 +23,8 @@ const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
 
 interface AssistantTextScan {
-  readonly source: object | undefined;
+  // Kept while each scanned text extends the one before it.
+  readonly source: StreamingTextSource | undefined;
   readonly text: string;
   // Start of the partial line; every line before it has been scanned.
   readonly lineStart: number;
@@ -94,22 +95,9 @@ export function extendsPrefix(text: string, prefix: string): boolean {
 }
 
 /** Scans the terminated lines of `text`, resuming after `previous` when `text` extends it. */
-function advanceScan(
-  previous: AssistantTextScan,
-  text: string,
-  snapshot: StreamingTextSnapshot | undefined,
-): AssistantTextScan {
+function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
   if (text === previous.text) return previous;
-  const appended =
-    snapshot && snapshot.source === previous.source && text.length >= previous.text.length;
-  if (
-    appended &&
-    text.length - previous.text.length === snapshot.delta.length &&
-    !/[\r\n]/.test(snapshot.delta)
-  ) {
-    return { ...previous, text };
-  }
-  const resumed = appended || extendsPrefix(text, previous.text);
+  const resumed = extendsPrefix(text, previous.text);
   let { openFence, boundary, lineStart, titleAwaitingContent } = resumed ? previous : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
   if (resumed && text.charCodeAt(searchFrom - 1) === 13 && text.charCodeAt(searchFrom) === 10) {
@@ -180,7 +168,8 @@ function advanceScan(
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-  return { source: snapshot?.source, text, lineStart, openFence, boundary, titleAwaitingContent };
+  const source = (resumed ? previous.source : undefined) ?? makeStreamingTextSource();
+  return { source, text, lineStart, openFence, boundary, titleAwaitingContent };
 }
 
 // The partial line may still change, so its list item start is checked here, not kept in the scan.
@@ -203,7 +192,6 @@ type StreamedMessage = {
 };
 
 interface StreamTrack {
-  readonly delivered: StreamingTextSnapshot | undefined;
   readonly text: string;
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
@@ -225,15 +213,15 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedM
 function withText(
   event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
-  snapshot: StreamingTextSnapshot | undefined,
+  source: StreamingTextSource | undefined,
 ): ProviderAdapter.ProviderAdapterEvent {
   if (event.type === "message.updated")
-    return { ...event, message: trackStreamingText({ ...event.message, text }, snapshot) };
+    return { ...event, message: setStreamingTextSource({ ...event.message, text }, source) };
   if (
     event.type === "turn_item.updated" &&
     (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
   )
-    return { ...event, turnItem: trackStreamingText({ ...event.turnItem, text }, snapshot) };
+    return { ...event, turnItem: setStreamingTextSource({ ...event.turnItem, text }, source) };
   return event;
 }
 
@@ -300,7 +288,6 @@ export function makeAssistantStreamingFilter(
       delivered: null,
       key,
       track: {
-        delivered: previous?.delivered,
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
@@ -316,22 +303,16 @@ export function makeAssistantStreamingFilter(
       },
     });
     if (previous && now - previous.at < 400) return hold();
-    const snapshot = streamingTextOf(message);
-    const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text, snapshot);
+    const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
-    if (boundary === -1) return hold(scan);
-    if (snapshot && previous?.delivered?.source === snapshot.source && boundary <= delivered.length)
-      return hold(scan);
-    const prefix = snapshot && streamingTextPrefix(snapshot, boundary, previous?.delivered);
-    const ready = prefix?.text ?? message.text.slice(0, boundary);
+    const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
     if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
-      delivered: withText(event, ready, prefix),
+      delivered: withText(event, ready, scan.source),
       key,
       track: {
-        delivered: prefix,
         text: ready,
         at: now,
         held: ready !== message.text ? event : null,
@@ -369,13 +350,15 @@ export function makeAssistantStreamingFilter(
         }
         due.push(event);
         const message = streamedMessage(event);
+        // The held text may be newer than the last scan, so check that it still extends it.
+        const scan = message ? advanceScan(current.scan, message.text) : current.scan;
+        if (message) setStreamingTextSource(message, scan.source);
         tracks.set(key, {
-          delivered: message ? streamingTextOf(message) : undefined,
           text: message?.text ?? current.text,
           at: now,
           held: null,
           dueAt: now,
-          scan: current.scan,
+          scan,
         });
       }
       return due;

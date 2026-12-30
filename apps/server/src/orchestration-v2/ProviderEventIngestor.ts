@@ -1,4 +1,3 @@
-import { streamingTextOf, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import {
   NodeId,
   CommandId,
@@ -50,6 +49,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { setStreamingTextSource, streamingTextSource } from "./streamingText.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
@@ -357,7 +357,7 @@ export const layer: Layer.Layer<
             payload: payloadInput.payload,
           }),
         );
-        trackStreamingText(event.payload, streamingTextOf(payloadInput.payload));
+        setStreamingTextSource(event.payload, streamingTextSource(payloadInput.payload));
         decodedEvents.add(event);
         return event;
       });
