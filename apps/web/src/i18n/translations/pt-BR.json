@@ -2566,6 +2566,8 @@
   "9bd3a944bac22f40": "Fúcsia",
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosé",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Solicitações de alteração na pilha", "mr": "Merge requests na pilha", "other": "Pull requests na pilha" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Solicitações de alteração", "mr": "Merge requests", "other": "Pull requests" }], ": ", ["count"]],
   "7a50043b4414337b": "Computador",
   "196f10d90dcf0729": "Ferramentas",
   "ae6274867c074936": "Foguete",
