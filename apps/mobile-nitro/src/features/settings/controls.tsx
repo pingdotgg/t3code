@@ -689,7 +689,7 @@ export function ValueRow(props: {
   readonly icon?: string;
   readonly label: string;
   readonly value: string;
-  /** One line under the label, such as why the value has no effect. */
+  /** Note under the label, such as why the value has no effect; wraps across lines. */
   readonly line?: string;
   /** Left out for a row that acts in place. */
   readonly chevron?: "menu" | "right";
@@ -719,11 +719,11 @@ export function ValueRow(props: {
           {props.label}
         </Text>
       ) : (
-        <View layout={{ flexShrink: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+        <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
           <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
             {props.label}
           </Text>
-          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
             {props.line}
           </Text>
         </View>
@@ -732,9 +732,10 @@ export function ValueRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        ellipsizeMode="tail"
         iosRenderer="label"
         textAlign="end"
-        layout={{ flex: 1 }}
+        layout={props.line === undefined ? { flex: 1 } : { maxWidth: "40%", flexShrink: 1 }}
       >
         {props.value}
       </Text>
