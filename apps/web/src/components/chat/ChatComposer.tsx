@@ -5415,6 +5415,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <DeferredComposerCommandMenuLayer
                 open={composerSuggestionsVisible}
                 anchor={composerMenuAnchor}
+                // The pill's tallest size (h-9) and its mb-2.
+                reservedTop={dictationPill ? 44 : 0}
               >
                 {dictationPill}
                 <ComposerCommandMenu
