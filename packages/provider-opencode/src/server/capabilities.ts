@@ -16,7 +16,6 @@ export const OpenCodeProviderCapabilities = {
     canRollbackThread: true,
     canForkThread: true,
     canForkFromTurn: true,
-    canForkWhileSourceRunning: true,
     canForkFromSubagentThread: true,
     exposesNativeThreadId: true,
   },
