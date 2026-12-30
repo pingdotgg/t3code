@@ -2,7 +2,7 @@ import { msg } from "gt-react";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
-import { isElementOfAnyWindow } from "../../lib/ownerWindow";
+import { OPEN_MODAL_DIALOG_SELECTOR } from "../../lib/openModal";
 
 export type UsageMetric = UsageChartMetric | "limits";
 export const METRIC_OPTIONS = [
@@ -18,23 +18,38 @@ export const WINDOW_OPTIONS = [
   { days: 90, label: msg("90 days"), command: "usage.period.quarter" },
 ] as const;
 
-const OPEN_NESTED_OVERLAY_SELECTOR =
-  '[aria-modal="true"]:not([data-app-modal]):not([data-slot]), [role="alertdialog"]:not([data-app-modal]):not([data-slot]), :is([data-slot="dialog-popup"],[data-slot="media-dialog-popup"],[data-slot="alert-dialog-popup"],[data-slot="command-dialog-popup"],[data-slot="menu-popup"],[data-slot="select-popup"],[data-slot="combobox-popup"],[data-slot="autocomplete-popup"]):not([data-app-modal]):is([data-open],[data-ending-style]), [data-context-menu="true"]';
+// Popovers are left out: the page's open on hover and leave the page usable.
+const OPEN_OVERLAY_SELECTOR = [
+  OPEN_MODAL_DIALOG_SELECTOR,
+  '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
+  '[data-slot="select-popup"]:is([data-open],[data-ending-style])',
+  '[data-context-menu="true"]',
+].join(",");
+
+/** Whether an overlay is open above the Usage modal. Focus can be on the body then. */
+function isUsageCovered() {
+  const usageModal = document.querySelector("[data-app-modal]");
+  // Layers of the page behind the modal come before it in the document.
+  return Array.from(document.querySelectorAll(OPEN_OVERLAY_SELECTOR)).some(
+    (overlay) =>
+      usageModal === null ||
+      (usageModal.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+  );
+}
 
 export function resolveUsageShortcut(
   event: ShortcutEventLike & { target: EventTarget | null },
   keybindings: ResolvedKeybindingsConfig,
 ) {
-  const doc = isElementOfAnyWindow(event.target) ? event.target.ownerDocument : globalThis.document;
-  const target = isElementOfAnyWindow(event.target) ? event.target : (doc?.activeElement ?? null);
+  const target = event.target;
   if (
-    target &&
+    target instanceof HTMLElement &&
     (target.tagName === "INPUT" ||
       target.tagName === "TEXTAREA" ||
       target.tagName === "SELECT" ||
-      ("isContentEditable" in target && Boolean(target.isContentEditable)) ||
+      target.isContentEditable ||
       target.closest(
-        '[role="dialog"]:not([data-app-modal]), [role="alertdialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"]',
+        '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal])',
       ))
   ) {
     return null;
@@ -42,13 +57,6 @@ export function resolveUsageShortcut(
 
   const command = resolveShortcutCommand(event, keybindings, {
     context: { usagePageOpen: true },
-    matchCommand: (candidate) => candidate.startsWith("usage."),
   });
-  if (!command?.startsWith("usage.")) return null;
-  const appModal = doc?.querySelector("[data-app-modal]");
-  for (const overlay of doc?.querySelectorAll(OPEN_NESTED_OVERLAY_SELECTOR) ?? []) {
-    if (!appModal || appModal.compareDocumentPosition(overlay) & Node.DOCUMENT_POSITION_FOLLOWING)
-      return null;
-  }
-  return command;
+  return command !== null && isUsageCovered() ? null : command;
 }
