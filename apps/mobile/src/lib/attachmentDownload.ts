@@ -1,4 +1,5 @@
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { startsLikeMarkup } from "@t3tools/client-runtime/media-reference";
 import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
@@ -220,10 +221,6 @@ const isWebPageType = (mimeType: string | undefined) =>
 
 const responseMimeType = (response: { readonly headers: Headers }) =>
   response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-
-/** Servers also label real files text/html, so the bytes have to look like markup too. */
-const startsLikeMarkup = (bytes: Uint8Array) =>
-  /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
 
 /** Whether the viewer can still show the image, such as a cached one: it draws with these two loaders. */
 async function canShowImage(uri: string): Promise<boolean> {

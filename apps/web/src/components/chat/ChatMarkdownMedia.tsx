@@ -351,7 +351,7 @@ export function ChatMarkdownImage(props: {
             : { role: "status" as const, "aria-label": gt`Loading image` })}
         >
           {failed ? (
-            <span className="flex size-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted-foreground">
+            <span className="flex size-full items-center justify-center p-2 text-center text-xs text-muted-foreground">
               <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
             </span>
           ) : src !== null ? (

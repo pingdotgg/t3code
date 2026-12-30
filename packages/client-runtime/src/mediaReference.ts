@@ -57,6 +57,11 @@ export function mediaFileReference(
   };
 }
 
+/** Whether a file starts like HTML or XML, or is empty. Servers also label real files text/html. */
+export function startsLikeMarkup(bytes: Uint8Array): boolean {
+  return /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
+}
+
 /** Pass the authored source, not a generated URL used by the media player. */
 export function mediaUrlReference(
   url: string,

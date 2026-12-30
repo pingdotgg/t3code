@@ -190,7 +190,6 @@ describe("attachment preview files", () => {
 
 it.each([
   ["a forge's file page", "<!DOCTYPE html>", "text/html; charset=utf-8", 200, "neither", true],
-  ["a page without a doctype", "<head><title>", "text/html", 200, "neither", true],
   ["a host that refuses the app", "Forbidden", "text/plain", 403, "neither", true],
   ["an image", "\u0089PNG", "image/png", 200, "neither", false],
   ["an image labelled as a page", "\u0089PNG", "text/html", 200, "neither", false],

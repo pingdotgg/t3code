@@ -36,7 +36,7 @@ import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, onImageLoadFailure } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
@@ -133,24 +133,10 @@ function ForgeInlineImage(props: {
   const originalUrl = mediaWebUrl(props.url);
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const { uri } = media;
-  // The server measured it, so it is an image: only the others need a full decode to find out.
-  const measured = media.dimensions !== undefined;
-  useEffect(() => {
-    if (uri === null || measured) return;
-    let live = true;
-    const settle = (failed: string | null) => {
-      if (live) setFailedUri(failed);
-    };
-    imageLoaderFor(uri)
-      .loadImage()
-      .then(
-        () => settle(null),
-        () => settle(uri),
-      );
-    return () => {
-      live = false;
-    };
-  }, [measured, uri]);
+  useEffect(
+    () => (uri === null ? undefined : onImageLoadFailure(uri, () => setFailedUri(uri))),
+    [uri],
+  );
 
   const open = () => {
     if (props.location !== null && props.galleryIndex !== undefined) {
@@ -184,7 +170,13 @@ function ForgeInlineImage(props: {
   if (media.unavailable || (uri !== null && failedUri === uri)) {
     return (
       <View
-        layout={{ ...size, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 }}
+        layout={{
+          ...displaySize(maxWidth, undefined),
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 8,
+          padding: 12,
+        }}
         style={{ background: theme.subtle, cornerRadius: 10 }}
       >
         <Text fontSize={12} color={theme.muted} textAlign="center">

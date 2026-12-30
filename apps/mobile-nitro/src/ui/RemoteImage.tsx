@@ -1,3 +1,4 @@
+import { startsLikeMarkup } from "@t3tools/client-runtime/media-reference";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -46,6 +47,34 @@ export async function downloadImage(url: string): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
+const failureListeners = new Map<string, Set<() => void>>();
+
+/**
+ * Calls `listener` when the image of `url` cannot be downloaded or is a page. Nitro's Image does not
+ * report that, and `loadImage()` decodes and keeps the image at full size to find out.
+ */
+export function onImageLoadFailure(url: string, listener: () => void): () => void {
+  const listeners = failureListeners.get(url) ?? new Set();
+  failureListeners.set(url, listeners.add(listener));
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && failureListeners.get(url) === listeners) {
+      failureListeners.delete(url);
+    }
+  };
+}
+
+async function downloadShownImage(url: string): Promise<ArrayBuffer> {
+  try {
+    const bytes = await downloadImage(url);
+    if (startsLikeMarkup(new Uint8Array(bytes))) throw new Error("The URL did not serve an image");
+    return bytes;
+  } catch (error) {
+    for (const listener of failureListeners.get(url) ?? []) listener();
+    throw error;
+  }
+}
+
 export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
@@ -59,7 +88,7 @@ export function imageLoaderFor(url: string): ImageLoader {
         }
         return bytes;
       }
-      return downloadImage(url);
+      return downloadShownImage(url);
     },
     // iOS can't prepare a palette .ico off the main thread, and the loader then fails; it does draw.
     { allowCaching: true, decodeOnLoad: !ICO_URL.test(url) },
