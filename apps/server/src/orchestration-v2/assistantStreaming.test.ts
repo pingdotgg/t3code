@@ -8,7 +8,7 @@ import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
   | { readonly at: number; readonly text: string; readonly shows: string | null }
-  | { readonly at: number; readonly final: string }
+  | { readonly at: number; readonly final: string; readonly hidden?: true }
   | { readonly id: string; readonly at: number; readonly text: string; readonly shows: string }
   // Held snapshots due by `idle` ms, delivered whole.
   | { readonly idle: number; readonly shows: ReadonlyArray<string> }
@@ -221,6 +221,18 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "nothing of a browser-complete marker",
+    steps: [
+      { at: 0, text: "::browser-", shows: null },
+      { at: 100, text: '::browser-complete{title="Checked {a} and', shows: null },
+      { idle: 900, shows: [] },
+      { at: 1_000, final: '::browser-complete{title="Checked {a} and {b}"}\n', hidden: true },
+      { at: 1_300, text: '::browser-complete{title="A"} is', shows: null },
+      { idle: 2_100, shows: ['::browser-complete{title="A"} is'] },
+      { at: 2_200, final: '::browser-complete{title="A"} is like ::browser-complete{title="B"}' },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
@@ -236,7 +248,10 @@ it.each(paragraphCases)(
       else if ("idle" in step)
         assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
       else if ("final" in step)
-        assert.equal(shown(filter.filter(item("m", step.final, false), step.at)), step.final);
+        assert.equal(
+          shown(filter.filter(item("m", step.final, false), step.at)),
+          step.hidden ? null : step.final,
+        );
       else
         assert.equal(
           shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
