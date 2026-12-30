@@ -77,7 +77,11 @@ import {
   type RegionSnapShotPool,
   type RegionSnapShotSource,
 } from "./RegionSnapShot.ts";
-import { type SnapShotAnimationDestination, SnapShotTransition } from "./SnapShotTransition.ts";
+import {
+  type SnapShotAnimationDestination,
+  SnapShotTransition,
+  watchWindowGone,
+} from "./SnapShotTransition.ts";
 import {
   type AccessibilityProcessPool,
   makeSnapShotAccessibilityProcessPool,
@@ -857,11 +861,17 @@ export const make = Effect.gen(function* () {
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
   let linuxFeedback:
-    | { id: string; feedback: LinuxCaptureFeedback; window?: Electron.BrowserWindow | undefined }
+    | {
+        id: string;
+        feedback: LinuxCaptureFeedback;
+        window?: Electron.BrowserWindow | undefined;
+        stopWatchingWindow?: () => void;
+      }
     | undefined;
   let receivingPopout: { readonly id: string; readonly name: string } | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
+    linuxFeedback.stopWatchingWindow?.();
     linuxFeedback.feedback.close();
     linuxFeedback = undefined;
   };
@@ -869,6 +879,7 @@ export const make = Effect.gen(function* () {
     if (linuxFeedback?.id !== id) return;
     const pending = linuxFeedback;
     await pending.feedback.complete().catch(() => undefined);
+    pending.stopWatchingWindow?.();
     if (linuxFeedback === pending) linuxFeedback = undefined;
   };
 
@@ -1808,7 +1819,10 @@ export const make = Effect.gen(function* () {
         return Effect.promise(async () => {
           const { targetWindow, ...frame } = destination;
           if (linuxFeedback?.id === id) {
-            if (frame.relativeFrame && linuxFeedback.window === targetWindow) {
+            if (frame.relativeFrame && targetWindow && linuxFeedback.window === targetWindow) {
+              linuxFeedback.stopWatchingWindow ??= watchWindowGone(targetWindow, () =>
+                closeLinuxFeedback(id),
+              );
               await linuxFeedback.feedback
                 .animateTo(frame.relativeFrame)
                 .catch(() => closeLinuxFeedback(id));
@@ -1817,7 +1831,7 @@ export const make = Effect.gen(function* () {
             }
             return;
           }
-          transition.animateTo(id, frame);
+          transition.animateTo(id, frame, targetWindow);
           await transition.waitForLanding(id);
         });
       },

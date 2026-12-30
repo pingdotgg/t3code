@@ -27,6 +27,24 @@ export type SnapShotAnimationDestination = {
   readonly details?: SnapShotAnimationDetails | undefined;
 };
 
+/** Runs `onGone` once `window` is closed, hidden or minimized. Returns how to stop watching. */
+export function watchWindowGone(window: Electron.BrowserWindow, onGone: () => void): () => void {
+  const check = () => {
+    if (window.isDestroyed() || window.isMinimized() || !window.isVisible()) onGone();
+  };
+  // macOS reports "hide" only after its animation, but the blur comes at once.
+  window.on("blur", check);
+  window.on("hide", check);
+  window.on("minimize", check);
+  window.on("closed", onGone);
+  return () => {
+    window.off("blur", check);
+    window.off("hide", check);
+    window.off("minimize", check);
+    window.off("closed", onGone);
+  };
+}
+
 function snapShotAnimationDurationMs(
   source: Electron.Rectangle,
   target: Electron.Rectangle,
@@ -54,6 +72,7 @@ type ActiveTransition = {
   timer?: Fiber.Fiber<void> | undefined;
   flight?: Promise<void> | undefined;
   landed?: boolean | undefined;
+  stopWatchingTarget?: (() => void) | undefined;
 };
 
 type SnapShotTransitionOptions = {
@@ -283,7 +302,12 @@ export class SnapShotTransition {
     }
   }
 
-  animateTo(id: string, destination: SnapShotAnimationDestination): void {
+  /** Lands in `targetWindow`, and ends at once if that window goes away. */
+  animateTo(
+    id: string,
+    destination: SnapShotAnimationDestination,
+    targetWindow?: Electron.BrowserWindow,
+  ): void {
     const active = this.active;
     if (!active || active.id !== id) return;
     if (destination.details) active.details = destination.details;
@@ -299,6 +323,9 @@ export class SnapShotTransition {
         }
       }
       return;
+    }
+    if (targetWindow) {
+      active.stopWatchingTarget = watchWindowGone(targetWindow, () => this.dismiss(id));
     }
     active.flight = this.runFlight(active, destination).finally(() => {
       active.landed = true;
@@ -392,6 +419,7 @@ export class SnapShotTransition {
     this.active = undefined;
     if (!active) return;
     active.timer?.interruptUnsafe();
+    active.stopWatchingTarget?.();
     for (const overlay of active.overlays) {
       if (!overlay.window.isDestroyed()) overlay.window.destroy();
     }
