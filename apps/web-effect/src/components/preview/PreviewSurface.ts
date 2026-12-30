@@ -354,6 +354,8 @@ export const PreviewSurfaceModel = Schema.Struct({
   /** What the last annotation left to say; it reached the composer otherwise. */
   pickOutcome: Schema.NullOr(Schema.Literals(["cropDropped", "noComposer"])),
   recording: Schema.Boolean,
+  /** The desktop's webview has a page in it, which annotating and capturing need. */
+  pageAttached: Schema.Boolean,
   /** apps/web's saved-capture toast, inline: the file, and what attaching it did. */
   capture: Schema.NullOr(
     Schema.Struct({
@@ -442,6 +444,7 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
     message: Schema.String,
   },
   ReceivedRecording: { recording: Schema.Boolean },
+  ReceivedPageAttached: { attached: Schema.Boolean },
   PressedAttachCapture: {},
   AttachedCapture: { failure: Schema.NullOr(AttachFailure) },
   PressedCopyCapturePath: {},
@@ -600,6 +603,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       picking: false,
       pickOutcome: null,
       recording: false,
+      pageAttached: false,
       capture: null,
     }),
   update: {
@@ -1139,6 +1143,8 @@ export const PreviewSurfaceNoDeps = Html.component({
       return $.evolve({ error: `${title}: ${message}` });
     },
     ReceivedRecording: ($, { recording }) => $.evolve({ recording }),
+    ReceivedPageAttached: ($, { attached }) =>
+      $.model.pageAttached === attached ? $.model : $.evolve({ pageAttached: attached }),
     PressedAttachCapture: ($) => {
       const capture = $.model.capture;
       if (capture === null || capture.attaching) return $;
@@ -1255,6 +1261,20 @@ export const PreviewSurfaceNoDeps = Html.component({
             .recording(props.threadId, tabId)
             .pipe(
               Stream.map((recording) => PreviewSurfaceMessage.ReceivedRecording({ recording })),
+            ),
+        ),
+      ),
+    ),
+    // apps/web's hasWebContents: a desktop tab has a page once its webview attaches one.
+    Subscription.make("preview-page-attached", props.snapshot.tabId, (tabId) =>
+      Stream.unwrap(
+        Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+          host
+            .pictureInPicture(props.threadId, tabId)
+            .pipe(
+              Stream.map(({ available }) =>
+                PreviewSurfaceMessage.ReceivedPageAttached({ attached: available }),
+              ),
             ),
         ),
       ),
@@ -2397,7 +2417,8 @@ function PreviewTools(
   options: { readonly blank: boolean; readonly unreachable: boolean; readonly m: M },
 ) {
   const { m } = options;
-  const unavailable = options.blank || options.unreachable;
+  // apps/web: nothing to annotate or capture until a page opens in the desktop's webview.
+  const unavailable = options.blank || options.unreachable || !model.pageAttached;
   const pickDisabled = unavailable && !model.picking;
   const icon = (node: LucideIconNode, tone: string | null) =>
     LucideIcon(h, node, { size: 14 }).attr(
@@ -2416,11 +2437,13 @@ function PreviewTools(
         Button(h, {
           variant: model.picking ? "secondary" : "ghost",
           size: "icon-xs",
-          // aria-disabled, not disabled: a disabled button gets no hover, so its reason never shows.
-          onPress: pickDisabled ? undefined : PreviewSurfaceMessage.PressedPick(),
+          // Focusable while disabled: a natively disabled button gets no hover, so its reason
+          // never shows.
+          disabled: pickDisabled,
+          focusableWhenDisabled: true,
+          onPress: PreviewSurfaceMessage.PressedPick(),
           element: tooltip.trigger(h.button),
         })
-          .attr("aria-disabled", pickDisabled ? "true" : undefined)
           .attr(
             "aria-description",
             pickDisabled && options.unreachable
