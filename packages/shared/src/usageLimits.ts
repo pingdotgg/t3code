@@ -1171,10 +1171,9 @@ const compareReadings = (a: CreditReading, b: CreditReading) =>
   (Date.parse(b.checkedAt) || 0) - (Date.parse(a.checkedAt) || 0) ||
   Number(isEmptyBalance(b)) - Number(isEmptyBalance(a));
 
-/** One hub read by two environments. A refused account keeps an older reading in a newer copy, so
- * each account takes its own freshest one. */
-function mergeHubCopies(a: PooledUsageLimitSource, b: PooledUsageLimitSource) {
-  const [hub, other] = compareReadings(a, b) <= 0 ? [a, b] : [b, a];
+/** One hub read by two environments. The newer copy decides which accounts exist. A refused account
+ * keeps an older reading in a newer copy, so each account takes its own freshest one. */
+function mergeHubCopies(other: PooledUsageLimitSource, hub: PooledUsageLimitSource) {
   const accounts = hub.accounts.map((account) => {
     const { credentialFingerprint, unavailable } = account.usageLimits;
     const usageLimits = other.accounts.find(
@@ -1204,63 +1203,54 @@ export function poolUsageLimitSources(
   byEnvironment: ReadonlyMap<EnvironmentId, UsageLimitSourceSnapshots>,
   isConnected: (environmentId: EnvironmentId) => boolean,
 ): ReadonlyArray<PooledUsageLimitSource> {
-  const others = new Map<
-    string,
-    PooledUsageLimitSource & Required<Pick<PooledUsageLimitSource, "ownerId" | "offline">>
-  >();
+  type ForeignHub = PooledUsageLimitSource &
+    Required<Pick<PooledUsageLimitSource, "ownerId" | "offline">>;
+  const others = new Map<string, ForeignHub[]>();
   for (const [ownerId, sources] of byEnvironment) {
     if (ownerId === environmentId) continue;
     const offline = !isConnected(ownerId);
     for (const source of sources) {
-      // A hub that was read in full and has no accounts withdraws those of older copies.
-      if (
-        source.accounts.length === 0 &&
-        (source.kind !== "cliproxy" || source.error !== undefined || source.unreadProviders)
-      )
-        continue;
+      if (source.kind !== "cliproxy" || unreadableHub(source)) continue;
       const identity = hubIdentity(ownerId, source);
       const { origin, ...hub } = source;
-      const next = {
+      const copy = {
         ...hub,
         // Another machine's loopback address is not the hub an instance here is sent to.
         ...(origin !== undefined && identity === source.endpoint ? { origin } : {}),
         ownerId,
         offline,
       };
-      const previous = others.get(identity);
-      // The freshest reading counts even from an offline server, but a connected one redeems.
-      const redeemer =
-        previous && (offline === previous.offline ? compareReadings(previous, next) <= 0 : offline)
-          ? previous
-          : next;
-      others.set(identity, {
-        ...(previous ? mergeHubCopies(previous, next) : next),
-        id: redeemer.id,
-        label: redeemer.label,
-        ownerId: redeemer.ownerId,
-        offline: redeemer.offline,
-      });
+      others.set(identity, [...(others.get(identity) ?? []), copy]);
     }
   }
   if (others.size === 0) return own;
+  // Oldest first, so a newer copy also withdraws the accounts its hub no longer lists.
+  const freshest = (copies: ReadonlyArray<PooledUsageLimitSource>) =>
+    [...copies].sort((a, b) => compareReadings(b, a)).reduce((a, b) => mergeHubCopies(a, b));
   // A hub this environment reads too keeps its own redemption target, with the freshest reading.
   const shared = new Set<string>();
   const pooled = own.map((source): PooledUsageLimitSource => {
     const identity = hubIdentity(environmentId, source);
     // An HTTP quota source can share the hub's address, but it redeems nothing. Nor does a hub
     // this environment failed to read.
-    const other =
+    const copies =
       source.kind !== "cliproxy" || source.error !== undefined ? undefined : others.get(identity);
-    if (!other) return source;
+    if (!copies) return source;
     shared.add(identity);
-    const { ownerId: _ownerId, offline: _offline, ...reading } = mergeHubCopies(source, other);
+    const { ownerId: _ownerId, offline: _offline, ...reading } = freshest([source, ...copies]);
     return { ...reading, id: source.id, label: source.label };
   });
+  const foreign = [...others].flatMap(([key, copies]) => {
+    const reading = freshest(copies);
+    if (shared.has(key) || reading.accounts.length === 0) return [];
+    // The freshest reading counts even from an offline server, but a connected one redeems.
+    const { id, label, ownerId, offline } = copies.reduce((a, b) =>
+      (Number(a.offline) - Number(b.offline) || compareReadings(a, b)) <= 0 ? a : b,
+    );
+    return [{ ...reading, id, label, ownerId, offline }];
+  });
   // Connected first: of two hubs with the same account, the one listed first gives the row its bars.
-  const foreign = [...others]
-    .flatMap(([key, source]) => (shared.has(key) || source.accounts.length === 0 ? [] : [source]))
-    .sort((a, b) => Number(a.offline) - Number(b.offline));
-  return [...pooled, ...foreign];
+  return [...pooled, ...foreign.sort((a, b) => Number(a.offline) - Number(b.offline))];
 }
 
 export interface ProviderUsageLimitsReport extends Omit<UsageLimitsReport, "accounts"> {
