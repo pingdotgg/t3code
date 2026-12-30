@@ -511,6 +511,198 @@ it.effect("an instruction that grows while it is heard is approved as it ended",
   }).pipe(Effect.scoped),
 );
 
+/** A bubble that may text Sam only once they said so, and an utterance that says it. */
+const instructing = Effect.gen(function* () {
+  const made = yield* makeSession();
+  const { session, decide, sent, approvals, reads } = made;
+  const bubbleId = yield* started(session, decide);
+  yield* Queue.takeAll(reads);
+  const say = Effect.fnUntraced(function* (text: string, final = false, id = "u2") {
+    // Speech recognition repeats itself, and the words count as settled after that.
+    for (const _ of final ? [1] : [1, 2, 3]) yield* session.hear({ ...said(text, final), id });
+  });
+  const clear = decide(clearly(bubbleId));
+  const alone = decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM }] });
+  const keep = decide({ actions: [{ kind: "keep" }] });
+  const step = Effect.gen(function* () {
+    yield* TestClock.adjust("1 milli");
+    if ((yield* Queue.size(sent)) > 0) return "sent";
+    if ((yield* mayStep(approvals)) === "approved") return "broken";
+    const { approval } = (yield* session.board).bubbles[0]!;
+    return approval === undefined ? "nothing" : "asked";
+  });
+  return { ...made, bubbleId, say, clear, alone, keep, step };
+});
+
+it.effect.each(["alone", "keep"] as const)(
+  "a request that goes on into something else sends nothing: %s",
+  (answer) =>
+    Effect.gen(function* () {
+      const made = yield* instructing;
+      const { say, clear, step } = made;
+      yield* say("text Sam that I'm running late");
+      yield* clear;
+      yield* say("text Sam that I'm running late but check with me");
+      yield* made[answer];
+      assert.notStrictEqual(yield* step, "sent");
+      yield* say("text Sam that I'm running late but check with me first", true);
+      assert.notStrictEqual(yield* step, "sent");
+      yield* made[answer];
+      assert.strictEqual(yield* step, "asked");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a clear request counts as its sentence ends, and not in a pause before that", () =>
+  Effect.gen(function* () {
+    const { say, clear, step } = yield* instructing;
+    yield* say("text Sam that I'm running late");
+    yield* clear;
+    assert.strictEqual(yield* step, "nothing");
+    // "um" is worth no answer of its own.
+    yield* say("text Sam that I'm running late um", true);
+    assert.strictEqual(yield* step, "sent");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a clear request that goes on counts once the model gives it again", () =>
+  Effect.gen(function* () {
+    const { say, clear, step } = yield* instructing;
+    yield* say("text Sam that I'm running late");
+    yield* clear;
+    yield* say("text Sam that I'm running late please");
+    yield* clear;
+    assert.strictEqual(yield* step, "nothing");
+    yield* say("text Sam that I'm running late please", true);
+    assert.strictEqual(yield* step, "sent");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["again", "alone", "keep"] as const)(
+  "a request without the words that could still change waits for the next answer: %s",
+  (answer) =>
+    Effect.gen(function* () {
+      const { session, decide, bubbleId, say, alone, keep, step } = yield* instructing;
+      const part = "text Sam that I'm running late";
+      const whole = `${part} and bring cake`;
+      yield* say(part);
+      yield* session.hear({ ...said(whole), id: "u2" });
+      yield* decide(clearly(bubbleId, "Running late", part));
+      yield* say(whole, true);
+      assert.strictEqual(yield* step, "nothing");
+      yield* { again: decide(clearly(bubbleId, "Late, with cake", whole)), alone, keep }[answer];
+      assert.strictEqual(yield* step, answer === "again" ? "sent" : "asked");
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["sleeps", "loses its model"] as const)(
+  "a request whose sentence never ended is a question when Tandem %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { session, decide, events, say, clear, step } = yield* instructing;
+      yield* say("text Sam that I'm running late");
+      yield* clear;
+      if (how === "sleeps") {
+        yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+      } else {
+        yield* Queue.offer(events, { kind: "failed", reason: "The model is away." });
+        yield* session.boards.pipe(
+          Stream.filter(({ path }) => path === "thread"),
+          Stream.runHead,
+        );
+        yield* session.opened;
+      }
+      assert.strictEqual(yield* step, "asked");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a yes that answered one step approves no new one, whatever the model calls it", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, alone, say, sent } = yield* instructing;
+    yield* alone;
+    yield* say("yes, and text Kim the notes", true);
+    yield* decide({ actions: [{ kind: "approved", bubbleId, via: "spoken-yes", words: "yes" }] });
+    assert.include((yield* Queue.take(sent)).text, "send (Sam)");
+    const kim = { action: "send", what: "The notes", to: "Kim" } as const;
+    const asks = (words: string) =>
+      decide({
+        actions: [
+          { kind: "approve", bubbleId, ...kim },
+          { kind: "approved", bubbleId, via: "instruction", words },
+        ],
+      });
+    yield* decide({
+      actions: [{ kind: "start", goal: "Text Kim", clear: { ...kim, words: "yes" } }],
+    });
+    const other = (yield* session.board).bubbles[1]!;
+    assert.strictEqual(other.approval?.to, "Kim");
+    assert.isUndefined(other.approval?.approved);
+    yield* asks("yes");
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    // Its own words still do.
+    yield* asks("text Kim the notes");
+    assert.include((yield* Queue.take(sent)).text, "send (Kim)");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["asks", "asks and approves", "approves"] as const)(
+  "a bubble closed by the answer that %s about its step keeps it as a question",
+  (how) =>
+    Effect.gen(function* () {
+      const { decide, bubbleId, alone, say, approvals, session, sent } = yield* instructing;
+      if (how === "approves") yield* alone;
+      else assert.strictEqual(yield* mayStep(approvals), "refused");
+      yield* say(how === "approves" ? "yes never mind" : "text Sam I'm late never mind", true);
+      const ask = { kind: "approve", bubbleId, ...SEND_SAM } as const;
+      const approved = {
+        asks: [],
+        "asks and approves": [{ via: "instruction", words: "text Sam I'm late" }],
+        approves: [{ via: "spoken-yes", words: "yes" }],
+      } as const;
+      yield* decide({
+        actions: [
+          { kind: "pop", bubbleId, why: "finished" },
+          ...(how === "approves" ? [] : [ask]),
+          ...approved[how].map((one) => ({ kind: "approved", bubbleId, ...one }) as const),
+        ],
+      });
+      assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+      const [bubble] = (yield* session.board).bubbles;
+      assert.strictEqual(bubble?.approval?.to, "Sam");
+      assert.isUndefined(bubble?.approval?.approved);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a clear request in a slip counts once the slip repeats it on the whole sentence", () =>
+  Effect.gen(function* () {
+    const { session, decide, launches, sent } = yield* makeSession();
+    const slip = decide({
+      actions: [{ kind: "keep" }],
+      slip: { action: "Text", target: "Sam", clear: SEND_SAM },
+    });
+    yield* session.hear(said("text Sam"));
+    yield* slip;
+    assert.isUndefined((yield* Queue.take(launches)).approved);
+    yield* session.hear(said("text Sam I'm late"));
+    yield* slip;
+    yield* session.hear(said("text Sam I'm late", true));
+    assert.include((yield* Queue.take(sent)).text, "[Approved by the user] send (Sam)");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a finished request is a question when the next sentence takes it back in time", () =>
+  Effect.gen(function* () {
+    const { say, clear, alone, step } = yield* instructing;
+    yield* say("text Sam that I'm running late", true);
+    yield* say("but check with me first", false, "u3");
+    yield* clear;
+    assert.strictEqual(yield* step, "nothing");
+    yield* say("but check with me first okay", false, "u3");
+    yield* alone;
+    yield* say("but check with me first okay", true, "u3");
+    assert.strictEqual(yield* step, "asked");
+  }).pipe(Effect.scoped),
+);
+
 it.effect.each(["sleeps", "loses its model"] as const)(
   "an approval still being heard never counts later: Tandem %s",
   (how) =>

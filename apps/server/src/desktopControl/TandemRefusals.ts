@@ -171,7 +171,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (yield* saidNo(bubbleId, one)) continue;
-        const isHeard = TandemBoardLogic.mayDo(now, bubbleId, step.action) === "hearing";
+        const isHeard = TandemBoardLogic.isHeard(now, bubbleId, one);
         (answered && !isHeard ? unasked : left).push(one);
       }
       yield* Ref.set(open, left);

@@ -198,6 +198,13 @@ export const saidFrom = ({ dropped, words }: Transcript, index: number) => {
     .join(" ");
 };
 
+/** All of the utterance with word `index`. */
+export const utteranceWith = ({ dropped, words }: Transcript, index: number) =>
+  words
+    .filter(({ source }) => source === words[index - dropped]?.source)
+    .map(({ text }) => text)
+    .join(" ");
+
 /** Nobody will hear how the utterance that is still open ends. */
 export const cutOff = (transcript: Transcript): Transcript => ({
   ...transcript,
