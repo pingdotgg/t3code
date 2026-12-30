@@ -37,7 +37,10 @@ export interface AppShortcutItem {
 
 /** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
 export interface IncomingSharePayload {
-  /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
+  /**
+   * `text`, `url`, `image`, `video`, `audio`, or `file`. Android also reports `too-large` for a file
+   * over the attachment limit, which it stops reading there and does not keep.
+   */
   readonly shareType: string;
   /** Shared text, URL string, or file:// URI. */
   readonly value: string;
@@ -111,6 +114,15 @@ export declare class T3Platform extends HybridObject {
   writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
+  /**
+   * The text of the file `name` in the app's documents directory, or `undefined`. The OS can purge
+   * the cache directory; it never purges this one. Off the main thread.
+   */
+  readDocumentFile(name: string): Promise<string | undefined>;
+
+  /** Writes the documents file `name` atomically. Off the main thread. */
+  writeDocumentFile(name: string, contents: string): Promise<void>;
+
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 
@@ -172,7 +184,7 @@ export declare class T3Platform extends HybridObject {
   /** The newer version code Google Play offers. Rejects when Play did not install the app. */
   readPlayStoreUpdate(): Promise<number | undefined>;
 
-  /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
+  /** Puts `text` on the clipboard, with a light haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
 
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */
