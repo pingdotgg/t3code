@@ -5,6 +5,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { acpRequestError, makeFakeAcpRuntime, type FakeAcpRuntimeOptions } from "../testing.ts";
 import {
@@ -76,11 +77,9 @@ describe("acpUnnamedTextEndsInsideCode", () => {
 });
 
 describe("ACP command snapshots", () => {
-  const run = Effect.fn("run")(function* (
-    onPrompt: NonNullable<FakeAcpRuntimeOptions["onPrompt"]>,
-    interrupt = false,
+  const open = Effect.fn("open")(function* (
+    fake: Effect.Success<ReturnType<typeof makeFakeAcpRuntime>>,
   ) {
-    const fake = yield* makeFakeAcpRuntime({ onPrompt });
     const adapter = yield* makeAcpAdapter({
       instanceId: ProviderInstanceId.make("acp-test"),
       selfInvocation: yield* resolveSelfInvocation(),
@@ -95,7 +94,13 @@ describe("ACP command snapshots", () => {
       model: "default",
       runtimeMode: "full-access",
     });
-    const thread = yield* harness.ensureThread();
+    return { harness, thread: yield* harness.ensureThread() };
+  });
+  const run = Effect.fn("run")(function* (
+    onPrompt: NonNullable<FakeAcpRuntimeOptions["onPrompt"]>,
+    interrupt = false,
+  ) {
+    const { harness, thread } = yield* open(yield* makeFakeAcpRuntime({ onPrompt }));
     const turn = yield* thread.startTurn("run");
     if (interrupt) {
       yield* harness.awaitEventOf("command_output.delta", (frame) => frame.chunk === "tail");
@@ -190,6 +195,7 @@ describe("ACP command snapshots", () => {
     ["message", (text: string) => ({ rawOutput: { message: text } })],
     ["stdout beside stderr", (text: string) => ({ rawOutput: { stdout: text, stderr: "warn" } })],
     ["content", (text: string) => ({ content: content(text) })],
+    ["blocks", (text: string) => ({ content: text.split("\n").flatMap(content) })],
     [
       "mirrored output",
       (text: string) => ({ rawOutput: { output: text }, content: content(text) }),
@@ -218,10 +224,55 @@ describe("ACP command snapshots", () => {
       );
       for (const stored of [rows, tools]) {
         const outputs = stored.map((row) => JSON.stringify(row.output ?? ""));
-        expect(outputs.join("").length).toBeLessThan(20 * log.length);
+        expect(outputs.join("").length).toBeLessThan(40 * outputs.at(-1)!.length);
         expect(outputs.at(-1)).toContain("line 1199 done");
       }
       expect(replay(frames)).toContain(log.slice(-7_000));
+    }).pipe(Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect("stores a new tool identity at once and a quiet tool's last lines", () =>
+    Effect.gen(function* () {
+      const text = output.slice(0, 4096);
+      const fake = yield* makeFakeAcpRuntime({
+        onPrompt: (_p, _o, ctrl) =>
+          Effect.gen(function* () {
+            yield* ctrl.emitSessionUpdate(start);
+            yield* ctrl.emitSessionUpdate({ ...update, rawOutput: text });
+            yield* ctrl.emitSessionUpdate({
+              ...update,
+              rawOutput: text + "x",
+              _meta: { serverId: "docs", toolName: "lookup" },
+            });
+            yield* ctrl.emitSessionUpdate({ ...start, toolCallId: "login", kind: "other" });
+            for (const tail of ["", "enter ABCD-1234"]) {
+              yield* ctrl.emitSessionUpdate({
+                ...update,
+                toolCallId: "login",
+                content: content(text + tail),
+              });
+            }
+            yield* ctrl.emitSessionUpdate({ ...start, toolCallId: "last" });
+            return yield* Effect.never;
+          }),
+      });
+      const { harness, thread } = yield* open(fake);
+      const turn = yield* thread.startTurn("run");
+      const row = (id: string) => (event: { turnItem: { nativeItemRef: unknown } }) =>
+        JSON.stringify(event.turnItem.nativeItemRef).includes(id);
+      yield* harness.awaitEventOf("turn_item.updated", row("last"));
+      const stored = (id: string) => harness.eventsOf("turn_item.updated").filter(row(id));
+      expect(stored("build").at(-1)?.turnItem).toMatchObject({ toolName: "docs.lookup" });
+      expect(stored("login")).toHaveLength(2);
+      yield* TestClock.adjust("1 second");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => row("login")(event) && JSON.stringify(event.turnItem).includes("ABCD-1234"),
+      );
+      expect(stored("login")).toHaveLength(3);
+      expect(stored("login").at(-1)?.turnItem.status).toBe("running");
+      yield* turn.interrupt();
+      yield* turn.awaitTerminal();
     }).pipe(Effect.provide(AdapterHarness.testLayer())),
   );
 
