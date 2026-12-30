@@ -3745,6 +3745,9 @@ function makeProviderThread(input: {
   };
 }
 
+const decodeClaudeTranscriptEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Unknown),
+);
 const decodeClaudeTranscriptLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
 );
@@ -19083,20 +19086,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // A turn without files does not matter here, and Claude stores a /compact after the boundary.
         const attachmentsKeptByCompaction = Effect.fn("ClaudeAdapter.attachmentsKeptByCompaction")(
           function* (context: ActiveClaudeTurnContext, firstKeptUuid: string | undefined) {
-            const transcript = yield* readTranscript(context.nativeThreadId, { live: true });
-            const entries = transcript?.entries;
-            if (entries === undefined) return undefined;
-            const promptUuid =
-              context.input.message.attachments.length === 0 &&
-              context.steerUuids.size === context.pendingSteers.size
-                ? firstKeptUuid
-                : (context.promptUuid ?? firstKeptUuid);
-            const starts = [firstKeptUuid, promptUuid].map((uuid) =>
-              entries.findIndex((entry) => uuid !== undefined && field(entry, "uuid") === uuid),
+            const transcriptPath = yield* locateClaudeTranscript(context.nativeThreadId);
+            if (transcriptPath === undefined || firstKeptUuid === undefined) return undefined;
+            const missing = new Set([firstKeptUuid]);
+            if (
+              context.promptUuid !== null &&
+              (context.input.message.attachments.length > 0 ||
+                context.steerUuids.size > context.pendingSteers.size)
+            ) {
+              missing.add(context.promptUuid);
+            }
+            const kept = { bytesUsed: 0, pagesUsed: 0 };
+            let counting = false;
+            const count = (line: string) => {
+              if (!counting && !missing.values().some((uuid) => line.includes(uuid))) return;
+              const entry = Option.getOrUndefined(decodeClaudeTranscriptEntry(line));
+              if (typeof entry !== "object" || entry === null) return;
+              const uuid = field(entry, "uuid");
+              if (typeof uuid === "string" && missing.delete(uuid)) counting = true;
+              if (!counting) return;
+              const { bytesUsed, pagesUsed } = claudeRetainedBudget([entry]);
+              kept.bytesUsed += bytesUsed;
+              kept.pagesUsed += pagesUsed;
+            };
+            yield* fileSystem.stream(transcriptPath).pipe(
+              Stream.decodeText(),
+              Stream.splitLines,
+              Stream.runForEach((line) => Effect.sync(() => count(line))),
             );
-            return starts.includes(-1)
-              ? undefined
-              : claudeRetainedBudget(entries.slice(Math.min(...starts)));
+            return missing.size === 0 ? kept : undefined;
           },
           Effect.orElseSucceed(() => undefined),
         );
