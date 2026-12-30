@@ -33,7 +33,7 @@ import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threa
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import { use, useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -55,6 +55,7 @@ import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
+import { HiddenThreadContext } from "./backgroundThread";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -218,8 +219,11 @@ export function McpAppFrame(props: {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const openLink = useOpenLink(scopeThreadRef(props.environmentId, props.conversationThreadId));
+  // Settings and Usage cover the thread, its apps included.
+  const hiddenThread = use(HiddenThreadContext);
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
+    hiddenThread,
     navigate,
     fromPopout: view !== window,
     openLink,
@@ -425,7 +429,7 @@ export function McpAppFrame(props: {
       sendMessage,
       extensions: makeWidgetExtensions({
         view: () => readLive().widgetView,
-        watched: () => isWindowWatched(view),
+        watched: () => isWindowWatched(view) && !readLive().hiddenThread,
         thread: () => readLive().thread,
         clicked,
         send: sendMessage,
