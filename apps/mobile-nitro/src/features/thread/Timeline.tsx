@@ -11,6 +11,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -76,6 +77,7 @@ import { msg, plural, part } from "gt-i18n";
 import {
   createContext,
   memo,
+  type ReactNode,
   useContext,
   useEffect,
   useMemo,
@@ -113,7 +115,7 @@ import {
   citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
-import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
+import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -156,6 +158,8 @@ export interface TimelineActions {
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  /** The card of a template Codex saved, which fills the composer where the thread has one. */
+  readonly renderTemplate: (template: CodexArtifactTemplate) => ReactNode;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -995,7 +999,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -1018,7 +1022,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <AssistantMarkdown
+        <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           text={highlighted ?? shownText}
@@ -1027,6 +1031,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           mediaSizes={message.mediaSizes}
           onCite={onCite}
           reply={message.projectedItem}
+          renderTemplate={renderTemplate}
         />
       ) : null}
       {attachments.map((attachment) =>
@@ -1462,11 +1467,12 @@ function WorkRowDetail(props: {
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
         {text ? (
-          <AssistantMarkdown
+          <MessageMarkdown
             threadRef={threadRef}
             workspaceRoot={workspaceRoot}
             text={text}
             streaming={reasoning.streaming}
+            renderTemplate={renderArtifactTemplate}
           />
         ) : null}
         {status ? <DetailText text={status} /> : null}
@@ -1941,11 +1947,12 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
             </Pressable>
           ) : null}
         </View>
-        <AssistantMarkdown
+        <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
+          renderTemplate={renderArtifactTemplate}
         />
         <View layout={{ flexDirection: "row" }}>
           <Button
@@ -2199,17 +2206,18 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
   const theme = useTheme();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const m = useMessages();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <AssistantMarkdown
+      <MessageMarkdown
         threadRef={threadRef}
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={props.text}
+        renderTemplate={renderTemplate}
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
