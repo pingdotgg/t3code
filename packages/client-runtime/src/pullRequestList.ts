@@ -330,9 +330,13 @@ export function filterPullRequestList<
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
-    if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
+    if (
+      filters.review &&
+      (filters.review === "none"
+        ? entry.reviewDecision !== undefined
+        : entry.reviewDecision !== filters.review)
+    )
       return false;
-    if (filters.review === "none" && entry.reviewDecision) return false;
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));
