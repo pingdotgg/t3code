@@ -69,7 +69,7 @@ describe("project files queries", () => {
     const draft = () => getUnsavedProjectFile(environmentId, "/repo", "convex.json");
     setProjectFileQueryData(environmentId, "/repo", "convex.json", "mine", "read");
     updateUnsavedProjectFile(environmentId, "/repo", "convex.json", { changedOnDisk: true });
-    storeUnsavedProjectFiles(storage);
+    storeUnsavedProjectFiles(storage, () => null);
     clearProjectFileQueryData(environmentId, "/repo", "convex.json");
     expect(draft()).toBeNull();
 
@@ -83,10 +83,32 @@ describe("project files queries", () => {
     // Saved text must not come back from an old copy.
     expect(storage.length).toBe(0);
 
-    storeUnsavedProjectFiles(storage);
+    storeUnsavedProjectFiles(storage, () => null);
     clearEnvironmentFileDrafts(environmentId, storage);
     expect(draft()).toBeNull();
     expect(storage.length).toBe(0);
+  });
+
+  it.each([
+    { name: "newer text", latest: "newer" },
+    { name: "an edit taken back", latest: "read" },
+  ])("keeps $name typed while an older save is on its way", ({ latest }) => {
+    vi.stubGlobal("window", {});
+    const storage = memoryStorage();
+    const edit = (contents: string) =>
+      setProjectFileQueryData(environmentId, "/repo", "convex.json", contents, "read");
+    edit("older");
+    edit(latest);
+    storeUnsavedProjectFiles(storage, () => "older");
+    clearProjectFileQueryData(environmentId, "/repo", "convex.json");
+
+    restoreUnsavedProjectFiles(storage);
+    const draft = getUnsavedProjectFile(environmentId, "/repo", "convex.json");
+    expect(draft?.data.contents).toBe(latest);
+    // Whether or not the older save landed, the restored draft may replace what is on disk.
+    expect(draft?.replaces).toEqual(
+      expect.arrayContaining([fileContentRevision("read"), fileContentRevision("older")]),
+    );
   });
 
   it("keeps the latest optimistic draft when an older write finishes", () => {

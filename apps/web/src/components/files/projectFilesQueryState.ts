@@ -182,8 +182,8 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Files with typed text that is not on disk, going by the finished saves. */
-const unsavedProjectFiles = () =>
+/** Every draft, and whether its text is not on disk, going by the finished saves. */
+const projectFileDrafts = () =>
   [...unsavedFileMounts].flatMap(([atom, { target }]) => {
     const file = appAtomRegistry.get(atom);
     if (file?.saved !== false) return [];
@@ -193,20 +193,36 @@ const unsavedProjectFiles = () =>
       !file.changedOnDisk &&
       !!file.replaces?.length &&
       file.replaces.every((replaced) => replaced === revision);
-    return isFileText ? [] : [{ target, file, revision }];
+    return [{ target, file, revision, isUnsaved: !isFileText }];
   });
 
 /** Whether a file has typed text that is not on disk. */
-export const hasUnsavedProjectFile = (): boolean => unsavedProjectFiles().length > 0;
+export const hasUnsavedProjectFile = (): boolean =>
+  projectFileDrafts().some(({ isUnsaved }) => isUnsaved);
 
-/** Keeps unsaved text for the next start, for a page that closes without asking. */
-export function storeUnsavedProjectFiles(storage: Storage): void {
-  for (const { target, file, revision } of unsavedProjectFiles()) {
+/**
+ * Keeps unsaved text for the next start, for a page that closes without asking.
+ * `olderDraftBeingWritten` is the text a running save sends that the draft has since replaced.
+ */
+export function storeUnsavedProjectFiles(
+  storage: Storage,
+  olderDraftBeingWritten: (target: OptimisticProjectFileTarget) => string | null,
+): void {
+  for (const { target, file, revision, isUnsaved } of projectFileDrafts()) {
+    const older = olderDraftBeingWritten(target);
+    // An edit taken back still has to replace the older text once that save lands.
+    if (!isUnsaved && older === null) continue;
     storeFileDraft(storage, {
       ...target,
       contents: file.data.contents,
-      // A save sent just before closing may still arrive, and is not somebody else's change.
-      replaces: [...new Set([...(file.replaces ?? []), revision])],
+      // Saves sent before closing may still arrive, and are not somebody else's change.
+      replaces: [
+        ...new Set([
+          ...(file.replaces ?? []),
+          ...(older === null ? [] : [fileContentRevision(older)]),
+          revision,
+        ]),
+      ],
       changedOnDisk: file.changedOnDisk,
     });
   }
