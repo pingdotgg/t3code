@@ -171,6 +171,25 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
   return [...new Set(spellings.flatMap((spelling) => [spelling, spelling.normalize("NFC")]))];
 }
 
+const YO_LETTER = /[её]/g;
+// A phrase with more е/ё letters than this is not read once per spelling: each doubles them.
+const YO_PHRASE_LETTER_LIMIT = 6;
+
+/**
+ * `text` first, then its other spellings with ё for е and е for ё: the matcher reads the
+ * two letters as one, and the trigram index does not.
+ */
+function yoSpellings(text: string): ReadonlyArray<string> {
+  const spellings = Array.from(text).reduce<ReadonlyArray<string>>(
+    (prefixes, char) =>
+      prefixes.flatMap((prefix) =>
+        char === "е" || char === "ё" ? [prefix + "е", prefix + "ё"] : [prefix + char],
+      ),
+    [""],
+  );
+  return [text, ...spellings.filter((spelling) => spelling !== text)];
+}
+
 // Latin-1 Supplement and Extended-A/B/Additional letters that fold to ASCII,
 // including Romanian and Vietnamese letters SQLite's lower() leaves alone.
 const accentedForms = Map.groupBy(
@@ -216,11 +235,19 @@ function buildMessageSearch(
   query: string,
   hasIndex: boolean,
   hasCjkIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+):
+  | (Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> & {
+      /**
+       * What finds the hits spelled with ё for е or е for ё, or null when the query has none
+       * to find. Read on their own, so they never use up the limit of the hits spelled as typed.
+       */
+      readonly otherSpellings: Pick<typeof SearchRequest.Type, "match" | "shortSpellings"> | null;
+    })
+  | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
-  const quoted = (tokens: ReadonlyArray<string>) =>
-    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ");
+  const quoted = (tokens: ReadonlyArray<string>, separator = " ") =>
+    tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(separator);
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   // A two-character CJK word is too short for trigrams, so such a query reads the pair index
   // for its CJK words: a message holding one holds each pair of its letters. A pair is the
@@ -237,7 +264,47 @@ function buildMessageSearch(
     exact && long.length > 1
       ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
+  const nonLatinShort = short.filter((token) => !isLatinSubstringToken(token));
+  const anyOf = (forms: ReadonlyArray<string>) =>
+    forms.length === 1 ? quoted(forms) : `(${quoted(forms, " OR ")})`;
+  // A word's spellings double with each е or ё, so the index reads the word as its trigrams,
+  // each in its few spellings, and the matcher drops a hit that holds them apart.
+  const trigramSpellings = (indexed ? long : []).flatMap((token) => {
+    if (token.search(YO_LETTER) === -1) return [[token]];
+    const chars = Array.from(token);
+    return Array.from({ length: chars.length - 2 }, (_, index) =>
+      yoSpellings(chars.slice(index, index + 3).join("")),
+    );
+  });
+  const respelled = [...new Set(trigramSpellings.flatMap((forms) => forms.slice(1)))];
+  // NEAR takes no alternatives, so a phrase with few of these letters lists each spelling.
+  const respelledPhrases =
+    near !== null && (phrases.match(YO_LETTER)?.length ?? 0) <= YO_PHRASE_LETTER_LIMIT
+      ? long
+          .reduce<ReadonlyArray<ReadonlyArray<string>>>(
+            (spellings, token) =>
+              spellings.flatMap((phrase) => yoSpellings(token).map((form) => [...phrase, form])),
+            [[]],
+          )
+          .slice(1)
+          .map((phrase) => `NEAR(${quoted(phrase)}, ${near})`)
+      : null;
+  // Every hit holds a trigram spelled other than typed, so a history without one has none.
+  const otherSpellingsMatch =
+    respelled.length === 0
+      ? null
+      : (respelledPhrases?.join(" OR ") ??
+        [anyOf(respelled), ...trigramSpellings.map(anyOf)].join(" AND "));
   return {
+    otherSpellings:
+      otherSpellingsMatch === null
+        ? null
+        : {
+            match: otherSpellingsMatch,
+            shortSpellings: nonLatinShort.map((token) => [
+              ...new Set(yoSpellings(token).flatMap(shortTokenSpellings)),
+            ]),
+          },
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
     cjkMatch: cjkPairs.length === 0 ? null : quoted(cjkPairs),
     // The matcher drops most hits that hold a phrase's words but not together, so a
@@ -260,7 +327,7 @@ function buildMessageSearch(
         (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
       ),
     })),
-    shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
+    shortSpellings: nonLatinShort.map(shortTokenSpellings),
   };
 }
 
@@ -473,7 +540,7 @@ export const olderSettledTitleCandidatesQuery = (
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without an index that serves the query, scan the same eligible messages;
-// accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
+// accented queries, non-Latin case, е for ё can miss: "fermée"/"fermee", "ОШИБКА"/"ошибка", "еще".
 export const messageHitsQuery = (
   sql: SqlClient.SqlClient,
   {
@@ -1008,11 +1075,17 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const { otherSpellings, ...asTyped } = messageSearch;
+        const scope = {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const hits = yield* searchRows({ ...asTyped, ...scope });
+        if (otherSpellings === null) return hits;
+        const respelled = yield* searchRows({ ...asTyped, ...otherSpellings, ...scope });
+        // A message holding both spellings is a hit of each read.
+        const seen = new Set(hits.map((row) => row.messageId));
+        return [...hits, ...respelled.filter((row) => !seen.has(row.messageId))];
       }),
     );
     const best = new Map<ThreadId, Hit>();

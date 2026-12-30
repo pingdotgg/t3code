@@ -726,6 +726,52 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
   );
 });
 
+it.layer(layerTest)("ThreadSearch reads е and ё as one letter", (it) => {
+  it.effect("finds a word spelled with the other letter without losing one spelled as typed", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:yo");
+      const old = ThreadId.make("thread:yo-old");
+      const crowd = ThreadId.make("thread:yo-crowd");
+      const newest = ThreadId.make("thread:yo-newest");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(old, project),
+          thread(crowd, project),
+          thread(newest, project),
+          message(old, "yo-old", "user", "отчет готов"),
+          // More newer hits than one read returns: they must not hide the older message.
+          ...Array.from({ length: 2001 }, (_, index) =>
+            message(crowd, `yo-crowd-${index}`, "assistant", "строки отчёта проверены"),
+          ),
+          message(
+            newest,
+            "yo-newest",
+            "assistant",
+            "Всё ещё жду её отчёт: переименование переменной ещё не завершено",
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const threadIds = (query: string) =>
+        search
+          .search({ query })
+          .pipe(Effect.map(({ matches }) => matches.map((match) => match.threadId).toSorted()));
+      assert.deepEqual(yield* threadIds('"отчет"'), [newest, old]);
+      assert.deepEqual(yield* threadIds("отчет"), [crowd, newest, old]);
+      assert.deepEqual(yield* threadIds('"отчёт готов"'), [old]);
+      assert.deepEqual(yield* threadIds('"все еще жду"'), [newest]);
+      // Too many е for one read per spelling of the phrase.
+      assert.deepEqual(yield* threadIds('"переименование переменной еще не завершено"'), [newest]);
+      assert.deepEqual(yield* threadIds("ее отчет"), [newest]);
+    }),
+  );
+});
+
 it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) => {
   it.effect(
     "matches Korean, Japanese, and two-character Chinese words, and whole short words",
