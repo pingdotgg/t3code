@@ -31,6 +31,7 @@ import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import {
   projectTandemEvent,
+  TANDEM_EVENTS,
   type TandemEvent,
   type TandemEventProperties,
 } from "./tandemEvents.ts";
@@ -53,10 +54,16 @@ export type RecordTandemEvent = <E extends TandemEvent>(
   properties: TandemEventProperties<E>,
 ) => Effect.Effect<void>;
 
+export type CountTandemEvents = (event: TandemEvent, outcome?: string) => number;
+
 export class TandemTelemetry extends Context.Service<
   TandemTelemetry,
   {
     readonly record: RecordTandemEvent;
+    /** The microphone opened: events recorded from now on carry the session's new id. */
+    readonly beginSession: Effect.Effect<string>;
+    /** It closed. Gives how many events of a kind, and of an outcome, the session had. */
+    readonly endSession: Effect.Effect<CountTandemEvents>;
     /** The last 15 minutes as NDJSON, also while snoozed or off. It leaves only inside a report. */
     readonly timeline: Effect.Effect<string>;
     readonly flush: Effect.Effect<void>;
@@ -82,6 +89,39 @@ const timelineLine = (
   properties: Readonly<Record<string, unknown>>,
 ) => JSON.stringify({ at: DateTime.formatIso(DateTime.makeUnsafe(now)), event, ...properties });
 
+/** The live session events belong to, so whoever records one need not know it. */
+const makeSessions = (newId: Effect.Effect<string>) => {
+  let current: { readonly id: string; readonly counts: Map<string, number> } | undefined;
+  return {
+    begin: Effect.map(newId, (id) => {
+      current = { id, counts: new Map() };
+      return id;
+    }),
+    end: Effect.sync((): CountTandemEvents => {
+      const counts = current?.counts;
+      current = undefined;
+      return (event, outcome) =>
+        counts?.get(outcome === undefined ? event : `${event}/${outcome}`) ?? 0;
+    }),
+    /** An event that names its session, also as none, keeps it. */
+    withSession: (event: TandemEvent, properties: Readonly<Record<string, unknown>>) => {
+      if (current === undefined || !Object.hasOwn(TANDEM_EVENTS[event], "session")) {
+        return properties;
+      }
+      const { id, counts } = current;
+      const own = Object.hasOwn(properties, "session")
+        ? properties
+        : { ...properties, session: id };
+      if (own["session"] === id) {
+        for (const key of [event, `${event}/${String(own["outcome"])}`]) {
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      }
+      return own;
+    },
+  };
+};
+
 const isCollecting = (status: Parameters<typeof sendingTelemetryTier>[0]) =>
   sendingTelemetryTier(status) !== "off";
 
@@ -91,7 +131,9 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
 ) {
   const client = yield* SignedHttpClient.SignedHttpClient;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const boot = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+  const random = yield* SecureRandom.SecureRandom;
+  const boot = yield* random.uuidV4();
+  const sessions = makeSessions(Effect.orDie(random.uuidV4()));
 
   // TruSphere's last answer, and the account it was about.
   let account = Option.none<string>();
@@ -180,7 +222,8 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
   const recent = (now: number) => timeline.filter(({ at }) => now - at < TIMELINE_MS);
 
   const record: RecordTandemEvent = Effect.fn("TandemTelemetry.record")(
-    function* (event: TandemEvent, properties: Readonly<Record<string, unknown>>) {
+    function* (event: TandemEvent, given: Readonly<Record<string, unknown>>) {
+      const properties = sessions.withSession(event, given);
       const projected = projectTandemEvent("minimal", event, properties);
       if (projected === undefined) return;
       const now = yield* Clock.currentTimeMillis;
@@ -269,6 +312,8 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
 
   return TandemTelemetry.of({
     record,
+    beginSession: sessions.begin,
+    endSession: sessions.end,
     timeline: Effect.map(Clock.currentTimeMillis, (now) =>
       recent(now)
         .map(({ line }) => line)
@@ -286,9 +331,16 @@ export const layer = Layer.effect(TandemTelemetry, Effect.flatMap(KevBinding.Kev
 /** Collects what is recorded, for tests of the code that records it. */
 export const layerTest = (
   events: Array<{ readonly event: string; readonly properties: Readonly<Record<string, unknown>> }>,
-) =>
-  Layer.succeed(TandemTelemetry, {
-    record: Effect.fnUntraced(function* (event, properties) {
+) => {
+  let count = 0;
+  const sessions = makeSessions(
+    Effect.sync(() => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`),
+  );
+  return Layer.succeed(TandemTelemetry, {
+    beginSession: sessions.begin,
+    endSession: sessions.end,
+    record: Effect.fnUntraced(function* (event, given) {
+      const properties = sessions.withSession(event, given);
       const projected = projectTandemEvent("minimal", event, properties);
       if (projected === undefined) return;
       yield* Effect.sync(() => void events.push({ event, properties: projected.properties }));
@@ -299,6 +351,7 @@ export const layerTest = (
     collectingChanges: Stream.empty,
     setSnoozed: Effect.fnUntraced(function* () {}),
   });
+};
 
 /** Records when the server has Tandem telemetry, and does nothing in one built without it. */
 export const recorder: Effect.Effect<RecordTandemEvent> = Effect.serviceOption(

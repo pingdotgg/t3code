@@ -42,6 +42,8 @@ interface BubbleWork {
 export interface SessionState {
   readonly board: TandemBoard;
   readonly work: ReadonlyMap<string, BubbleWork>;
+  /** Bubbles whose work went to another one. */
+  readonly merged: ReadonlySet<string>;
   readonly nextBubble: number;
   readonly nextApproval: number;
   /** The steps that were taken, whichever bubble took them. */
@@ -155,6 +157,7 @@ const NO_WORK: BubbleWork = {
 export const emptyState = (path: TandemSessionPath): SessionState => ({
   board: { revision: 0, path, listening: "listening", bubbles: [], queue: [], driving: null },
   work: new Map(),
+  merged: new Set(),
   nextBubble: 1,
   nextApproval: 1,
   done: [],
@@ -379,7 +382,7 @@ const merge = (
   );
   const ended = end(shared, from, { kind: "merged", into: into.id }, now);
   const told = deliver(
-    ended.state,
+    { ...ended.state, merged: new Set(state.merged).add(from.id) },
     bubbleOf(ended.state, into.id) ?? into,
     { decisionId, kind: "add", text },
     new Set(),

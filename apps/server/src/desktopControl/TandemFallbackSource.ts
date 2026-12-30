@@ -30,6 +30,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import { askText, fallbackInstructions } from "./TandemRules.ts";
 
@@ -95,8 +96,11 @@ class FallbackError extends Schema.TaggedError<FallbackError>()("TandemFallbackE
   reason: Schema.String,
 }) {}
 
+/** `model` is a catalog name, for telemetry. */
+type FallbackChat = UnsavedChat & { readonly model?: string };
+
 export type OpenedChat = Effect.Effect<
-  UnsavedChat,
+  FallbackChat,
   FallbackError | NoFallbackModelError | TextGenerationError,
   Scope.Scope
 >;
@@ -117,6 +121,14 @@ export class TandemFallback extends Context.Service<
   }
 >()("t3/desktopControl/TandemFallbackSource/TandemFallback") {}
 
+/** Never a provider's own text, which can quote what was said. */
+const failureOf = (error: Effect.Error<OpenedChat>) =>
+  error._tag === "TandemNoFallbackModelError"
+    ? "no-model"
+    : error._tag === "TandemFallbackError"
+      ? error.reason
+      : "provider-error";
+
 /** Decides with the chat `openChat` gives, opening another when it goes stale. */
 export const make = (
   openChat: (instructions: string) => OpenedChat,
@@ -131,9 +143,17 @@ export const make = (
       const urgent = yield* Ref.make(yield* Deferred.make<void>());
       const chatting = yield* Ref.make(false);
       const lacksModel = yield* Ref.make(false);
+      const record = yield* TandemTelemetry.recorder;
+      const recordFailure = (model?: string) => (error: Effect.Error<OpenedChat>) =>
+        record("tandem.decision", {
+          source: "fallback",
+          model,
+          outcome: "failed",
+          reason: failureOf(error),
+        });
 
       /** One question; false when newer words or Stop cut it off. */
-      const ask = Effect.fn("TandemFallback.ask")(function* (chat: UnsavedChat, first: boolean) {
+      const ask = Effect.fn("TandemFallback.ask")(function* (chat: FallbackChat, first: boolean) {
         const now = yield* situation(first);
         yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
         const startedAt = yield* Clock.currentTimeMillis;
@@ -144,19 +164,34 @@ export const make = (
               orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
             }),
             Effect.asSome,
+            Effect.tapError(recordFailure(chat.model)),
           ),
           Deferred.await(yield* Ref.get(urgent)).pipe(Effect.as(Option.none<string>())),
         );
+        const answeredAt = yield* Clock.currentTimeMillis;
         yield* Effect.logInfo("tandem.voice.ask").pipe(
           Effect.annotateLogs({
             rev: now.heard.rev,
             overtaken: Option.isNone(text),
-            answeredMs: (yield* Clock.currentTimeMillis) - startedAt,
+            answeredMs: answeredAt - startedAt,
           }),
         );
-        if (Option.isNone(text)) return false;
+        const asked = {
+          source: "fallback",
+          model: chat.model,
+          ms: answeredAt - startedAt,
+          sinceSpeechMs: now.spokenAt === undefined ? undefined : answeredAt - now.spokenAt,
+        };
+        if (Option.isNone(text)) {
+          yield* record("tandem.decision", { ...asked, outcome: "overtaken" });
+          return false;
+        }
         // An answer that can't be read decided nothing. Its text may quote what was said.
         const answer = yield* decodeAnswer(text.value).pipe(Effect.option);
+        yield* record("tandem.decision", {
+          ...asked,
+          outcome: Option.isSome(answer) ? "decided" : "undecided",
+        });
         if (Option.isSome(answer)) yield* decide(answer.value);
         else {
           yield* Effect.logWarning("Tandem could not read a decision");
@@ -173,6 +208,7 @@ export const make = (
             duration: TOO_SLOW_TO_START,
             orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),
           }),
+          Effect.tapError(recordFailure()),
         );
         yield* Ref.set(chatting, true);
         let answered = 0;
@@ -295,10 +331,9 @@ const makeLive = Effect.gen(function* () {
   const openChat = Effect.fn("TandemFallback.openChat")(function* (instructions: string) {
     const found = yield* best;
     if (found === undefined) return yield* new NoFallbackModelError();
-    return yield* found.open({
-      modelSelection: found.modelSelection,
-      instructions,
-    });
+    const { modelSelection } = found;
+    const chat = yield* found.open({ modelSelection, instructions });
+    return { ...chat, model: modelSelection.model };
   });
 
   yield* Effect.forkScoped(removeOldThread);

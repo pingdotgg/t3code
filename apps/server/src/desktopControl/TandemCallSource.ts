@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import type { Answer, DecisionSource, SourceEvent } from "./TandemDecisionSource.ts";
 import { orchestratorRules } from "./TandemRules.ts";
@@ -141,7 +142,7 @@ export interface CallSource extends Pick<DecisionSource, "path" | "stop"> {
   readonly tellStopped: Effect.Effect<void>;
   readonly listening: (on: boolean) => Effect.Effect<void>;
   /** The session has this version of the call's words. `worth`: they need a decision. */
-  readonly heard: (rev: number, worth: boolean) => Effect.Effect<void>;
+  readonly heard: (rev: number, worth: boolean, spokenAt?: number) => Effect.Effect<void>;
   /** The fallback has nothing left to decide on. */
   readonly settled: Effect.Effect<void>;
   /** The helper that held the connection is gone. */
@@ -155,6 +156,7 @@ export class TandemCall extends Context.Service<
 
 interface Call {
   readonly id: string;
+  readonly grantedAt: number;
   /** Why it ended. */
   readonly ended: Deferred.Deferred<string>;
   /** The helper waits for an answer to `idle`. */
@@ -166,7 +168,14 @@ interface Call {
   /** Decisions on words up to here came too late: the user stopped Tandem. */
   readonly stoppedAt: number;
   /** The newest words that need a decision, and since when the call has made none. */
-  readonly waiting: { readonly rev: number; readonly since: number } | undefined;
+  readonly waiting:
+    | {
+        readonly rev: number;
+        readonly since: number;
+        /** When the last of those words was said; undefined for news. */
+        readonly spokenAt?: number | undefined;
+      }
+    | undefined;
 }
 
 const decodeFrame = Schema.decodeUnknownOption(TandemCallServerFrame);
@@ -218,6 +227,7 @@ const againAfter = (reason: string, drops: number): Duration.Duration => {
 export const make = Effect.gen(function* () {
   const client = yield* TandemCallClient.TandemCallClient;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const record = yield* TandemTelemetry.recorder;
 
   const open: TandemCall["Service"]["open"] = Effect.fn("TandemCall.open")(function* (hooks) {
     const scope = yield* Effect.scope;
@@ -246,6 +256,11 @@ export const make = Effect.gen(function* () {
       // Whoever asks from here on asks for the next call.
       yield* Queue.clear(nudge);
       yield* Effect.logInfo("tandem.call.ended", { callId: id, reason, live: call.live });
+      yield* record("tandem.call.ended", {
+        reason,
+        live: call.live,
+        durationMs: (yield* Clock.currentTimeMillis) - call.grantedAt,
+      });
       if (call.live) yield* hooks.event({ kind: "failed", reason });
       yield* Deferred.succeed(call.ended, reason);
     });
@@ -326,9 +341,16 @@ export const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const goneBefore = helpersGone;
       const grant = yield* grantNow;
+      const grantedAt = yield* Clock.currentTimeMillis;
+      const ms = grantedAt - askedAt;
       yield* Effect.logInfo("tandem.call.grant", {
         ...(grant.granted ? { callId: grant.callId } : { reason: grant.reason }),
-        ms: (yield* Clock.currentTimeMillis) - askedAt,
+        ms,
+      });
+      yield* record("tandem.call.asked", {
+        granted: grant.granted,
+        reason: grant.granted ? undefined : grant.reason,
+        ms,
       });
       if (helpersGone !== goneBefore && !(yield* SubscriptionRef.get(wanted)).on) return RELEASED;
       if (!grant.granted) {
@@ -340,6 +362,7 @@ export const make = Effect.gen(function* () {
       const ended = yield* Deferred.make<string>();
       yield* Ref.set(current, {
         id: callId,
+        grantedAt,
         ended,
         offered: false,
         board: undefined,
@@ -408,6 +431,15 @@ export const make = Effect.gen(function* () {
       if (frame.type !== "decision") return;
       const { id, heard, actions, slip } = frame.decision;
       const now = yield* Clock.currentTimeMillis;
+      const { waiting } = call;
+      const spokenAt =
+        waiting !== undefined && heard.rev >= waiting.rev ? waiting.spokenAt : undefined;
+      yield* record("tandem.decision", {
+        source: "call",
+        outcome: call.live && heard.rev > call.stoppedAt ? "decided" : "overtaken",
+        ms: waiting === undefined ? undefined : now - waiting.since,
+        sinceSpeechMs: spokenAt === undefined ? undefined : now - spokenAt,
+      });
       yield* change(call.id, (before) => ({
         ...before,
         waiting:
@@ -465,7 +497,7 @@ export const make = Effect.gen(function* () {
       settled: greet,
       tell,
       tellStopped: tell("stopped"),
-      heard: Effect.fnUntraced(function* (rev, worth) {
+      heard: Effect.fnUntraced(function* (rev, worth, spokenAt) {
         const now = yield* Clock.currentTimeMillis;
         yield* Ref.update(current, (call) =>
           call === undefined
@@ -473,7 +505,9 @@ export const make = Effect.gen(function* () {
             : {
                 ...call,
                 rev,
-                waiting: worth ? { rev, since: call.waiting?.since ?? now } : call.waiting,
+                waiting: worth
+                  ? { rev, since: call.waiting?.since ?? now, spokenAt }
+                  : call.waiting,
               },
         );
       }),

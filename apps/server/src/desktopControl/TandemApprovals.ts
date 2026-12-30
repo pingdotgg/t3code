@@ -16,6 +16,8 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
+
 /** It changes access only with some patches, so its check reads the settings. */
 export const SETTINGS_UPDATE = "t3_settings_update";
 
@@ -155,6 +157,7 @@ export class TandemApprovals extends Context.Service<
 >()("t3/desktopControl/TandemApprovals") {}
 
 const make = Effect.gen(function* () {
+  const record = yield* TandemTelemetry.recorder;
   const session = yield* Ref.make<Answers>({
     check: () => Effect.succeed("free"),
     undone: () => Effect.void,
@@ -167,10 +170,20 @@ const make = Effect.gen(function* () {
   return TandemApprovals.of({
     serve: Effect.fn("TandemApprovals.serve")((answers) => Ref.set(session, answers)),
     check: Effect.fn("TandemApprovals.check")((call) =>
-      Effect.flatMap(Ref.get(session), ({ check }) => check(call)),
+      Effect.flatMap(Ref.get(session), ({ check }) => check(call)).pipe(
+        Effect.tap((verdict) =>
+          verdict === "free"
+            ? Effect.void
+            : record("tandem.step.checked", { action: call.action, verdict }),
+        ),
+      ),
     ),
     undone: Effect.fn("TandemApprovals.undone")((call) =>
-      Effect.flatMap(Ref.get(session), ({ undone }) => undone(call)),
+      Effect.flatMap(Ref.get(session), ({ undone }) => undone(call)).pipe(
+        Effect.andThen(
+          record("tandem.step.checked", { action: call.action, verdict: "approved", undone: true }),
+        ),
+      ),
     ),
     declined: Effect.fn("TandemApprovals.declined")((approvalId) =>
       Effect.flatMap(Ref.get(session), ({ declined }) => declined(approvalId)),

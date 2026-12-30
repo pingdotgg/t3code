@@ -25,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
 import * as SpeechService from "../speech/SpeechService.ts";
@@ -734,6 +735,7 @@ describe("DesktopControl", () => {
 
   it.effect("drops real-time drafts for non-steerable providers and delivers the final", () =>
     Effect.gen(function* () {
+      const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
       const { acks, sentTo, layer } = setup({
         saved: { threadId: thread.threadId },
@@ -771,7 +773,17 @@ describe("DesktopControl", () => {
         expect(sentTo).toHaveLength(1);
         expect(sentTo[0]?.utterance).toEqual({ id: "u-2", rev: 2, final: true });
         expect(acks.at(-1)).toEqual({ id: "u-2", rev: 2, outcome: "dispatched" });
-      }).pipe(Effect.provide(layer));
+        expect(
+          events.map(({ event, properties }) => [
+            event,
+            properties["outcome"],
+            properties["final"],
+          ]),
+        ).toEqual([
+          ["tandem.request.delivered", "dropped", false],
+          ["tandem.request.delivered", "dispatched", true],
+        ]);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(TandemTelemetry.layerTest(events)))));
     }),
   );
 
@@ -1447,6 +1459,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 
   it.live("says the helper is gone, and the call it held, when the server ends it", () =>
     Effect.gen(function* () {
+      const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
       const helper = `${directory}/helper`;
@@ -1473,7 +1486,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", ()
         expect((yield* Effect.exit(mac.notice("hello")))._tag).toBe("Failure");
         yield* Fiber.join(gone);
         yield* Fiber.join(lost);
-      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+        expect(events.map(({ event, properties }) => [event, properties["how"]])).toEqual([
+          ["tandem.helper.ended", "lost"],
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerScriptedHelper(helper).pipe(Layer.provide(TandemTelemetry.layerTest(events))),
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -76,7 +76,7 @@ board's own id (`b1`), unique within a boot. Times are whole milliseconds.
 | `tandem.call.ended`        | `session`, `reason`, `live`, `durationMs`                                                                                                                                                                                                                       |
 | `tandem.decision`          | `session`, `source` (`call`, `fallback`), `model`, `outcome` (`decided`, `undecided`, `overtaken`, `failed`), `reason`, `ms` (question to answer), `sinceSpeechMs`                                                                                              |
 | `tandem.bubble.started`    | `session`, `bubble`, `path`, `sinceSpeechMs` (last word to bubble)                                                                                                                                                                                              |
-| `tandem.bubble.ended`      | `session`, `bubble`, `outcome` (`done`, `failed`, `stopped`, `popped`, `merged`, `promoted`, `not-started`), `durationMs`, `launchMs`, `firstStepMs` (last word to first input posted), `corrections`, `asked`                                                  |
+| `tandem.bubble.ended`      | `session`, `bubble`, `outcome` (`done`, `failed`, `stopped`, `popped`, `merged`, `promoted`, `not-started`), `durationMs`, `launchMs`, `firstStepMs` (last word to first taking the screen), `corrections`, `asked`                                             |
 | `tandem.approval`          | `session`, `bubble`, `action` (`send`, `delete`, `buy`, `change-access`), `outcome` (`asked`, `given`, `withdrawn`), `via` (`instruction`, `spoken-yes`), `waitMs`                                                                                              |
 | `tandem.step.checked`      | `action`, `verdict` (`approved`, `refused`, `off-board`), `reason` when refused (`no-quote`, `quote-not-heard`, `before-stop`, `already-used`), `undone`                                                                                                        |
 | `tandem.stop`              | `session`, `how` (`escape`, `button`, `shortcut`), `bubbles`                                                                                                                                                                                                    |
@@ -97,7 +97,35 @@ Closed lists the table leaves out. Any other value is stored as `other`:
 - `tandem.speech` codes: `permission-denied`, `no-device`, `device-busy`, `start-failed`,
   `interrupted`, `network`, `model-missing`.
 
+Who records what: `TandemObserver.ts` wraps the live session and records the `session`, `path`,
+`bubble` and `approval` events from its state, so the session knows nothing of telemetry. The rest
+are recorded where they happen. `TandemTelemetry` puts the open session's id on every event that has
+the field, and counts them for `tandem.session.ended`.
+
+Not recorded yet:
+
+- `tandem.speech`: the helpers do not report these failures.
+- `echoes` in `tandem.session.ended`, `reason` in `tandem.path.changed` (the call or decision event
+  just before has it) and `reason` in `tandem.step.checked`. A field we don't know is left out, never
+  sent as 0.
+
 Definitions that are easy to misread:
+
+- A sleeping Tandem still has its microphone open, so its session goes on.
+- `utterances` and `speechMs` count what was said aloud while Tandem was awake, its own voice
+  included where the microphone heard it. `speechMs` runs from the first version of an utterance to
+  its last voice, so it is a little short.
+- A bubble ends once per run: a finished one that goes on starts over and ends again, without
+  `launchMs` or `firstStepMs`. Leaving the board after it finished is no second end.
+- `not-started` is a bubble whose thread could not be made.
+- `corrections` counts changed goals. `asked` counts questions the person was shown.
+- `tandem.request.delivered` is only for spoken words that go to the pill's thread. What the live
+  session takes is a decision, not a delivery.
+- An approved step that then failed is checked twice: `approved`, then `approved` with `undone`.
+- `tandem.helper.ended` with `not-started` is sent once until a helper starts, however often it is
+  tried.
+- For the call, `ms` starts at the oldest words that waited for the decision. One on news alone has
+  neither `ms` nor `sinceSpeechMs`.
 
 - `sinceSpeechMs` starts at the last voice the microphone heard (`now - quietMs`), not when the text
   arrived, so it includes recognition delay. Typed requests have none.
@@ -109,7 +137,7 @@ Definitions that are easy to misread:
 - The microphone going off because the screen locked is not a failure and records no
   `tandem.speech`.
 - `popped` is the orchestrator's or the person's "never mind". It is not a failure.
-- `asks` counts questions put to a model. Per minute of speech it is `asks / (speechMs / 60000)`.
+- `asks` counts questions put to a model, and each decision of the call as one. Per minute of speech it is `asks / (speechMs / 60000)`.
 
 ## Delivery
 

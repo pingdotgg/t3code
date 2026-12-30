@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
@@ -2501,4 +2502,31 @@ it("mentions problem reports in the live rules only while they are on", () => {
     assert.lengthOf(rules(true).split(TandemRules.REPORTS_ARE_FOR_TANDEM), 2);
     assert.strictEqual(rules(true).replace(TandemRules.REPORTS_ARE_FOR_TANDEM, ""), rules(false));
   }
+});
+
+it.effect("records a call from being asked for to its end, and how fast it decided", () => {
+  const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+  return Effect.gen(function* () {
+    const { call, grants, joins, hears, decides } = yield* makeSession;
+    yield* joins("c1");
+    yield* hears("c1", 1, "open the dashboard", { quietMs: 300 });
+    yield* TestClock.adjust("200 millis");
+    yield* decides("c1", "d1", 1, start("Open the dashboard"));
+    yield* TestClock.adjust("1 second");
+    yield* Queue.offer(grants, { granted: false, reason: "busy" });
+    yield* call.take({ callId: "c1", state: "ended", reason: "It said: text Alex" });
+    yield* TestClock.adjust("1 second");
+    const of = (event: string) =>
+      events.filter((one) => one.event === event).map(({ properties }) => properties);
+    assert.deepStrictEqual(of("tandem.call.asked"), [
+      { granted: true, ms: 0 },
+      { granted: false, reason: "busy", ms: 0 },
+    ]);
+    assert.deepStrictEqual(of("tandem.decision"), [
+      { source: "call", outcome: "decided", ms: 200, sinceSpeechMs: 500 },
+    ]);
+    assert.deepStrictEqual(of("tandem.call.ended"), [
+      { reason: "dropped", live: true, durationMs: 1_201 },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(TandemTelemetry.layerTest(events)));
 });

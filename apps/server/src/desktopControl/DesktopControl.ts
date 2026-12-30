@@ -104,6 +104,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { TANDEM_THREAD_GROUP } from "../orchestration-v2/threadGroups.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import {
   type DesktopCommand,
   type Ink,
@@ -1244,6 +1245,7 @@ const decodeActiveDisplay = Schema.decodeUnknownOption(
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
+  const record = yield* TandemTelemetry.recorder;
   const finder = yield* ClickFinder.ClickFinder;
   const turns = yield* Turns;
   const layerScope = yield* Effect.scope;
@@ -1428,6 +1430,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason, live: boolean) {
     if (live) yield* replyTurns.stop;
     const session = Option.getOrUndefined(liveSession);
+    const board = session === undefined ? undefined : yield* session.board;
+    yield* record("tandem.stop", {
+      how: reason,
+      bubbles: board?.bubbles.filter(
+        (bubble) => TandemBoardLogic.isOwned(bubble) && bubble.state !== "landed",
+      ).length,
+    });
     const bubbles = session === undefined ? [] : yield* session.workingThreads;
     const threads = new Set([
       yield* Ref.get(pillThread),
@@ -1936,13 +1945,27 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
   const ackUtterance = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
     helper.ack(id, rev, outcome).pipe(Effect.ignore);
+  /** What became of words meant for the pill's thread. `spokenAt`: when the last of them was said. */
+  const settleUtterance = Effect.fn("DesktopControl.settleUtterance")(function* (
+    { id, rev, final }: UtteranceEvent,
+    outcome: UtteranceAckOutcome,
+    spokenAt?: number,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    yield* record("tandem.request.delivered", {
+      outcome,
+      final,
+      ms: spokenAt === undefined ? undefined : now - spokenAt,
+    });
+    yield* ackUtterance(id, rev, outcome);
+  });
 
   const dispatchUtterance = Effect.fn("DesktopControl.dispatchUtterance")(function* (
     event: UtteranceEvent,
   ) {
     const existing = (yield* Ref.get(utterances)).get(event.id);
     if (yield* hasVersion(event)) {
-      yield* ackUtterance(event.id, event.rev, "duplicate");
+      yield* settleUtterance(event, "duplicate");
       return;
     }
     const receivedAt = event.timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
@@ -1950,7 +1973,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const target = existing?.threadId ?? (yield* Ref.get(session));
     if (!event.final && target !== undefined && !(yield* turns.canSteer(target))) {
       yield* Ref.update(routed, (n) => Math.max(n, event.generation));
-      yield* ackUtterance(event.id, event.rev, "dropped");
+      yield* settleUtterance(event, "dropped");
       return;
     }
     yield* Ref.set(title, pillTitle(event.text));
@@ -1976,7 +1999,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const deliveredResult = yield* (
       sent !== undefined && target !== undefined
         ? Effect.succeed(sent)
-        : turns.launch(event.text, yield* Ref.get(pillThread), revision, event.sessionNote)
+        : turns
+            .launch(event.text, yield* Ref.get(pillThread), revision, event.sessionNote)
+            .pipe(
+              Effect.tapError(() =>
+                record("tandem.request.delivered", { outcome: "failed", final: event.final }),
+              ),
+            )
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
@@ -2004,12 +2033,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* joinPill(threadId, sent === undefined);
     yield* Ref.set(pillThread, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Listening");
-    yield* ackUtterance(event.id, event.rev, "dispatched");
+    const spokenAt = event.quietMs === undefined ? undefined : receivedAt - event.quietMs;
+    yield* settleUtterance(event, "dispatched", spokenAt);
   });
 
   const onUtterance = Effect.fn("DesktopControl.onUtterance")(function* (event: UtteranceEvent) {
     if (yield* hasVersion(event)) {
-      yield* ackUtterance(event.id, event.rev, "duplicate");
+      yield* settleUtterance(event, "duplicate");
       return;
     }
     const alreadyInFlight = yield* Ref.modify(inFlightUtterances, (active) => {
@@ -2038,9 +2068,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         },
       );
       if (replaced.kind === "duplicate") {
-        yield* ackUtterance(event.id, event.rev, "duplicate");
+        yield* settleUtterance(event, "duplicate");
       } else if (replaced.previous !== undefined) {
-        yield* ackUtterance(replaced.previous.id, replaced.previous.rev, "superseded");
+        yield* settleUtterance(replaced.previous, "superseded");
       }
       return;
     }
@@ -3240,6 +3270,7 @@ const HELPER_NAME = "t3-desktop-control";
 const WINDOWS_HELPER = "native/desktop-control-win/target/release/t3-desktop-control.exe";
 
 interface Running {
+  readonly startedAt: number;
   readonly scope: Scope.Closeable;
   readonly handle: ChildProcessSpawner.ChildProcessHandle;
   readonly replies: Queue.Queue<Option.Option<unknown>>;
@@ -3247,6 +3278,7 @@ interface Running {
 
 const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const record = yield* TandemTelemetry.recorder;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -3300,6 +3332,17 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.andThen(PubSub.publish(gone, undefined)),
       Effect.andThen(Scope.close(running.scope, Exit.void)),
     );
+
+  /** One that ends while a request waits for it is noticed twice. */
+  const recordedEnds = new WeakSet<Running>();
+  const recordEnd = Effect.fnUntraced(function* (running: Running, how: "exited" | "lost") {
+    if (recordedEnds.has(running)) return;
+    recordedEnds.add(running);
+    const upMs = (yield* Clock.currentTimeMillis) - running.startedAt;
+    yield* record("tandem.helper.ended", { how, upMs });
+  });
+  /** Every request tries again, so only the first failure in a row says something new. */
+  let failsToStart = false;
 
   const start = Effect.gen(function* () {
     const executable = yield* resolve;
@@ -3448,6 +3491,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           Effect.flatMap((now) =>
             Option.isSome(now) && now.value.scope === scope
               ? Ref.set(current, Option.none()).pipe(
+                  Effect.andThen(recordEnd(now.value, "exited")),
                   Effect.andThen(PubSub.publish(exits, undefined)),
                   Effect.andThen(PubSub.publish(gone, undefined)),
                 )
@@ -3458,10 +3502,18 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.forkIn(scope),
     );
     yield* handle.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
-    const running: Running = { scope, handle, replies };
+    const startedAt = yield* Clock.currentTimeMillis;
+    const running: Running = { startedAt, scope, handle, replies };
     yield* Ref.set(current, Option.some(running));
+    failsToStart = false;
     return running;
-  });
+  }).pipe(
+    Effect.tapError(() => {
+      if (failsToStart) return Effect.void;
+      failsToStart = true;
+      return record("tandem.helper.ended", { how: "not-started" });
+    }),
+  );
 
   const CANCEL_ACT = '{"op":"cancel-act"}';
   const writeLine = (running: Running, line: string) =>
@@ -3497,8 +3549,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.gen(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
         const id = nextId++;
-        const lost = (reason: string) =>
-          end(running).pipe(
+        const lost = (reason: string, how: "exited" | "lost" = "lost") =>
+          recordEnd(running, how).pipe(
+            Effect.andThen(end(running)),
             Effect.andThen(PubSub.publish(lostHelpers, undefined)),
             Effect.andThen(Effect.fail(unavailable(reason))),
           );
@@ -3513,7 +3566,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           return true;
         }).pipe(
           writing.withPermits(1),
-          Effect.catch(() => lost(`${helperName} stopped.`)),
+          Effect.catch(() => lost(`${helperName} stopped.`, "exited")),
         );
         if (!written) return { id, ok: true, results: [], stopped: "cancelled" };
         const take = Queue.take(running.replies);
@@ -3523,7 +3576,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             : take.pipe(Effect.timeoutOption(timeout));
         const reply = yield* next;
         if (Option.isNone(reply)) return yield* lost(`${helperName} did not answer.`);
-        if (Option.isNone(reply.value)) return yield* lost(`${helperName} stopped.`);
+        if (Option.isNone(reply.value)) return yield* lost(`${helperName} stopped.`, "exited");
         const value = reply.value.value;
         const header = yield* decodeReply(value).pipe(
           Effect.catch(() => lost(`${helperName} answered in a form The Hub does not read.`)),
@@ -3560,8 +3613,23 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 
   const unreadable = () => unavailable(`${helperName} answered in a form The Hub does not read.`);
 
+  const permissions = new Map<string, boolean>();
+  const recordPermission = Effect.fnUntraced(function* (
+    kind: "accessibility" | "screen-recording",
+    granted: boolean,
+  ) {
+    if (permissions.get(kind) === granted) return;
+    permissions.set(kind, granted);
+    yield* record("tandem.permission", { kind, granted });
+  });
   const info = request({ op: "info" }, Duration.seconds(10)).pipe(
     Effect.flatMap((value) => decodeInfo(value).pipe(Effect.mapError(unreadable))),
+    Effect.tap(({ accessibility, screenRecording }) =>
+      Effect.andThen(
+        recordPermission("accessibility", accessibility),
+        recordPermission("screen-recording", screenRecording),
+      ),
+    ),
   );
 
   const capture = (

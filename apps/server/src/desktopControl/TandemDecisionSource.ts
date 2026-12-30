@@ -13,6 +13,8 @@ import type { AskPacket } from "./TandemRules.ts";
 export interface Situation {
   readonly packet: AskPacket;
   readonly heard: TandemHeard;
+  /** When the last of the words it is about was said, if any were. */
+  readonly spokenAt?: number | undefined;
 }
 
 export interface Answer {
