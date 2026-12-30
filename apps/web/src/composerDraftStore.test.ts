@@ -827,16 +827,19 @@ describe("composerDraftStore context persistence", () => {
     });
 
     it.each([
-      ["drops this tab's unchanged copy", null, undefined],
-      ["keeps what was typed in this tab", "edited here", "edited here"],
-    ])("%s of a new thread's draft the other tab sent", async (_name, edit, kept) => {
+      ["drops this tab's unchanged copy", null, false, undefined],
+      ["keeps what was typed in this tab", "edited here", false, "edited here"],
+      ["keeps a saved edit when a mode is picked", "edited here", true, "edited here"],
+    ])("%s of a new thread's draft the other tab sent", async (_name, edit, savedMode, kept) => {
       const draftId = DraftId.make("two-tab-draft");
       const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
       const { uploader: sender, editor } = await openTabs((store) => {
         store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
         store.setPrompt(draftId, "sent message");
+        if (savedMode) store.setRuntimeMode(draftId, "approval-required");
       });
       if (edit) editor.setPrompt(draftId, edit);
+      if (savedMode) await vi.advanceTimersByTimeAsync(300);
       const sent = Promise.withResolvers<void>();
       sender.clearComposerContent(draftId, { keepSavedUntil: sent.promise });
       sent.resolve();

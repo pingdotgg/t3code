@@ -253,6 +253,8 @@ function movePromotedDrafts(
     const previous = baselineDrafts[from];
     const saved = storedDrafts[from] ?? storedDrafts[to];
     if (!previous || !saved || !local.draftsByThreadKey[to] || cleared.has(from)) continue;
+    // An emptied save must not replace text this tab still holds.
+    if (!persistedComposerDraftHasUserContent(saved)) continue;
     storedDrafts[to] = saved;
     baselineDrafts[to] = previous;
   }
