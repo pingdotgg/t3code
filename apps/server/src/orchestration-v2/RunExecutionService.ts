@@ -2559,18 +2559,23 @@ export const layer: Layer.Layer<
             const storeTurn = Effect.all([
               ingestDelivered(event, deliveredEvent),
               shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
-              // Not earlier: recovery resends a run without a provider turn, and may then save it.
-              baselineCaptured ? Effect.void : recordMissingBaseline(input),
             ]);
             const [stored, ownership] = yield* threadCommands.withLock(
               input.run.threadId,
-              onPromptAccepted === undefined
-                ? storeTurn
-                : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ([, ownership]) =>
-                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
+              Effect.tap(
+                onPromptAccepted === undefined
+                  ? storeTurn
+                  : eventSink.withProviderBatch(
+                      Effect.tap(storeTurn, ([, ownership]) =>
+                        Exit.isSuccess(ownership) && ownership.value
+                          ? onPromptAccepted
+                          : Effect.void,
+                      ),
                     ),
-                  ),
+                // Not earlier: recovery resends a run without a provider turn, and may then save it.
+                // Not in the batch: a failed notice would commit half written.
+                () => (baselineCaptured ? Effect.void : recordMissingBaseline(input)),
+              ),
             );
             storedEventCount = stored;
             if (!(yield* ownership)) {
