@@ -259,17 +259,13 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     over = true
     var again: TandemCallWords.Utterance?
     if hello {
-      let rest = words.rest(keptMs: audio.keptFromMs)
-      if rest.isHeardAgain, listening == .listening {
-        again = rest.unfinished
-      } else if let stands = rest.unfinished {
-        // Before the end, so that whoever decides next has every word.
-        tell([stands])
-      }
-      if !audio.isHeld, listening != .listening { audio.forget() }
-      audio.settled(throughMs: rest.fromMs)
+      let left = words.leave(audio, listening: listening == .listening)
+      // Before the end, so that whoever decides next has every word.
+      if let stands = left.stands { tell([stands]) }
+      again = left.again
+    } else {
+      audio.toLocal()
     }
-    audio.toLocal()
     hangUp()
     tell(.ended(reason: reason, again: again))
   }

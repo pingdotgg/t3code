@@ -115,6 +115,16 @@ struct TandemCallWords {
       unfinished: utterance(last, final: true), isHeardAgain: from != nil, fromMs: from ?? untoldMs)
   }
 
+  /// The call ended, so the Mac hears from here on. What was being said is `again` for it to hear, or
+  /// `stands` as the call told it.
+  func leave(_ audio: TandemCallAudio, listening: Bool) -> (stands: Utterance?, again: Utterance?) {
+    let rest = rest(keptMs: audio.keptFromMs)
+    if !audio.isHeld, !listening { audio.forget() }
+    audio.settled(throughMs: rest.fromMs)
+    audio.toLocal()
+    return rest.isHeardAgain && listening ? (nil, rest.unfinished) : (rest.unfinished, nil)
+  }
+
   private func gap(before start: Int, keptMs: Int) -> Int? {
     if start == 0, keptMs == 0 { return 0 }
     guard start < settled, let ended = start == 0 ? 0 : words[start - 1].at?.endMs,
@@ -139,22 +149,63 @@ struct TandemCallWords {
   }
 }
 
-/// Tells when the Mac has heard all the audio a call left. Until then its words are not sent: one that
-/// came late would be a new command. Seconds in the audio the recognizer was given.
+/// The Mac hears again the audio that a call left. Until it has heard all of it its words are not sent:
+/// one that came late would be a new command. Seconds in the audio the recognizer was given.
 struct TandemCatchUp {
-  /// Where the audio that the call left ends, and all of it so far.
-  let replayEnd: TimeInterval
-  let given: TimeInterval
+  /// All the recognizer was given so far, and where in it the audio that the call left ends.
+  typealias Given = (all: TimeInterval, replayEnd: TimeInterval?)
+
+  private(set) var isOn = false
   /// How far its words go, and how far they can no longer change.
-  let heard: TimeInterval
-  let final: TimeInterval
+  private var heard: TimeInterval = 0
+  private var final: TimeInterval = 0
+  /// How far the first of its words went.
+  private var began: TimeInterval?
+
+  /// `start`: when the audio to hear again was made, if there is any. `again`: what the call had shown
+  /// of it.
+  mutating func begin(
+    from start: TimeInterval?, again: TandemCallWords.Utterance?, listening: Bool,
+    in endpointer: inout RealtimeVoiceEndpointer, at now: TimeInterval
+  ) -> RealtimeVoiceEndpointer.Action? {
+    if let start { endpointer.hearsAgain(from: start) }
+    if let again { endpointer.resume(again.id, shown: again.text, at: now) }
+    // Without, the microphone went off just then.
+    guard start != nil, listening else { return endpointer.callStands(at: now) }
+    isOn = true
+    return nil
+  }
+
+  mutating func result(through end: TimeInterval, final isFinal: Bool, isSpeech: Bool, given: Given) {
+    heard = end
+    if isFinal { final = end }
+    if isOn, isSpeech, given.replayEnd != nil { began = began ?? end }
+  }
 
   /// `quiet`: how long ago a voice was last heard, which quiet speech is not. `isOpen`: what is shown
   /// can still change.
   /// It is never asked to finish: Apple's recognizer then often loses what is said next.
-  func isDone(quiet: TimeInterval, isOpen: Bool) -> Bool {
-    if !isOpen, final >= given - quiet { return true }
-    return heard >= replayEnd + 1 || given >= replayEnd + 3
+  func isDone(given: Given, quiet: TimeInterval, isOpen: Bool) -> Bool {
+    guard let replayEnd = given.replayEnd else { return false }
+    if !isOpen, final >= given.all - quiet { return true }
+    return heard >= replayEnd + 1 || given.all >= replayEnd + 3
+  }
+
+  mutating func end(
+    given: Given, in endpointer: inout RealtimeVoiceEndpointer, at now: TimeInterval
+  ) -> RealtimeVoiceEndpointer.Action? {
+    var newFrom: TimeInterval?
+    // Words come within a second of audio, so before these nothing was heard in what the call left.
+    if let began, let replayEnd = given.replayEnd, began >= replayEnd + 1 {
+      newFrom = now - (given.all - began)
+    }
+    stop()
+    return endpointer.heardAgain(at: now, newFrom: newFrom)
+  }
+
+  mutating func stop() {
+    isOn = false
+    began = nil
   }
 }
 

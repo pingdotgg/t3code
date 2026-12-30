@@ -799,17 +799,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// The orchestrator on our cluster, which hears and decides while it is there (TandemCallPill.swift).
   let call = TandemCall()
   var callAsked = false
-  /// The call and the utterance that were another account's when that changed.
+  /// The call that was another account's when that changed.
   var othersCall = ""
-  var othersUtterance = ""
   /// The Mac hears again what a call that ended left.
-  var isCatchingUp = false {
-    didSet {
-      guard !isCatchingUp else { return }
-      listener.forgetReplay()
-      if oldValue { matchEcho() }
-    }
-  }
+  var isCatchingUp: Bool { listener.catchUp.isOn }
   private(set) var lastLoud: TimeInterval = 0
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
@@ -1582,7 +1575,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
-    if isOthers(utterance.id) { event["otherAccount"] = true }
+    if utterance.otherAccount || isOthers(utterance.id) { event["otherAccount"] = true }
     event.merge(heard) { _, new in new }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
     if sessionVoice {
@@ -1672,7 +1665,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Opened anew, the recognizer forgets what it was still to hear of what a call left, so that comes
   /// first.
-  private func matchEcho() {
+  func matchEcho() {
     guard cancelsEcho != cancelledEcho, !isCatchingUp, !closing, !liveListening,
       listening || talk == .armed
     else { return }
@@ -1737,7 +1730,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     realtimeEndpointer = RealtimeVoiceEndpointer()
     sentTranscript = ""
     heardText = ""
-    isCatchingUp = false
+    let wasCatchingUp = isCatchingUp
+    listener.forgetReplay()
+    if wasCatchingUp { matchEcho() }
   }
 
   private func showListening() {
@@ -2001,7 +1996,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
       stopListening()
       if !working { composing ? say("Mic off") : agentFinished("Mic off") }
     }
-    return listening
+    // A key that was just let go still closes it.
+    return listening && !closing
   }
 
   func stopListening() {
@@ -2038,9 +2034,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       realtimeEndpointer.heard(text, final: final, at: now)
-      if otherAccount, !realtimeEndpointer.shown.isEmpty {
-        othersUtterance = realtimeEndpointer.currentId()
-      }
+      if otherAccount { realtimeEndpointer.accountChanged() }
       return
     }
     endpointer.heard(text, final: final, at: now)
@@ -2075,7 +2069,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let id = realtimeEndpointer.currentId()
     var event: [String: Any] = ["event": "transcript", "id": id, "text": text]
     if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
-    if isOthers(id) { event["otherAccount"] = true }
+    if realtimeEndpointer.isOthers || isOthers(id) { event["otherAccount"] = true }
     reply(event)
   }
 
@@ -2354,16 +2348,12 @@ final class Listener {
   private var otherAccount = OtherAccountAudio()
   /// Where the audio that a call left ends in what was fed.
   private var replayEnd: Int64?
-  /// How far in that the words go. For the main thread, set after those words.
-  private var heard: TimeInterval = 0
-  private var final: TimeInterval = 0
-  /// Nil until the recognizer was given what a call left.
-  var catchUp: TandemCatchUp? {
+  /// For the main thread. It hears of words after they are shown.
+  var catchUp = TandemCatchUp()
+  var given: TandemCatchUp.Given {
     stateLock.withLock {
-      guard let replayEnd, sampleRate > 0 else { return nil }
-      return TandemCatchUp(
-        replayEnd: Double(replayEnd) / sampleRate, given: Double(fedSamples) / sampleRate,
-        heard: heard, final: final)
+      guard sampleRate > 0 else { return (0, nil) }
+      return (Double(fedSamples) / sampleRate, replayEnd.map { Double($0) / sampleRate })
     }
   }
 
@@ -2374,8 +2364,7 @@ final class Listener {
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
-    heard = 0
-    final = 0
+    catchUp = TandemCatchUp()
     let currentSession: Int = stateLock.withLock {
       sessionID += 1
       fedSamples = 0
@@ -2411,14 +2400,16 @@ final class Listener {
           makeTranscriber, firstWaitsForSound: waitsForSound,
           onWords: { [weak self] result, part in
             guard let self, self.isActive(currentSession) else { return }
+            let text = String(result.text.characters)
             onText(
               .init(
-                text: String(result.text.characters), final: result.isFinal,
+                text: text, final: result.isFinal,
                 otherAccount: self.isOthers(result.range.start)), part)
             DispatchQueue.main.async {
               guard self.isActive(currentSession) else { return }
-              self.heard = result.range.end.seconds
-              if result.isFinal { self.final = self.heard }
+              self.catchUp.result(
+                through: result.range.end.seconds, final: result.isFinal,
+                isSpeech: isMeaningfulUtterance(text), given: self.given)
             }
           },
           onFailure: { [weak self] error in
@@ -2580,6 +2571,7 @@ final class Listener {
 
   func forgetReplay() {
     stateLock.withLock { replayEnd = nil }
+    catchUp.stop()
   }
 
   func accountChanged() {

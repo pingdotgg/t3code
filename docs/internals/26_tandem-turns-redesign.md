@@ -435,7 +435,8 @@ command. Apple's recognizer has no sign of its own for that: `volatileRange` onl
 was given. It is done when all that was said is final, which happens by itself a second or two into a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
-catches up.
+catches up. If the first words end a second or more past what the call left, it heard nothing in that: when
+it had heard it, a result ended 0.84 s past it at most, with the call dropped 0.15 s into the first word.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
@@ -477,6 +478,9 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
   over a window running as administrator, so the gesture does nothing there. It hides a release too,
   so during a hold the helper also asks Windows whether the key is still down.
+- **Mac:** when macOS switched the event tap off for a while, the helper asks whether Control is still
+  down. By reading only: a Control held through screen sharing or remapping software might look
+  released then, which ends the hold.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.

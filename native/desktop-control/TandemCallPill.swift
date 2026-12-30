@@ -20,7 +20,7 @@ extension Launcher {
     }
     if request["accountChanged"] != nil {
       othersCall = call.callId
-      if !realtimeEndpointer.shown.isEmpty { othersUtterance = realtimeEndpointer.currentId() }
+      realtimeEndpointer.accountChanged()
       return listener.accountChanged()
     }
     if let connect = request["connect"] as? [String: Any],
@@ -69,7 +69,9 @@ extension Launcher {
   /// False while the Mac hears again what the call left.
   func caughtUp(at now: TimeInterval) -> Bool {
     guard isCatchingUp else { return true }
-    guard listener.catchUp?.isDone(quiet: now - lastLoud, isOpen: realtimeEndpointer.isOpen) == true
+    guard
+      listener.catchUp.isDone(
+        given: listener.given, quiet: now - lastLoud, isOpen: realtimeEndpointer.isOpen)
     else { return false }
     heardReplay(at: now)
     return true
@@ -77,8 +79,10 @@ extension Launcher {
 
   func heardReplay(at now: TimeInterval) {
     guard isCatchingUp else { return }
-    isCatchingUp = false
-    if let action = realtimeEndpointer.heardAgain(at: now) { performRealtime(action) }
+    let action = listener.catchUp.end(given: listener.given, in: &realtimeEndpointer, at: now)
+    if let action { performRealtime(action) }
+    listener.forgetReplay()
+    matchEcho()
   }
 
   private func askToJoin() {
@@ -101,9 +105,9 @@ extension Launcher {
     call.join(hello, listening: callListening, pushToTalk: pushToTalk)
   }
 
-  /// Whether some of it was said before the account changed, so the next account's call isn't told.
+  /// Whether a call of the account before told it, so the next account's call isn't told.
   func isOthers(_ utterance: String) -> Bool {
-    utterance == othersUtterance || (!othersCall.isEmpty && utterance.hasPrefix("\(othersCall):"))
+    !othersCall.isEmpty && utterance.hasPrefix("\(othersCall):")
   }
 
   private func callSays(_ event: TandemCall.Event) {
@@ -131,14 +135,9 @@ extension Launcher {
     let now = ProcessInfo.processInfo.systemUptime
     let start = call.audio.takeReplayStart()
     if asleep { return }
-    if let start { realtimeEndpointer.hearsAgain(from: start) }
-    if let again { realtimeEndpointer.resume(again.id, shown: again.text, at: now) }
-    if start != nil, listening {
-      isCatchingUp = true
-    } else if let action = realtimeEndpointer.callStands(at: now) {
-      // The microphone went off just then.
-      performRealtime(action)
-    }
+    let action = listener.catchUp.begin(
+      from: start, again: again, listening: listening, in: &realtimeEndpointer, at: now)
+    if let action { performRealtime(action) }
     if closing { finishListening() }
   }
 
