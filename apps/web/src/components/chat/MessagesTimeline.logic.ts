@@ -3,6 +3,7 @@ import { type M, mSource, msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
+  selectSupersededWakeAnswerIds,
   turnItemFoldReplyEntry,
   wakeFoldTargets,
   type TurnFoldReplyEntry,
@@ -891,7 +892,8 @@ function retainedAssistantReplyEntryIds(
     if (
       entry.kind === "message" &&
       entry.projectedItem?.item.type === "assistant_message" &&
-      entry.projectedItem.item.phase === "final_answer"
+      entry.projectedItem.item.phase === "final_answer" &&
+      !isBlankSettledReply(entry.message)
     )
       replyEntryIds.add(entry.id);
 
@@ -1408,8 +1410,8 @@ function deriveFoldReplies(
     }
     const superseded = foldBackgroundUpdates
       ? selectSupersededTurnFoldUpdateIds(replies)
-      : undefined;
-    for (const id of superseded ?? []) retained.delete(id);
+      : selectSupersededWakeAnswerIds(replies);
+    for (const id of superseded) retained.delete(id);
     for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
       retained.add(id);
     }

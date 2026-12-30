@@ -244,6 +244,47 @@ export function selectSupersededTurnFoldUpdateIds(
 }
 
 /**
+ * Brief final answers that a later subagent wake's reply replaced. Codex marks every run's last
+ * message `final_answer`, even one that only reports waiting.
+ */
+export function selectSupersededWakeAnswerIds(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+): ReadonlySet<string> {
+  const superseded = new Set<string>();
+  let lastReply: AssistantReply | null = null;
+  let awaitingReplacement: string[] = [];
+  let answersUser = false;
+  for (const entry of entries) {
+    if (entry.kind === "steer" || entry.kind === "question-answer") {
+      lastReply = null;
+      awaitingReplacement = [];
+      answersUser = true;
+    } else if (entry.kind === "wake") {
+      if (
+        lastReply?.phase === "final_answer" &&
+        isBriefUpdate(lastReply) &&
+        isThinReply(lastReply.text.trim()) &&
+        !isSubstantiveReply(lastReply)
+      ) {
+        awaitingReplacement.push(lastReply.id);
+      }
+      lastReply = null;
+    } else if (
+      entry.kind === "assistant" &&
+      !isAsyncAssistantReply(entry) &&
+      entry.phase !== "commentary"
+    ) {
+      lastReply = answersUser ? null : entry;
+      if (entry.phase === "partial_answer") continue;
+      for (const id of awaitingReplacement) superseded.add(id);
+      awaitingReplacement = [];
+      answersUser = false;
+    }
+  }
+  return superseded;
+}
+
+/**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
  * responded to, the answer a wake followed, and the answer a short sign-off

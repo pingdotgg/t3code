@@ -5,6 +5,7 @@ import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
+  selectSupersededWakeAnswerIds,
   turnItemFoldReplyEntry,
   wakeFoldTargets,
   type TurnFoldReplyEntry,
@@ -1784,8 +1785,8 @@ function deriveFeedFoldRetainedAssistantIds(
     }
     const superseded = foldBackgroundUpdates
       ? selectSupersededTurnFoldUpdateIds(replies)
-      : undefined;
-    for (const id of superseded ?? []) retained.delete(id);
+      : selectSupersededWakeAnswerIds(replies);
+    for (const id of superseded) retained.delete(id);
     for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
       retained.add(id);
     }
