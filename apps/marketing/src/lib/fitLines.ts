@@ -1,7 +1,7 @@
 /** Rough letter widths in ems for the site's semibold sans, checked in this order. */
 const LETTER_WIDTHS: ReadonlyArray<[RegExp, number]> = [
   [/[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/, 1],
-  [/[\sijlfrtI.,'’:!-]/, 0.3],
+  [/[\sijlfrtIıİ.,'’:!-]/, 0.3],
   [/[mwMWжмфшщыюЖМФШЩЫЮ]/, 0.82],
   [/\p{Lu}/u, 0.66],
 ];
