@@ -301,9 +301,15 @@ function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId):
 
 /**
  * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
- * connected to its environment, else read-only through the linking thread's environment.
+ * connected to its environment, else read-only through the linking thread's environment. Where
+ * the layout has an inspector column (`openInspectorPreview`), it opens there.
  */
-export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+export function openThreadLink(
+  navigation: Navigation,
+  via: ScopedThreadRef,
+  link: ThreadLink,
+  openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
+) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
   const step = threadLinkStep(state.routes, state.index, ref);
@@ -319,8 +325,13 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
         .get(environmentProjects.projectsAtom)
         .find((entry) => entry.environmentId === ref.environmentId && entry.id === shell.projectId)
     : undefined;
-  const pushThread = () =>
-    navigation.push("Thread", { ...ref, title, subtitle: project?.title ?? "" });
+  const showThread = (target: ScopedThreadRef, targetTitle: string, subtitle: string) => {
+    if (openInspectorPreview !== null) {
+      openInspectorPreview({ type: "thread", ...target, title: targetTitle });
+    } else {
+      navigation.push("Thread", { ...target, title: targetTitle, subtitle });
+    }
+  };
   const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   const own = presentations.get(ref.environmentId);
   const reach = {
@@ -330,7 +341,7 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
   };
   const openDirect = () => {
     if (shell !== null) {
-      pushThread();
+      showThread(ref, title, project?.title ?? "");
       return;
     }
     // A thread this app has not listed is asked for, so a deleted one does not open as a new chat.
@@ -369,7 +380,7 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
         return;
       }
       // An environment that does not answer still opens the thread, which says it is offline.
-      navigation.push("Thread", { ...target, title: found?.title ?? "", subtitle: "" });
+      showThread(target, found?.title ?? "", "");
     });
   };
   if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
@@ -387,12 +398,14 @@ export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, lin
       linked: label !== undefined,
     });
     if (how === "linked" && label !== undefined) {
-      navigation.push("LinkedThread", {
+      const params = {
         viaEnvironmentId: via.environmentId,
         ...ref,
         label,
         ...(title === "" ? {} : { title }),
-      });
+      };
+      if (openInspectorPreview !== null) openInspectorPreview({ type: "linkedThread", ...params });
+      else navigation.push("LinkedThread", params);
     } else if (how === "direct") {
       openDirect();
     } else {
@@ -445,7 +458,7 @@ function openMessageLink(
   );
   switch (target.kind) {
     case "thread":
-      openThreadLink(navigation, threadRef, target.link);
+      openThreadLink(navigation, threadRef, target.link, openInspectorPreview);
       return;
     case "workflowRun":
       navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
