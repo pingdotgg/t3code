@@ -1,26 +1,48 @@
 // CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
-// A key typed since the pair was last fully up means the overlap came from typing (rolled Shifts
-// for consecutive capitals, or a lost key-up), not a deliberate press, so it does not trigger.
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
 ObjC.import("CoreGraphics");
 ObjC.import("unistd");
+ObjC.import("stdlib");
+
+// Don't prompt for Input Monitoring. SnapShot also works with just Screen Recording.
+function monitorModifiers(observe) {
+  try {
+    ObjC.bindFunction("CGPreflightListenEventAccess", ["bool", []]);
+    if (!$.CGPreflightListenEventAccess()) return null;
+    return $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(
+      $.NSEventMaskFlagsChanged,
+      (event) => observe(event.modifierFlags),
+    );
+  } catch {
+    return null;
+  }
+}
+
 // oxlint-disable-next-line no-unused-vars -- osascript calls run as the script entry point.
 function run(argv) {
-  const left = Number(argv[0]);
-  const right = Number(argv[1]);
-  const both = left | right;
+  const both = Number(argv[0]) | Number(argv[1]);
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
-  let active = false;
-  let idleKeyDowns = keyDowns();
-  console.log("ready");
-  while ($.getppid() !== 1) {
-    const flags = $.CGEventSourceFlagsState(0);
-    const pressed = (flags & both) === both;
-    if (pressed && !active && keyDowns() === idleKeyDowns) console.log("trigger");
-    active = pressed;
-    if ((flags & both) === 0) idleKeyDowns = keyDowns();
-    delay(0.05);
+  let previous = 0;
+  let initialKeyDowns = keyDowns();
+  function observe(flags) {
+    const current = flags & both;
+    // Ignore rolled Shifts while typing. Polling can miss the first press, so use the last
+    // idle sample there. With events we can start counting exactly when the first key goes down.
+    if (current === 0 || (!polling && previous === 0)) initialKeyDowns = keyDowns();
+    if (current === both && previous !== both && keyDowns() === initialKeyDowns) {
+      console.log("trigger");
+    }
+    previous = current;
   }
-  return "orphaned";
+
+  // A short overlap can fall entirely between polls when macOS throttles background timers.
+  const monitor = monitorModifiers(observe);
+  const polling = !monitor || monitor.isNil();
+  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(polling ? 0.02 : 1, true, () => {
+    if ($.getppid() === 1) $.exit(0);
+    if (polling) observe($.CGEventSourceFlagsState(0));
+  });
+  console.log("ready");
+  return $.NSApplication.sharedApplication.run;
 }
