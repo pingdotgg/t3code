@@ -1100,7 +1100,8 @@ function holdsImage(node: MarkdownNode): boolean {
 /** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
 function markdownForAndroid(markdown: string): string {
   // Formulas stand aside, so flattening a link cannot read `$a*b*c$` as emphasis.
-  const formulas = markdownMathRanges(markdown);
+  // Text that already holds the marker keeps them in place.
+  const formulas = markdown.includes("\uE000") ? [] : markdownMathRanges(markdown);
   const source = applyMarkdownEdits(
     markdown,
     formulas.map(({ start, end }, index) => ({ start, end, content: `\uE000${index}\uE001` })),
@@ -1125,7 +1126,7 @@ function markdownForAndroid(markdown: string): string {
   visit(parseMarkdownSource(source));
   return applyMarkdownEdits(source, edits).replace(
     /\uE000(\d+)\uE001/g,
-    (_, index) => formulas[index]!.source,
+    (token, index) => formulas[index]?.source ?? token,
   );
 }
 

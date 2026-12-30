@@ -492,6 +492,7 @@ it.each([
   ["$a<b>c$ <kbd>x</kbd>", "$a<b>c$ x"],
   ["<p>$a<b>c$ <kbd>x</kbd></p>", "\n\n$a<b>c$ x\n\n"],
   ["[$a*b*c$](https://x.dev) <kbd>x</kbd>", "[$a*b*c$](https://x.dev) x"],
+  ["\uE0000\uE001 $a$ <kbd>x</kbd>", "\uE0000\uE001 $a$ x"],
   ["- one<br>two", "- one  \n  two"],
   ['<a href="https://x.dev/?a=1&amp;b=2">one<br>two</a>', "[one two](<https://x.dev/?a=1&b=2>)"],
   ["[one<br>two](https://x.dev)", "[one two](https://x.dev)"],
