@@ -136,6 +136,7 @@ it.each(["available", "full", "duplicate"] as const)(
       <>
         <Harness
           input={{
+            isPasteAsTextShortcutTaken: () => false,
             activeThreadId: threadId,
             activePendingProgress: null,
             activePendingIsResponding: false,
@@ -233,6 +234,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     return ids;
   };
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -297,6 +299,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -358,6 +361,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -404,6 +408,7 @@ it("names folded pastes from the draft's current files", async () => {
   let rejectNext = false;
   const added: string[] = [];
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -512,6 +517,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     failedEntries: [],
   }));
   const input = {
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: threadId,
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -648,6 +654,7 @@ it.each([
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -725,6 +732,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
   await using _screen = await render(
     <Harness
       input={{
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
