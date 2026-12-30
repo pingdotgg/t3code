@@ -911,30 +911,18 @@ const SettingsEnv = Schema.Struct({
   CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: Schema.optional(Schema.Unknown),
 });
-// Project settings belong to a turn, never to a provider-wide sign-in. Managed settings win.
-const readSettingsEnv = Effect.fnUntraced(function* <Env extends object>(
-  config: Pick<ClaudeSettings, "homePath">,
-  cwd: string | undefined,
-  environment: NodeJS.ProcessEnv,
+const readEnvFiles = Effect.fnUntraced(function* <Env extends object>(
+  fileSystem: FileSystem.FileSystem,
+  files: ReadonlyArray<string>,
   decode: (contents: string) => Option.Option<{ readonly env?: Env | undefined }>,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: Partial<Env> = {};
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  for (const settingsPath of files) {
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
-    if (contents === undefined) continue;
-    Object.assign(settingsEnv, Option.getOrUndefined(decode(contents))?.env);
+    if (contents !== undefined)
+      Object.assign(settingsEnv, Option.getOrUndefined(decode(contents))?.env);
   }
   return settingsEnv;
 });
@@ -948,32 +936,64 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
-  return yield* readSettingsEnv(config, cwd, environment, decodeSettingsEnv);
+  const path = yield* Path.Path;
+  const configDir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  return yield* readEnvFiles(
+    yield* FileSystem.FileSystem,
+    claudeSettingsPaths(path, configDir, undefined, yield* HostProcess.Platform, environment),
+    decodeSettingsEnv,
+  );
 });
 
 // Keep credentials out of the settings returned for skill discovery and gateway probes.
+const AuthEnv = Schema.Struct({
+  CLAUDE_CODE_OAUTH_TOKEN: Schema.optional(Schema.Unknown),
+  ANTHROPIC_AUTH_TOKEN: Schema.optional(Schema.Unknown),
+  ANTHROPIC_API_KEY: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_BEDROCK: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_VERTEX: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_FOUNDRY: Schema.optional(Schema.Unknown),
+});
+const decodeLaunchAuthEnv = Schema.decodeUnknownOption(AuthEnv);
 const decodeAuthEnv = Schema.decodeUnknownOption(
-  fromLenientJson(
-    Schema.Struct({
-      env: Schema.optional(
-        Schema.Struct({
-          CLAUDE_CODE_OAUTH_TOKEN: Schema.optional(Schema.Unknown),
-          ANTHROPIC_AUTH_TOKEN: Schema.optional(Schema.Unknown),
-          ANTHROPIC_API_KEY: Schema.optional(Schema.Unknown),
-          CLAUDE_CODE_USE_BEDROCK: Schema.optional(Schema.Unknown),
-          CLAUDE_CODE_USE_VERTEX: Schema.optional(Schema.Unknown),
-          CLAUDE_CODE_USE_FOUNDRY: Schema.optional(Schema.Unknown),
-        }),
-      ),
-    }),
-  ),
+  fromLenientJson(Schema.Struct({ env: Schema.optional(AuthEnv) })),
 );
 
-export const readClaudeAuthEnv = (
-  config: Pick<ClaudeSettings, "homePath">,
+export const readClaudeManagedAuthEnv = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  platform: NodeJS.Platform,
+  environment: NodeJS.ProcessEnv,
+) =>
+  readEnvFiles(fileSystem, claudeManagedSettingsPaths(path, platform, environment), decodeAuthEnv);
+
+// Provider actions have no project. Only instance-wide launch settings can override the user file.
+export const readClaudeAuthEnv = Effect.fnUntraced(function* (
+  config: Pick<ClaudeSettings, "homePath" | "launchArgs">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-) => readSettingsEnv(config, cwd, environment, decodeAuthEnv);
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configDir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const launch = yield* readClaudeLaunchArgSettings({
+    settings: config,
+    cwd: null,
+    relativePath: "ignore",
+    fileSystem,
+    path,
+  });
+  return {
+    ...(yield* readEnvFiles(fileSystem, [path.join(configDir, "settings.json")], decodeAuthEnv)),
+    ...Option.getOrUndefined(decodeLaunchAuthEnv(launch?.env)),
+    ...(yield* readClaudeManagedAuthEnv(
+      fileSystem,
+      path,
+      yield* HostProcess.Platform,
+      environment,
+    )),
+  };
+});
 
 const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
@@ -1054,6 +1074,8 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
   function* (input: {
     readonly settings: Pick<ClaudeSettings, "launchArgs"> | undefined;
     readonly cwd: string | null;
+    /** A project-relative file cannot choose credentials for the whole instance. */
+    readonly relativePath?: "ignore" | "omitEnv";
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
   }) {
@@ -1070,14 +1092,19 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
         Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
       )) as ClaudeSdkSettings;
     }
-    const filePath = input.path.resolve(
-      input.cwd ?? ".",
-      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
-    );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
+    const expanded = expandHomePath(trimmed, yield* HostProcess.HomeDirectory);
+    const relative = !input.path.isAbsolute(expanded);
+    if (relative && input.relativePath === "ignore") return undefined;
+    const filePath = input.path.resolve(input.cwd ?? ".", expanded);
+    const settings = yield* input.fileSystem.readFileString(filePath).pipe(
       Effect.flatMap(decodeClaudeLaunchArgSettings),
       Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
-    )) as ClaudeSdkSettings;
+    );
+    if (relative && input.relativePath === "omitEnv") {
+      const { env: _env, ...rest } = settings;
+      return rest as ClaudeSdkSettings;
+    }
+    return settings as ClaudeSdkSettings;
   },
 );
 

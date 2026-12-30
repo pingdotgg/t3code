@@ -7906,6 +7906,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, workspaceToken: "private-workspace-fixture" },
     { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, launchToken: "private-launch-fixture" },
     {
+      override: "CLAUDE_CODE_OAUTH_TOKEN",
+      extra: {},
+      launchToken: "private-launch-fixture",
+      managedToken: "",
+    },
+    {
       override: "ANTHROPIC_API_KEY",
       extra: {
         ANTHROPIC_AUTH_TOKEN: "private-env-fixture",
@@ -7921,7 +7927,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     },
   ])(
     "explains the $override override when a Claude turn fails authentication (case %$)",
-    ({ override, extra, userToken, launchToken, workspaceToken }) =>
+    ({ override, extra, userToken, launchToken, workspaceToken, managedToken }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = yield* fs.makeTempDirectoryScoped();
@@ -7930,10 +7936,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         if (userToken !== undefined) {
           yield* fs.writeFileString(NodePath.join(home, "settings.json"), settings(userToken));
         }
+        if (managedToken !== undefined) {
+          yield* fs.makeDirectory(NodePath.join(home, "ClaudeCode"));
+          yield* fs.writeFileString(
+            NodePath.join(home, "ClaudeCode", "managed-settings.json"),
+            settings(managedToken),
+          );
+        }
         const h = yield* makeClaudeHarness({
           environment: {
             CLAUDE_CONFIG_DIR: home,
             CLAUDE_CODE_OAUTH_TOKEN: "private-token-fixture",
+            ProgramFiles: home,
             ...extra,
           },
           runtimePolicy: workspaceToken
@@ -7943,7 +7957,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             ...DEFAULT_CLAUDE_SETTINGS,
             launchArgs: launchToken === undefined ? "" : `--settings '${settings(launchToken)}'`,
           },
-        });
+        }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
         yield* h.startTurn("Continue.");
         yield* h.claude.emitAll([
           F.assistantError("authentication_failed"),

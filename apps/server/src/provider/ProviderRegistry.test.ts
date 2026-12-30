@@ -3959,7 +3959,13 @@ it.layer(
       ),
     );
 
-    it.effect("reports a logged-out CLI as unauthenticated", () =>
+    it.effect.each([
+      { launchArgs: "", expected: "CLAUDE_CODE_OAUTH_TOKEN" },
+      {
+        launchArgs: `--settings '{"env":{"ANTHROPIC_AUTH_TOKEN":"private-bearer"}}'`,
+        expected: "ANTHROPIC_AUTH_TOKEN",
+      },
+    ])("reports the $expected override for a logged-out CLI", ({ launchArgs, expected }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const homePath = yield* fs.makeTempDirectoryScoped();
@@ -3968,7 +3974,7 @@ it.layer(
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "private-token-fixture" } }),
         );
         const status = yield* checkClaudeProviderStatus(
-          { ...defaultClaudeSettings, homePath },
+          { ...defaultClaudeSettings, homePath, launchArgs },
           claudeCapabilities({
             tokenSource: "none",
             apiKeySource: "none",
@@ -3978,8 +3984,8 @@ it.layer(
         );
         assert.strictEqual(status.status, "error");
         assert.strictEqual(status.auth.status, "unauthenticated");
-        assert.include(status.message ?? "", "CLAUDE_CODE_OAUTH_TOKEN");
-        assert.notInclude(JSON.stringify(status), "private-token-fixture");
+        assert.include(status.message ?? "", expected);
+        assert.notInclude(JSON.stringify(status), "private-");
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

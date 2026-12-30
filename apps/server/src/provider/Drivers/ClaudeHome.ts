@@ -189,8 +189,13 @@ export function isClaudeEnvTruthy(value: string | undefined): boolean {
 
 /** Claude prefers this token to a saved login, even after a successful browser sign-in. */
 export function claudeOAuthTokenOverrideMessage(
-  readEnv: (name: string) => string | undefined,
+  fallback: (name: string) => string | undefined,
+  overrides: Readonly<Record<string, unknown>>,
 ): string | undefined {
+  const readEnv = (name: string) => {
+    const value = overrides[name];
+    return typeof value === "string" ? value : fallback(name);
+  };
   if (!readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim()) return undefined;
   // Cloud providers and explicit API credentials take precedence over the subscription token.
   const cloud = [
@@ -205,25 +210,23 @@ export function claudeOAuthTokenOverrideMessage(
     readEnv(name)?.trim(),
   );
   if (credential) {
-    return `${credential} takes precedence over a Claude subscription. Check this provider's environment and Claude Code settings. To use a saved login, remove the credential overrides where you set them.`;
+    return `${credential} takes precedence over a Claude subscription. To use a saved login, remove credential overrides from the provider environment, Claude Code settings or --settings launch argument.`;
   }
-  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Remove it from this provider's environment or Claude Code settings to use a saved login, or replace the token if it expired. If T3 Code inherited it, change it where you start T3 Code and restart.";
+  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Replace the token or remove it from the provider environment, Claude Code settings or --settings launch argument. If T3 Code inherited it, update the environment and restart T3 Code.";
 }
 
 export const readClaudeAuthOverride = Effect.fn("readClaudeAuthOverride")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
+  config: Pick<ClaudeSettings, "homePath" | "launchArgs">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
-  const settings: Readonly<Record<string, unknown>> = yield* readClaudeAuthEnv(
-    config,
-    cwd,
-    environment,
+  const settings = yield* readClaudeAuthEnv(config, cwd, environment).pipe(
+    Effect.orElseSucceed(() => undefined),
   );
-  return claudeOAuthTokenOverrideMessage((name) => {
-    const value = settings[name];
-    return typeof value === "string" ? value : environment[name];
-  });
+  // Malformed inline JSON and file paths can both include secrets.
+  if (!settings)
+    return "Claude Code could not read the provider's --settings launch argument. Fix or remove it before changing the saved login.";
+  return claudeOAuthTokenOverrideMessage((name) => environment[name], settings);
 });
 
 /** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */

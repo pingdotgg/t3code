@@ -244,6 +244,7 @@ import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
+  readClaudeManagedAuthEnv,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
@@ -7476,9 +7477,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+    const [{ readEnv, envSources }, managedAuth] = yield* Effect.all(
+      [
+        readSettingsSnapshot(cwd, launchArgSettings),
+        readClaudeManagedAuthEnv(fileSystem, path, hostPlatform, adapterOptions.environment),
+      ],
+      { concurrency: "unbounded" },
+    );
     return {
       readEnv,
+      managedAuth,
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -17715,8 +17723,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             // Keep only the guidance for the environment this CLI started with.
-            authOverrideMessage: claudeOAuthTokenOverrideMessage((name) =>
-              startupEnvSettings.readEnv(name, queryOptions.env),
+            authOverrideMessage: claudeOAuthTokenOverrideMessage(
+              (name) => startupEnvSettings.readEnv(name, queryOptions.env),
+              startupEnvSettings.managedAuth,
             ),
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,

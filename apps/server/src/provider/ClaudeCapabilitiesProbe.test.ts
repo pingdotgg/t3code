@@ -218,7 +218,7 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes launch --settings plugins and overrides to the probe with hooks off", () =>
+it.effect("keeps plugins but skips credentials from relative --settings in the probe", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -234,10 +234,14 @@ it.effect("passes launch --settings plugins and overrides to the probe with hook
     const settingsPath = path.join(workspace, "work-settings.json");
     yield* fileSystem.writeFileString(
       settingsPath,
-      JSON.stringify({ enabledPlugins, skillOverrides }),
+      JSON.stringify({
+        enabledPlugins,
+        skillOverrides,
+        env: { ANTHROPIC_AUTH_TOKEN: "synthetic-secret" },
+      }),
     );
     yield* probeClaudeCapabilities(
-      yield* decodeClaudeSettings({ binaryPath, launchArgs: `--settings ${settingsPath}` }),
+      yield* decodeClaudeSettings({ binaryPath, launchArgs: "--settings work-settings.json" }),
       { PATH: hostPath, HOME: workspace },
       workspace,
       false,

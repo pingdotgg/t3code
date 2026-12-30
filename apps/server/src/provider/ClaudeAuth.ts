@@ -105,6 +105,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   /** Instances that share one Claude config directory share one sign-in. */
   readonly credentialKey: string;
   readonly binaryPath: string;
+  /** Check the credentials chat uses without passing launch arguments to the auth CLI. */
+  readonly launchArgs: string;
   /** The instance's Claude environment, including CLAUDE_CONFIG_DIR when it has its own home. */
   readonly environment: NodeJS.ProcessEnv;
   /** Re-probes the provider after its sign-in changed. */
@@ -383,7 +385,11 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   });
   // Settings can change while the controller lives. Check before the flow stops any sessions.
   const preflight = (operation: "start" | "logout") =>
-    readClaudeAuthOverride({ homePath: "" }, home, options.environment).pipe(
+    readClaudeAuthOverride(
+      { homePath: "", launchArgs: options.launchArgs },
+      home,
+      options.environment,
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.provideService(HostProcess.HomeDirectory, home),

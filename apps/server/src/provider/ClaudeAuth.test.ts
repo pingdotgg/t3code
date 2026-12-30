@@ -70,6 +70,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: {
     readonly statusSaysSignedOut?: boolean;
     readonly oauthToken?: string;
+    readonly launchArgs?: string;
     readonly customHome?: boolean;
     readonly openedUrl?: string;
     readonly skipBrowser?: boolean;
@@ -91,6 +92,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
     instanceId: ProviderInstanceId.make("claudeAgent"),
     credentialKey: `claude:home:${dir}`,
     binaryPath,
+    launchArgs: options.launchArgs ?? "",
     environment: {
       PATH: "/usr/bin:/bin",
       HOME: dir,
@@ -220,20 +222,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live.each(["environment", "settings"])(
+  it.live.each(["environment", "settings", "launch"])(
     "checks the %s token before each sign-in or logout without stopping sessions",
     (source) =>
       Effect.gen(function* () {
         const oauthToken = "private-token-fixture";
-        const { fs, dir, controller, changes } = yield* makeHarness(
-          source === "settings" ? { customHome: true } : { oauthToken },
-        );
+        const { fs, dir, controller, changes } = yield* makeHarness({
+          customHome: source === "settings",
+          ...(source === "environment" ? { oauthToken } : {}),
+          launchArgs: source === "launch" ? "--settings ~/launch.json" : "",
+        });
         const configDir = source === "settings" ? dir : `${dir}/.claude`;
         if (configDir !== dir) yield* fs.makeDirectory(configDir);
-        const settings = `${configDir}/settings.json`;
+        const settings = source === "launch" ? `${dir}/launch.json` : `${configDir}/settings.json`;
         const writeEnv = (env: Record<string, string>) =>
           fs.writeFileString(settings, JSON.stringify({ env }));
-        if (source === "settings") yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: oauthToken });
+        if (source !== "environment") yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: oauthToken });
         yield* fs.writeFileString(`${dir}/signed-in`, "");
         let stopped = false;
         const stopSessions = Effect.sync(() => {
@@ -241,8 +245,16 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         });
         const signIn = yield* Effect.flip(controller.start(owner, stopSessions, "claudeai"));
         assert.include(signIn.detail, "CLAUDE_CODE_OAUTH_TOKEN");
+        if (source === "launch") {
+          yield* fs.writeFileString(
+            `${configDir}/settings.json`,
+            JSON.stringify({
+              env: { CLAUDE_CODE_OAUTH_TOKEN: oauthToken, ANTHROPIC_AUTH_TOKEN: "" },
+            }),
+          );
+        }
         yield* writeEnv({
-          CLAUDE_CODE_OAUTH_TOKEN: oauthToken,
+          ...(source === "launch" ? {} : { CLAUDE_CODE_OAUTH_TOKEN: oauthToken }),
           ANTHROPIC_AUTH_TOKEN: "private-bearer",
         });
         const signOut = yield* Effect.flip(controller.logout(stopSessions));
@@ -261,6 +273,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         assert.isFalse(yield* fs.exists(`${dir}/signed-in`));
         assert.strictEqual(changes(), 1);
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the login intact when provider launch settings cannot be read", () =>
+    Effect.gen(function* () {
+      const { fs, dir, controller } = yield* makeHarness({
+        launchArgs: "--settings ~/private-missing.json",
+      });
+      yield* fs.writeFileString(`${dir}/signed-in`, "");
+      const error = yield* Effect.flip(controller.logout(Effect.die("must not stop sessions")));
+      assert.include(error.detail, "--settings");
+      assert.notInclude(JSON.stringify(error), "private-missing");
+      assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.live("logout runs the CLI's own logout", () =>
