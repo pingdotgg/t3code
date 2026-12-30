@@ -21,8 +21,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
   it.each([
     // regression: #32897
     ["stable", "1.2.3", 1],
+    ["nightly", "1.2.4-nightly.20261020.200", 0],
     ["preview", "1.2.4-preview.20261019.50", 0],
-  ])("finds %s %s behind nightlies and %i HTTP 504s", async (channel, version, failures) => {
+  ])("finds %s %s in minified releases after %i HTTP 504s", async (channel, version, failures) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-index-"));
     const target = NodePath.join(root, "home/runtime/versions", version);
     const server = NodeHttp.createServer((request, response) => {
@@ -33,13 +34,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
         request.headers.accept === "application/json"
           ? { tag_name: "v1.2.3" }
           : url.pathname === "/repos/pingdotgg/t3code/releases"
-            ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
-                url.searchParams.get("page") ?? ""
-              ]
+            ? {
+                "1": nightlies,
+                "2": [{ tag_name: "v1.2.4-preview.20261019.50" }, { tag_name: "v1.2.3" }],
+              }[url.searchParams.get("page") ?? ""]
             : undefined;
       if (body === undefined) response.statusCode = 404;
-      // The API pretty-prints and the installer reads it line by line.
-      response.end(JSON.stringify(body ?? [], null, 2));
+      response.end(JSON.stringify(body ?? []));
     });
     try {
       // An existing completed install isolates release resolution from archive downloads.
@@ -234,9 +235,121 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
+
+  // regression: #67749
+  it("expands a home-relative T3CODE_HOME the way the server does", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-tilde-"));
+    try {
+      const cwd = NodePath.join(root, "cwd");
+      const binDir = NodePath.join(root, "bin");
+      await NodeFSP.mkdir(cwd);
+      const installed = await installOver({
+        script: "install.sh",
+        home: NodePath.join(root, "t3-data"),
+        binDir,
+        cwd,
+        env: { HOME: root, T3CODE_HOME: "~/t3-data" },
+      });
+      expect(installed.code, installed.output).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3"), "utf8")).toBe(
+        launcherScript(NodePath.join(installed.target, "t3")),
+      );
+      expect(await NodeFSP.readdir(cwd)).toEqual([]);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // regression: #66527
+  it("keeps a desktop launcher that runs a newer build than the default channel", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-desktop-"));
+    try {
+      const home = NodePath.join(root, "home");
+      const binDir = NodePath.join(root, "bin");
+      const tools = NodePath.join(root, "tools");
+      const link = NodePath.join(binDir, "t3");
+      // Like the real CLI, FORCE_COLOR styles the version even through a pipe.
+      const desktop = `#!/bin/sh
+if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mt3\\033[0m '; else printf 't3 '; fi
+echo 'v1.2.4-nightly.20261226.1'
+`;
+      for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
+        await NodeFSP.mkdir(dir, { recursive: true });
+      }
+      await NodeFSP.writeFile(NodePath.join(home, "bin/t3"), desktop, { mode: 0o755 });
+      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      // Answers the latest stable release lookup; the output file is curl's last argument.
+      await NodeFSP.writeFile(
+        NodePath.join(tools, "curl"),
+        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3"}' > "$out"\nprintf 200\n`,
+        { mode: 0o755 },
+      );
+
+      const env = {
+        HOME: root,
+        T3CODE_VERSION: "",
+        PATH: `${tools}:/usr/bin:/bin`,
+        FORCE_COLOR: "1",
+        NO_COLOR: "",
+      };
+      const result = await installOver({ script: "install.sh", home, binDir, env });
+      expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).toContain("it runs 1.2.4-nightly.20261226.1, newer than 1.2.3");
+
+      const chosen = await installOver({
+        script: "install.sh",
+        home,
+        binDir,
+        env: { ...env, T3CODE_CHANNEL: "stable" },
+      });
+      expect(await NodeFSP.readFile(link, "utf8"), chosen.output).toBe(
+        launcherScript(NodePath.join(chosen.target, "t3")),
+      );
+
+      // A stable release is newer than its own nightlies.
+      await NodeFSP.writeFile(
+        NodePath.join(home, "bin/t3"),
+        "#!/bin/sh\necho 't3 v1.2.3-nightly.20261226.1'\n",
+      );
+      await NodeFSP.rm(link);
+      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      const upgrade = await installOver({ script: "install.sh", home, binDir, env });
+      expect(await NodeFSP.readFile(link, "utf8"), upgrade.output).toBe(
+        launcherScript(NodePath.join(upgrade.target, "t3")),
+      );
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
+  // regression: #67749
+  it("expands a home-relative T3CODE_HOME the way the server does", async () => {
+    // PowerShell takes its home folder from the account, so the test home has to be inside it.
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.homedir(), "t3-install-tilde-"));
+    try {
+      const cwd = NodePath.join(root, "cwd");
+      const binDir = NodePath.join(root, "bin");
+      await NodeFSP.mkdir(cwd);
+      const installed = await installOver({
+        script: "install.ps1",
+        home: NodePath.join(root, "t3-data"),
+        binDir,
+        cwd,
+        env: { T3CODE_HOME: `~/${NodePath.basename(root)}/t3-data` },
+      });
+      expect(installed.code, installed.output).toBe(0);
+      expect(await NodeFSP.readFile(NodePath.join(binDir, "t3.cmd"), "utf8")).toContain(
+        `"${NodePath.join(installed.target, "t3.exe")}"`,
+      );
+      expect(await NodeFSP.readdir(cwd)).toEqual([]);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("replaces only its own t3.cmd, also in non-ASCII and bracketed paths", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
     try {

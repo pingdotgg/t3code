@@ -1,3 +1,4 @@
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import {
   markdownWithInertLinkLabels,
   mayShareUnfinishedHtmlTag,
@@ -40,10 +41,11 @@ const finished = (markdown: string, math: boolean) =>
  * longer document passes that document's file link checks.
  */
 export function wholeNativeMarkdown(
-  markdown: string,
+  source: string,
   { fileLink, math, fileEmbedLabel }: NativeMarkdownOptions,
   documentChecks?: FileLinkChecks,
 ): NativeMarkdown {
+  const markdown = math ? markdownWithWholeDisplayMath(source, true) : source;
   if (!fileLink || !fileEmbedLabel) {
     const rendered = markdownForNativeRendering(markdown, fileLink, documentChecks);
     return { markdown: finished(rendered, math), fileHrefs: NO_FILE_HREFS };

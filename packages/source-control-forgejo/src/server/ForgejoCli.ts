@@ -30,6 +30,7 @@ const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const UNTRUSTED_CERTIFICATE_CODES = new Set([
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
   "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
   "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
 ]);
@@ -354,7 +355,9 @@ export const make = Effect.gen(function* () {
                   ? "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt` 2.0 or later) and retry."
                   : cause._tag === "VcsProcessExitError" && cause.failureKind === "authentication"
                     ? "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`."
-                    : "Forgejo CLI command failed.",
+                    : cause._tag === "VcsProcessTimeoutError"
+                      ? `Forgejo CLI command timed out after ${cause.timeoutMs}ms.`
+                      : "Forgejo CLI command failed.",
             }),
         ),
       );

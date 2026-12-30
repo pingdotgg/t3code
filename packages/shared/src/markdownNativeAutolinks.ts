@@ -7,7 +7,7 @@ import {
   isInlineCodeFileLink,
   SCRIPT_PUNCTUATION,
 } from "./markdownLinks.ts";
-import { markdownMathRanges } from "./markdownMath.ts";
+import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -214,7 +214,7 @@ export const markdownWithNativeAutolinks = createNativeAutolinker();
 
 // A destination that is empty, or neither plainly a web nor a relative one.
 const MAY_HOLD_INERT_LINK =
-  /\][:(]\s*(?:\)|<\s*>|<?(?!https?:)[^\s()<>]*[:&\\])|<(?!https?:)[a-z][\w+.-]*:/i;
+  /\][:(]\s*(?:\)|<\s*>|(?:<\s*)?(?!https?:)[^\s()<>]*[:&\\])|<(?!https?:)[a-z][\w+.-]*:/i;
 // All but the links the apps draw as chips or open as media.
 const INERT_SCHEME =
   /^(?!(?:t3-context|t3-citation|model):|data:(?:image|video)\/)[a-z][a-z\d+.-]*:/i;
@@ -235,9 +235,9 @@ export function markdownWithInertLinkLabels(
   if (!MAY_HOLD_INERT_LINK.test(markdown)) return markdown;
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
-  const tree = autolinkParser.parse(source);
   // GFM ends a formula at a URL inside it and md4c does not, so the lookup hides `://`.
   const formulas = math ? markdownMathRanges(source.replaceAll("://", ":__")) : [];
+  const tree = formulas.length ? parseMarkdownWithMath(source) : autolinkParser.parse(source);
   const meetsFormula = (start: number, end: number) =>
     formulas.some((formula) => formula.start < end && start < formula.end);
   const definitions = new Map<string, string>();
@@ -264,16 +264,16 @@ export function markdownWithInertLinkLabels(
         : node.type === "linkReference"
           ? definitions.get(node.identifier)?.trim()
           : undefined;
+    const labelStart = node.children[0]?.position?.start.offset ?? end;
+    const labelEnd = node.children.at(-1)?.position?.end.offset ?? end;
     const inert =
       url !== undefined &&
       (url === "" || (INERT_SCHEME.test(url) && !canOpen(url))) &&
       !meetsFormula(start, start + 1) &&
       // Without its link an image would become a media block of its own.
-      !source.slice(start, end).includes("![");
-    const labelStart = node.children[0]?.position?.start.offset ?? end;
+      !source.slice(labelStart, labelEnd).includes("![");
     if (inert) edits.push({ start, end: labelStart, content: "" });
     for (const child of node.children) visit(child, inert || inLabel);
-    const labelEnd = node.children.at(-1)?.position?.end.offset ?? end;
     if (inert) edits.push({ start: labelEnd, end, content: "" });
   };
   visit(tree, false);
