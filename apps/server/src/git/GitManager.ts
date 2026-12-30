@@ -479,23 +479,6 @@ function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteIn
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
 }
 
-function samePullRequestUrl(left: string, right: string): boolean {
-  if (left === right) return true;
-  const parsedLeft = sourceControlDefinitions.parseChangeRequestUrl(left)?.link;
-  const parsedRight = sourceControlDefinitions.parseChangeRequestUrl(right)?.link;
-  return (
-    parsedLeft !== undefined &&
-    parsedRight !== undefined &&
-    parsedLeft.number === parsedRight.number &&
-    sourceControlDefinitions.canonicalRepositoryKey(
-      `${parsedLeft.host}/${parsedLeft.repository}`,
-    ) ===
-      sourceControlDefinitions.canonicalRepositoryKey(
-        `${parsedRight.host}/${parsedRight.repository}`,
-      )
-  );
-}
-
 // Both forms of the dedicated local branch for a pull request.
 function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
   return /^t3code[/-]pr-\d+[/-]/u.test(branch);
@@ -510,40 +493,31 @@ const featureBranchNameFromSubject = (subject: string) =>
 function dedicatedPullRequestBranchName(
   pullRequest: ResolvedPullRequest,
   localBranches: ReadonlySet<string>,
-  recordedPullRequests: ReadonlyMap<string, string> = new Map(),
+  recordedPullRequests: ReadonlyMap<string, string>,
 ): string {
   const sanitizedHeadBranch = sanitizeBranchFragment(pullRequest.headBranch).trim();
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
-  const preferred = `t3code/pr-${pullRequest.number}/${suffix}`;
-  const isOwnedByPullRequest = (name: string) => {
-    const recordedUrl = recordedPullRequests.get(name);
-    return recordedUrl !== undefined && samePullRequestUrl(recordedUrl, pullRequest.url);
-  };
-  if (localBranches.has(preferred) && isOwnedByPullRequest(preferred)) {
-    return preferred;
-  }
   for (const branch of localBranches) {
-    if (isPullRequestWorktreeLocalBranchName(branch) && isOwnedByPullRequest(branch)) {
+    const recordedUrl = recordedPullRequests.get(branch);
+    if (
+      recordedUrl !== undefined &&
+      isPullRequestWorktreeLocalBranchName(branch) &&
+      (recordedUrl === pullRequest.url ||
+        sourceControlDefinitions.isSameChangeRequest(recordedUrl, pullRequest.url))
+    ) {
       return branch;
     }
   }
   // Git cannot create a ref whose path is a parent or child of an existing one (`t3code` blocks `t3code/...`).
-  const isAvailable = (name: string) => {
-    if (
-      name
-        .split("/")
-        .slice(0, -1)
-        .some((_, index, segments) => localBranches.has(segments.slice(0, index + 1).join("/"))) ||
-      [...localBranches].some((branch) => branch.startsWith(`${name}/`))
-    ) {
-      return false;
-    }
-    if (!localBranches.has(name)) {
-      return true;
-    }
-    const recordedUrl = recordedPullRequests.get(name);
-    return recordedUrl === undefined || samePullRequestUrl(recordedUrl, pullRequest.url);
-  };
+  // An existing name is taken only when another pull request is recorded on it.
+  const isAvailable = (name: string) =>
+    !name
+      .split("/")
+      .slice(0, -1)
+      .some((_, index, segments) => localBranches.has(segments.slice(0, index + 1).join("/"))) &&
+    ![...localBranches].some((branch) => branch.startsWith(`${name}/`)) &&
+    !(localBranches.has(name) && recordedPullRequests.has(name));
+  const preferred = `t3code/pr-${pullRequest.number}/${suffix}`;
   if (isAvailable(preferred)) {
     return preferred;
   }
@@ -1423,17 +1397,19 @@ export const make = Effect.gen(function* () {
   ) {
     // A PR within the parent repository can share its head name with a branch tracking our fork.
     if (pullRequest.isCrossRepository) return false;
-    const remote = yield* gitCore.readConfigValue(cwd, `branch.${pullRequest.headBranch}.remote`);
+    const remote = publishedRemoteName(
+      yield* gitCore.readConfigValue(cwd, `branch.${pullRequest.headBranch}.remote`),
+    );
     if (remote === null) return true;
 
-    // Compare Git's fetch URL after insteadOf expansion, including SSH host aliases.
+    // Expands insteadOf, and accepts the bare URL a branch can name instead of a remote.
     const result = yield* gitCore.execute({
       operation: "GitManager.preparePullRequestThread.remoteUrl",
       cwd,
-      args: ["remote", "get-url", "--", remote],
-      allowNonZeroExit: true,
+      args: ["ls-remote", "--get-url", "--", remote],
+      timeoutMs: 5_000,
     });
-    const url = result.exitCode === 0 ? result.stdout.trim() : "";
+    const url = result.stdout.trim();
     const key = pullRequestRepositoryKey(pullRequest.url);
     const provider = sourceControlDefinitions.recognizeRemote(url);
     if (key && provider) {
@@ -1489,14 +1465,12 @@ export const make = Effect.gen(function* () {
       return recorded;
     }
     for (const entry of result.stdout.split("\0")) {
-      if (entry.length === 0) continue;
-      const [key, rawValue = ""] = entry.split(/\n([^]*)/, 2);
-      if (!key?.startsWith("branch.") || !key.endsWith(".t3-pull-request")) continue;
-      const branch = key.slice("branch.".length, -".t3-pull-request".length);
-      const value = rawValue.trim();
-      if (branch.length > 0 && value.length > 0) {
-        recorded.set(branch, value);
-      }
+      const separator = entry.indexOf("\n");
+      if (separator < 0) continue;
+      recorded.set(
+        entry.slice("branch.".length, separator - ".t3-pull-request".length),
+        entry.slice(separator + 1).trim(),
+      );
     }
     return recorded;
   });
@@ -1504,15 +1478,18 @@ export const make = Effect.gen(function* () {
   const resolvePullRequestWorktreeBranch = Effect.fn("GitManager.resolvePullRequestWorktreeBranch")(
     function* (cwd: string, pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo) {
       if (yield* canReusePullRequestBranch(cwd, pullRequest)) return pullRequest.headBranch;
-      const [refs, recordedPullRequests] = yield* Effect.all([
-        gitCore.execute({
-          operation: "GitManager.preparePullRequestThread.localBranches",
-          cwd,
-          args: ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
-          timeoutMs: 5_000,
-        }),
-        readRecordedPullRequests(cwd),
-      ]);
+      const [refs, recordedPullRequests] = yield* Effect.all(
+        [
+          gitCore.execute({
+            operation: "GitManager.preparePullRequestThread.localBranches",
+            cwd,
+            args: ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
+            timeoutMs: 5_000,
+          }),
+          readRecordedPullRequests(cwd),
+        ],
+        { concurrency: "unbounded" },
+      );
       return dedicatedPullRequestBranchName(
         pullRequest,
         new Set(refs.stdout.split("\n").filter(Boolean)),
@@ -4661,26 +4638,29 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
-      // Comparing against cwd would let the shared checkout pass as another worktree.
-      const rootWorktreePath = yield* gitCore
-        .execute({
-          operation: "GitManager.preparePullRequestThread.worktreeRoot",
-          cwd: input.cwd,
-          args: ["rev-parse", "--show-toplevel"],
-          timeoutMs: 5_000,
-        })
-        .pipe(
-          Effect.flatMap((result) => canonicalizeExistingPath(result.stdout.replace(/\n$/, ""))),
-        );
-
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
-      const localPullRequestBranch = yield* resolvePullRequestWorktreeBranch(
-        input.cwd,
-        pullRequestWithRemoteInfo,
+      const [rootWorktreePath, localPullRequestBranch] = yield* Effect.all(
+        [
+          // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
+          // Comparing against cwd would let the shared checkout pass as another worktree.
+          gitCore
+            .execute({
+              operation: "GitManager.preparePullRequestThread.worktreeRoot",
+              cwd: input.cwd,
+              args: ["rev-parse", "--show-toplevel"],
+              timeoutMs: 5_000,
+            })
+            .pipe(
+              Effect.flatMap((result) =>
+                canonicalizeExistingPath(result.stdout.replace(/\n$/, "")),
+              ),
+            ),
+          resolvePullRequestWorktreeBranch(input.cwd, pullRequestWithRemoteInfo),
+        ],
+        { concurrency: "unbounded" },
       );
 
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
