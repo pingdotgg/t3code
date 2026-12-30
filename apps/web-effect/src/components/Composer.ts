@@ -7540,17 +7540,28 @@ const flushPending = (
   );
   const pasted = landing.find((entry) => entry.pastedText);
   if (pasted === undefined) return step;
+  const size = formatAttachmentSize(pasted.attachment.sizeBytes, m, localeOf(m));
   return step.send(
     Toast.Owner,
     Toast.add({
       id: `composer-pasted-text-${pasted.attachment.id}`,
       variant: "info",
       title: m(msg`Large paste attached as ${{ name: pasted.attachment.name }}`),
-      description: m(
-        msg`${{ size: formatAttachmentSize(pasted.attachment.sizeBytes, m, localeOf(m)) }} · Use ${{ shortcut: MOD_LABEL === "⌘" ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
-      ),
+      // apps/web: the paste-as-text keys are not suggested while another command has them.
+      description: pasteAsTextShortcutTaken(viewOf($), $.props)
+        ? size
+        : m(
+            msg`${{ size }} · Use ${{ shortcut: MOD_LABEL === "⌘" ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+          ),
     }),
   );
+};
+
+/** Whether the keymap gives the browser's paste-as-text keys (Mod+Shift+V) to a command here. */
+const pasteAsTextShortcutTaken = (model: ComposerView, props: ComposerProps) => {
+  const mac = isMacPlatform(currentPlatform());
+  const press = { key: "v", code: "KeyV", meta: mac, ctrl: !mac, alt: false, shift: true };
+  return resolveComposerCommand({ ...press, editable: true }, model, props, true) !== null;
 };
 
 const succeededPendingUpload = (

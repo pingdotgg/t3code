@@ -22,6 +22,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 
 import {
   collectComposerContextReferences,
@@ -220,7 +224,40 @@ it.effect("two long pastes attach under their own names", () =>
     yield* play
       .expect(Locator.text("Large paste attached as pasted-text.txt", { exact: false }))
       .toExist();
+    yield* play.expect(Locator.text("to keep a large paste inline", { exact: false })).toExist();
   }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a long paste's toast suggests no paste-as-text keys bound to another command, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedLongText",
+        text: "x".repeat(40_000),
+        selection: { start: 0, end: 0 },
+      });
+      yield* play
+        .expect(Locator.text("Large paste attached as pasted-text.txt", { exact: false }))
+        .toExist();
+      yield* play
+        .expect(Locator.text("to keep a large paste inline", { exact: false }))
+        .toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          serverConfig: {
+            keybindings: [
+              ...DEFAULT_RESOLVED_KEYBINDINGS,
+              ...compileResolvedKeybindingsConfig([
+                { key: "mod+shift+v", command: "terminal.toggle" },
+              ]),
+            ],
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect("a rewound file uploads again and goes with the send, not as unavailable context", () =>
