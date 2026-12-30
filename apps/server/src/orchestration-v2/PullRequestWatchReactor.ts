@@ -49,6 +49,7 @@ import {
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -139,6 +140,7 @@ interface LastRead {
   readonly pending?: PendingRemarks;
   readonly deferredThrough?: number;
   readonly at: number;
+  readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
   readonly pendingChecks?: string;
@@ -253,6 +255,9 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
+      (fingerprint.checksTruncated === true &&
+        now - last.detailAt >= QUIET_REREAD_MS &&
+        group.targets.some(({ watch }) => watch.failedAttemptIds !== undefined)) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
@@ -269,6 +274,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.startedAt === right.startedAt &&
     left.headSha === right.headSha &&
     left.failedChecks.join("\n") === right.failedChecks.join("\n") &&
+    (left.failedAttemptIds ?? []).join("\n") === (right.failedAttemptIds ?? []).join("\n") &&
     left.passed === right.passed &&
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
@@ -284,6 +290,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
+    left.checksExpected === right.checksExpected &&
     left.until === right.until
   );
 }
@@ -374,17 +381,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
-  /**
-   * Each thread's merge and close commands, by item, with the pull requests each names. One stays
-   * while it runs and, if it succeeded, until the read at its end is done.
-   */
-  const agentEnds = new Map<
-    ThreadId,
-    Map<string, { readonly named: ReadonlySet<number> | "any"; readonly succeeded: boolean }>
-  >();
+  const { byThread: agentEnds } = yield* AgentPullRequestEnds.AgentPullRequestEnds;
   const agentEndsOf = (target: WatchTarget) =>
-    [...(agentEnds.get(target.thread.id)?.values() ?? [])].filter(
-      ({ named }) => named === "any" || named.has(target.link.number),
+    [...(agentEnds.get(target.thread.id)?.values() ?? [])].filter((end) =>
+      AgentPullRequestEnds.endsPullRequest(end, target.link.number),
     );
   const threadTails = new Map<
     string,
@@ -538,9 +538,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
   );
 
-  /** Wakes the current pass found, sent by `sendHeld` once every read of the pass is done. */
-  let held: Array<HeldWake> = [];
-  const hold = (wake: HeldWake) => Effect.sync(() => void held.push(wake));
+  /** Wakes the current pass found, by thread. */
+  const held = new Map<string, Array<HeldWake>>();
+  const hold = (wake: HeldWake) =>
+    Effect.sync(() => {
+      const threadId = wake.target.thread.id;
+      held.set(threadId, [...(held.get(threadId) ?? []), wake]);
+    });
 
   const sendOne = (item: HeldWake) =>
     record(item.target, item.next, item.wake, item.endedWatch).pipe(
@@ -598,28 +602,44 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  const sendHeld = Effect.suspend(() => {
-    const byThread = new Map<string, Array<HeldWake>>();
-    for (const item of held) {
-      byThread.set(item.target.thread.id, [...(byThread.get(item.target.thread.id) ?? []), item]);
-    }
-    held = [];
-    return Effect.forEach(
-      byThread.values(),
-      ([first, ...rest]) =>
-        rest.length === 0
-          ? sendOne(first!)
-          : // A watch that ended or moved during the pass fails the whole command; each then
-            // goes on its own, as the orchestrator decides for it alone.
-            sendTogether([first!, ...rest]).pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                () => Effect.forEach([first!, ...rest], sendOne, { discard: true }),
-              ),
+  const sendHeld = (threadId: string) =>
+    Effect.suspend(() => {
+      const [first, ...rest] = held.get(threadId) ?? [];
+      held.delete(threadId);
+      if (first === undefined) return Effect.void;
+      return rest.length === 0
+        ? sendOne(first)
+        : // A watch that ended or moved during the pass fails the whole command; each then
+          // goes on its own, as the orchestrator decides for it alone.
+          sendTogether([first, ...rest]).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => Effect.forEach([first, ...rest], sendOne, { discard: true }),
             ),
-      { discard: true },
-    );
-  });
+          );
+    });
+
+  /** Sends a thread's held wakes once the last group it watches is read, whatever others wait on. */
+  const sendHeldAfterReads = (groups: ReadonlyArray<WatchGroup>) => {
+    const threadIdsOf = (group: WatchGroup) =>
+      new Set(group.targets.map(({ thread }) => thread.id));
+    const unread = new Map<string, number>();
+    for (const group of groups) {
+      for (const threadId of threadIdsOf(group)) {
+        unread.set(threadId, (unread.get(threadId) ?? 0) + 1);
+      }
+    }
+    return (group: WatchGroup) =>
+      Effect.forEach(
+        threadIdsOf(group),
+        (threadId) => {
+          const left = (unread.get(threadId) ?? 0) - 1;
+          unread.set(threadId, left);
+          return left === 0 ? sendHeld(threadId) : Effect.void;
+        },
+        { discard: true },
+      );
+  };
 
   const finished = (
     groupKey: string,
@@ -877,6 +897,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
+      detailAt: now,
       at:
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
@@ -970,8 +991,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     ) {
       return;
     }
-    held = [];
-    const threads = yield* projections.getThreadsWithPullRequests();
+    held.clear();
+    const threads = yield* projections.getThreadsWithPullRequests(undefined, {
+      watchCandidatesOnly: true,
+    });
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
@@ -1032,18 +1055,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ),
       { discard: true },
     );
+    const groupRead = sendHeldAfterReads(groups);
     if (trigger === "checks") {
-      yield* Effect.forEach(
+      return yield* Effect.forEach(
         groups,
         (group) =>
           pollChecks(group).pipe(
             Effect.catchCause(
               logFailure("pull request watch checks failed", { pullRequest: group.key }),
             ),
+            Effect.andThen(groupRead(group)),
           ),
         { concurrency: GROUP_READS, discard: true },
       );
-      return yield* sendHeld;
     }
     // Every fingerprint is asked for at once so the host can batch them, and each group reads
     // as soon as its own answer lands rather than waiting on the slowest host.
@@ -1080,10 +1104,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                   ),
                 ),
           ),
+          Effect.andThen(groupRead(group)),
         ),
       { concurrency: "unbounded", discard: true },
     );
-    yield* sendHeld;
   }, runPass);
 
   const sweepPass = pass("sweep").pipe(

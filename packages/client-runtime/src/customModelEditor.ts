@@ -96,6 +96,14 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
     { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
     { id: "thinking", label: msg({ context: "model option name" })`Thinking`, type: "boolean" },
   ],
+  [ProviderDriverKind.make("githubCopilot")]: [
+    {
+      id: "reasoningEffort",
+      label: msg({ context: "model option name" })`Reasoning`,
+      type: "select",
+      choices: EFFORT_CHOICES,
+    },
+  ],
   [ProviderDriverKind.make("pi")]: [
     {
       id: "thinking",
@@ -300,6 +308,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5",
   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
+  [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
 };
 
@@ -442,14 +451,12 @@ export function customModelSlugProblem(
   resolve: M,
 ): string | null {
   const slug = normalizeCustomModelSlug(input);
-  if (!slug) return resolve(msg("Enter a model slug."));
+  if (!slug) return resolve(msg("Enter a model ID."));
   if (models.some((model) => !model.isCustom && model.slug === slug)) {
     return resolve(msg("That model is already built in."));
   }
   if (slug.length > MAX_CUSTOM_MODEL_LENGTH) {
-    return resolve(
-      msg`Model slugs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or less.`,
-    );
+    return resolve(msg`Model IDs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or fewer.`);
   }
   return customModels.some((entry) => entry.slug === slug)
     ? resolve(msg("That custom model is already saved."))
