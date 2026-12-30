@@ -1490,8 +1490,7 @@ function ComposerPromptEditorTiptapInner(
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
     setOfferedPlaceholder(null);
-  }
-  if (isEmpty && placeholderSuffix && offeredPlaceholder !== placeholder) {
+  } else if (isEmpty && placeholderSuffix && offeredPlaceholder !== placeholder) {
     setOfferedPlaceholder(placeholder);
   }
   // Typing over a wrapped offer keeps its space, so the composer does not shrink under the caret.
