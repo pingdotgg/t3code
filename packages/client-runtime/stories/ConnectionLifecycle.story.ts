@@ -1,6 +1,8 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -621,6 +623,60 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Relay.setStatus(relayWake, { status: "online", checkedAt: "2026-06-06T00:10:00Z" }),
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(relayWake, { minGeneration: 1 }),
+      );
+    },
+  );
+
+  it.effect(
+    "retries a host whose tunnel stays down less often, and connects once discovery finds it online",
+    () => {
+      const laptop = Story.Host.define("env-laptop-off", {
+        label: "Laptop",
+        httpBaseUrl: "https://laptop-off.example.test",
+        dpopEnabled: true,
+      });
+      const relayOutage = Story.Host.define("env-relay-outage", {
+        label: "Relay Outage",
+        httpBaseUrl: "https://relay-outage.example.test",
+        dpopEnabled: true,
+      });
+      const longestWaitMs = new Map<string, number>();
+      const fiveMinutesPass = [
+        Story.advance("5 minutes"),
+        Story.do("record how long each host still waits", (state) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            for (const { environmentId } of [laptop, relayOutage]) {
+              const retryAt = (yield* state.currentState(environmentId))?.retryAt ?? now;
+              const longest = longestWaitMs.get(environmentId) ?? 0;
+              longestWaitMs.set(environmentId, Math.max(longest, retryAt - now));
+            }
+          }),
+        ),
+      ];
+
+      return Story.make({
+        name: "tunnel-down-long-backoff",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [laptop, relayOutage],
+      })(
+        Story.Relay.linkHost(laptop, { status: "offline", checkedAt: "2026-06-06T00:00:00Z" }),
+        Story.Relay.linkHost(relayOutage, { status: "offline", checkedAt: "2026-06-06T00:00:00Z" }),
+        Auth.setRelay(laptop, { connectFault: { kind: "tunnel_down" } }),
+        Auth.setRelay(relayOutage, { connectFault: { kind: "network_error" } }),
+        Story.Client.registerRelay(laptop),
+        Story.Client.registerRelay(relayOutage),
+        ...Array.from({ length: 24 }, () => fiveMinutesPass).flat(),
+        Story.do("only the host with its tunnel down waits past 5 minutes", () => {
+          expect(longestWaitMs.get(laptop.environmentId)).toBeGreaterThan(300_000);
+          expect(longestWaitMs.get(laptop.environmentId)).toBeLessThanOrEqual(1_800_000);
+          expect(longestWaitMs.get(relayOutage.environmentId)).toBeLessThanOrEqual(300_000);
+        }),
+
+        Auth.setRelay(laptop, { connectFault: null }),
+        Story.Relay.setStatus(laptop, { status: "online", checkedAt: "2026-06-06T02:00:00Z" }),
+        Story.Relay.refreshDiscovery(),
+        Story.Client.awaitConnected(laptop, { minGeneration: 1 }),
       );
     },
   );

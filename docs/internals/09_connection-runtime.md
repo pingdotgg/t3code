@@ -9,7 +9,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that a short-lived connection does not reset;
-  offline and auth failures wait for an explicit wakeup.
+  offline and auth failures wait for an explicit wakeup. The cap is higher once T3 Connect has
+  reported a host's tunnel down for a long time, because discovery wakes that host when it returns.
+  Other failures keep the lower cap, since nothing else would end their wait.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
   otherwise a LAN address the device has left delays every reconnect.
