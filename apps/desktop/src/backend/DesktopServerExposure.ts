@@ -4,6 +4,12 @@ import {
 } from "@t3tools/shared/advertisedEndpoint";
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
 import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
+import {
   DesktopServerExposureModeSchema,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
@@ -90,6 +96,17 @@ const isHostOnlyInterface = (name: string): boolean =>
   name === "vEthernet (WSL)" ||
   name === "vEthernet (WSL (Hyper-V firewall))";
 
+// Rules for every platform apply: skipping a real LAN here only keeps the first address.
+const canReplaceTunnel = (entry: {
+  readonly name: string;
+  readonly address: string;
+  readonly netmask?: string | undefined;
+  readonly mac: string;
+}): boolean =>
+  isSharedSubnetAddress(entry) &&
+  !WINDOWS_HOST_ADAPTER_MAC.test(entry.mac) &&
+  (entry.name.startsWith("vEthernet") || !isVirtualInterface(entry.name, "linux"));
+
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
     return new URL(value).protocol === "https:";
@@ -113,11 +130,16 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({ name, address: address.address })),
+      .map(({ address, netmask, mac = "" }) => ({ name, address, netmask, mac })),
   );
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
+  const direct = lanAddresses.filter(
+    ({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-"),
+  );
+  // Windows VPN adapters can have arbitrary names and a /32 address with no shared subnet.
   const preferred =
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
+    (direct[0] && isTunnelLikeAddress(direct[0]) ? direct.find(canReplaceTunnel) : undefined) ??
+    direct[0] ??
     lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
     lanAddresses[0];
   return preferred?.address ?? null;

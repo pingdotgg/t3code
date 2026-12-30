@@ -28,18 +28,19 @@ import {
   isTailnetHost,
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
+import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
-import {
-  isLoopbackHost,
-  isPrivateNetworkAddress,
-  isVirtualInterface,
-  WINDOWS_HOST_ADAPTER_MAC,
-} from "../startupAccess.ts";
+import { isLoopbackHost, isPrivateNetworkAddress } from "../startupAccess.ts";
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
@@ -69,6 +70,15 @@ const isTailscaleInterface = (
   /^tailscale/i.test(name) ||
   entries.some((entry) => entry.family === "IPv6" && isTailnetHost(entry.address));
 
+/** Clients offer the first address by default when they pair another device. */
+const lanAheadOfTunnel = (
+  entries: ReadonlyArray<NodeOS.NetworkInterfaceInfo>,
+): ReadonlyArray<NodeOS.NetworkInterfaceInfo> => {
+  const first = entries[0];
+  const lan = first && isTunnelLikeAddress(first) ? entries.find(isSharedSubnetAddress) : undefined;
+  return lan ? [lan, ...entries.filter((entry) => entry !== lan)] : entries;
+};
+
 export function resolveBoundEndpoints(input: {
   readonly platform: NodeJS.Platform;
   readonly host: string | undefined;
@@ -85,22 +95,23 @@ export function resolveBoundEndpoints(input: {
     ),
   );
   const addresses = isWildcardHost(input.host)
-    ? Object.entries(input.interfaces)
-        .flatMap(([name, entries]) =>
-          isVirtualInterface(name, input.platform) || input.isolatedBridges?.has(name)
-            ? []
-            : (entries ?? []),
-        )
-        .filter(
-          (entry) =>
-            !entry.internal &&
-            entry.family === "IPv4" &&
-            isAdvertisableAddress(entry.address) &&
-            // VPN and proxy clients number their tunnels here, so it is never a LAN.
-            !isBenchmarkingAddressHost(entry.address) &&
-            !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
-        )
-        .map((entry) => entry.address)
+    ? lanAheadOfTunnel(
+        Object.entries(input.interfaces)
+          .flatMap(([name, entries]) =>
+            isVirtualInterface(name, input.platform) || input.isolatedBridges?.has(name)
+              ? []
+              : (entries ?? []),
+          )
+          .filter(
+            (entry) =>
+              !entry.internal &&
+              entry.family === "IPv4" &&
+              isAdvertisableAddress(entry.address) &&
+              // VPN and proxy clients number their tunnels here, so it is never a LAN.
+              !isBenchmarkingAddressHost(entry.address) &&
+              !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+          ),
+      ).map((entry) => entry.address)
     : [input.host!].filter(
         (address) =>
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),

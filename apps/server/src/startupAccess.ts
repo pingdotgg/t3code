@@ -11,6 +11,12 @@ import {
   isWildcardHost,
 } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isSharedSubnetAddress,
+  isTunnelLikeAddress,
+  isVirtualInterface,
+  WINDOWS_HOST_ADAPTER_MAC,
+} from "@t3tools/shared/lanInterfaces";
 import { QrCode } from "@t3tools/shared/qrCode";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
@@ -46,27 +52,6 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
     host.startsWith("127.")
   );
 };
-
-/**
- * Container, VM, Kubernetes and hotspot networks reach only this machine's guests. Docker bridges are
- * `br-` plus 12 hex digits; host bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN.
- * Windows hotspot adapters are named `Local Area Connection* 2`, with the asterisk in every language.
- */
-const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)|\* \d+$/;
-
-// VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
-export const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
-
-/**
- * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
- * veths after the machine. Windows aliases are user-renameable, so these
- * prefixes only apply to Linux interface discovery.
- */
-const LINUX_CONTAINER_INTERFACE = /^(ve-|vb-|vz-)/;
-
-export const isVirtualInterface = (name: string, platform: NodeJS.Platform): boolean =>
-  VIRTUAL_INTERFACE.test(name) || (platform === "linux" && LINUX_CONTAINER_INTERFACE.test(name));
 
 /**
  * Loopback or private-range IPv4 (LAN, tailnet, CGNAT), not link-local, in
@@ -170,7 +155,9 @@ const resolveHeadlessConnectionHost = (
   const interfaceEntries = Object.entries(interfaces)
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
     .flatMap(([name, entries]) =>
-      privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
+      privateNetworkOnly && isVirtualInterface(name, platform)
+        ? []
+        : (entries ?? []).map((entry) => ({ ...entry, name })),
     );
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
@@ -188,10 +175,20 @@ const resolveHeadlessConnectionHost = (
   const externalIpv4Entries =
     routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries;
   // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
-  const externalIpv4 = privateNetworkOnly
+  const firstIpv4 = privateNetworkOnly
     ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
+  const externalIpv4 =
+    firstIpv4 && isTunnelLikeAddress(firstIpv4)
+      ? (externalIpv4Entries.find(
+          (entry) =>
+            isSharedSubnetAddress(entry) &&
+            !entry.name.startsWith("br-") &&
+            !isVirtualInterface(entry.name, platform) &&
+            !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+        ) ?? firstIpv4)
+      : firstIpv4;
   if (externalIpv4) {
     return externalIpv4.address;
   }

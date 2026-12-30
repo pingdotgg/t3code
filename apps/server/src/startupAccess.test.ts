@@ -134,6 +134,29 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
   ).toBe("http://198.18.0.1:3773");
 });
 
+it("pairs over a private /32 tunnel only when no real NIC shares a subnet", () => {
+  const slash32 = (address: string) => ({ ...ipv4(address), netmask: "255.255.255.255" });
+  const ProtonVPN = [slash32("10.2.0.2")];
+  const Ethernet = [ipv4("192.168.178.5")];
+  for (const privateNetworkOnly of [true, false]) {
+    const resolve = (interfaces: Record<string, NodeOS.NetworkInterfaceInfo[]>) =>
+      resolveHeadlessConnectionString("0.0.0.0", 3773, {
+        interfaces,
+        privateNetworkOnly,
+        platform: "win32",
+      });
+    expect(resolve({ ProtonVPN, Ethernet })).toBe("http://192.168.178.5:3773");
+    const hostOnly = [{ ...ipv4("192.168.56.1"), mac: "0a:00:27:00:00:01" }];
+    expect(resolve({ ProtonVPN, "VirtualBox Host-Only Network": hostOnly })).toBe(
+      "http://10.2.0.2:3773",
+    );
+    // Google Cloud gives a VM's only NIC a /32, listed beside Docker's /16.
+    expect(resolve({ ens4: [slash32("10.128.0.2")], docker0: [ipv4("172.17.0.1")] })).toBe(
+      "http://10.128.0.2:3773",
+    );
+  }
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");

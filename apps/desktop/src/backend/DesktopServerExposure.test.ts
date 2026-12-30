@@ -334,7 +334,16 @@ describe("DesktopServerExposure", () => {
     const networkInterfaces: Record<
       string,
       readonly DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo[] | undefined
-    > = { ...lanNetworkInterfaces };
+    > = {
+      ProtonVPN: [
+        { address: "10.2.0.2", family: "IPv4", internal: false, netmask: "255.255.255.255" },
+      ],
+      WAN: [{ address: "203.0.113.7", family: "IPv4", internal: false, netmask: "255.255.255.0" }],
+      "Local Area Connection* 2": [
+        { address: "192.168.137.1", family: "IPv4", internal: false, netmask: "255.255.255.0" },
+      ],
+      ...lanNetworkInterfaces,
+    };
 
     return withHarness(
       networkInterfaces,
@@ -354,6 +363,16 @@ describe("DesktopServerExposure", () => {
           ["http://127.0.0.1:4173/", "http://10.0.0.5:4173/"],
         );
         assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
+
+        networkInterfaces.en0 = undefined;
+        // Podman and VirtualBox host-only networks reach only this machine's guests.
+        networkInterfaces.podman0 = [
+          { address: "10.88.0.1", family: "IPv4", internal: false, netmask: "255.255.0.0" },
+        ];
+        networkInterfaces["Ethernet 2"] = [
+          { address: "192.168.56.1", family: "IPv4", internal: false, mac: "0a:00:27:00:00:01" },
+        ];
+        assert.equal((yield* serverExposure.getState).advertisedHost, "10.2.0.2");
       }),
     );
   });
