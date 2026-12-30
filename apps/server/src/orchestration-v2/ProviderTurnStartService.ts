@@ -71,7 +71,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { messageReference, withMessageReferences } from "./NotificationMailbox.ts";
+import { messageReference } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -2051,12 +2051,6 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(
-        providerMessage,
-        session,
-        opensThread,
-        attempt.id,
-      );
       const historyReference = messageReference(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it. Never the
       // prompt's attachment line: history outlives the one request that carries the attachment.
@@ -2076,7 +2070,8 @@ export const layer: Layer.Layer<
         yield* restartSteerPrompt({
           attempt,
           attempts: projection.attempts,
-          providerMessage: promptMessage,
+          providerMessage,
+          opensThread,
           manualResume,
           session,
         }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));

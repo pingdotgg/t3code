@@ -98,7 +98,13 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
       )
         break;
-      const part = withMessageReferences(message, session, false, input.attemptId);
+      const part = withMessageReferences(
+        message,
+        session,
+        false,
+        input.attemptId,
+        attachedTexts.length,
+      );
       const text = promptPartText(part, previous.createdBy);
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
@@ -123,8 +129,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly providerMessage: OrchestrationV2ConversationMessage &
-      Pick<ProviderAdapterTurnMessage, "attachedTexts">;
+    readonly providerMessage: OrchestrationV2ConversationMessage;
+    readonly opensThread: boolean;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
@@ -156,12 +162,23 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false, attempt.id)]
+                ? [item]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const promptMessages = [...carriedSteers, providerMessage];
+    const promptMessages = [
+      ...carriedSteers.map((item, index) =>
+        withMessageReferences(item, input.session, false, attempt.id, index),
+      ),
+      withMessageReferences(
+        providerMessage,
+        input.session,
+        input.opensThread,
+        attempt.id,
+        carriedSteers.length,
+      ),
+    ];
     const promptText = promptMessages
       .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
       .join("\n\n");

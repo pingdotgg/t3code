@@ -601,6 +601,46 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("waiting agent messages keep prompt order in Codex lexical key order", () => {
+    const thread = Thread.ref("ordered-steers");
+    const bodies = Array.from(
+      { length: 8 },
+      (_, index) => `Update ${index} ` + "detail ".repeat(80),
+    );
+    const steer = (text: string) =>
+      Thread.send(thread, text, {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: Thread.ref("worker"),
+        deliveryIntent: "steer",
+      });
+    return Story.make({
+      name: "ordered-steers",
+      providers: {
+        codex: {
+          scriptOpenSession: true,
+          prefersMessageReferences: true,
+          attachesMessageText: true,
+        },
+      },
+    })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Begin")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.when(steer(bodies[0]!), ...bodies.slice(1).map(steer)),
+      Story.succeed(Provider.openSession),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.fail(Provider.startTurn, (call) => {
+        const parts = call.raw.message.attachedTexts ?? [];
+        assert.deepEqual(
+          parts.toSorted((a, b) => a.key.localeCompare(b.key)).map((part) => part.text),
+          bodies,
+        );
+        return Provider.startError("refused", { refusedBeforePrompt: true })(call);
+      }),
+    );
+  });
+
   it.effect(
     "a waiting agent steer keeps its text when joined and gets a new key after refusal",
     () => {
