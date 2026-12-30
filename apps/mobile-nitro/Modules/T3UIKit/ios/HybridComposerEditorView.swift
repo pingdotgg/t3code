@@ -1051,9 +1051,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     tokens = renderedTokensWithOffsets()
     updatePlaceholderVisibility()
     revealSelectionAfterLayout()
-    // The edit goes first, as on Android: the size that follows is then read against this draft.
-    onChange?.callAndForget(state)
     emitContentSizeIfNeeded()
+    onChange?.callAndForget(state)
     if self.textView.markedTextRange == nil, let deferred = deferredChips {
       deferredChips = nil
       setChips(text: deferred.text, chips: deferred.chips)

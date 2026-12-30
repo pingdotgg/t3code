@@ -48,6 +48,7 @@ import type {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
@@ -195,12 +196,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
-import {
-  type ComposerTextSize,
-  holdReplacedOffer,
-  nextComposerTextSize,
-  releaseReplacedOffer,
-} from "./composerTextSize.logic.ts";
+import { nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
@@ -241,6 +237,7 @@ const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
+const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
 type Selection = { readonly start: number; readonly end: number };
 
@@ -794,11 +791,10 @@ export const Composer = memo(function Composer(props: {
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
-  const [textSize, setTextSize] = useState<ComposerTextSize>({
+  const [textSize, setTextSize] = useState({
     height: LINE_HEIGHT,
     expanded: false,
     inlineWidth: 0,
-    replacedOffer: null,
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const editExitNotice = useQueuedEditExitNotice(props.run ? props.threadRef : null);
@@ -883,9 +879,7 @@ export const Composer = memo(function Composer(props: {
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
-    setTextSize((size) =>
-      text === "" ? { ...size, expanded: false, replacedOffer: null } : releaseReplacedOffer(size),
-    );
+    if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
     editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
   };
   // A send can end after this composer closed, or while it shows another draft, such as a queued
@@ -1698,24 +1692,39 @@ export const Composer = memo(function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
-  const offeredPromptSuggestion =
-    draft.length === 0 &&
+  const promptSuggestion =
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
     !freshSession &&
     props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
-      ? (props.run?.promptSuggestion?.text ?? null)
+      ? (props.run?.promptSuggestion ?? null)
       : null;
+  const offerId = promptSuggestion?.runId ?? null;
+  const offeredPromptSuggestion = draft === "" ? (promptSuggestion?.text ?? null) : null;
+  const [suggestionSize, setSuggestionSize] = useState<{
+    runId: RunId;
+    height: number;
+    expanded: boolean;
+  } | null>(null);
+  const measuredRowWidth = useRef(0);
+  // Native won't report the same draft size again when the suggestion goes away.
+  const suggestion = suggestionSize?.runId === offerId ? suggestionSize : null;
+  const expandedForSuggestion = suggestion?.expanded === true;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
-  const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
+  const textHeight =
+    draft === ""
+      ? (suggestion?.height ?? textSize.height)
+      : Math.max(textSize.height, expandedForSuggestion ? suggestion.height : 0);
   const suggestionHint = m(msg("Space to use"));
   // A new offer is sized from a native measure before it draws. The editor's own report lands
   // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
   useLayoutEffect(() => {
     const handle = editor.current;
     const row = pillRow.current;
-    if (offeredPromptSuggestion === null || handle === null || row === null) return;
+    if (offeredPromptSuggestion === null || offerId === null) return;
+    if (handle === null || row === null) return;
     if (textSize.inlineWidth === 0) return;
     const inline = handle.measurePlaceholder(
       offeredPromptSuggestion,
@@ -1731,27 +1740,14 @@ export const Composer = memo(function Composer(props: {
           suggestionHint,
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
-    setTextSize((size) =>
-      size.height === measured.height && size.expanded === !fitsInline
-        ? size
-        : { ...size, height: measured.height, expanded: !fitsInline },
-    );
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+    setSuggestionSize({ runId: offerId, height: measured.height, expanded: !fitsInline });
+  }, [offeredPromptSuggestion, offerId, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
-  const editorHeight = Math.min(
-    MAX_INPUT_HEIGHT,
-    Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
-  );
-  const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
-  // The room a replaced offer keeps is below the editor, which stays the draft's own height, so
-  // the draft sits on the offer's first line on both platforms.
-  const rowHeight =
-    textSize.replacedOffer === null
-      ? editorHeight
-      : Math.max(editorHeight, textSize.replacedOffer.height + 2 * TEXT_INSET);
+  const editorHeight = Math.min(MAX_INPUT_HEIGHT, Math.max(BUTTON, textHeight + 2 * TEXT_INSET));
+  const editorScrolls = textHeight + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
@@ -2007,16 +2003,12 @@ export const Composer = memo(function Composer(props: {
       // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
       // one-row composer unless attachments or the compaction control need it.
       minWidth: expanded || hasCompactAttachments ? 0 : ("40%" as const),
-      height: rowHeight,
+      height: editorHeight,
       // apps/mobile's inline editor starts 4 pt after the attach button.
       marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
       marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
     }),
-    [expanded, hasCompactAttachments, rowHeight, rowPadding],
-  );
-  const editorLayout = useMemo(
-    () => (rowHeight > editorHeight ? { height: editorHeight } : EDITOR_FILL_LAYOUT),
-    [rowHeight, editorHeight],
+    [expanded, hasCompactAttachments, editorHeight, rowPadding],
   );
   return (
     <View
@@ -2199,7 +2191,7 @@ export const Composer = memo(function Composer(props: {
                 fontSize={FONT_SIZE}
                 font={uiFonts.regular}
                 lineHeight={LINE_HEIGHT}
-                contentInsetVertical={TEXT_INSET}
+                contentInsetVertical={Platform.OS === "android" && !expanded ? 0 : TEXT_INSET}
                 editable={editable}
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
@@ -2245,13 +2237,6 @@ export const Composer = memo(function Composer(props: {
                   const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
-                  if (previous === "" || state.text === "") {
-                    setTextSize(
-                      state.text !== "" && offeredPromptSuggestion !== null
-                        ? holdReplacedOffer
-                        : releaseReplacedOffer,
-                    );
-                  }
                   setComposerDraftText(draftKey, state.text);
                   props.onEdit?.();
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
@@ -2288,9 +2273,17 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
+                  // The editor changes width when it expands. Only a resize of the whole row
+                  // invalidates both the suggestion and the saved inline width.
+                  const rowWidth = pillRow.current?.getFrame().width ?? 0;
+                  const resized = Math.abs(measuredRowWidth.current - rowWidth) > 1;
+                  if (resized) {
+                    measuredRowWidth.current = rowWidth;
+                    setSuggestionSize(null);
+                  }
                   setTextSize((size) =>
                     nextComposerTextSize(
-                      size,
+                      { ...size, expanded, inlineWidth: resized ? 0 : size.inlineWidth },
                       { width, height, viewWidth },
                       draftRef.current || (offeredPromptSuggestion ?? ""),
                       {
@@ -2300,7 +2293,11 @@ export const Composer = memo(function Composer(props: {
                     ),
                   );
                 }}
-                layout={editorLayout}
+                layout={
+                  Platform.OS === "android" && expanded && !editorScrolls
+                    ? ANDROID_EXPANDED_LAYOUT
+                    : EDITOR_FILL_LAYOUT
+                }
               />
             </View>
             {expanded ? null : (
