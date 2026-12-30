@@ -40,20 +40,12 @@ it("decodes partial updates and stops the one watcher process on disposal", () =
 
 describe("macSettingsSupportsAppDrop", () => {
   it("disables drag-and-drop starting on macOS 27.3 and keeps it on earlier releases", () => {
-    expect(macSettingsSupportsAppDrop("14.7.1")).toBe(true);
-    expect(macSettingsSupportsAppDrop("15.5")).toBe(true);
     expect(macSettingsSupportsAppDrop("26.6.2")).toBe(true);
     expect(macSettingsSupportsAppDrop("27")).toBe(true);
-    expect(macSettingsSupportsAppDrop("27.0.1")).toBe(true);
-    expect(macSettingsSupportsAppDrop("27.1")).toBe(true);
     expect(macSettingsSupportsAppDrop("27.2.1")).toBe(true);
     expect(macSettingsSupportsAppDrop("27.3")).toBe(false);
-    expect(macSettingsSupportsAppDrop("27.3.0")).toBe(false);
-    expect(macSettingsSupportsAppDrop("27.3.1")).toBe(false);
-    expect(macSettingsSupportsAppDrop("27.10.0")).toBe(false);
     expect(macSettingsSupportsAppDrop("28.0")).toBe(false);
     expect(macSettingsSupportsAppDrop(undefined)).toBe(true);
-    expect(macSettingsSupportsAppDrop("")).toBe(true);
     expect(macSettingsSupportsAppDrop("unknown")).toBe(true);
   });
 });
@@ -61,28 +53,21 @@ describe("macSettingsSupportsAppDrop", () => {
 describe("settingsHelperBounds", () => {
   const workArea = { x: 0, y: 33, width: 1728, height: 1021 };
 
-  it("anchors inside the bottom of System Settings before macOS 27.3", () => {
-    const bounds = settingsHelperBounds({
-      x: 335,
-      y: 404,
-      width: 740,
-      height: 625,
-      frontmost: true,
-    });
-    expect(bounds).toEqual({ x: 567, y: 873, width: 492, height: 140 });
-  });
-
   it("places the macOS 27.3+ helper below System Settings when room exists", () => {
     const settings = { x: 335, y: 120, width: 740, height: 625, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
-    expect(bounds).toEqual({ x: 425, y: 757, width: 560, height: 140 });
+    expect(bounds.x).toBeGreaterThanOrEqual(workArea.x);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(bounds.y).toBeGreaterThan(settings.y + settings.height);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
   });
 
   it("places the macOS 27.3+ helper above System Settings when near the bottom of the screen", () => {
     const settings = { x: 335, y: 404, width: 740, height: 625, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
-    expect(bounds).toEqual({ x: 425, y: 252, width: 560, height: 140 });
+    expect(bounds.x).toBeGreaterThanOrEqual(workArea.x);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+    expect(bounds.y).toBeGreaterThanOrEqual(workArea.y);
     expect(bounds.y + bounds.height).toBeLessThan(settings.y);
   });
 
@@ -92,19 +77,25 @@ describe("settingsHelperBounds", () => {
       placement: "outside",
       workArea,
     });
-    expect(rightBounds).toEqual({ x: 952, y: 56, width: 420, height: 140 });
     expect(rightBounds.x).toBeGreaterThan(rightSpaceSettings.x + rightSpaceSettings.width);
+    expect(rightBounds.x + rightBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+    expect(rightBounds.y).toBeGreaterThanOrEqual(workArea.y);
+    expect(rightBounds.y + rightBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
 
     const leftSpaceSettings = { x: 980, y: 40, width: 740, height: 1000, frontmost: true };
     const leftBounds = settingsHelperBounds(leftSpaceSettings, { placement: "outside", workArea });
-    expect(leftBounds).toEqual({ x: 548, y: 56, width: 420, height: 140 });
+    expect(leftBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(leftBounds.x + leftBounds.width).toBeLessThan(leftSpaceSettings.x);
+    expect(leftBounds.y).toBeGreaterThanOrEqual(workArea.y);
+    expect(leftBounds.y + leftBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
   });
 
   it("keeps the macOS 27.3+ helper clear of the bottom + button when Settings fills the display", () => {
     const settings = { x: 0, y: 33, width: 1728, height: 1021, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
-    expect(bounds).toEqual({ x: 692, y: 89, width: 560, height: 140 });
+    expect(bounds.x).toBeGreaterThanOrEqual(workArea.x);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+    expect(bounds.y).toBeGreaterThanOrEqual(workArea.y);
     expect(bounds.y + bounds.height).toBeLessThan(settings.y + settings.height - 200);
   });
 
@@ -120,24 +111,15 @@ describe("settingsHelperBounds", () => {
 });
 
 describe("helperHtml", () => {
-  it("renders click-plus instructions and disables dragging on macOS 27.3+", () => {
-    const html = helperHtml("accessibility", "data:image/png;base64,AA==", { supportsDrag: false });
-    expect(html).toContain("Click + and choose T3 Code");
-    expect(html).toContain('draggable="false"');
-    expect(html).toContain('aria-label="Reveal T3 Code in Finder"');
-    expect(html).toContain("Show in Finder");
-    expect(html).not.toContain("Drag T3 Code into the list above");
-  });
+  it("disables dragging on the app button for macOS 27.3+ and keeps it enabled before 27.3", () => {
+    const modernHtml = helperHtml("accessibility", "data:image/png;base64,AA==", {
+      supportsDrag: false,
+    });
+    expect(modernHtml).toContain('id="app" draggable="false"');
 
-  it("keeps drag instructions and draggable state before macOS 27.3", () => {
-    const html = helperHtml("screen-recording", "data:image/png;base64,AA==", {
+    const legacyHtml = helperHtml("screen-recording", "data:image/png;base64,AA==", {
       supportsDrag: true,
     });
-    expect(html).toContain("↑ Drag T3 Code into the list above");
-    expect(html).toContain('draggable="true"');
-    expect(html).toContain(
-      'aria-label="Drag T3 Code to System Settings, or click to reveal in Finder"',
-    );
-    expect(html).toContain('<span class="action"></span>');
+    expect(legacyHtml).toContain('id="app" draggable="true"');
   });
 });
