@@ -1063,6 +1063,34 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
+  it("counts an update that carries only an edit's diff as a visible change", () => {
+    const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { toolCallId: "edit-1", ...fields },
+      } as EffectAcpSchema.SessionNotification).events[0];
+      if (event?._tag !== "ToolCallUpdated") throw new Error("expected a tool call update");
+      return event.toolCall;
+    };
+    const announced = toolUpdate({
+      sessionUpdate: "tool_call",
+      title: "Edit a.ts",
+      kind: "edit",
+      status: "in_progress",
+      locations: [{ path: "/work/a.ts" }],
+    });
+    const proposed = mergeToolCallState(
+      announced,
+      toolUpdate({
+        sessionUpdate: "tool_call_update",
+        content: [{ type: "diff", path: "/work/a.ts", oldText: "a", newText: "b" }],
+      }),
+    );
+
+    expect(proposed).toMatchObject({ title: announced.title, status: announced.status });
+    expect(toolCallVisibleOutputChanged(announced, proposed)).toBe(true);
+    expect(toolCallVisibleOutputChanged(proposed, proposed)).toBe(false);
+  });
   it("does not re-encode a tool's unchanged output on an input-only update", () => {
     const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {
       const event = parseSessionUpdateEvent({
