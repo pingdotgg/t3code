@@ -73,6 +73,7 @@ import {
 } from "./useThreadList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
+import { useThreadPreviews, useThreadPreviewsEnabled } from "./ThreadPreviewRail";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
@@ -188,7 +189,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const searching = props.searchQuery.trim().length > 0;
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
   // list is off screen and catches up meanwhile.
-  useThreadListOnScreen(tabActive && props.visible && !searching);
+  const previews = useThreadPreviewsEnabled();
+  useThreadListOnScreen(tabActive && (props.visible || previews) && !searching);
   const threads = useAtomValueWhileVisible(
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
@@ -531,10 +533,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
-    listActive,
+    listActive || (previews && tabActive),
     handleSelectThread,
     props.onOpenPendingTask,
   );
+  useThreadPreviews(tabActive, {
+    items: threadListItems,
+    selectedThreadKey,
+    jumpHintByKey,
+    onOpen: (entry) => {
+      if (entry.type === "list-thread") handleSelectThread(entry.item.thread);
+      else props.onOpenPendingTask(entry.pendingTask);
+    },
+    onToggleGroup: toggleThreadGroup,
+  });
   // Recycle equality needs project/search data for titles and favicons; keep reorder support on items and the snooze minute in rows to limit updates.
   const listExtraData = {
     jumpHintByKey,

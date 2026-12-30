@@ -581,10 +581,14 @@ type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<EnvironmentThreadShell, "goal" | "runtime" | "titleRegeneration">;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
-function threadCardStatus(
+export function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
-  { selected, syncing = false, multiSelected }: CardContext,
+  {
+    selected,
+    syncing = false,
+    multiSelected,
+  }: Pick<CardContext, "selected" | "syncing" | "multiSelected">,
 ) {
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);

@@ -51,6 +51,7 @@ import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layou
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "./AdaptiveWorkspaceLayout";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
+import { ThreadPreviewDetail, ThreadPreviewProvider } from "../threads/ThreadPreviewRail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
 import {
   modalEnvelopeOptions,
@@ -100,6 +101,7 @@ function ColumnScreen(props: {
   readonly screenKey?: string;
   readonly primary?: boolean;
   readonly attached?: boolean;
+  readonly active?: boolean;
   readonly animatesPush?: boolean;
   readonly selectedThreadKey?: string | null;
   readonly selectedPullRequestKey?: string | null;
@@ -132,6 +134,20 @@ function ColumnScreen(props: {
       }
     : null;
   const key = descriptor.route.key;
+  const content = (
+    <ColumnContent
+      primary={sidebar}
+      column={props.primary ? "primary" : undefined}
+      insetHorizontally={
+        (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
+      }
+    >
+      <NativePrimaryColumnContext value={primaryColumn}>
+        {/* The Settings slot swaps pages here; its column keeps its measured insets. */}
+        <Fragment key={key}>{descriptor.render()}</Fragment>
+      </NativePrimaryColumnContext>
+    </ColumnContent>
+  );
   return (
     <Stack.Screen
       screenKey={props.screenKey ?? key}
@@ -166,18 +182,11 @@ function ColumnScreen(props: {
               canGoBack={!props.primary}
               column={props.primary ? "primary" : "detail"}
             />
-            <ColumnContent
-              primary={sidebar}
-              column={props.primary ? "primary" : undefined}
-              insetHorizontally={
-                (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
-              }
-            >
-              <NativePrimaryColumnContext value={primaryColumn}>
-                {/* The Settings slot swaps pages here; its column keeps its measured insets. */}
-                <Fragment key={key}>{descriptor.render()}</Fragment>
-              </NativePrimaryColumnContext>
-            </ColumnContent>
+            {props.primary ? (
+              content
+            ) : (
+              <ThreadPreviewDetail active={props.active}>{content}</ThreadPreviewDetail>
+            )}
             {props.footer}
           </NavigationRouteContext>
         </NavigationContext>
@@ -358,7 +367,7 @@ function WorkspaceColumns(
   const primary = props.descriptors[props.primary.key];
   if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
-  return (
+  const host = (
     <Split.Host
       ref={hostRef}
       testID="adaptive-workspace-layout"
@@ -442,15 +451,17 @@ function WorkspaceColumns(
             <PaneContext value="content">
               <EmptyDetailHeader />
             </PaneContext>
-            <ColumnContent column="empty-detail">
-              <WorkspaceEmptyDetail
-                tab={settingsOpen ? "settings" : selectedTab}
-                onStartNewTask={
-                  // The Duo's sidebar carries compose; iPad also offers the empty-state action.
-                  deviceType === "duo-unfolded" && compose ? undefined : openNewTask
-                }
-              />
-            </ColumnContent>
+            <ThreadPreviewDetail active={!activeDetailKey}>
+              <ColumnContent column="empty-detail">
+                <WorkspaceEmptyDetail
+                  tab={settingsOpen ? "settings" : selectedTab}
+                  onStartNewTask={
+                    // The Duo's sidebar carries compose; iPad also offers the empty-state action.
+                    deviceType === "duo-unfolded" && compose ? undefined : openNewTask
+                  }
+                />
+              </ColumnContent>
+            </ThreadPreviewDetail>
           </Stack.Screen>
           {screens.routes.map((route) => {
             const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
@@ -460,6 +471,7 @@ function WorkspaceColumns(
                 key={screenKey}
                 screenKey={screenKey}
                 descriptor={descriptor}
+                active={route.key === activeDetailKey}
                 attached={props.detail.some((current) => current.key === route.key)}
                 animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}
@@ -505,6 +517,13 @@ function WorkspaceColumns(
         }
       />
     </Split.Host>
+  );
+  return (
+    <ThreadPreviewProvider
+      enabled={selectedTab === "threads" && !settingsOpen && (tabActivity?.active ?? true)}
+    >
+      {host}
+    </ThreadPreviewProvider>
   );
 }
 

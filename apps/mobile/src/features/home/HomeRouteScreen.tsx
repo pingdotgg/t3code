@@ -32,6 +32,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { reviewPrompt } from "../app-store/reviewPrompt";
+import { useThreadPreviewsEnabled } from "../threads/ThreadPreviewRail";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -67,6 +68,8 @@ export function HomeRouteScreen() {
   const projects = useProjects();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
+  const previews = useThreadPreviewsEnabled();
+  const listVisible = visible || (nativePrimaryColumn !== null && previews);
   // Split views keep the thread open beside the list, so nothing marks the end of reading it.
   const listAlone = visible && !layout.usesSplitView;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if the list is covered first
@@ -82,12 +85,12 @@ export function HomeRouteScreen() {
   // read live rows, so the held list is off screen and catches up meanwhile.
   const searching = searchQuery.trim().length > 0;
   useThreadListOnScreen(
-    visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
+    listVisible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
   const threads = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
-      visible,
+      listVisible,
     ),
   );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();

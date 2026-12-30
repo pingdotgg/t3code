@@ -168,6 +168,7 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
+import { useThreadPreviews } from "./ThreadPreviewRail.tsx";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -1736,6 +1737,36 @@ function ChatsContent() {
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
 
+  const openJumpRow = useCallback(
+    (entry: (typeof jumpRows)[number]) => {
+      if (selectionMode) cancelSelection();
+      if (entry.type === "list-pending") {
+        const { pendingTask } = entry;
+        void openPendingTask(
+          pendingTask,
+          environmentCount > 1
+            ? (labelByEnvironmentId.get(pendingTask.environmentId) ?? null)
+            : null,
+        );
+        return;
+      }
+      requestSearchMatchJump(contextFor(entry).searchMatch);
+      rememberActiveThreadSearch();
+      openAppLink({
+        kind: "thread",
+        environmentId: entry.item.thread.environmentId,
+        threadId: entry.item.thread.id,
+      });
+    },
+    [selectionMode, cancelSelection, environmentCount, labelByEnvironmentId, contextFor],
+  );
+  useThreadPreviews(focused && inSidebar && !deletingSelection, {
+    items,
+    selectedThreadKey,
+    jumpHintByKey,
+    onOpen: openJumpRow,
+    onToggleGroup: toggleThreadGroup,
+  });
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     if (deletingSelection) return false;
     const index = threadJumpIndex(command);
@@ -1745,22 +1776,7 @@ function ChatsContent() {
     const key = order[index];
     const entry = jumpRows.find((row) => row.key === key);
     if (entry === undefined) return false;
-    if (selectionMode) cancelSelection();
-    if (entry.type === "list-pending") {
-      const { pendingTask } = entry;
-      void openPendingTask(
-        pendingTask,
-        environmentCount > 1 ? (labelByEnvironmentId.get(pendingTask.environmentId) ?? null) : null,
-      );
-      return true;
-    }
-    requestSearchMatchJump(contextFor(entry).searchMatch);
-    rememberActiveThreadSearch();
-    openAppLink({
-      kind: "thread",
-      environmentId: entry.item.thread.environmentId,
-      threadId: entry.item.thread.id,
-    });
+    openJumpRow(entry);
     return true;
   });
 

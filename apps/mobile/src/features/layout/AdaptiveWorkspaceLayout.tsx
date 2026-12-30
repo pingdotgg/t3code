@@ -141,6 +141,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
+import { ThreadPreviewDetail, ThreadPreviewProvider } from "../threads/ThreadPreviewRail";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -1134,11 +1135,11 @@ function AdaptiveWorkspaceLayoutContent(
                   }
                   onStartNewTask={handleStartNewTask}
                 >
-                  <View className="flex-1">
+                  <ThreadPreviewDetail>
                     <PaneContext value="content">
                       <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
                     </PaneContext>
-                  </View>
+                  </ThreadPreviewDetail>
                 </AndroidHomeFabLayout>
               </SafeAreaInsetsContext>
               {floatingTabsEnabled &&
@@ -1209,15 +1210,17 @@ function AdaptiveWorkspaceLayoutContent(
     >
       <AdaptiveWorkspaceContext value={contextValue}>
         <WorkspacePaneStateContext value={paneState}>
-          <WindowHingeContext value={windowHinge}>
-            {usesPresentationHost ? (
-              <WorkspaceColumnsRendererContext value={renderColumns}>
-                {props.children}
-              </WorkspaceColumnsRendererContext>
-            ) : (
-              renderColumns(props.children)
-            )}
-          </WindowHingeContext>
+          <ThreadPreviewProvider enabled>
+            <WindowHingeContext value={windowHinge}>
+              {usesPresentationHost ? (
+                <WorkspaceColumnsRendererContext value={renderColumns}>
+                  {props.children}
+                </WorkspaceColumnsRendererContext>
+              ) : (
+                renderColumns(props.children)
+              )}
+            </WindowHingeContext>
+          </ThreadPreviewProvider>
         </WorkspacePaneStateContext>
       </AdaptiveWorkspaceContext>
     </HomeListOptionsProvider>

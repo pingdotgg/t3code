@@ -87,6 +87,7 @@ import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
+import { useThreadPreviews, useThreadPreviewsEnabled } from "../threads/ThreadPreviewRail";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -674,12 +675,23 @@ export function HomeScreen(props: HomeScreenProps) {
     scopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
   );
+  const previews = useThreadPreviewsEnabled();
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
-    props.visible && tabActive,
+    (props.visible || previews) && tabActive,
     selectThread,
     props.onSelectPendingTask,
   );
+  useThreadPreviews(sidebarSurface && tabActive, {
+    items: threadListItems,
+    selectedThreadKey,
+    jumpHintByKey,
+    onOpen: (entry) => {
+      if (entry.type === "list-thread") selectThread(entry.item.thread);
+      else props.onSelectPendingTask(entry.pendingTask);
+    },
+    onToggleGroup: toggleThreadGroup,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(homeListItems);
