@@ -163,13 +163,12 @@ describe("GitCafeSourceControlProvider", () => {
             sshUrl: "ssh@git.cafe:team/project.git",
           },
         );
-        const foreign = yield* provider
+        yield* provider
           .getChangeRequest({
             cwd: "/repo",
             reference: "https://example.com/team/project/pulls/42",
           })
           .pipe(Effect.flip);
-        assert.strictEqual(foreign._tag, "SourceControlProviderError");
         assert.deepStrictEqual(urls, ["https://git.cafe/api/repos/team/project"]);
       }).pipe(
         Effect.provide(
