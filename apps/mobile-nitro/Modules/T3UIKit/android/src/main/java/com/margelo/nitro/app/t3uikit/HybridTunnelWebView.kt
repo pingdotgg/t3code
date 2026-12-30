@@ -322,11 +322,20 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
         if (!c) {
           c = getComputedStyle(document.body || document.documentElement).backgroundColor;
         }
-        return c || '';
+        // Painting a pixel reads every CSS color format; an invalid color leaves it transparent.
+        var x = document.createElement('canvas').getContext('2d');
+        x.fillStyle = 'transparent';
+        x.fillStyle = c;
+        x.fillRect(0, 0, 1, 1);
+        var p = x.getImageData(0, 0, 1, 1).data;
+        if (p[3] < 3) return '';
+        return '#' + [p[0], p[1], p[2]].map(function(v){
+          return v.toString(16).padStart(2, '0');
+        }).join('');
       })();
     """.trimIndent()
     view.evaluateJavascript(script) { raw ->
-      val hex = parseJsColorToHex(raw)
+      val hex = raw?.removeSurrounding("\"")?.takeIf(HEX_RE::matches).orEmpty()
       if (hex != lastPageColor) {
         lastPageColor = hex
         report(null)
@@ -334,26 +343,8 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     }
   }
 
-  private fun parseJsColorToHex(raw: String?): String {
-    val cleaned = raw?.trim()?.removeSurrounding("\"")?.trim() ?: return ""
-    if (cleaned.startsWith("#") && (cleaned.length == 7 || cleaned.length == 4)) {
-      return if (cleaned.length == 4) {
-        "#${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}${cleaned[3]}${cleaned[3]}"
-      } else {
-        cleaned.lowercase()
-      }
-    }
-    val match = RGB_RE.matchEntire(cleaned) ?: return ""
-    val r = match.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return ""
-    val g = match.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return ""
-    val b = match.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return ""
-    val a = match.groupValues.getOrNull(4)?.toDoubleOrNull()
-    if (a != null && a <= 0.01) return ""
-    return String.format("#%02x%02x%02x", r, g, b)
-  }
-
   companion object {
     private const val SCROLL_STEP_DP = 24f
-    private val RGB_RE = Regex("^rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)(?:\\s*,\\s*([\\d.]+))?\\s*\\)$")
+    private val HEX_RE = Regex("#[0-9a-f]{6}")
   }
 }
