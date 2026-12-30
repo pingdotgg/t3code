@@ -2721,7 +2721,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!trigger) return;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
+      const replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(snapshot.value, trigger.rangeEnd, { code: false })}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3893,7 +3893,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const selection = options.selection ?? readLiveComposerSelection();
     const text = `${paths
       .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
-      .join(" ")}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end)}`;
+      .join(
+        " ",
+      )}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end, { code: false })}`;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),

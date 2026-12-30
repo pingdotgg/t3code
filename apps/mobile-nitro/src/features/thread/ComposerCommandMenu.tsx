@@ -205,7 +205,7 @@ export type ComposerMenuEdit = (
   replacement: string,
   options?: {
     readonly expectedDraftKey?: string;
-    readonly trailingBoundary?: boolean;
+    readonly trailingBoundary?: boolean | { readonly code?: boolean };
   },
 ) => boolean;
 /** Replaces the open trigger once its results settled, unless an edit came first. */
@@ -1046,7 +1046,9 @@ function MenuPopover(props: {
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
       case "path":
-        props.onEdit(trigger, serializeComposerFileLink(item.path), { trailingBoundary: true });
+        props.onEdit(trigger, serializeComposerFileLink(item.path), {
+          trailingBoundary: { code: false },
+        });
         return;
       case "skill":
         if (props.expandsSkillText) {

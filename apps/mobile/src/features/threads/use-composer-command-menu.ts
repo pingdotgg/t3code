@@ -311,7 +311,7 @@ export function resolveComposerCommandSelection(input: {
   const { draftMessage, trigger, item } = input;
   let replacement = "";
   if (item.type === "path") {
-    replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
+    replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(draftMessage, trigger.rangeEnd, { code: false })}`;
   } else if (item.type === "skill") {
     replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {

@@ -125,9 +125,14 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
-export function trailingBoundary(prompt: string, end: number): "" | " " {
+export function trailingBoundary(
+  prompt: string,
+  end: number,
+  options?: { readonly code?: boolean },
+): "" | " " {
   const delimiter = prompt[end] ?? "";
   if (!STYLED_DELIMITER.test(delimiter)) return " ";
+  if (delimiter === "`" && options?.code === false) return " ";
   const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
   const lineEnd = prompt.indexOf("\n", end);
   const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);

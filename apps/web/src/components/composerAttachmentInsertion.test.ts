@@ -4,9 +4,15 @@ import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  buildTiptapContent,
   ComposerCodeExtension,
   serializeEditorDoc,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import {
+  detectComposerTrigger,
+  replaceTextRange,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
@@ -470,5 +476,36 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     ["hi **bold**", 11],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe(" ");
+  }
+  expect(trailingBoundary("`code`", 5, { code: false })).toBe(" ");
+  expect(trailingBoundary("**bold**", 6, { code: false })).toBe("");
+});
+
+it("keeps both file chips and inline styles when completing a file path before closing delimiters", () => {
+  for (const [draft, cursor, expectedText, expectedMark] of [
+    ["**bold @src**", 11, "**bold [app.ts](src/app.ts)**", "bold"],
+    ["*x @src*", 7, "*x [app.ts](src/app.ts)*", "italic"],
+    ["~~x @src~~", 8, "~~x [app.ts](src/app.ts)~~", "strike"],
+    ["**bold @src**-hi", 11, "**bold [app.ts](src/app.ts)**-hi", "bold"],
+    ["`x @src` hi", 7, "`x [app.ts](src/app.ts) ` hi", "code"],
+  ] as const) {
+    const trigger = detectComposerTrigger(draft, cursor);
+    if (!trigger) throw new Error(`Expected trigger in ${draft}`);
+    const replacement = `${serializeComposerFileLink("src/app.ts")}${trailingBoundary(draft, trigger.rangeEnd, { code: false })}`;
+    const result = replaceTextRange(draft, trigger.rangeStart, trigger.rangeEnd, replacement);
+    expect(result.text, draft).toBe(expectedText);
+    const [paragraph] = buildTiptapContent(result.text, () => null);
+    const content = (paragraph?.content ?? []) as Array<{
+      type?: string;
+      attrs?: { path?: string };
+      marks?: Array<{ type: string }>;
+    }>;
+    expect(content, draft).toContainEqual(
+      expect.objectContaining({
+        type: "composer-mention",
+        attrs: expect.objectContaining({ path: "src/app.ts" }),
+        marks: [{ type: expectedMark }],
+      }),
+    );
   }
 });

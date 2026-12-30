@@ -262,6 +262,31 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("~~[a.md](a.md)~~ now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 2, end: 14 },
     ]);
+    for (const text of [
+      "**bold [a.md](a.md)**",
+      "*x [a.md](a.md)*",
+      "~~x [a.md](a.md)~~",
+      "**bold *it [a.md](a.md)***",
+      "~~a **b [a.md](a.md)**~~",
+      "**a ~~b [a.md](a.md)~~**",
+      "**bold [a.md](a.md)**-hi",
+      "**bold [a.md](a.md)**重要",
+      "**bold [a.md](a.md)**😀",
+      "—**bold [a.md](a.md)**—",
+      "**a [a.md](a.md)**~~b~~",
+    ]) {
+      expect(collectComposerInlineTokens(text), text).toMatchObject([
+        { type: "mention", value: "a.md", source: "[a.md](a.md)" },
+      ]);
+    }
+    for (const text of [
+      "[a.md](a.md)",
+      "Check [a.md](a.md)**hi",
+      "Check [a.md](a.md)~-hi",
+      "`x [a.md](a.md)` hi",
+    ]) {
+      expect(collectComposerInlineTokens(text), text).toEqual([]);
+    }
   });
 
   it("keeps a skill chip inside bold, italic or strikethrough markers", () => {
@@ -444,14 +469,16 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );
+    expect(restoreTrailingTokenSpace("Check **([a.md](a.md))**", collect)).toBe(
+      "Check **([a.md](a.md))** ",
+    );
+    // Closing emphasis already confirms these file chips without needing a trailing space.
     expect(restoreTrailingTokenSpace("Check **[a.md](a.md)**", collect)).toBe(
-      "Check **[a.md](a.md)** ",
+      "Check **[a.md](a.md)**",
     );
-    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe(
-      "Check *[a.md](a.md)* ",
-    );
+    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe("Check *[a.md](a.md)*");
     expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
-      "Check ~~[a.md](a.md)~~ ",
+      "Check ~~[a.md](a.md)~~",
     );
   });
 });

@@ -893,7 +893,11 @@ export const Composer = memo(function Composer(props: {
       )
         return false;
       const text = options?.trailingBoundary
-        ? `${replacement}${trailingBoundary(draftRef.current, menuTrigger.rangeEnd)}`
+        ? `${replacement}${trailingBoundary(
+            draftRef.current,
+            menuTrigger.rangeEnd,
+            options.trailingBoundary === true ? undefined : options.trailingBoundary,
+          )}`
         : replacement;
       const result = replaceTextRange(
         draftRef.current,
