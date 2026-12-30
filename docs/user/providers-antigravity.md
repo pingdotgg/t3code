@@ -59,5 +59,6 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 ## Usage and troubleshooting
 
 - With a Google sign-in, Antigravity 1.5.22+, and [usage access](./usage.md) allowed, **Usage → Limits** shows your Gemini and Claude/GPT allowances, read with `agy usage` from the instance's sign-in. **Usage** shows tokens and cost from Antigravity's local history.
+- On macOS and Linux, threads of one Antigravity instance share a single Antigravity process, which saves memory when you run many. This needs Antigravity **1.6.1+** without a custom **Command**, and does not apply to Agent Platform / Vertex AI or to threads with a [command MCP server](./tools.md) that starts with every session. Programs a thread leaves running in the background can then keep running until the last open thread closes. To give each thread its own process again, add `T3CODE_ANTIGRAVITY_SHARED_PROCESS=0` to the instance's **Environment variables**.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).
