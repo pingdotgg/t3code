@@ -31,13 +31,13 @@ export class DesktopTray extends Context.Service<
 
 const { logWarning } = makeComponentLogger("desktop-tray");
 
-const followPanelColor = (
+const followPanelColor = Effect.fn("desktop.tray.followPanelColor")(function (
   tray: Electron.Tray,
   platform: NodeJS.Platform,
   onDarkPanel: string,
   onLightPanel: string,
-) =>
-  Effect.try({
+) {
+  return Effect.try({
     try: () => {
       const apply = (isLight: boolean) => {
         if (!tray.isDestroyed()) tray.setImage(isLight ? onLightPanel : onDarkPanel);
@@ -48,6 +48,7 @@ const followPanelColor = (
     },
     catch: () => null,
   }).pipe(Effect.orElseSucceed(() => null));
+});
 
 /** @public */
 export const make = Effect.gen(function* () {
