@@ -24,7 +24,7 @@ describe("markdownWithTextDirection", () => {
   it("gives each line of a sent message its own direction", () => {
     const markdown = "مرحبا بك\nHello there\n\nReact مكتبة جميلة";
     expect(markdownWithTextDirection(markdown, false, true)).toBe(
-      `${RLM}مرحبا بك\n\u200eHello there\n\n${RLM}React مكتبة جميلة`,
+      `\u200f\u200e\u200fمرحبا بك\n\u200e\u200f\u200eHello there\n\n${RLM}React مكتبة جميلة`,
     );
   });
 

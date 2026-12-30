@@ -909,7 +909,9 @@ export function markdownWithTextDirection(markdown: string, math = false, byLine
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
     const lineEdits =
-      byLine && block.type === "paragraph" ? lineDirectionEdits(block, source) : null;
+      byLine && block.type === "paragraph" && block.position!.end.line > block.position!.start.line
+        ? lineDirectionEdits(block, source)
+        : null;
     if (lineEdits) {
       edits.push(...lineEdits);
       continue;

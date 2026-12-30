@@ -254,6 +254,48 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   expect(bubble.element().textContent).toBe(fragment);
 });
 
+it("keeps each line of a queued message on its own side", async () => {
+  setup();
+  const lines = [
+    "السلام عليكم، البيلد طايح عندي",
+    "error TS2322: Type 'string' is not assignable to type 'number'.",
+    "  src/user.ts(12,5)",
+    "",
+    "وش الحل مع model:codex/gpt-6.1 ؟",
+  ];
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:lines"), userMessageId: "message:lines" },
+        text: lines.join("\n"),
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect
+    .element(page.getByRole("button", { name: "Model GPT-6.1. Show details" }))
+    .toBeVisible();
+  const text = page.getByText("error TS2322", { exact: false }).element().closest("p")!;
+  const box = text.getBoundingClientRect();
+  const sides = [...text.children].map((line) => {
+    const range = document.createRange();
+    const letters = line.firstChild as Text;
+    range.setStart(letters, 0);
+    range.setEnd(letters, letters.data.trimEnd().length);
+    const { left, right } = range.getBoundingClientRect();
+    return left - box.left < box.right - right ? "left" : "right";
+  });
+  expect(sides.filter((_, index) => lines[index])).toEqual(["right", "left", "left", "right"]);
+  const heights = [...text.children].map((line) => line.getBoundingClientRect().height);
+  expect(heights[3]).toBe(heights[2]);
+  expect(text.textContent).toContain(lines.slice(0, 4).join("\n"));
+});
+
 it("shows model mentions in a queued message as chips", async () => {
   setup();
   state.workflow = {

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { markdownWithLineDirections } from "./markdownLineDirection.ts";
 
-const LRM = "\u200e";
-const RLM = "\u200f";
+const LRM = "\u200e\u200f\u200e";
+const RLM = "\u200f\u200e\u200f";
 
 describe("markdownWithLineDirections", () => {
   it.each([

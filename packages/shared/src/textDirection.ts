@@ -106,6 +106,34 @@ export function markdownProseDirection(
   return textDirection(options?.flatten ? prose.replace(/\s+/g, " ") : prose);
 }
 
+const LIST_OR_QUOTE = /^\s*(?:>|(?:[-*+]|\d{1,9}[.)])\s)/;
+
+/**
+ * Each line's direction for Markdown shown as it was typed, as in the composer: a line without
+ * letters continues the one above, and a list or quote has one. Null when all lines read one way.
+ */
+export function markdownLineDirections(
+  markdown: string,
+): ReadonlyArray<TextDirection | undefined> | null {
+  if (!markdown.includes("\n") || !RTL_LETTER.test(markdown)) return null;
+  // Code over several lines stays left to right, so a Latin letter stands for each of them.
+  const lines = markdown
+    .replace(MARKDOWN_CODE_OR_URL, (code) =>
+      code.includes("\n") ? code.replace(/[^\n]+/g, "x") : " ",
+    )
+    .split("\n");
+  const directions: Array<TextDirection | undefined> = [];
+  let previous: TextDirection | undefined;
+  while (directions.length < lines.length) {
+    const start = directions.length;
+    let end = start + 1;
+    if (LIST_OR_QUOTE.test(lines[start]!)) while (lines[end]?.trim()) end += 1;
+    previous = textDirection(lines.slice(start, end).join("\n")) ?? previous;
+    while (directions.length < end) directions.push(previous);
+  }
+  return directions.includes("rtl") && directions.includes("ltr") ? directions : null;
+}
+
 /** One direction for Markdown fields shown together; code left open in one cannot hide the next. */
 export function markdownFieldsDirection(fields: Iterable<string>): TextDirection | undefined {
   return textDirection(Array.from(fields, markdownProse).join(" "));

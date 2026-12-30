@@ -633,6 +633,20 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
+// client-runtime's `markdownLineDirection.ts` opens a line with one of these to give it a direction.
+private val LINE_MARK = Regex("\u200E\u200F\u200E|\u200F\u200E\u200F")
+
+/** The selection without those marks, which it can start or end between, or null when it has none. */
+private fun textWithoutLineMarks(text: CharSequence, start: Int, end: Int): String? {
+  val source = StringBuilder(text.subSequence(start, end))
+  for (mark in LINE_MARK.findAll(text).toList().asReversed()) {
+    val from = max(mark.range.first, start)
+    val to = min(mark.range.last + 1, end)
+    if (from < to) source.delete(from - start, to - start)
+  }
+  return source.toString().takeIf { it.length < end - start }
+}
+
 /** Copies `text`. False when the clipboard did not take it. */
 internal fun copyToClipboard(context: Context, label: String, text: String): Boolean {
   val clipboard =
@@ -903,7 +917,17 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private fun beginSelection(host: MarkdownTextView, style: MarkdownStyle, x: Float, y: Float) {
     endSelection()
     if (host.parent !== this || host.width <= 0) return
-    val view = TextView(context)
+    val view = object : TextView(context) {
+      override fun onTextContextMenuItem(id: Int): Boolean {
+        val start = min(selectionStart, selectionEnd)
+        val end = max(selectionStart, selectionEnd)
+        val source = if (id == android.R.id.copy && start >= 0) textWithoutLineMarks(text, start, end) else null
+        if (source == null || !copyToClipboard(context, "", source)) return super.onTextContextMenuItem(id)
+        // The action mode is still handling the tap that got here.
+        post { if (selectionView === this) endSelection() }
+        return true
+      }
+    }
     view.includeFontPadding = false
     view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
     view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE

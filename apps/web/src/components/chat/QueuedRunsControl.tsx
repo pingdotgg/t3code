@@ -47,7 +47,7 @@ import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runt
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
+import { markdownLineDirections, markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
@@ -597,6 +597,34 @@ function QueuedMessageText(props: {
     cursor = chip.end;
   }
   parts.push(text.slice(cursor));
+  const lineDirections = markdownLineDirections(
+    parts.map((part) => (typeof part === "string" ? part : " ")).join(""),
+  );
+  if (lineDirections) {
+    const lines: ReactNode[][] = [[]];
+    for (const part of parts) {
+      if (typeof part !== "string") {
+        lines.at(-1)!.push(part);
+        continue;
+      }
+      // Each line keeps its ending, which gives an empty line its height and a copy its breaks.
+      for (const [index, line] of part.split(/(?<=\n)/).entries()) {
+        if (index > 0) lines.push([]);
+        lines.at(-1)!.push(line);
+      }
+      if (part.endsWith("\n")) lines.push([]);
+    }
+    return (
+      <p className="whitespace-pre-wrap wrap-anywhere">
+        {lines.map((line, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- Lines of one string have no other identity.
+          <span key={index} className="block" dir={lineDirections[index]}>
+            {line}
+          </span>
+        ))}
+      </p>
+    );
+  }
   const prose = parts.filter((part) => typeof part === "string").join(" ");
   return (
     <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>

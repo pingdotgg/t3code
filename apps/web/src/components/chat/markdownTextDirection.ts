@@ -62,21 +62,30 @@ function isolateInlineCode(node: HastNode): void {
  */
 export function rehypeTextDirection() {
   return (tree: HastNode, options?: { readonly byLine: boolean }) => {
-    blockTextDirections(tree);
-    if (options?.byLine) tree.children?.forEach(lineTextDirections);
+    blockTextDirections(tree, options?.byLine === true);
     isolateInlineCode(tree);
   };
 }
 
 /** Each top-level block's direction: an authored ltr or rtl dir, else what its prose says. */
-function blockTextDirections(tree: HastNode) {
+function blockTextDirections(tree: HastNode, byLine: boolean) {
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
-    if (dir) block.properties = { ...block.properties, dir };
+    const script = scriptOf(block, true) ?? scriptOf(block, false);
+    if (!script) continue;
+    const dir = script === "rtl" ? (directionOf(block, true) ?? directionOf(block, false)) : script;
+    block.properties = { ...block.properties, dir };
+    if (
+      byLine &&
+      script === "rtl" &&
+      block.tagName === "p" &&
+      block.children?.some((child) => child.tagName === "br")
+    ) {
+      lineTextDirections(block);
+    }
   }
 }
 
@@ -85,7 +94,6 @@ function blockTextDirections(tree: HastNode) {
  * Each `<br>` ends its line's block, where it adds no height, so copied text keeps its line breaks.
  */
 function lineTextDirections(block: HastNode) {
-  if (block.tagName !== "p" || scriptOf(block, false) !== "rtl") return;
   const lines: HastNode[][] = [[]];
   for (const child of block.children ?? []) {
     const line = lines.at(-1)!;

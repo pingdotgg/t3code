@@ -5,7 +5,6 @@ import { unified } from "unified";
 
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
-  DIRECTION_MARK,
   hasRightToLeftLetter,
   textDirection,
   type TextDirection,
@@ -22,6 +21,9 @@ interface Line {
   first?: { readonly start: number; readonly end: number; readonly content: string };
 }
 
+// The native renderers read the first mark as the line's direction and leave all three out of copied
+// text. Nobody types this sequence, so a mark the author wrote stays.
+const LINE_MARK = { ltr: "\u200e\u200f\u200e", rtl: "\u200f\u200e\u200f" } as const;
 const LINE_ENDING = /\r\n?|\n/;
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 
@@ -36,7 +38,8 @@ const differ = (directions: ReadonlyArray<TextDirection | undefined>) =>
 
 /** Whether lines of `text` read in different directions. */
 export function hasMixedLineDirections(text: string): boolean {
-  return hasRightToLeftLetter(text) && differ(lineDirections(text.split(LINE_ENDING)));
+  if (!text.includes("\n") || !hasRightToLeftLetter(text)) return false;
+  return differ(lineDirections(text.split(LINE_ENDING)));
 }
 
 function plainText(node: PhrasingContent): string {
@@ -101,15 +104,14 @@ export function lineDirectionEdits(
   if (!differ(directions)) return null;
   return lines.flatMap(({ first }, index) => {
     const direction = directions[index];
-    return first && direction
-      ? [{ ...first, content: DIRECTION_MARK[direction] + first.content }]
-      : [];
+    return first && direction ? [{ ...first, content: LINE_MARK[direction] + first.content }] : [];
   });
 }
 
 /** A sent message's Markdown with `lineDirectionEdits` made in its top-level paragraphs. */
 export function markdownWithLineDirections(markdown: string): string {
-  if (!hasRightToLeftLetter(markdown) || !LINE_ENDING.test(markdown)) return markdown;
+  // Only a mixed message is worth a parse. Inline code does not count, as in the parse.
+  if (!hasMixedLineDirections(markdown.replace(/`[^`\n]*`/g, " "))) return markdown;
   // The parser leaves a leading byte order mark out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
