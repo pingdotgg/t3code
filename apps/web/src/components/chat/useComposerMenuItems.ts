@@ -367,7 +367,7 @@ export function useComposerMenuItems({
         return gt`Pull requests are not available for this project.`;
       }
       return composerTrigger?.query
-        ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
+        ? gt`No linked pull request matches ${{ query: composerTrigger.query }}. Paste a pull request URL instead.`
         : gt`No linked pull requests in this project. Paste a pull request URL instead.`;
     }
     return composerTriggerKind === "path"

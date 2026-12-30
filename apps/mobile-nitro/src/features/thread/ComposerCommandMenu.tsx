@@ -843,8 +843,7 @@ function MenuPopover(props: {
                 },
                 label: `#${entry.number}`,
                 description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-                  props.repository !== null &&
-                  entry.repository.trim().toLowerCase() === props.repository.trim().toLowerCase()
+                  entry.repository.toLowerCase() === props.repository?.toLowerCase()
                     ? ""
                     : `${entry.repository} · `
                 }${entry.title}`,
@@ -904,7 +903,7 @@ function MenuPopover(props: {
       ? null
       : props.projectId === null
         ? m(msg("Pull requests are unavailable for this project."))
-        : m(msg("No matching pull requests."));
+        : m(msg("No matching linked pull requests. Paste a pull request URL instead."));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.

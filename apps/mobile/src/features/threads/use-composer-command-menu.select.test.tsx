@@ -491,16 +491,19 @@ it("suggests linked pull requests across project threads on # even when the proj
     pullRequests: [siblingLink],
   } as unknown as EnvironmentThreadShell;
 
+  appAtomRegistry.set(visibleThreadShellsAtom, [siblingShell]);
+
+  let renders = 0;
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
-  function Probe({ repository }: { readonly repository: string | null }) {
+  function Probe({ draftMessage }: { readonly draftMessage: string }) {
+    renders += 1;
     menu = useComposerCommandMenu({
-      draftMessage: "check #",
+      draftMessage,
       ownerKey: "draft",
       environmentId,
-      threadShells: [siblingShell],
       projectCwd: "/workspace",
       pullRequestProjectId: projectId,
-      pullRequestRepository: repository,
+      pullRequestRepository: null,
       threadPullRequests: [activeLink],
       selectedProviderStatus: null,
       hasThread: true,
@@ -512,18 +515,31 @@ it("suggests linked pull requests across project threads on # even when the proj
   }
 
   const root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<Probe repository={null} />));
-  expect(menu?.isLoading).toBe(false);
-  expect(menu?.error).toBeNull();
-  expect(menu?.items.map((item) => [item.label, item.description])).toEqual([
-    ["#12", "open · org/repo-a · Active PR"],
-    ["#42", "open · org/repo-b · Sibling repo PR"],
-  ]);
+  const renderDraft = (draftMessage: string) =>
+    act(async () => {
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <Probe draftMessage={draftMessage} />
+        </RegistryContext.Provider>,
+      );
+    });
 
-  await act(async () => root.render(<Probe repository="org/repo-a" />));
-  expect(menu?.items.map((item) => [item.label, item.description])).toEqual([
-    ["#12", "open · Active PR"],
-    ["#42", "open · org/repo-b · Sibling repo PR"],
-  ]);
-  act(() => root.unmount());
+  try {
+    await renderDraft("check #");
+    expect(menu?.items.map((item) => [item.label, item.description])).toEqual([
+      ["#12", "open · org/repo-a · Active PR"],
+      ["#42", "open · org/repo-b · Sibling repo PR"],
+    ]);
+
+    // A `#` left behind in the draft must not keep the composer rendering on shell churn.
+    await renderDraft("check #12 and ");
+    const rendersBeforeChurn = renders;
+    await act(async () => {
+      appAtomRegistry.set(visibleThreadShellsAtom, [{ ...siblingShell }]);
+    });
+    expect(renders).toBe(rendersBeforeChurn);
+  } finally {
+    act(() => root.unmount());
+    appAtomRegistry.set(visibleThreadShellsAtom, []);
+  }
 });

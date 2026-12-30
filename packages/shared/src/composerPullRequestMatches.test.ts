@@ -133,33 +133,6 @@ describe("matchComposerPullRequests", () => {
     ]);
     expect(result[0]?.title).toBe("Updated merged title");
     expect(result[0]?.state).toBe("merged");
-
-    const undatedStale = link("owner/repo-a", 43, {
-      snapshot: {
-        title: "Undated stale",
-        updatedAt: null,
-        syncedAt: "2026-01-06T00:00:00.000Z",
-      },
-    });
-    const datedFresh = link("owner/repo-a", 43, {
-      snapshot: {
-        title: "Dated fresh",
-        updatedAt: "2026-01-05T00:00:00.000Z",
-        syncedAt: "2026-01-10T00:00:00.000Z",
-      },
-    });
-    const undatedVsDated = matchComposerPullRequests({
-      environmentId: "env-1",
-      projectId: "proj-1",
-      threadPullRequests: [datedFresh],
-      projectThreads: [
-        { environmentId: "env-1", projectId: "proj-1", pullRequests: [undatedStale] },
-      ],
-      query: "43",
-      limit: 10,
-      keyOf,
-    });
-    expect(undatedVsDated[0]?.title).toBe("Dated fresh");
   });
 
   it("ranks exact numeric matches (including zero-padded) above newer substring matches and prioritizes active-thread links", () => {

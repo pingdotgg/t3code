@@ -5141,7 +5141,7 @@
   "e9be2b28ba668425": [["scope"], " skill"],
   "574819fc38a37ad1": "Run provider skill",
   "aa0675d23935cd93": "Pull requests are not available for this project.",
-  "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
+  "4c8981c1b4aeecd5": ["No linked pull request matches ", ["query"], ". Paste a pull request URL instead."],
   "029c90485bb722f6": "No linked pull requests in this project. Paste a pull request URL instead.",
   "3dfea5720723bed0": "Could not resume thread.",
   "6d933a30db34b594": "Annotation attached to draft",

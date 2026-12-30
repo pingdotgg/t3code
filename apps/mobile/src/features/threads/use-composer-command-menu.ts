@@ -83,6 +83,7 @@ import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { useVisibleThreadShells } from "../../state/entities";
 import { useComposerPathSearch, useThreadSearch } from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
@@ -482,6 +483,9 @@ export function useComposerCommandMenu({
     pathQuery,
     { titlesOnly: true },
   );
+  // Only while the menu is open: a `#` left in the draft must not re-render the composer on every shell change.
+  const pullRequestThreadShells = useVisibleThreadShells(trigger?.kind === "pull-request");
+
   const results = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
@@ -491,7 +495,7 @@ export function useComposerCommandMenu({
         environmentId,
         projectId: pullRequestProjectId,
         threadPullRequests,
-        projectThreads: threadShells,
+        projectThreads: pullRequestThreadShells,
         query: trigger.query,
         limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
         keyOf: threadPullRequestKeyOf,
@@ -509,8 +513,7 @@ export function useComposerCommandMenu({
         },
         label: `#${entry.number}`,
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-          pullRequestRepository !== null &&
-          entry.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase()
+          entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
             : `${entry.repository} · `
         }${entry.title}`,
@@ -985,7 +988,7 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
-    isLoading: trigger?.kind === "pull-request" ? false : pathSearch.isPending,
+    isLoading: trigger?.kind !== "pull-request" && pathSearch.isPending,
     error:
       trigger?.kind === "pull-request" && pullRequestProjectId === null
         ? gt`Pull requests are unavailable for this project.`

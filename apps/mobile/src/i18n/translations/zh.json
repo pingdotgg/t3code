@@ -2286,7 +2286,7 @@
   "3625049ca3119da9": "技能",
   "f7ac5250636f5042": "提及",
   "1dababaacd5f2de7": "此项目无法使用 pull request。",
-  "0da821c9ea7d44c7": "没有匹配的 pull request。",
+  "0ded2fb51fa72cf0": "没有匹配的关联 pull request。请直接粘贴 pull request URL。",
   "134dda79db45a126": "复制 ID",
   "3511278d5dd9baa7": "超前",
   "0917c826a5fdee5a": "持平",
