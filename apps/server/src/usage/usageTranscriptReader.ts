@@ -93,9 +93,10 @@ export async function listTranscriptFiles(
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
+  readonly failedFilePaths: readonly string[];
 }> {
   const fileName = options?.fileName;
-  let failedPaths = 0;
+  const failedFilePaths: string[] = [];
   let reading = 0;
   const waiting: Array<() => void> = [];
   const isMissing = (error: unknown) =>
@@ -115,7 +116,7 @@ export async function listTranscriptFiles(
     try {
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
-      failedPaths += 1;
+      failedFilePaths.push(dir);
       return { files: [], links: [] };
     } finally {
       // A waiting directory takes over this slot, so the count only drops when none waits.
@@ -138,7 +139,7 @@ export async function listTranscriptFiles(
           try {
             if ((await statFile(child)).isDirectory()) return { files: [], links: [child] };
           } catch (error) {
-            if (!isMissing(error)) failedPaths += 1;
+            if (!isMissing(error)) failedFilePaths.push(child);
           }
         }
         return { files: [], links: [] };
@@ -159,7 +160,7 @@ export async function listTranscriptFiles(
     try {
       realDir = await NodeFSP.realpath(dir);
     } catch {
-      failedPaths += 1;
+      failedFilePaths.push(dir);
       continue;
     }
     const listing = await walk(dir, realDir);
@@ -179,14 +180,19 @@ export async function listTranscriptFiles(
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
       } catch (error) {
-        if (!isMissing(error)) failedPaths += 1;
+        if (!isMissing(error)) failedFilePaths.push(path);
       }
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
   );
-  return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
+  return {
+    files: found.filter((file) => file !== undefined),
+    walked: candidates,
+    failedPaths: failedFilePaths.length,
+    failedFilePaths,
+  };
 }
 
 export async function readDirectoryVolumeId(path: string): Promise<string> {
@@ -399,8 +405,10 @@ async function readZstdFrames(
 async function* readZstdFrame(
   handle: NodeFSP.FileHandle,
   frame: ZstdFrame,
+  signal?: AbortSignal,
 ): AsyncGenerator<Buffer> {
   for (let position = frame.start; position < frame.end;) {
+    signal?.throwIfAborted();
     const buffer = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, frame.end - position));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
     // The file can shrink between the walk and this read.
@@ -423,7 +431,7 @@ async function decodeZstdChunks(
 ): Promise<void> {
   for (const frame of await readZstdFrames(handle, size, signal)) {
     await NodeStreamPromises.pipeline(
-      readZstdFrame(handle, frame),
+      readZstdFrame(handle, frame, signal),
       NodeZlib.createZstdDecompress(),
       async (chunks: AsyncIterable<Buffer>) => {
         for await (const chunk of chunks) onChunk(chunk);
@@ -433,9 +441,14 @@ async function decodeZstdChunks(
 }
 
 /** Reuses one buffer, so a chunk is only valid until the next one is requested. */
-async function* readChunks(handle: NodeFSP.FileHandle, start: number): AsyncGenerator<Buffer> {
+async function* readChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+  signal?: AbortSignal,
+): AsyncGenerator<Buffer> {
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
   for (let position = start; ;) {
+    signal?.throwIfAborted();
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
     if (bytesRead === 0) return;
     position += bytesRead;
@@ -555,6 +568,7 @@ export async function readTranscriptRecords<State>(
     const { decodeState, encodeState, mightCarryUsage, selectPath } = formatHelpersFor(format);
     let state = codec === undefined ? (undefined as State) : codec.initial();
     const stats = await handle.stat({ bigint: true });
+    signal?.throwIfAborted();
     const fileId = `${stats.dev}:${stats.ino}`;
     let resumed = false;
     let start = 0;
@@ -653,9 +667,10 @@ export async function readTranscriptRecords<State>(
     if (compressed) {
       await decodeZstdChunks(handle, Number(stats.size), consume, signal);
     } else {
-      for await (const chunk of readChunks(handle, start)) consume(chunk);
+      for await (const chunk of readChunks(handle, start, signal)) consume(chunk);
     }
 
+    signal?.throwIfAborted();
     // Parse unfinished tails against copied state so the next scan can replay from resumeOffset.
     const encodedState = encodeState === undefined ? null : encodeState(state);
     const tailRecords: UsageRecord[] = [];

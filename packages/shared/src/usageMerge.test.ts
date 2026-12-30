@@ -272,6 +272,12 @@ describe("mergeUsage", () => {
       expect(merged.duplicateSources).toEqual(["new: /home/theo/.claude"]);
     }
 
+    const stale = environment("stale", {
+      ...partial.summary,
+      sources: partial.summary.sources.map((entry) => ({ ...entry, scannedAtMs: 0 })),
+    });
+    expect(mergeUsage([complete, stale], USAGE_CONTRACT_VERSION).costUsd).toBe(10);
+
     const filtered = environment("new", {
       ...partial.summary,
       modelFilter: { exclude: [{ model: "claude-fable-5" }] },

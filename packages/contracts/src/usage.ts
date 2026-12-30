@@ -105,6 +105,8 @@ export type UsageSourceStatus = typeof UsageSourceStatus.Type;
 export const UsageSource = Schema.Struct({
   fingerprint: UsageSourceFingerprint,
   status: UsageSourceStatus,
+  /** Scan time for this directory. Older servers report only the summary's readAt. */
+  scannedAtMs: Schema.optionalKey(NonNegativeInt),
   scannedFiles: NonNegativeInt,
   skippedFiles: NonNegativeInt,
   malformedRecords: NonNegativeInt,
