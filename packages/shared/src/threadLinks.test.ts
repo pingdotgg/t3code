@@ -8,6 +8,7 @@ import { unified } from "unified";
 import type { M } from "gt-i18n";
 
 import {
+  bareThreadLinkHref,
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
@@ -83,6 +84,72 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
+  });
+
+  it("recognizes bare thread URIs in prose without linking code or parts of other URLs", () => {
+    const thread = ref("env-1", "thread:mcp:ns:review(1):0");
+    expect(threadLinkRefs(bareThreadLinkHref(thread), local)).toEqual([thread]);
+    expect(threadLinkRefs(`t3-thread://v2/env-1/${thread.threadId}`, local)).toEqual([]);
+
+    const emphasized = ref("env-1", "thread:mcp:ns:_review_:0");
+    expect(threadLinkRefs(`See ${bareThreadLinkHref(emphasized)} for details.`, local)).toEqual([
+      emphasized,
+    ]);
+
+    const uri = "t3-thread://v2/env-1/thread:a/b.2";
+    expect(threadLinkRefs(`_${uri}_ and ${uri}_`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("env-1", "thread:a/b.2_"),
+    ]);
+    expect(threadLinkRefs(`See (${uri}), then t3-thread://v1/task:1.`, local)).toEqual([
+      ref("env-1", "thread:a/b.2"),
+      ref("local", "task:1"),
+    ]);
+    expect(replaceThreadLinks(`See(${uri})`, () => "linked")).toBe("See(linked)");
+    expect(replaceThreadLinks(String.raw`See t3-thread://v1/t1\!`, () => "linked")).toBe(
+      String.raw`See linked\!`,
+    );
+    const examples = [
+      "`" + uri + "`",
+      `[${uri}](https://example.org)`,
+      `[docs](https://example.org "${uri}")`,
+      `[example](${uri} "a title")`,
+      `\\[example](${uri}) and \\<${uri}>`,
+      `<a href="https://example.org">${uri}</a>`,
+      `<!-- ${uri} -->`,
+      `https://example.org/?next=${uri}`,
+      `https://example.org/?next=(${uri})`,
+      `https://example.org/redirect(${uri})`,
+      `${uri}?next=other`,
+      String.raw`${uri}\?next=other`,
+      String.raw`https://example.org/?next=${uri}\!`,
+      "t3-thread://v2/missing",
+      "t3-thread://v2//invalid",
+      "other-t3-thread://v2/env/id",
+      "```",
+      uri,
+      "```",
+    ].join("\n");
+    expect(threadLinkRefs(examples, local)).toEqual([]);
+    const reference = `[reference ${uri}][site]`;
+    expect(threadLinkRefs(reference, local)).toEqual([ref("env-1", "thread:a/b.2")]);
+    expect(
+      threadLinkRefs(
+        `${examples}\n${reference}\n\n[site]: https://example.org\n[unused]: ${uri}`,
+        local,
+      ),
+    ).toEqual([]);
+  });
+
+  it("rewrites only the parser's link ranges and passes the authored label to the caller", () => {
+    const label = "Release [draft] `a](b)`";
+    const source = `\uFEFF> **[\u2605 ${label}]( <t3-thread://v2/env/task(a)> )**\r\n> (t3-thread://v1/a_b).\r\n`;
+    expect(replaceThreadLinks(source, (link, text) => `{${text ?? link.threadId}}`)).toBe(
+      `\uFEFF> **{\u2605 ${label}}**\r\n> ({a_b}).\r\n`,
+    );
+    expect(threadLinkRefs(String.raw`[a](t3-thread://v1/foo\(a\)&amp;b)`, local)).toEqual([
+      ref("local", "foo(a)&amp;b"),
+    ]);
   });
 
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
@@ -366,6 +433,7 @@ describe("hosted thread links", () => {
       relabelThreadLinks(
         [
           "See https://app.t3.codes/threads/there/t1.",
+          String.raw`See https://app.t3.codes/threads/there/t1\.`,
           "See https://app.t3.codes/threads/local/task.foo.",
           "Did you check https://app.t3.codes/threads/there/t1?",
           "(https://app.t3.codes/threads/there/t1?)",
@@ -389,6 +457,7 @@ describe("hosted thread links", () => {
     ).toBe(
       [
         "See [There](t3-thread://v2/there/t1).",
+        String.raw`See [There](t3-thread://v2/there/t1)\.`,
         "See [Dotted](t3-thread://v2/local/task.foo).",
         "Did you check [There](t3-thread://v2/there/t1)?",
         "([There](t3-thread://v2/there/t1)?)",
