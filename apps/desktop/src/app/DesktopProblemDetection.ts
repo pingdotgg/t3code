@@ -14,12 +14,10 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopProblemSpool from "./DesktopProblemSpool.ts";
 
 /** The menu action the page hears when a problem was spooled. */
-export const PROBLEM_DETECTED_ACTION = "problem-detected";
-/** Help → Report a Problem…. */
-export const REPORT_PROBLEM_ACTION = "report-problem";
+const PROBLEM_DETECTED_ACTION = "problem-detected";
 
 /** A window that stays unresponsive this long is a hang; shorter stalls are not reported. */
-export const HANG_AFTER = "10 seconds";
+const HANG_AFTER = "10 seconds";
 
 /** Renderer exits that are not a problem the person hit. */
 const QUIET_RENDERER_EXITS: ReadonlySet<string> = new Set(["clean-exit"]);

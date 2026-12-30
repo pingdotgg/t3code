@@ -119,6 +119,21 @@ func checkTandemCall() {
   check(
     talked.takeReplayStart() == clock && talked.takeReplay() == pcm(100, 6),
     "what was said before Stop is not heard again")
+  // Positions in what the Mac was given to hear. The call's audio is given to it after the change.
+  var account = OtherAccountAudio()
+  check(!account.holds(0), "nothing is another account's before a change")
+  account.changed(at: 100)
+  check(
+    account.holds(99) && !account.holds(100), "what was being heard as the account changed is the last one's")
+  account.replayed(through: 500)
+  check(
+    account.holds(499) && !account.holds(500), "so is what the ended call gives back to hear again")
+  account.replayed(through: 900)
+  check(!account.holds(600), "but not what a later call gives back")
+  account.changed(at: 1_000)
+  account.joined()
+  account.replayed(through: 2_000)
+  check(!account.holds(1_500), "nor what the new account's call gives back when nothing came before")
   talked.hold()
   _ = talked.hears(pcm(100, 7))
   talked.toLocal()

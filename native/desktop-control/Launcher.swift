@@ -333,6 +333,7 @@ extension NSImage {
 
 // MARK: - Persistent 100-entry Prompt History (`tandem.launcherHistory`)
 
+/// Typed requests only: what is said is never saved here.
 final class LauncherHistory {
   private static let key = "tandem.launcherHistory"
   private static let maxEntries = 100
@@ -763,7 +764,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
       }
       call.close()
       letGoOfControl()
-      begunInSession = listening
       // Asleep, nobody was meant to hear what is said next.
       if listening && sessionMood.sleeping { stopListening() }
       if panel.isVisible {
@@ -797,13 +797,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// The orchestrator on our cluster, which hears and decides while it is there (TandemCallPill.swift).
   let call = TandemCall()
   var callAsked = false
+  /// The call and the utterance that were another account's when that changed.
+  var othersCall = ""
+  var othersUtterance = ""
   /// The Mac hears again what a call that ended left.
   var isCatchingUp = false {
     didSet { if !isCatchingUp { listener.forgetReplay() } }
   }
   private(set) var lastLoud: TimeInterval = 0
-  /// The session went off with the microphone on, so the next request can hold words said to it.
-  private var begunInSession = false
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
   private var sessionState: SessionPillState {
@@ -1575,6 +1576,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
+    if isOthers(utterance.id) { event["otherAccount"] = true }
     event.merge(heard) { _, new in new }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
     if sessionVoice {
@@ -1757,11 +1759,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
         }
       },
-      onText: { [weak self] text, final in
+      onText: { [weak self] text, final, otherAccount in
         DispatchQueue.main.async {
           // Words still queued from before it was reopened.
           guard let self, self.microphoneTurn == turn else { return }
-          self.heard(text, final: final)
+          self.heard(text, final: final, otherAccount: otherAccount)
         }
       },
       onFailure: { [weak self] message in
@@ -1929,7 +1931,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func sendHandoff(callId: String, request: String, verbatim: String) {
     guard liveListening else { return }
     let interrupt = VoiceIntent.interrupts(verbatim, revises: false)
-    recordSpeech(verbatim)
     failed = false
     clearAnswer()
     reply([
@@ -1987,7 +1988,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     blossom.setState(voice: false, thinking: working, speech: 0)
     listener.stop()
     flushHeard()
-    begunInSession = false
     heardText = ""
     restoreComposer()
     if !working && !composing { agentFinished(status) } else { layout() }
@@ -2001,11 +2001,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(["event": "heard"])
   }
 
-  private func heard(_ text: String, final: Bool) {
+  private func heard(_ text: String, final: Bool, otherAccount: Bool) {
     guard listening || talk == .armed, !asleep else { return }
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       realtimeEndpointer.heard(text, final: final, at: now)
+      if otherAccount, !realtimeEndpointer.shown.isEmpty {
+        othersUtterance = realtimeEndpointer.currentId()
+      }
       return
     }
     endpointer.heard(text, final: final, at: now)
@@ -2037,16 +2040,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let text = realtimeEndpointer.shown
     guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
     sentTranscript = text
-    var event: [String: Any] = ["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text]
+    let id = realtimeEndpointer.currentId()
+    var event: [String: Any] = ["event": "transcript", "id": id, "text": text]
     if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
+    if isOthers(id) { event["otherAccount"] = true }
     reply(event)
-  }
-
-  /// What is said to the live session is kept in memory only.
-  private func recordSpeech(_ text: String) {
-    if sessionVoice { return }
-    if !begunInSession { history.record(text) }
-    begunInSession = false
   }
 
   func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
@@ -2055,7 +2053,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listener.finalize()
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
-      if utterance.final { recordSpeech(utterance.text) }
       let said = sessionVoice ? utterance.voiceEnd : nil
       let quiet = said.map { ProcessInfo.processInfo.systemUptime - $0 }
       sendUtterance(utterance, heard: quiet.map { ["quietMs": Int($0 * 1000)] } ?? [:])
@@ -2069,7 +2066,6 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let text, let revises):
       guard isMeaningfulUtterance(text) else { return }
       if endpointer.careful { heardText = "" }
-      recordSpeech(text)
       sendPrompt(text, revises: revises, voice: endpointer.sentVoice)
     }
   }
@@ -2316,6 +2312,7 @@ final class Listener {
   private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
+  private var otherAccount = OtherAccountAudio()
   /// Where the audio that a call left ends in what was fed.
   private var replayEnd: Int64?
   /// How far in that the words go. For the main thread, set after those words.
@@ -2334,7 +2331,7 @@ final class Listener {
   /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
   /// echo cancellation, and hears the user speak up in what is left.
   func start(
-    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
+    fast: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool, Bool) -> Void,
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
@@ -2344,6 +2341,7 @@ final class Listener {
       sessionID += 1
       fedSamples = 0
       sampleRate = 0
+      otherAccount = OtherAccountAudio()
       replayEnd = nil
       return sessionID
     }
@@ -2393,7 +2391,7 @@ final class Listener {
         try await analyzer.start(inputSequence: stream)
         for try await result in transcriber.results {
           guard self.isActive(currentSession) else { break }
-          onText(String(result.text.characters), result.isFinal)
+          onText(String(result.text.characters), result.isFinal, self.isOthers(result.range.start))
           DispatchQueue.main.async {
             guard self.isActive(currentSession) else { return }
             self.heard = result.range.end.seconds
@@ -2538,6 +2536,18 @@ final class Listener {
     stateLock.withLock { replayEnd = nil }
   }
 
+  func accountChanged() {
+    stateLock.withLock { otherAccount.changed(at: fedSamples) }
+  }
+
+  func callJoined() {
+    stateLock.withLock { otherAccount.joined() }
+  }
+
+  private func isOthers(_ start: CMTime) -> Bool {
+    stateLock.withLock { otherAccount.holds(start.convertScale(CMTimeScale(sampleRate), method: .default).value) }
+  }
+
   /// Hears 16 kHz audio that a call left, before any that follows.
   func hear(_ pcm: Data) {
     let (format, continuation) = audioQueue.sync { (targetFormat, self.continuation) }
@@ -2552,6 +2562,7 @@ final class Listener {
       let out = converted(audio, by: converter)
     else { return }
     feed(out, to: continuation)
+    stateLock.withLock { otherAccount.replayed(through: fedSamples) }
     stateLock.withLock { replayEnd = fedSamples }
   }
 

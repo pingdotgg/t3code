@@ -80,6 +80,7 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as SendOnce from "../desktopControl/SendOnce.ts";
 import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -5862,7 +5863,22 @@ const layerRepliesLost = Layer.effect(
   })),
 );
 
+let pingState: "unbound" | "connected" = "unbound";
 const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(
+    Layer.succeed(TeamRelay.TeamRelay, {
+      status: Effect.sync(() => ({
+        url: null,
+        pubkey: null,
+        state: pingState,
+        identity: null,
+        detail: null,
+        permissions: null,
+        googleNonces: null,
+        complianceSession: null,
+      })),
+    } as unknown as TeamRelay.TeamRelay["Service"]),
+  ),
   Layer.provide(layerRepliesLost),
   Layer.provide(TandemTaskLedger.layer),
   Layer.provide(layerThreadLaunchBase),
@@ -5924,6 +5940,22 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("tells a bubble about Ping only while the user is signed in to it", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const rules = Effect.gen(function* () {
+        yield* bubbles.warm;
+        const threadId = yield* bubbles.launch({ goal: "Tell Kim I'm late", finished: true });
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        return messages[0]?.context?.agentNote ?? "";
+      });
+      assert.notInclude(yield* rules, "Ping");
+      pingState = "connected";
+      assert.include(yield* rules, "Ping");
+    }),
   );
 
   it.effect("stop also ends a bubble's turn that is starting, and what waits behind it", () =>

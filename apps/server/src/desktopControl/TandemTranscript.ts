@@ -138,6 +138,13 @@ export const hear = (
 
 export const wordCount = (transcript: Transcript) => transcript.dropped + transcript.words.length;
 
+/** Lets go of every word without losing count. */
+export const withoutWords = (transcript: Transcript): Transcript => ({
+  ...transcript,
+  dropped: wordCount(transcript),
+  words: [],
+});
+
 /** What a decision made on this transcript will have read. */
 export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard => {
   const open = transcript.words.findIndex((word) => word.unchanged < SETTLED_AFTER);

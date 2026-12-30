@@ -84,6 +84,12 @@ const decode = Schema.decodeEffect(
 /** What the model wrote, which may have words around the object. */
 export const decodeAnswer = (text: string) => decode(extractJsonObject(text));
 
+/** No signed-in provider offers a fast model that keeps speech unsaved, or none has loaded yet. */
+export class NoFallbackModelError extends Schema.TaggedError<NoFallbackModelError>()(
+  "TandemNoFallbackModelError",
+  {},
+) {}
+
 class FallbackError extends Schema.TaggedError<FallbackError>()("TandemFallbackError", {
   reason: Schema.String,
 }) {}
@@ -101,7 +107,12 @@ export class TandemFallback extends Context.Service<
 
 /** Decides with the chat `openChat` gives, opening another when it goes stale. */
 export const make = (
-  openChat: Effect.Effect<UnsavedChat, FallbackError | TextGenerationError, Scope.Scope>,
+  openChat: Effect.Effect<
+    UnsavedChat,
+    FallbackError | NoFallbackModelError | TextGenerationError,
+    Scope.Scope
+  >,
+  hasModel: Effect.Effect<boolean>,
 ) => {
   const open: TandemFallback["Service"]["open"] = Effect.fn("TandemFallback.open")(
     function* (situation, decide) {
@@ -109,6 +120,7 @@ export const make = (
       const wake = yield* Queue.sliding<void>(1);
       const urgent = yield* Ref.make(yield* Deferred.make<void>());
       const chatting = yield* Ref.make(false);
+      const lacksModel = yield* Ref.make(false);
 
       /** One question; false when newer words or Stop cut it off. */
       const ask = Effect.fn("TandemFallback.ask")(function* (chat: UnsavedChat, first: boolean) {
@@ -184,8 +196,14 @@ export const make = (
       yield* Queue.take(wake).pipe(
         Effect.andThen(conversation),
         Effect.catch((error) => {
-          const reason = error._tag === "TandemFallbackError" ? error.reason : error.detail;
+          const lacking = error._tag === "TandemNoFallbackModelError";
+          const reason = lacking
+            ? "No signed-in provider offers a fast model that keeps speech unsaved."
+            : error._tag === "TandemFallbackError"
+              ? error.reason
+              : error.detail;
           return Effect.logWarning("Tandem's fallback model could not decide", { reason }).pipe(
+            Effect.andThen(Ref.set(lacksModel, lacking)),
             Effect.andThen(PubSub.publish(events, { kind: "failed", reason })),
           );
         }),
@@ -209,6 +227,9 @@ export const make = (
         }),
         // Cleared first, so a question that waits its turn isn't asked after Stop.
         stop: Queue.clear(wake).pipe(Effect.andThen(cutOff)),
+        recovered: Effect.flatMap(Ref.get(lacksModel), (lacking) =>
+          lacking ? hasModel : Effect.succeed(false),
+        ),
         events: Stream.fromPubSub(events),
       } satisfies DecisionSource;
     },
@@ -247,25 +268,32 @@ const makeLive = Effect.gen(function* () {
     ),
   );
 
-  const openChat = Effect.gen(function* () {
+  /** The best fast model there is now, with the provider that has it. */
+  const best = Effect.gen(function* () {
     for (const modelSelection of fastModels(yield* providers.getProviders)) {
       const instance: ProviderInstance | undefined = yield* instances.getInstance(
         modelSelection.instanceId,
       );
       if (instance?.openUnsavedChat !== undefined) {
-        return yield* instance.openUnsavedChat({
-          modelSelection,
-          instructions: FALLBACK_INSTRUCTIONS,
-        });
+        return { modelSelection, open: instance.openUnsavedChat };
       }
     }
-    return yield* new FallbackError({
-      reason: "No signed-in provider offers a fast model that keeps speech unsaved.",
+    return undefined;
+  });
+  const openChat = Effect.gen(function* () {
+    const found = yield* best;
+    if (found === undefined) return yield* new NoFallbackModelError();
+    return yield* found.open({
+      modelSelection: found.modelSelection,
+      instructions: FALLBACK_INSTRUCTIONS,
     });
   });
 
   yield* Effect.forkScoped(removeOldThread);
-  return make(openChat);
+  return make(
+    openChat,
+    Effect.map(best, (found) => found !== undefined),
+  );
 });
 
 export const layer = Layer.effect(TandemFallback, makeLive);

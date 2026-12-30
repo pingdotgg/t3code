@@ -137,6 +137,48 @@ export class UnheardAudio {
   }
 }
 
+/** A clock that a change of the PC's time doesn't move. */
+export const monotonicMs = () => performance.now();
+
+/** When each of these pieces ended, for pieces that followed each other and ended at `endedAt`. */
+export const timed = (pieces: ReadonlyArray<Uint8Array>, endedAt: number) => {
+  let after = pieces.reduce((ms, pcm) => ms + pcmMs(pcm.length), 0);
+  return pieces.map((pcm) => {
+    after -= pcmMs(pcm.length);
+    return { pcm, heardAt: endedAt - after };
+  });
+};
+
+const keyOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** When the words of some audio were heard, which is before they come and before newer audio. */
+export class WordTimes {
+  private readonly pieces: Array<{ readonly from: number; readonly heardAt: number }> = [];
+  /** The newest utterances as they were told. */
+  private told: Array<{ readonly id: string; readonly key: string; readonly heardAt: number }> = [];
+
+  add(from: number, heardAt: number) {
+    this.pieces.push({ from, heardAt });
+    // Words can still be taken back this far.
+    while (this.pieces[1] !== undefined && this.pieces[1].from < from - MOST_HELD_MS) {
+      this.pieces.shift();
+    }
+  }
+
+  /** `toMs`: how much of the audio had been heard when the utterance became this. */
+  of(utterance: { readonly id: string; readonly text: string }, toMs: number) {
+    const { id } = utterance;
+    const key = keyOf(utterance.text);
+    const before = this.told.find((one) => one.id === id);
+    const piece = this.pieces.findLast(({ from }) => from < toMs) ?? this.pieces[0];
+    let heardAt = piece?.heardAt ?? monotonicMs();
+    // The same words again, now that they can't change, are no newer.
+    if (before?.key === key) heardAt = Math.min(heardAt, before.heardAt);
+    this.told = [...this.told.filter((one) => one !== before).slice(-8), { id, key, heardAt }];
+    return heardAt;
+  }
+}
+
 /** From 0 to 1, on the scale the Mac measures talking over a reply by. */
 export function loudness(pcm: Uint8Array): number {
   const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);

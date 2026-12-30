@@ -5,6 +5,8 @@ import type {
 } from "@t3tools/contracts/tandemSession";
 
 import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
+import type { SessionEffect } from "./TandemBoard.ts";
+import type { Handled } from "./TandemThreadPath.ts";
 
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
@@ -55,7 +57,11 @@ When its bubble b1 is on the board with no approval, whether it reports that the
 {"actions":[{"kind":"approve","bubbleId":"b1","action":"delete","what":"the project old-demo","to":"The Hub"},{"kind":"approved","bubbleId":"b1","via":"instruction","words":"delete the project called old-demo from The Hub"}]}`;
 
 /** Rules for a bubble's own thread, after the Tandem rules every pill thread gets. */
-export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends something to someone, deletes, buys or changes access, whatever tool or app it goes through, but take that step only once a message here starts with ${APPROVED}, and then exactly as it says. Each such message is a step of its own, so take all of them, also when they name different people. Until then, stop before it and tell me with tandem_speak_reply exactly what is ready and for whom, then end your turn; The Hub asks me for the approval, so don't ask for it or tell me what to say. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
+export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends something to someone, deletes, buys or changes access, whatever tool or app it goes through, but take that step only once a message here, or a part of one, starts with ${APPROVED}, and then exactly as it says. Each such part is a step of its own, so take all of them, also when they name different people. Until then, stop before it and tell me with tandem_speak_reply exactly what is ready and for whom, then end your turn; The Hub asks me for the approval, so don't ask for it or tell me what to say. Work that goes through a tool or a connected service needs no look at the screen, before or after, unless what it is about is there. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
+
+/** For a bubble's thread while the user is signed in to Ping. */
+export const TANDEM_PING_RULE =
+  "[You can reach people through Ping, the team chat (t3_messaging_contacts, t3_messaging_send), besides connected services such as Slack or email and the apps on this computer.]";
 
 const line = (bubble: TandemBubble) =>
   [
@@ -75,8 +81,18 @@ export interface AskPacket {
   /** Words the cluster call decides on, or did before it ended. */
   readonly elsewhere?: string;
   readonly screen: string | undefined;
+  /** What was last said in Tandem's own thread, which had the pill until now. */
+  readonly thread?: Handled | undefined;
   readonly changed: ReadonlyArray<string>;
 }
+
+/** Another agent took this request, so its answer is all the orchestrator knows of it. */
+export const handledText = ({ request, answer }: Handled) =>
+  [
+    "[Before the words you hear now, Tandem's own thread worked for the person. This was handled there, so don't start it again. What they say now can be about it. A yes to a question it asked is their own word for that step, so start the step with `clear` and that yes as its `words`. A new bubble knows nothing of this, so put what it needs in its goal]",
+    `They said: ${request}`,
+    ...(answer === undefined ? [] : [`Tandem answered: ${answer}`]),
+  ].join("\n");
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {
@@ -93,6 +109,7 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
+    ...(packet.thread === undefined ? [] : [handledText(packet.thread)]),
     ...(packet.elsewhere === undefined
       ? []
       : [
@@ -108,6 +125,35 @@ export const correctionText = (text: string, findings: ReadonlyArray<string>) =>
     `[Correction from the user, which replaces what you were doing] ${text}`,
     ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
   ].join("\n\n");
+
+/**
+ * A correction and the approvals given with it, as one message. The correction restarts the bubble,
+ * and an approval on its own would wait behind the turn that starts, which then says it has none.
+ */
+export const withApprovals = (
+  effects: ReadonlyArray<SessionEffect>,
+): ReadonlyArray<SessionEffect> => {
+  const joined: Array<SessionEffect> = [];
+  for (const effect of effects) {
+    const last = joined.at(-1);
+    if (
+      effect.kind === "send" &&
+      effect.approved === true &&
+      last?.kind === "send" &&
+      last.restart &&
+      last.threadId === effect.threadId
+    ) {
+      joined[joined.length - 1] = {
+        ...last,
+        text: `${last.text}\n\n${effect.text}`,
+        approved: true,
+      };
+    } else {
+      joined.push(effect);
+    }
+  }
+  return joined;
+};
 
 /** A bubble tried a step without an approval. For the model's next answer only, never for a log. */
 export const wantsApproval = (
