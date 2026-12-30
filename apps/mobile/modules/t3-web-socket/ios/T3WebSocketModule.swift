@@ -20,7 +20,6 @@ public final class T3WebSocketModule: Module {
   private var connections: [Int: Connection] = [:]
   private var nextId = 1
   private let lock = NSLock()
-  private var session: URLSession?
   private let delegateQueue: OperationQueue = {
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
@@ -38,17 +37,18 @@ public final class T3WebSocketModule: Module {
         self.connections[connection.id] = connection
         return connection
       }
-      let session = self.session ?? self.makeSession()
-      self.session = session
+      // A session per socket, invalid as soon as its one task ends: a socket opened after a
+      // network change must not inherit connection state from the network before it.
+      let session = self.makeSession()
       let task = protocols.isEmpty
         ? session.webSocketTask(with: url)
         : session.webSocketTask(with: url, protocols: protocols)
+      session.finishTasksAndInvalidate()
       // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
       // messages, so stay well above URLSession's 1 MiB default.
       task.maximumMessageSize = 128 * 1024 * 1024
       self.withLock { connection.task = task }
       task.resume()
-      self.receive(on: connection, task: task)
       return connection.id
     }
 
@@ -79,12 +79,14 @@ public final class T3WebSocketModule: Module {
     }
 
     OnDestroy {
-      self.session?.invalidateAndCancel()
+      for task in self.withLock({ self.connections.values.compactMap(\.task) }) {
+        task.cancel()
+      }
     }
   }
 
   private func makeSession() -> URLSession {
-    let configuration = URLSessionConfiguration.default
+    let configuration = URLSessionConfiguration.ephemeral
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
     configuration.protocolClasses = []
     return URLSession(configuration: configuration, delegate: SessionDelegate(module: self), delegateQueue: delegateQueue)
@@ -137,6 +139,9 @@ public final class T3WebSocketModule: Module {
   fileprivate func didOpen(task: URLSessionWebSocketTask) {
     guard let connection = connection(for: task) else { return }
     sendEvent("open", ["id": connection.id])
+    // Not before the upgrade: a receive that fails while connecting would cancel the task, and
+    // JavaScript drops a message that reaches it ahead of "open".
+    receive(on: connection, task: task)
   }
 
   fileprivate func didClose(task: URLSessionWebSocketTask, code: URLSessionWebSocketTask.CloseCode, reason: Data?) {

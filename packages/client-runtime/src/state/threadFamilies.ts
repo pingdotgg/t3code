@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -43,7 +44,9 @@ export function threadFamilyRead(
 ): ThreadFamilyRead {
   // A failure whose retry is in flight is pending, so callers do not restart that retry.
   if (result.waiting) return "pending";
-  if (AsyncResult.isFailure(result)) return "failed";
+  // Replacing the session can interrupt the old read before the new one starts.
+  if (AsyncResult.isFailure(result))
+    return Cause.hasInterruptsOnly(result.cause) ? "pending" : "failed";
   return AsyncResult.isSuccess(result) ? "settled" : "pending";
 }
 
