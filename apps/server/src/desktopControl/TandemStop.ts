@@ -48,7 +48,7 @@ export const make = Effect.gen(function* () {
       if (revOf(words) !== undefined) {
         const [is, newest] = counted((yield* Ref.get(versions)).get(id), words);
         // The helper sends a version again until it hears that it arrived.
-        if (is === "older") return !late && wordsAfter(text, stopped) === undefined;
+        if (is !== "newer") return !late && wordsAfter(text, stopped) === undefined;
         yield* Ref.update(versions, (now) => keep(now, id, newest));
       }
       const known = (yield* Ref.get(said)).get(id);

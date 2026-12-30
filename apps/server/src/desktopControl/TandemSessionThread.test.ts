@@ -356,7 +356,7 @@ it.effect("an old draft sent again isn't among the words before Stop", () =>
     const made = yield* onThread;
     const draft = made.utterance("u1", "open the map open the map", false);
     yield* made.pill.take(draft);
-    yield* made.says("u1", "open the map", false);
+    yield* made.session.hear({ ...said("open the map"), id: "u1" });
     yield* made.pill.take(draft);
     yield* made.session.stop;
     yield* TestClock.adjust("1 second");
