@@ -299,10 +299,12 @@ internal class KeyboardInsetHostView(context: Context) : NitroViewGroup(context)
     for (i in 0 until childCount) {
       val child = getChildAt(i)
       if (isRiding(child)) {
-        child.translationY = translation
-        // A child floating nearer the top rides the keyboard too, but covers none of the list's end.
+        // A child floating nearer the top stays where it is and covers none of the list's end.
         if (height - child.bottom < child.top) {
+          child.translationY = translation
           coveredPx = max(coveredPx, height - child.top + imeBottomPx)
+        } else {
+          child.translationY = 0f
         }
       }
     }
