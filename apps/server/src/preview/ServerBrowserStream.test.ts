@@ -16,7 +16,6 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +37,6 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { routeLayer } from "./ServerBrowserStream.ts";
-import { SessionControl } from "./SessionControl.ts";
 
 const platformLayer = NodeHttpPlatform.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -685,205 +683,130 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
   }),
 );
 
-it.effect(
-  "probes and drops unresponsive viewers without cutting off live or downloading ones",
-  () =>
-    Effect.gen(function* () {
-      const tabs = new Map<
-        string,
-        {
-          readonly control: SessionControl;
-          readonly viewers: Set<{
-            readonly id: string;
-            readonly canOperate: boolean;
-            readonly output: Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
-          }>;
-        }
-      >();
-      const tabFor = (tabId: string) => {
-        let tab = tabs.get(tabId);
-        if (!tab) {
-          tab = { control: new SessionControl("agent"), viewers: new Set() };
-          tabs.set(tabId, tab);
-        }
-        return tab;
-      };
-      const broadcastControl = (tabId: string) => {
-        const tab = tabFor(tabId);
-        for (const viewer of tab.viewers) {
-          Queue.offerUnsafe(viewer.output, {
-            _tag: "control",
-            canOperate: viewer.canOperate,
-            controller:
-              tab.control.controller === viewer.id
-                ? "you"
-                : tab.control.controller !== null
-                  ? "another-viewer"
-                  : "agent",
-            generation: tab.control.generation,
-            dialog: null,
-          });
-        }
-      };
-      const viewerOutputs = new Map<string, Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>>();
-      let nextViewer = 0;
-      const browser = ServerBrowser.ServerBrowser.of({
-        clearProfile: () => Effect.void,
-        profileReporter: Effect.succeed(() => Effect.void),
-        openDownload: () => Effect.succeedNone,
-        answerFileChooser: () => Effect.succeed(false),
-        attachViewer: (input) =>
-          Effect.gen(function* () {
-            const tab = tabFor(input.tabId);
-            const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
-            const viewer = {
-              id: `viewer-${++nextViewer}`,
-              canOperate: input.canOperate,
-              output,
-            };
-            viewerOutputs.set(viewer.id, output);
-            yield* Effect.acquireRelease(
-              Effect.sync(() => {
-                tab.viewers.add(viewer);
-              }),
-              () =>
-                Effect.promise(async () => {
-                  tab.viewers.delete(viewer);
-                  viewerOutputs.delete(viewer.id);
-                  await tab.control.disconnect(viewer.id);
-                  broadcastControl(input.tabId);
-                }),
-            );
-            broadcastControl(input.tabId);
-            return {
-              output,
-              setPaused: () => Effect.void,
-              setFrameCap: () => Effect.void,
-              input: (raw) =>
-                Effect.promise(async () => {
-                  const message = raw as { readonly type?: string } | null;
-                  if (message?.type === "takeControl") {
-                    await tab.control.take(viewer.id).catch(() => undefined);
-                    broadcastControl(input.tabId);
-                  }
-                }),
-            };
-          }),
-      });
-      const services = yield* Layer.build(
-        HttpRouter.serve(
-          routeLayer.pipe(
-            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-            Layer.provide(platformLayer),
-          ),
-          { disableListenLog: true },
-        ).pipe(
-          Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provideMerge(makeRealAuthLayer()),
-        ),
-      );
-      const server = Context.get(services, HttpServer.HttpServer);
-      const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
-      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-      const scopes = [AuthOrchestrationReadScope, AuthPreviewOperateScope];
-      const connect = (tabId: string, options: { readonly autoAck: boolean }) =>
+it.effect("drops a silent viewer when another joins and hands over its control", () =>
+  Effect.gen(function* () {
+    const attached = yield* Queue.unbounded<{
+      readonly output: Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
+      readonly inputs: Queue.Queue<unknown>;
+      readonly detached: Deferred.Deferred<void>;
+    }>();
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: () =>
         Effect.gen(function* () {
-          const { ticket } = yield* issueMediaTicket(auth, scopes);
-          const controls = yield* Queue.unbounded<string>();
-          const probes = yield* Queue.unbounded<void>();
-          const frames = yield* Queue.unbounded<number>();
-          const closed = yield* Deferred.make<void>();
-          const socket = yield* Effect.acquireRelease(
-            Effect.sync(
-              () =>
-                new WebSocket(
-                  `${origin}/api/preview-stream/ws?threadId=thread&tabId=${tabId}&wsTicket=${ticket}`,
-                ),
+          const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+          const inputs = yield* Queue.unbounded<unknown>();
+          const detached = yield* Deferred.make<void>();
+          yield* Effect.addFinalizer(() => Deferred.succeed(detached, undefined));
+          yield* Queue.offer(attached, { output, inputs, detached });
+          return {
+            output,
+            setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
+            input: (message) => Queue.offer(inputs, message).pipe(Effect.asVoid),
+          };
+        }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(makeRealAuthLayer())),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const connect = Effect.fnUntraced(function* (tabId: string, answers: boolean) {
+      const { ticket } = yield* issueMediaTicket(auth, [
+        AuthOrchestrationReadScope,
+        AuthPreviewOperateScope,
+      ]);
+      const binary = yield* Queue.unbounded<number>();
+      const controls = yield* Queue.unbounded<void>();
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${origin}/api/preview-stream/ws?threadId=thread&tabId=${tabId}&wsTicket=${ticket}`,
             ),
-            (ws) => Effect.sync(() => ws.close()),
-          );
-          socket.binaryType = "arraybuffer";
-          socket.addEventListener("message", (event) => {
-            if (typeof event.data !== "string") {
-              const bytes = new Uint8Array(event.data as ArrayBuffer);
-              if (options.autoAck) socket.send(JSON.stringify({ type: "ack" }));
-              if (bytes.byteLength === 0) Queue.offerUnsafe(probes, undefined);
-              else Queue.offerUnsafe(frames, bytes[0]!);
-              return;
-            }
-            const message = JSON.parse(event.data) as {
-              readonly type?: string;
-              readonly controller?: string;
-            };
-            if (message.type === "control" && typeof message.controller === "string") {
-              Queue.offerUnsafe(controls, message.controller);
-            }
-          });
-          socket.addEventListener("close", () => {
-            Deferred.doneUnsafe(closed, Exit.void);
-          });
-          return { socket, controls, probes, frames, closed };
-        });
-
-      // 1. An unresponsive idle controller is probed immediately on contention and dropped after 5s.
-      const silent = yield* connect("tab", { autoAck: false });
-      expect(yield* Queue.take(silent.controls)).toBe("agent");
-      silent.socket.send(JSON.stringify({ type: "takeControl" }));
-      expect(yield* Queue.take(silent.controls)).toBe("you");
-
-      const second = yield* connect("tab", { autoAck: true });
-      expect(yield* Queue.take(second.controls)).toBe("another-viewer");
-      yield* Queue.take(silent.probes);
-      yield* TestClock.adjust(Duration.seconds(5));
-      yield* Deferred.await(silent.closed);
-      expect(yield* Queue.take(second.controls)).toBe("agent");
-
-      // 2. A responsive controller answering only with `ack` stays connected past the contention deadline.
-      second.socket.send(JSON.stringify({ type: "takeControl" }));
-      expect(yield* Queue.take(second.controls)).toBe("you");
-      const secondOutput = viewerOutputs.get(tabFor("tab").control.controller!)!;
-      const third = yield* connect("tab", { autoAck: true });
-      expect(yield* Queue.take(third.controls)).toBe("another-viewer");
-      yield* Queue.take(second.probes);
-      // Offer a frame whose `onReceived` fires only after the server processes the client's `ack`s.
-      const frameAcked = yield* Deferred.make<void>();
-      yield* Queue.offer(secondOutput, {
-        _tag: "frame",
-        data: new Uint8Array([7]),
-        ack: Effect.void,
-        onReceived: () => Deferred.doneUnsafe(frameAcked, Exit.void),
+        ),
+        (socket) => Effect.sync(() => socket.close()),
+      );
+      socket.binaryType = "arraybuffer";
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") {
+          if (JSON.parse(event.data).type === "control") Queue.offerUnsafe(controls, undefined);
+          return;
+        }
+        if (answers) socket.send(JSON.stringify({ type: "ack" }));
+        Queue.offerUnsafe(binary, (event.data as ArrayBuffer).byteLength);
       });
-      yield* Deferred.await(frameAcked);
-      yield* TestClock.adjust(Duration.seconds(5));
-      expect(yield* Deferred.isDone(second.closed)).toBe(false);
-
-      // 3. While a frame is still downloading, contention keeps the normal 10s budget instead of 5s.
-      const slow = yield* connect("slow-tab", { autoAck: false });
-      expect(yield* Queue.take(slow.controls)).toBe("agent");
-      slow.socket.send(JSON.stringify({ type: "takeControl" }));
-      expect(yield* Queue.take(slow.controls)).toBe("you");
-      const slowOutput = viewerOutputs.get(tabFor("slow-tab").control.controller!)!;
-      yield* Queue.offer(slowOutput, {
+      return { ...(yield* Queue.take(attached)), binary, controls };
+    });
+    // Resolves once the server has handled every ack the viewer owes it.
+    const deliverFrame = Effect.fnUntraced(function* (
+      output: Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>,
+    ) {
+      const received = yield* Deferred.make<void>();
+      yield* Queue.offer(output, {
         _tag: "frame",
-        data: new Uint8Array([9]),
+        data: new Uint8Array([1]),
         ack: Effect.void,
+        onReceived: () => Deferred.doneUnsafe(received, Exit.void),
       });
-      expect(yield* Queue.take(slow.frames)).toBe(9);
-      const contender = yield* connect("slow-tab", { autoAck: true });
-      expect(yield* Queue.take(contender.controls)).toBe("another-viewer");
-      yield* TestClock.adjust(Duration.seconds(5));
-      expect(yield* Deferred.isDone(slow.closed)).toBe(false);
-      yield* TestClock.adjust(Duration.seconds(5));
-      yield* Deferred.await(slow.closed);
-      expect(yield* Queue.take(contender.controls)).toBe("agent");
+      yield* Deferred.await(received);
+    });
 
-      // 4. With no contention, an idle unresponsive viewer is probed at 20s and dropped at +10s.
-      const idle = yield* connect("idle-tab", { autoAck: false });
-      expect(yield* Queue.take(idle.controls)).toBe("agent");
-      yield* TestClock.adjust(Duration.seconds(20));
-      yield* Queue.take(idle.probes);
-      expect(yield* Deferred.isDone(idle.closed)).toBe(false);
-      yield* TestClock.adjust(Duration.seconds(10));
-      yield* Deferred.await(idle.closed);
-    }),
+    const control = (controller: "you" | "unclaimed"): ServerBrowser.ServerBrowserViewerOutput => ({
+      _tag: "control",
+      canOperate: true,
+      controller,
+      generation: 1,
+      dialog: null,
+    });
+
+    const silent = yield* connect("tab", false);
+    yield* Queue.offer(silent.output, control("you"));
+    yield* Queue.take(silent.controls);
+    const rejoined = yield* connect("tab", true);
+    expect(yield* Queue.take(silent.binary)).toBe(0);
+    yield* TestClock.adjust("5 seconds");
+    yield* Deferred.await(silent.detached);
+    yield* Queue.offer(rejoined.output, control("unclaimed"));
+    expect(yield* Queue.take(rejoined.inputs)).toEqual({ type: "takeControl" });
+    yield* Queue.take(rejoined.controls);
+
+    yield* Queue.offer(rejoined.output, control("you"));
+    yield* Queue.take(rejoined.controls);
+    yield* connect("tab", true);
+    expect(yield* Queue.take(rejoined.binary)).toBe(0);
+    yield* deliverFrame(rejoined.output);
+    yield* TestClock.adjust("10 seconds");
+    yield* deliverFrame(rejoined.output);
+
+    // A viewer still downloading a frame cannot answer yet, so it gets longer.
+    const downloading = yield* connect("slow-tab", false);
+    yield* Queue.offer(downloading.output, control("you"));
+    yield* Queue.take(downloading.controls);
+    yield* Queue.offer(downloading.output, {
+      _tag: "frame",
+      data: new Uint8Array([1]),
+      ack: Effect.void,
+    });
+    expect(yield* Queue.take(downloading.binary)).toBe(0);
+    expect(yield* Queue.take(downloading.binary)).toBe(1);
+    const waiting = yield* connect("slow-tab", true);
+    yield* deliverFrame(waiting.output);
+    yield* TestClock.adjust("5 seconds");
+    yield* deliverFrame(waiting.output);
+    expect(yield* Deferred.isDone(downloading.detached)).toBe(false);
+    yield* TestClock.adjust("5 seconds");
+    yield* Deferred.await(downloading.detached);
+  }),
 );

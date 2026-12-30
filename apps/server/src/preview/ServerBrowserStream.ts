@@ -6,7 +6,6 @@ import {
   PreviewStreamHostSetup,
 } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -39,9 +38,10 @@ const textDecoder = new TextDecoder();
 
 const MAX_FRAME_WIDTH = 7680;
 const MAX_FRAME_HEIGHT = 4320;
-const VIEWER_LIVENESS_INTERVAL_MS = 20_000;
-const VIEWER_LIVENESS_TIMEOUT_MS = 10_000;
-const CONTENTION_LIVENESS_TIMEOUT_MS = 5_000;
+const KEEPALIVE_AFTER_MS = 20_000;
+const PROBE_ANSWER_TIMEOUT_MS = 5_000;
+// The ack of a frame already on the wire arrives only after the whole image.
+const FRAME_ANSWER_TIMEOUT_MS = 10_000;
 const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
 
 const intValue = (raw: unknown, fallback: number, max: number) => {
@@ -84,10 +84,13 @@ const parseMessage = (chunk: Uint8Array | string): unknown => {
   }
 };
 
+/** Asks a viewer to prove it is connected; the callback runs if it stays silent and is dropped. */
+type Challenges = Queue.Queue<() => void>;
+
 // Request middleware owns tracing, including long-lived WebSocket sessions.
 const makeHandler = Effect.fnUntraced(function* (
   browser: ServerBrowser.ServerBrowser["Service"],
-  activeOperators: Map<string, Set<() => void>>,
+  operators: Map<string, Set<Challenges>>,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
@@ -117,32 +120,8 @@ const makeHandler = Effect.fnUntraced(function* (
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
   const sessions = yield* SessionStore.SessionStore;
-  const tabKey = `${threadId}\0${tabId}`;
-  const probeSignal = yield* Queue.dropping<void>(1);
-  const probeNow = () => {
-    Queue.offerUnsafe(probeSignal, undefined);
-  };
   const stream = Effect.scoped(
     Effect.gen(function* () {
-      if (canOperate) {
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            let peers = activeOperators.get(tabKey);
-            if (!peers) {
-              peers = new Set();
-              activeOperators.set(tabKey, peers);
-            }
-            peers.add(probeNow);
-          }),
-          () =>
-            Effect.sync(() => {
-              const peers = activeOperators.get(tabKey);
-              if (!peers) return;
-              peers.delete(probeNow);
-              if (peers.size === 0) activeOperators.delete(tabKey);
-            }),
-        );
-      }
       const attached = yield* browser
         .attachViewer({
           threadId,
@@ -166,21 +145,14 @@ const makeHandler = Effect.fnUntraced(function* (
             },
           }),
         );
-      // Another operating viewer on this tab may be a dead half-open socket; verify it now.
-      if (attached._tag === "attached" && canOperate) {
-        const peers = activeOperators.get(tabKey);
-        if (peers) {
-          for (const peer of peers) {
-            if (peer !== probeNow) peer();
-          }
-        }
-      }
       const incoming = NodeHttpServerRequest.toIncomingMessage(request);
       // JPEGs are already compressed. Disabling deflate also keeps all
       // pending writes in the socket buffer we bound below, not a zlib queue.
       delete incoming.headers["sec-websocket-extensions"];
       const transport = incoming.socket;
       const socket = yield* request.upgrade;
+      // A viewer that vanished without closing would keep agents out of the tab.
+      transport.setKeepAlive(true, KEEPALIVE_AFTER_MS);
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
       // A refused upgrade reads as an auth failure to ticket clients, so a
@@ -217,8 +189,9 @@ const makeHandler = Effect.fnUntraced(function* (
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
       let pending: Frame | null = null;
-      let lastHeardAt = yield* Clock.currentTimeMillis;
-      let probeDeadline: number | null = null;
+      let messagesReceived = 0;
+      let controls = false;
+      let claimsControl = false;
       // Each unacked frame, with Chromium's ack unless it has been released.
       const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
@@ -236,21 +209,6 @@ const makeHandler = Effect.fnUntraced(function* (
           return writer.writeAll(messages);
         });
       const write = (data: Uint8Array | string) => writeAll([data]);
-      const startProbe = Effect.fnUntraced(function* (now: number, contention: boolean) {
-        const idle = window.idle();
-        // Keep the normal timeout while a frame is still downloading so slow links aren't cut short.
-        const timeoutMs =
-          contention && idle ? CONTENTION_LIVENESS_TIMEOUT_MS : VIEWER_LIVENESS_TIMEOUT_MS;
-        const deadline = now + timeoutMs;
-        const needsSend = probeDeadline === null;
-        probeDeadline = probeDeadline === null ? deadline : Math.min(probeDeadline, deadline);
-        if (!needsSend || !idle) return;
-        window.sent(now, true);
-        // Fork synchronously so the probe enters the socket in order without blocking deadline checks on drain.
-        yield* Effect.forkScoped(write(LATENCY_PROBE).pipe(Effect.ignore), {
-          startImmediately: true,
-        });
-      });
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
       // Frames are frequent and share the session span.
@@ -297,7 +255,15 @@ const makeHandler = Effect.fnUntraced(function* (
             case "pointer":
             case "probe": {
               const { _tag: type, ...data } = output;
-              return write(JSON.stringify({ type, ...data }));
+              const sent = write(JSON.stringify({ type, ...data }));
+              if (output._tag !== "control") return sent;
+              controls = output.controller === "you";
+              if (!claimsControl) return sent;
+              claimsControl = false;
+              // The dropped viewer kept this one from getting control when it attached.
+              return output.controller === "unclaimed"
+                ? Effect.andThen(sent, Effect.forkScoped(viewer.input({ type: "takeControl" })))
+                : sent;
             }
             case "gone":
               return gone.pipe(Effect.andThen(Effect.interrupt));
@@ -310,9 +276,7 @@ const makeHandler = Effect.fnUntraced(function* (
       );
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
-        const now = yield* Clock.currentTimeMillis;
-        lastHeardAt = now;
-        probeDeadline = null;
+        messagesReceived += 1;
         const message = parseMessage(chunk);
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
@@ -337,6 +301,7 @@ const makeHandler = Effect.fnUntraced(function* (
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
+        const now = yield* Clock.currentTimeMillis;
         const received = window.acked(now) === "frame" ? held.shift() : undefined;
         received?.frame.onReceived?.();
         const next = !streamPaused && window.canSend(now) ? pending : null;
@@ -350,42 +315,47 @@ const makeHandler = Effect.fnUntraced(function* (
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
       );
-      // Every viewer replies to an empty binary frame with `ack`, so silence detects half-open links.
-      const checkLiveness = Effect.gen(function* () {
-        for (;;) {
-          const now = yield* Clock.currentTimeMillis;
-          if (probeDeadline !== null) {
-            const remaining = probeDeadline - now;
-            if (remaining <= 0) {
-              return yield* Effect.sync(() => transport.destroy()).pipe(
-                Effect.as(HttpServerResponse.empty()),
-              );
+      const challenges = yield* Queue.sliding<() => void>(1);
+      if (canOperate) {
+        const tabKey = `${threadId}\0${tabId}`;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const peers = operators.get(tabKey) ?? new Set<Challenges>();
+            for (const peer of peers) {
+              Queue.offerUnsafe(peer, () => {
+                claimsControl = true;
+              });
             }
-            const woken = yield* Queue.take(probeSignal).pipe(
-              Effect.as(true),
-              Effect.timeoutOption(Duration.millis(remaining)),
-            );
-            if (Option.isSome(woken)) {
-              yield* startProbe(yield* Clock.currentTimeMillis, true);
-            }
-            continue;
-          }
-          const waitMs = VIEWER_LIVENESS_INTERVAL_MS - (now - lastHeardAt);
-          if (waitMs <= 0) {
-            yield* startProbe(now, false);
-            continue;
-          }
-          const woken = yield* Queue.take(probeSignal).pipe(
-            Effect.as(true),
-            Effect.timeoutOption(Duration.millis(waitMs)),
-          );
-          if (Option.isSome(woken)) {
-            yield* startProbe(yield* Clock.currentTimeMillis, true);
-          }
+            operators.set(tabKey, peers.add(challenges));
+          }),
+          () =>
+            Effect.sync(() => {
+              const peers = operators.get(tabKey);
+              peers?.delete(challenges);
+              if (peers?.size === 0) operators.delete(tabKey);
+            }),
+        );
+      }
+      // A link that dropped without closing would hold control forever. It matters only once
+      // another viewer wants in, so an uncontested viewer is left to TCP keepalive.
+      const answerChallenge = Effect.gen(function* () {
+        const onDropped = yield* Queue.take(challenges);
+        if (!controls) return;
+        const before = messagesReceived;
+        const probing = window.idle();
+        if (probing) {
+          window.sent(yield* Clock.currentTimeMillis, true);
+          // Forked: a dead link's full buffer must not hold up the timeout.
+          yield* Effect.forkScoped(write(LATENCY_PROBE), { startImmediately: true });
         }
+        yield* Effect.sleep(probing ? PROBE_ANSWER_TIMEOUT_MS : FRAME_ANSWER_TIMEOUT_MS);
+        if (messagesReceived !== before) return;
+        const newest = yield* Queue.poll(challenges);
+        Option.getOrElse(newest, () => onDropped)();
+        return yield* disconnectSlowViewer;
       });
       return yield* Effect.raceFirst(
-        checkLiveness,
+        Effect.forever(answerChallenge),
         Effect.raceFirst(Effect.forever(sendOutput), Effect.forever(receiveInput)),
       ).pipe(Effect.onInterrupt(() => Effect.sync(() => transport.destroy())));
     }),
@@ -511,8 +481,8 @@ export const routeLayer = HttpRouter.use((router) =>
     const platform = yield* Effect.context<
       HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
     >();
-    const activeOperators = new Map<string, Set<() => void>>();
-    const handler = makeHandler(browser, activeOperators).pipe(Effect.provideContext(platform));
+    const operators = new Map<string, Set<Challenges>>();
+    const handler = makeHandler(browser, operators).pipe(Effect.provideContext(platform));
     yield* router.add("GET", `${PREVIEW_STREAM_ROUTE_PREFIX}/*`, handler);
     yield* router.add("POST", `${PREVIEW_STREAM_ROUTE_PREFIX}/upload`, handler);
   }),
