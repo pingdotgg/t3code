@@ -1390,7 +1390,11 @@ export function foreignUsageLimitSources(
                 other.workspaceId === account.workspaceId,
             )
             .map((other) => other.usageLimits)
-            .reduce(newer, account.usageLimits);
+            .reduce((best, next) => {
+              const usable = limitsNotice(next) === null;
+              if (usable !== (limitsNotice(best) === null)) return usable ? next : best;
+              return newer(best, next);
+            }, account.usageLimits);
           return { ...account, usageLimits };
         }),
       },
@@ -1420,33 +1424,24 @@ export function collectPooledUsageLimits(
   );
   if (!others) return report;
   const logins = new Map<string, AccountReport>([
-    ...providers.map((provider) => [provider.instanceId, nativeReport(provider)] as const),
+    ...providers
+      .filter((provider) => provider.enabled)
+      .map((provider) => [provider.instanceId, nativeReport(provider)] as const),
     ...[...own, ...foreign].flatMap((source) =>
       source.accounts.map((account) => [`${source.id}:${account.id}`, account] as const),
     ),
   ]);
-  const shown = (report?.accounts ?? []).flatMap((row) => logins.get(row.id) ?? []);
-  const resolveKey = accountKeyResolver(foreign.flatMap((source) => source.accounts));
-  const added = new Set<string>();
+  const resolveKey = accountKeyResolver(logins.values());
+  const rowKey = (row: UsageLimitsReport["accounts"][number]) =>
+    resolveKey(logins.get(row.id)!) ?? row.id;
+  const shown = new Set(report?.accounts.map(rowKey));
   const unread = (row: UsageLimitsReport["accounts"][number]) => limitsNotice(row.limits) !== null;
   const rows = [...others.accounts]
     .sort((left, right) => Number(unread(left)) - Number(unread(right)))
     .filter((row) => {
-      const login = logins.get(row.id)!;
-      const name = accountKey(login.driver, login.email, login.usageLimits);
-      const key = resolveKey(login) ?? row.id;
-      if (
-        added.has(key) ||
-        shown.some(
-          (mine) =>
-            name !== null &&
-            name === accountKey(mine.driver, mine.email, mine.usageLimits) &&
-            (!mine.workspaceId || !login.workspaceId || mine.workspaceId === login.workspaceId),
-        )
-      ) {
-        return false;
-      }
-      added.add(key);
+      const key = rowKey(row);
+      if (shown.has(key)) return false;
+      shown.add(key);
       return true;
     });
   if (rows.length === 0) return report;
