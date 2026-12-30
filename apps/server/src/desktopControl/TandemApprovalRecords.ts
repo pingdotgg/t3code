@@ -50,7 +50,7 @@ export const ask = (records: Records, bubbleId: string, step: Step, newId: strin
 };
 
 /** The one the user is asked about now: the oldest, so a yes never reaches past what was shown. */
-export const asking = (records: Records) =>
+const asking = (records: Records) =>
   records.find((record) => isPending(record) && record.held?.via !== "instruction");
 
 /** What clients see: the question that is open, or else what was last approved. */
