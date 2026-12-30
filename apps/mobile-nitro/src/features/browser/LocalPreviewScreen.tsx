@@ -137,6 +137,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
                   icon="arrow.up.left.and.arrow.down.right"
                   ink={ink}
                   scheme={scheme}
+                  accessibilityTitle={m(msg("Maximize page"))}
                   onPress={() => inspector.onMaximize(current)}
                 />
               ),

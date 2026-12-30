@@ -2,15 +2,18 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { useThreadServerBrowserTabs } from "../../state/preview.ts";
 import { environmentSession } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { browserTabTitle } from "./browserTabs.ts";
 import { PreviewStream } from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
@@ -77,6 +80,7 @@ function FloatingBrowserPlayer(props: {
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("top", "right");
   const prepared = useAtomValue(
@@ -104,7 +108,11 @@ function FloatingBrowserPlayer(props: {
         cornerRadius: 16,
       }}
     >
-      <Pressable onPress={props.onOpen} layout={{ flex: 1 }}>
+      <Pressable
+        onPress={props.onOpen}
+        accessibilityTitle={m(msg`Open browser, ${{ title: browserTabTitle(props.tab, m) }}`)}
+        layout={{ flex: 1 }}
+      >
         <View layout={{ flex: 1 }} isUserInteractionEnabled={false}>
           <PreviewStream
             environmentId={props.environmentId}
@@ -126,6 +134,7 @@ function FloatingBrowserPlayer(props: {
       </Pressable>
       <Pressable
         onPress={props.onClose}
+        accessibilityTitle={m(msg("Close floating preview"))}
         layout={{
           position: "absolute",
           top: 6,

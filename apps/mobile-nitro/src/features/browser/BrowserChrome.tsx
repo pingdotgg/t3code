@@ -16,6 +16,12 @@ import { useTheme } from "../../ui/theme.ts";
 const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
 const ROUND_BUTTON = 40;
+const RELOAD_BUTTON_LAYOUT = {
+  width: 36,
+  height: FIELD_HEIGHT,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
 
 export type BrowserBarProps = {
   readonly url: string;
@@ -74,9 +80,21 @@ function BrowserBar(
       }}
       style={{ background: props.surface }}
     >
-      <RoundButton icon="xmark" ink={ink} scheme={scheme} onPress={props.onClose} />
+      <RoundButton
+        icon="xmark"
+        ink={ink}
+        scheme={scheme}
+        accessibilityTitle={m(msg("Close browser"))}
+        onPress={props.onClose}
+      />
       {props.canGoBack ? (
-        <RoundButton icon="chevron.left" ink={ink} scheme={scheme} onPress={props.onBack} />
+        <RoundButton
+          icon="chevron.left"
+          ink={ink}
+          scheme={scheme}
+          accessibilityTitle={m(msg({ context: "browser history" })`Back`)}
+          onPress={props.onBack}
+        />
       ) : null}
       <LiquidGlassView
         interactive
@@ -126,37 +144,44 @@ function BrowserBar(
             {hostOf(props.url) || m(msg("Enter a URL"))}
           </Text>
         )}
-        <Pressable
-          onPress={() => {
-            if (props.editable) props.onReload();
-          }}
-          layout={{
-            width: 36,
-            height: FIELD_HEIGHT,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon
-            name="arrow.clockwise"
-            size={16}
-            color={themeColorWithAlpha(ink, props.editable ? 0.85 : 0.35)}
-          />
-        </Pressable>
+        {props.editable ? (
+          <Pressable
+            onPress={props.onReload}
+            accessibilityTitle={m(msg("Reload page"))}
+            layout={RELOAD_BUTTON_LAYOUT}
+          >
+            <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.85)} />
+          </Pressable>
+        ) : (
+          <View isUserInteractionEnabled={false} layout={RELOAD_BUTTON_LAYOUT}>
+            <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.35)} />
+          </View>
+        )}
       </LiquidGlassView>
       {props.trailing}
     </View>
   );
 }
 
-/** A round glass control in the bar, such as close, back, tabs or the tab's menu. */
-export function RoundButton(props: {
+type RoundButtonBaseProps = {
   readonly icon: string;
   readonly ink: string;
   readonly scheme: "light" | "dark";
-  readonly onPress?: () => void;
   readonly children?: ReactNode;
-}) {
+};
+
+type RoundButtonProps =
+  | (RoundButtonBaseProps & {
+      readonly onPress?: () => void;
+      readonly accessibilityTitle: string;
+    })
+  | (RoundButtonBaseProps & {
+      readonly onPress?: undefined;
+      readonly accessibilityTitle?: undefined;
+    });
+
+/** A round glass control in the bar, such as close, back, tabs or the tab's menu. */
+export function RoundButton(props: RoundButtonProps) {
   const content = (
     <LiquidGlassView
       interactive
@@ -182,7 +207,13 @@ export function RoundButton(props: {
       {props.children}
     </LiquidGlassView>
   );
-  return props.onPress ? <Pressable onPress={props.onPress}>{content}</Pressable> : content;
+  return props.onPress ? (
+    <Pressable onPress={props.onPress} accessibilityTitle={props.accessibilityTitle}>
+      {content}
+    </Pressable>
+  ) : (
+    content
+  );
 }
 
 /** The ink a control on `surface` draws with. */

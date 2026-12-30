@@ -115,6 +115,7 @@ export function BrowserPreviewScreen(props?: {
                 icon="arrow.up.left.and.arrow.down.right"
                 ink={ink}
                 scheme={scheme}
+                accessibilityTitle={m(msg("Maximize page"))}
                 onPress={() => inspector.onMaximize(tabId)}
               />
             ) : null}
@@ -123,6 +124,11 @@ export function BrowserPreviewScreen(props?: {
                 icon={pictureInPicture.active ? "pip.exit" : "pip.enter"}
                 ink={ink}
                 scheme={scheme}
+                accessibilityTitle={
+                  pictureInPicture.active
+                    ? m(msg("Exit picture in picture"))
+                    : m(msg("Picture in picture"))
+                }
                 onPress={() => streamRef.current?.togglePictureInPicture()}
               />
             ) : null}
