@@ -392,8 +392,8 @@ function resultOfRun(
       item.status === "completed" &&
       !item.streaming &&
       item.delivery !== "async" &&
-      item.phase !== "commentary" &&
-      (item.phase === "final_answer" || !isShortInterimNarration(item.text.trim()))
+      (item.phase === "final_answer" ||
+        (item.phase === undefined && !isShortInterimNarration(item.text.trim())))
     ) {
       segment.push(item);
     }

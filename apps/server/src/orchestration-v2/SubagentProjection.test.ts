@@ -445,6 +445,8 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   const steer = message("steer", "Did the tests pass?", 4, "user").turnItem;
   if (steer.type !== "user_message") assert.fail("Expected a user steer");
   const followup = message("followup", "TESTS_PASSED", 5);
+  const partial = message("partial", "The review found", 1).turnItem;
+  if (partial.type !== "assistant_message") assert.fail("Expected a partial reply");
   const longReport = "Review findings.".repeat(2_048);
   for (const [text, phase, note, keepBoth = false] of [
     ["不批准", undefined, "Let me check the tests."],
@@ -460,7 +462,13 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
       {
         ...projection,
         messages: [first.message, update.message, followup.message],
-        turnItems: [followup.turnItem, { ...steer, inputIntent: "steer" }, update.turnItem, reply],
+        turnItems: [
+          followup.turnItem,
+          { ...steer, inputIntent: "steer" },
+          update.turnItem,
+          reply,
+          { ...partial, phase: "partial_answer" },
+        ],
       },
       run,
     );
