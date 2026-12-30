@@ -1,7 +1,7 @@
 /**
  * DesktopManagedPolicy - the administrator's managed policy as the desktop app reads it, at most
  * once: every desktop check needs the same answer. Only an unavailable registry reader is not an
- * answer, so the next check reads again.
+ * answer: the checks during startup share it, and later ones read again.
  *
  * @module DesktopManagedPolicy
  */
@@ -18,7 +18,9 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Electron from "electron";
@@ -60,16 +62,16 @@ export const layer = Layer.effect(
   DesktopManagedPolicy,
   Effect.gen(function* () {
     const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
-    const [cached, forget] = yield* Effect.cachedInvalidateWithTTL(
+    const read = yield* Effect.cachedWithTTL(
       readManagedPolicy(platform).pipe(
         Effect.provideContext(
           yield* Effect.context<Effect.Services<ReturnType<typeof readManagedPolicy>>>(),
         ),
       ),
-      Duration.infinity,
-    );
-    const read = cached.pipe(
-      Effect.tapError((error) => (isRegistryReaderUnavailable(error) ? forget : Effect.void)),
+      (exit) =>
+        Option.exists(Exit.findErrorOption(exit), isRegistryReaderUnavailable)
+          ? Duration.seconds(1)
+          : Duration.infinity,
     );
     return DesktopManagedPolicy.of({ read });
   }),

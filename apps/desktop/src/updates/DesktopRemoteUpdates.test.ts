@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -17,6 +18,7 @@ import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRemoteUpdates from "./DesktopRemoteUpdates.ts";
+import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { makeHarness } from "./updatesTestHarness.ts";
 
@@ -189,6 +191,43 @@ describe("DesktopRemoteUpdates", () => {
         ),
       );
     },
+  );
+
+  it.effect("accepts requests once a policy that could not be read turns out absent", () =>
+    Effect.gen(function* () {
+      const readable = yield* Deferred.make<void>();
+      const message = "The policy cannot be read yet.";
+      const harness = makeHarness({
+        policy: {
+          mode: "off",
+          feedUrl: undefined,
+          allowNightly: false,
+          message,
+          recovered: Deferred.await(readable).pipe(
+            Effect.as(DesktopUpdatePolicy.unmanagedUpdatePolicy),
+          ),
+        },
+      });
+
+      yield* runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+        Effect.gen(function* () {
+          // The backend reads this once, when it starts.
+          const desktop = yield* DesktopState.DesktopState;
+          assert.isTrue(yield* Ref.get(desktop.canInstallUpdates));
+          yield* Queue.offer(requests, request("early"));
+          const refused = yield* takeTerminalReport;
+          assert.equal(refused.outcome, "failed");
+          assert.equal(refused.reason, message);
+          assert.equal(harness.checkCount(), 0);
+
+          yield* Deferred.succeed(readable, undefined);
+          yield* settle;
+          yield* Queue.offer(requests, request("later"));
+          yield* settle;
+          assert.equal(harness.checkCount(), 1);
+        }),
+      );
+    }),
   );
 
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {

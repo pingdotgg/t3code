@@ -388,7 +388,7 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
     WindowsRegistry,
     Effect.gen(function* () {
       const architecture = yield* HostProcess.Architecture;
-      const [cachedApi, forgetApi] = yield* Effect.cachedInvalidateWithTTL(
+      const loadApi = yield* Effect.cachedWithTTL(
         Effect.tryPromise({
           try: async () => {
             // HKEY_LOCAL_MACHINE, key handles, and the null pointers below are 64-bit.
@@ -442,9 +442,8 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
           },
           catch: (cause) => new WindowsRegistryError({ cause }),
         }),
-        Duration.infinity,
+        (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
       );
-      const loadApi = cachedApi.pipe(Effect.tapError(() => forgetApi));
 
       const readKey = (api: Effect.Success<typeof loadApi>, subkey: string) => {
         const handle = Buffer.alloc(8);

@@ -53,8 +53,9 @@ function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): Updat
 
 const { logInfo, logError } = DesktopObservability.makeComponentLogger("desktop-update-policy");
 
-// Outlasts an installer that is still writing files, without polling a broken install forever.
-const READER_RETRY = Schedule.spaced("5 seconds").pipe(Schedule.upTo({ duration: "10 minutes" }));
+// Outlasts an installer that is still writing files (17 minutes in all) in few attempts, so a
+// broken install costs little.
+const READER_RETRY = Schedule.exponential("1 second").pipe(Schedule.upTo({ times: 10 }));
 
 const resolve = (
   read: DesktopManagedPolicy.DesktopManagedPolicy["Service"]["read"],

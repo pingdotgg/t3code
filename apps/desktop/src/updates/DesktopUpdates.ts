@@ -477,7 +477,7 @@ export const make = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   let policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = () => config.mockUpdates && policy.message === null;
+  const mockUpdates = (under = policy) => config.mockUpdates && under.message === null;
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -574,10 +574,10 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     ));
 
-  const resolveDisabledReason = Effect.sync(() => {
-    return Option.fromNullishOr(
+  const disabledReasonUnder = (under: DesktopUpdatePolicy.UpdatePolicy) =>
+    Option.fromNullishOr(
       getAutoUpdateDisabledReason({
-        policy,
+        policy: under,
         isDevelopment: environment.isDevelopment,
         isPackaged: environment.isPackaged,
         platform: environment.platform,
@@ -585,10 +585,10 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates() || policy.feedUrl !== undefined,
+          Option.isSome(appUpdateYmlConfig) || mockUpdates(under) || under.feedUrl !== undefined,
       }),
     );
-  });
+  const resolveDisabledReason = Effect.sync(() => disabledReasonUnder(policy));
 
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
@@ -1671,7 +1671,12 @@ export const make = Effect.gen(function* () {
     const settings = yield* desktopSettings.get;
     const disabledReason = yield* resolveDisabledReason;
     // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-    yield* Ref.set(desktopState.canInstallUpdates, !manualInstall && Option.isNone(disabledReason));
+    // A backend keeps the value it started with, so a policy that may still turn out absent counts
+    // as absent here; until it is read, the disabled state refuses what a client requests.
+    const installable = disabledReasonUnder(
+      policy.recovered === undefined ? policy : DesktopUpdatePolicy.unmanagedUpdatePolicy,
+    );
+    yield* Ref.set(desktopState.canInstallUpdates, !manualInstall && Option.isNone(installable));
     yield* setState(
       yield* baseUpdateState(
         settings.updateChannel,
