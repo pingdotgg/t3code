@@ -149,7 +149,7 @@ function gitHubProviderFailure(
       return GitHubRequestPolicy.isForbiddenResponse(error)
         ? {
             reason: "forbidden",
-            accessHint: `The credential T3 Code used for ${error.host} may be missing a permission, such as read access to pull requests. ${error.message}`,
+            accessHint: `The credential T3 Code used for ${error.host} may be missing a permission, such as read access to pull requests.`,
           }
         : { reason: "failed" };
     case "GitHubApiNotFoundError":
