@@ -3,6 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -79,16 +80,14 @@ export const make = Effect.gen(function* () {
   const textGenerators = yield* TextGenerators.TextGenerators;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
-    input: Pick<
-      BranchNameGenerationInput,
-      "modelSelection" | "projectId" | "threadProviderInstanceId" | "responseTimeout"
-    >,
+    selection: ModelSelection,
+    projectId: ProjectId | null | undefined,
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    naming?: Pick<BranchNameGenerationInput, "threadProviderInstanceId" | "responseTimeout">,
   ) {
-    let selection = input.modelSelection;
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
@@ -147,12 +146,8 @@ export const make = Effect.gen(function* () {
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(
-                settings,
-                input.projectId ?? null,
-                instanceId,
-              ) &&
-              (preflight || instanceId === input.threadProviderInstanceId) &&
+              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
+              (preflight || instanceId === naming?.threadProviderInstanceId) &&
               provider.installed &&
               provider.auth.status !== "unauthenticated" &&
               provider.status !== "error" &&
@@ -191,12 +186,13 @@ export const make = Effect.gen(function* () {
     }
     const result = yield* Effect.result(run(selection));
     if (result._tag === "Success") return result.success;
-    if (!result.failure.usageLimit || !input.threadProviderInstanceId) return yield* result.failure;
+    if (!result.failure.usageLimit || !naming?.threadProviderInstanceId)
+      return yield* result.failure;
     const other = yield* fallback(selection, false);
     if (!other) return yield* result.failure;
     // Only the extra attempt has a wall-clock cap. The primary may exclude cold startup.
     const remaining =
-      Duration.toMillis(Duration.fromInputUnsafe(input.responseTimeout ?? "45 seconds")) -
+      Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout ?? "45 seconds")) -
       (DateTime.toEpochMillis(yield* DateTime.now) - now);
     if (remaining <= 0) return yield* result.failure;
     const backup = run(other);
@@ -208,13 +204,19 @@ export const make = Effect.gen(function* () {
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
-      return generate("generateCommitMessage", input, (service, modelSelection) =>
-        service.generateCommitMessage({ ...input, modelSelection }),
+      return generate(
+        "generateCommitMessage",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generateCommitMessage({ ...input, modelSelection }),
       );
     }),
     generatePrContent: Effect.fn("TextGeneration.generatePrContent")(function (input) {
-      return generate("generatePrContent", input, (service, modelSelection) =>
-        service.generatePrContent({ ...input, modelSelection }),
+      return generate(
+        "generatePrContent",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
@@ -228,22 +230,34 @@ export const make = Effect.gen(function* () {
         }),
         Effect.andThen(Effect.never),
       );
-      return yield* generate("generateBranchName", input, (service, modelSelection) =>
-        Deferred.succeed(admitted, undefined).pipe(
-          Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
-        ),
+      return yield* generate(
+        "generateBranchName",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+          ),
+        input,
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
-      return generate("generateReviewGuide", input, (service, modelSelection) =>
-        service.generateReviewGuide({ ...input, modelSelection }),
+      return generate(
+        "generateReviewGuide",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
       );
     }),
     generateTranscriptionPostProcessing: Effect.fn(
       "TextGeneration.generateTranscriptionPostProcessing",
     )(function (input) {
-      return generate("generateTranscriptionPostProcessing", input, (service, modelSelection) =>
-        service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+      return generate(
+        "generateTranscriptionPostProcessing",
+        input.modelSelection,
+        null,
+        (service, modelSelection) =>
+          service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
@@ -255,15 +269,20 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      return yield* generate("generateThreadTitle", input, (textGeneration, modelSelection) =>
-        Effect.gen(function* () {
-          const linkedContext = input.linkedContext ?? (yield* linked);
-          return yield* textGeneration.generateThreadTitle({
-            ...input,
-            linkedContext,
-            modelSelection,
-          });
-        }),
+      return yield* generate(
+        "generateThreadTitle",
+        input.modelSelection,
+        input.projectId,
+        (textGeneration, modelSelection) =>
+          Effect.gen(function* () {
+            const linkedContext = input.linkedContext ?? (yield* linked);
+            return yield* textGeneration.generateThreadTitle({
+              ...input,
+              linkedContext,
+              modelSelection,
+            });
+          }),
+        input,
       );
     }),
   });
