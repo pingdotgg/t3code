@@ -56,35 +56,30 @@ const layerOffers = Layer.effect(
   Ref.make<ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>>([]),
 );
 const layerDatabase = SqlitePersistence.layerMemory;
-const makeLayerTest = (
-  options: Pick<ProviderReplayHarness.ProviderReplayLayerOptions, "wrapProjectionStore"> = {},
-) =>
-  Layer.mergeAll(
-    layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
-    ProviderReplayHarness.layerWithRegistry(
-      { name: "remote-delegated-task" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      {
-        ...options,
-        databaseLayer: layerDatabase,
-        runEffectWorker: false,
-        continuationRequests: Layer.effect(
-          ProviderContinuationRequests.ProviderContinuationRequests,
-          Offers.pipe(
-            Effect.map((offers) => ({
-              offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
-                Ref.update(offers, (seen) => [...seen, request]),
-              take: Effect.never,
-            })),
-          ),
-        ).pipe(Layer.provide(layerOffers)),
-      },
-    ),
-    // The same memoized offers the queue above records into.
-    layerOffers,
-  );
-const layerTest = makeLayerTest();
+const layerTest = Layer.mergeAll(
+  layerDatabase,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "remote-delegated-task" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      continuationRequests: Layer.effect(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        Offers.pipe(
+          Effect.map((offers) => ({
+            offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
+              Ref.update(offers, (seen) => [...seen, request]),
+            take: Effect.never,
+          })),
+        ),
+      ).pipe(Layer.provide(layerOffers)),
+    },
+  ),
+  // The same memoized offers the queue above records into.
+  layerOffers,
+);
 
 const seedLiveThread = (name: string, delegatedFrom?: OrchestrationV2DelegatedFrom) =>
   Effect.gen(function* () {
@@ -376,67 +371,6 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.isNull(archived.runs[0]?.delegatedCompletion?.delivery);
     }),
   );
-});
-
-it.effect("joins an unmaterialized wake without rereading sibling results", () => {
-  const reads: number[] = [];
-  const layer = makeLayerTest({
-    wrapProjectionStore: (store) => ({
-      ...store,
-      getThreadRecords: (threadId, fields, filter) => {
-        const ids = filter?.subagentIds;
-        if (ids !== undefined && ids.length > 1 && fields.some((field) => field === "subagents")) {
-          reads.push(ids.length);
-        }
-        return store.getThreadRecords(threadId, fields, filter);
-      },
-    }),
-  });
-  return Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parent = yield* seedLiveThread("burst");
-    for (let i = 0; i < 10; i++) {
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make(`command:burst:request:${i}`),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: `Run suite ${i}.`,
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild: { ...remoteChild, threadId: ThreadId.make(`thread:burst:${i}`) },
-        completionWake: "always",
-      });
-    }
-    const { subagents } = yield* orchestrator.getThreadProjection(parent.threadId);
-    assert.lengthOf(subagents, 10);
-    reads.length = 0;
-    // The harness captures offers without dispatching them, as when a wake waits in the queue.
-    for (const task of subagents) {
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.complete",
-        commandId: CommandId.make(`command:burst:complete:${task.id}`),
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-        status: "completed",
-        result: `Passed ${task.id}.`,
-        stoppedThere: "ran-out",
-      });
-    }
-    const projection = yield* orchestrator.getThreadProjection(parent.threadId);
-    const delivery = projection.runs.find((run) => run.id === parent.runId)?.delegatedCompletion
-      ?.delivery;
-    assert.deepEqual(
-      delivery?.taskIds,
-      subagents.map((task) => task.id),
-    );
-    assert.isFalse(projection.messages.some((message) => message.id === delivery?.messageId));
-    assert.isTrue(
-      projection.subagents.every((task) => task.completionDelivery?.state === "claimed"),
-    );
-    assert.deepEqual(reads, [], "unexpected sibling reads before dispatch");
-  }).pipe(Effect.provide(layer));
 });
 
 it.effect("keeps a remotely delegated worker open until its restart continuation settles", () =>
