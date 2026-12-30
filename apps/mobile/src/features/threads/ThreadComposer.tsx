@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -5,7 +6,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -498,8 +499,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const insertSecretReference = (reference: string) => {
     const target = addingSecret?.target;
     if (!target) return;
-    const before = target.text[target.start - 1];
-    const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+    const prefix = leadingBoundary(target.text, target.start);
     insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
   };
   const composerMenu = useComposerCommandMenu({
@@ -525,6 +525,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
     onOpenModelPicker: settingsSheetPresentation.open,
+    onOpenWrapped: () => (navigation as { navigate: (name: string) => void }).navigate("Wrapped"),
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
@@ -837,16 +838,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
-    if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
-      void refreshProviders({
-        environmentId: props.environmentId,
-        input: {
-          instanceId: currentModelSelection.instanceId,
-          cwd: props.projectCwd,
-          fresh: true,
-        },
-      });
-    }
+    const skillRefresh = skillReloadRefresh({
+      prompt: draftAtSend.text,
+      environmentId: props.environmentId,
+      instanceId: currentModelSelection.instanceId,
+      cwd: props.projectCwd,
+    });
+    if (skillRefresh) void refreshProviders(skillRefresh);
     // Arm after send so preference reads and native Activity startup do not delay tap-frame feedback.
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,

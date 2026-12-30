@@ -77,6 +77,7 @@ import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
   pullRequestFindingKey,
   type PullRequestChatSubject,
+  type PullRequestCodeReveal,
   type PullRequestFinding,
 } from "./pullRequestDetail.logic";
 import {
@@ -87,6 +88,7 @@ import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
+import { withheldDiffFile } from "@t3tools/client-runtime/withheld-diff-file";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   buildFileDiffContentVersion,
@@ -523,7 +525,7 @@ function PullRequestCodeTab({
   /** A clicked link to a file or line range, until onRevealSettled reports it shown. */
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
-  revealRequest?: { readonly path: string; readonly nonce: number } | null;
+  revealRequest?: PullRequestCodeReveal | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -707,7 +709,7 @@ function PullRequestCodeTab({
   const [withheldLoads, setWithheldLoads] = useState<{
     readonly scope: string;
     readonly paths: ReadonlyArray<string>;
-    /** The fold key each loaded file was last shown under. */
+    /** The fold key each loaded file was last shown under, by its place in its path's answer. */
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
   const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
@@ -777,7 +779,7 @@ function PullRequestCodeTab({
   // A refetch keeps showing the last patch, whose lines may not exist at the new head.
   const withheldRefetching = withheldResults.some((result) => result.waiting);
   const withheldStatuses = new Map<string, WithheldFileStatus>();
-  const withheldFiles = new Map<string, (typeof pagedFiles)[number]>();
+  const withheldFiles = new Map<string, typeof pagedFiles>();
   const cutFiles = new Set<unknown>();
   withheldPaths.forEach((path, index) => {
     const result = withheldResults[index];
@@ -801,24 +803,31 @@ function PullRequestCodeTab({
       // Cut lines can match up to the cut and differ after it; hiding them would drop changes.
       false,
     );
-    const file = parsed?.kind === "files" ? parsed.files[0] : undefined;
-    if (file !== undefined && file.hunks.length > 0) {
-      withheldFiles.set(path, file);
-      if (hasCutLines(data.patch)) cutFiles.add(file);
-    } else withheldStatuses.set(path, "empty");
+    // Shown beside an entry the answer has no text for; the entries it has text for are replaced.
+    withheldStatuses.set(path, "empty");
+    if (parsed?.kind !== "files") return;
+    withheldFiles.set(path, parsed.files);
+    if (hasCutLines(data.patch)) for (const file of parsed.files) cutFiles.add(file);
   });
   // A withheld patch opens on first load and keeps its choice when its fold key changes.
-  const rekeyed = [...withheldFiles].flatMap(([path, file]) => {
-    const key = buildFileDiffFoldKey(file);
-    return withheldLoads.shownKeys.get(path) === key ? [] : [[path, key] as const];
-  });
+  const rekeyed = [...withheldFiles].flatMap(([path, loaded]) =>
+    loaded.flatMap((file, index) => {
+      if (file.hunks.length === 0) return [];
+      const slot = `${index}:${path}`;
+      const key = buildFileDiffFoldKey(file);
+      return withheldLoads.shownKeys.get(slot) === key ? [] : [{ path, slot, key }];
+    }),
+  );
   if (withheldLoads.scope === scopeKey && rekeyed.length > 0) {
     setWithheldLoads({
       ...withheldLoads,
-      shownKeys: new Map([...withheldLoads.shownKeys, ...rekeyed]),
+      shownKeys: new Map([
+        ...withheldLoads.shownKeys,
+        ...rekeyed.map(({ slot, key }) => [slot, key] as const),
+      ]),
     });
-    for (const [path, key] of rekeyed) {
-      const shown = withheldLoads.shownKeys.get(path);
+    for (const { path, slot, key } of rekeyed) {
+      const shown = withheldLoads.shownKeys.get(slot);
       setFoldChoices(path, (current) => {
         const collapsed = shown === undefined ? (current.get(key) ?? false) : current.get(shown);
         return collapsed === undefined ? current : withFileDiffFold(current, key, collapsed);
@@ -829,9 +838,15 @@ function PullRequestCodeTab({
     withheldFiles.size === 0
       ? pagedFiles
       : // A refreshed page may carry the file's patch itself now.
-        pagedFiles.map((file) =>
-          file.hunks.length === 0 ? (withheldFiles.get(resolveFileDiffPath(file)) ?? file) : file,
-        );
+        pagedFiles.map((file) => {
+          if (file.hunks.length > 0) return file;
+          const loaded = withheldDiffFile(
+            withheldFiles.get(resolveFileDiffPath(file)) ?? [],
+            file.type,
+            (entry) => entry.type,
+          );
+          return loaded !== undefined && loaded.hunks.length > 0 ? loaded : file;
+        });
   const loadWithheldFile = useStableCallback((path: string) => {
     // The read is keyed without the head, so even a first load must not reuse an older one.
     atomRegistry.refresh(withheldFileDiff(path));
@@ -1320,7 +1335,7 @@ function PullRequestCodeTab({
         beginComment(range, context, true),
     ),
     onPostRender: useStableCallback((fileContainer: HTMLElement, instance: object) => {
-      codeViewScroll.flush();
+      codeViewScroll.flushAfterRender();
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
@@ -1479,6 +1494,7 @@ function PullRequestCodeTab({
             rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
             completionScope={canCommentOnLines ? completionScope : null}
             submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
+            submitTarget={canCommentOnLines ? "review" : "draft"}
             {...(canCommentOnLines && onAddToAgentSelection
               ? {
                   secondaryAction: {
@@ -1945,7 +1961,15 @@ function PullRequestCodeTab({
       return;
     }
     answeredRevealNonce.current = revealRequest.nonce;
-    revealFile(revealRequest.path);
+    const { path, at } = revealRequest;
+    revealFile(
+      path,
+      at && {
+        start: at.start,
+        end: at.end,
+        side: toViewerSide(at.side === "old" ? "left" : "right"),
+      },
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the code view to a requested file once loaded, or pages forward until it arrives
   useEffect(() => {
@@ -2181,6 +2205,7 @@ function PullRequestCodeTab({
         >
           {/* The viewer must own its scroll element to position virtual rows within it. */}
           <StyledDiffCodeView<ReviewAnnotationGroup>
+            key={scopeKey}
             className="@container h-full overflow-auto [scrollbar-gutter:stable]"
             containerRef={(node) => {
               // Pierre sets tabIndex -1 on this root and forwards no data attributes.

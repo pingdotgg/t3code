@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3platform
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -23,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import android.provider.Settings
@@ -30,6 +32,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -87,6 +90,27 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
+
+/** Whether Android accepts clipboard writes from this app. A blocked write is dropped without an error. */
+@Suppress("DEPRECATION")
+fun canWriteClipboard(context: Context): Boolean {
+  val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+  val uid = Process.myUid()
+  val mode =
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          appOps.checkOpNoThrow("android:write_clipboard", uid, context.packageName)
+        } else {
+          // Android 8 enforces this op but has no name for it, only the hidden number 30.
+          AppOpsManager::class
+            .java
+            .getMethod("checkOpNoThrow", Int::class.java, Int::class.java, String::class.java)
+            .invoke(appOps, 30, uid, context.packageName) as Int
+        }
+      }
+      .getOrDefault(AppOpsManager.MODE_ALLOWED)
+  return mode == AppOpsManager.MODE_ALLOWED
+}
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
@@ -187,9 +211,21 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return writeCacheData(path) { it.writeBytes(bytes) }
   }
 
-  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+  override fun readDocumentFile(name: String): Promise<String?> =
     Promise.async {
-      val file = cacheFile(path)
+      val file = documentFile(name)
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+    }
+
+  override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
+    writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+    writeFileAtomically({ cacheFile(path) }, write)
+
+  private fun writeFileAtomically(target: () -> File, write: (File) -> Unit): Promise<Unit> =
+    Promise.async {
+      val file = target()
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
@@ -348,6 +384,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      if (!canWriteClipboard(AndroidHost.context)) return@post
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
   }
 
@@ -716,6 +755,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (deepLink.isNullOrEmpty()) return false
       if (AndroidDeviceSignals.appState != "active") return false
       return AndroidAppEvents.suppressedDeepLink == deepLink
+    }
+
+    private fun documentFile(name: String): File {
+      if (name.isEmpty() || name.contains('/') || name == "." || name == "..") {
+        throw IllegalArgumentException("Invalid document name $name")
+      }
+      return File(AndroidHost.context.filesDir, name)
     }
 
     private fun cacheFile(path: String): File {

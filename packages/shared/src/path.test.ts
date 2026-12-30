@@ -37,6 +37,7 @@ describe("path helpers", () => {
     expect(newProjectFolderName("Łódź sklep")).toBe("lodz-sklep");
     expect(newProjectFolderName("Øl på Þingvellir ı")).toBe("ol-pa-thingvellir-i");
     expect(newProjectFolderName("Aŉa")).toBe("ana");
+    expect(newProjectFolderName("Dad's Don’t Panic")).toBe("dads-dont-panic");
     expect(newProjectFolderName("../../etc")).toBe("etc");
     expect(newProjectFolderName("🎱🎱")).toBe("project");
     expect(newProjectFolderName(`${"a".repeat(63)} b`)).toBe("a".repeat(63));

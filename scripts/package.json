@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "scenarios": "E2E_TELEMETRY_DISABLED=1 e2e run",
-    "test": "vp test run --config ../vite.config.ts --dir ."
+    "test": "vp test run"
   },
   "dependencies": {
     "@e2e-dev/mobile": "0.12.6",
@@ -30,6 +30,7 @@
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
+    "tailwindcss": "^4.0.0",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }
