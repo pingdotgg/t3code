@@ -1088,6 +1088,29 @@ const texting = Effect.gen(function* () {
 });
 const GIVEN = "[Approved by the user] send (Sam): Running late";
 
+it.effect("a step dropped at No stays dropped when the whole sentence is judged a yes", () =>
+  Effect.gen(function* () {
+    // Heard as "No", the bubble goes; heard as "Yes", the same decision at the end sends.
+    for (const [first, middle, given] of [
+      ["no", { kind: "pop", bubbleId: "b1" }, []],
+      ["yes", yes(), [GIVEN]],
+    ] as const) {
+      yield* Effect.gen(function* () {
+        const { hears, decides, step, told, sent } = yield* texting;
+        yield* decides("c1", "d2", 1, ask());
+        yield* Queue.clear(sent);
+        yield* hears("c1", 2, first, { utterance: 2 });
+        yield* decides("c1", "d3", 2, middle);
+        yield* hears("c1", 3, `${first} don't send it`, { utterance: 2, final: true });
+        yield* decides("c1", "d4", 3, yes());
+        yield* TestClock.adjust("10 seconds");
+        assert.deepStrictEqual(yield* told, [...given]);
+        assert.strictEqual(yield* step(), given.length === 0 ? "off-board" : "approved");
+      }).pipe(Effect.scoped);
+    }
+  }),
+);
+
 it.effect("an approval from the call waits for its words, and one that was misheard is none", () =>
   Effect.gen(function* () {
     const { hears, decides, step, told } = yield* texting;
