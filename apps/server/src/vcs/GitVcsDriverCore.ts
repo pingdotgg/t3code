@@ -12064,7 +12064,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.wouldReplaceIgnoredFile.diff",
       cwd,
       ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--diff-filter=AD", from, to],
-      { maxOutputBytes: 16 * 1024 * 1024 },
+      {
+        maxOutputBytes: 16 * 1024 * 1024,
+        // The default decoder can turn a name that is not UTF-8 into another file's name.
+        decodeStdout: (bytes) => lenientUtf8Decoder.decode(bytes),
+      },
     );
     // A name that is not UTF-8 cannot be looked up from here.
     if (diff.stdoutTruncated || diff.stdout.includes("\uFFFD")) return true;

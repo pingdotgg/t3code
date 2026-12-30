@@ -2081,6 +2081,8 @@ describe("pullCurrentBranch", () => {
     { change: "adds an ignored file", local: "local.env", target: ["local.env"], moved: false },
     { change: "needs a folder there", local: "local.env", target: ["local.env/a"], moved: false },
     { change: "replaces its folder", local: "docs/local.env", target: ["docs"], moved: false },
+    // Bytes c0 ae, which also read as one valid GB18030 character.
+    { change: "adds a non-UTF-8 name", local: null, target: ['"\\300\\256.env"'], moved: false },
     { change: "leaves it alone", local: "docs/local.env", target: ["docs/new.md"], moved: true },
     { change: "makes it a submodule", local: "dep/local.env", target: ["dep"], moved: true },
     { change: "turns a file into a folder", local: null, target: ["docs/a.md/b"], moved: true },
@@ -2100,10 +2102,10 @@ describe("pullCurrentBranch", () => {
       if (!testCase.target.includes("docs/new.md")) {
         yield* git(cwd, ["rm", "--cached", "--quiet", "docs/a.md"]);
       }
-      for (const name of testCase.target) {
-        const entry = name === "dep" ? `160000,${base}` : `100644,${blob}`;
-        yield* git(cwd, ["update-index", "--add", "--cacheinfo", `${entry},${name}`]);
-      }
+      const entries = testCase.target.map(
+        (name) => `${name === "dep" ? `160000 ${base}` : `100644 ${blob}`}\t${name}\n`,
+      );
+      yield* gitWithStdin(cwd, ["update-index", "--index-info"], entries.join(""));
       const tree = yield* git(cwd, ["write-tree"]);
       const targetCommit = yield* git(cwd, ["commit-tree", tree, "-p", base, "-m", "Next"]);
       yield* git(cwd, ["read-tree", base]);
