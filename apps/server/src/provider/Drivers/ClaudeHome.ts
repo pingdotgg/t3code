@@ -187,16 +187,20 @@ export function isClaudeEnvTruthy(value: string | undefined): boolean {
   return value !== undefined && ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
 }
 
-/** Claude prefers this token to a saved login, even after a successful browser sign-in. */
-export function claudeOAuthTokenOverrideMessage(
+/** Claude prefers explicit tokens to a saved login, even after a successful browser sign-in. */
+export function claudeTokenOverrideMessage(
   fallback: (name: string) => string | undefined,
-  overrides: Readonly<Record<string, unknown>>,
+  overrides: Readonly<Record<string, unknown>> | undefined,
 ): string | undefined {
+  if (!overrides) {
+    return "Claude Code could not load managed settings. Check your organization's Claude Code policy before changing the saved login.";
+  }
   const readEnv = (name: string) => {
     const value = overrides[name];
     return typeof value === "string" ? value : fallback(name);
   };
-  if (!readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim()) return undefined;
+  if (!readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim() && !readEnv("ANTHROPIC_AUTH_TOKEN")?.trim())
+    return undefined;
   // Cloud providers and explicit API credentials take precedence over the subscription token.
   const cloud = [
     "CLAUDE_CODE_USE_BEDROCK",
@@ -206,13 +210,10 @@ export function claudeOAuthTokenOverrideMessage(
   if (cloud) {
     return `${cloud} selects a cloud provider. Check its credentials. To use a saved Claude Code login, remove the cloud and credential overrides where you set them.`;
   }
-  const credential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].find((name) =>
-    readEnv(name)?.trim(),
-  );
-  if (credential) {
-    return `${credential} takes precedence over a Claude subscription. To use a saved login, remove credential overrides from the provider environment, Claude Code settings or --settings launch argument.`;
-  }
-  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Replace the token or remove it from the provider environment, Claude Code settings or --settings launch argument. If T3 Code inherited it, update the environment and restart T3 Code.";
+  const credential =
+    ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].find((name) => readEnv(name)?.trim()) ??
+    "CLAUDE_CODE_OAUTH_TOKEN";
+  return `${credential} overrides saved Claude Code logins. Update the credential or remove overrides from the provider environment, Claude Code settings or --settings launch argument. Restart T3 Code after changing inherited variables. For managed settings, contact your administrator.`;
 }
 
 export const readClaudeAuthOverride = Effect.fn("readClaudeAuthOverride")(function* (
@@ -220,13 +221,14 @@ export const readClaudeAuthOverride = Effect.fn("readClaudeAuthOverride")(functi
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
-  const settings = yield* readClaudeAuthEnv(config, cwd, environment).pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
   // Malformed inline JSON and file paths can both include secrets.
-  if (!settings)
-    return "Claude Code could not read the provider's --settings launch argument. Fix or remove it before changing the saved login.";
-  return claudeOAuthTokenOverrideMessage((name) => environment[name], settings);
+  return yield* readClaudeAuthEnv(config, cwd, environment).pipe(
+    Effect.map((settings) => claudeTokenOverrideMessage((name) => environment[name], settings)),
+    Effect.orElseSucceed(
+      () =>
+        "Claude Code could not read the provider's --settings launch argument. Fix or remove it before changing the saved login.",
+    ),
+  );
 });
 
 /** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */

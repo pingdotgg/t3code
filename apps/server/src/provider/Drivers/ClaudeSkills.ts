@@ -13,6 +13,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 
 import { claudeAccountConfigPath, readClaudeOauthAccount } from "../claudeResetCredits.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
@@ -954,18 +955,42 @@ const AuthEnv = Schema.Struct({
   CLAUDE_CODE_USE_VERTEX: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_USE_FOUNDRY: Schema.optional(Schema.Unknown),
 });
-const decodeLaunchAuthEnv = Schema.decodeUnknownOption(AuthEnv);
+const decodeAuthVariables = Schema.decodeUnknownOption(AuthEnv);
 const decodeAuthEnv = Schema.decodeUnknownOption(
   fromLenientJson(Schema.Struct({ env: Schema.optional(AuthEnv) })),
 );
 
-export const readClaudeManagedAuthEnv = (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  platform: NodeJS.Platform,
-  environment: NodeJS.ProcessEnv,
-) =>
-  readEnvFiles(fileSystem, claudeManagedSettingsPaths(path, platform, environment), decodeAuthEnv);
+const decodeSettingsRecord = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+// The SDK merges machine policy (including native profiles and drop-ins) per variable.
+// Skip its host user and project sources and supply only this account's remote policy.
+export const readClaudeManagedAuthEnv = Effect.fnUntraced(
+  function* (
+    fileSystem: FileSystem.FileSystem,
+    path: Path.Path,
+    configDir: string,
+    resolveSettings?: typeof import("@anthropic-ai/claude-agent-sdk").resolveSettings,
+  ) {
+    const resolve =
+      resolveSettings ??
+      (yield* loadProviderModule(() => import("@anthropic-ai/claude-agent-sdk"))).resolveSettings;
+    const remote = yield* fileSystem
+      .readFileString(path.join(configDir, "remote-settings.json"))
+      .pipe(
+        Effect.flatMap(decodeSettingsRecord),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed({})),
+      );
+    const result = yield* Effect.tryPromise({
+      try: () => resolve({ settingSources: [], serverManagedSettings: remote }),
+      catch: () => "ClaudeManagedSettingsUnavailable" as const,
+    });
+    if (result.machinePolicy?.didNotLoad) return undefined;
+    return Option.getOrUndefined(decodeAuthVariables(result.effective.env)) ?? {};
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 // Provider actions have no project. Only instance-wide launch settings can override the user file.
 export const readClaudeAuthEnv = Effect.fnUntraced(function* (
@@ -983,21 +1008,14 @@ export const readClaudeAuthEnv = Effect.fnUntraced(function* (
     fileSystem,
     path,
   });
+  const managed = yield* readClaudeManagedAuthEnv(fileSystem, path, configDir);
+  if (!managed) return undefined;
   return {
     ...(yield* readEnvFiles(fileSystem, [path.join(configDir, "settings.json")], decodeAuthEnv)),
-    ...Option.getOrUndefined(decodeLaunchAuthEnv(launch?.env)),
-    ...(yield* readClaudeManagedAuthEnv(
-      fileSystem,
-      path,
-      yield* HostProcess.Platform,
-      environment,
-    )),
+    ...Option.getOrUndefined(decodeAuthVariables(launch?.env)),
+    ...managed,
   };
 });
-
-const decodeSettingsRecord = Schema.decodeUnknownEffect(
-  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
-);
 
 /** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (

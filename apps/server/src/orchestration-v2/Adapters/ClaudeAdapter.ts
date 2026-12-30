@@ -261,7 +261,7 @@ import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
-  claudeOAuthTokenOverrideMessage,
+  claudeTokenOverrideMessage,
   claudeSignedOutMessage,
   isClaudeEnvTruthy,
   makeClaudeEnvironment,
@@ -7416,6 +7416,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
   const settingsFilesByPrecedence = Effect.fn("ClaudeAdapter.settingsFilesByPrecedence")(function* (
     cwd: string | null,
+    configDir: string,
   ) {
     const localDirectory =
       cwd === null
@@ -7432,7 +7433,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(localDirectory === cwd ? [] : [path.join(cwd, ".claude", "settings.local.json")]),
             path.join(cwd, ".claude", "settings.json"),
           ]),
-      path.join(homePath, "settings.json"),
+      path.join(configDir, "settings.json"),
     ];
   });
   // Read a fresh snapshot per turn; settings can change while the SDK process stays alive.
@@ -7440,9 +7441,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const readSettingsSnapshot = Effect.fn("ClaudeAdapter.readSettingsSnapshot")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
+    configDir = homePath,
   ) {
     const rawFiles = yield* Effect.forEach(
-      yield* settingsFilesByPrecedence(cwd),
+      yield* settingsFilesByPrecedence(cwd, configDir),
       (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
       { concurrency: "unbounded" },
     );
@@ -7476,11 +7478,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const resolveStartupSettings = Effect.fn("ClaudeAdapter.resolveStartupSettings")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
+    environment: NodeJS.ProcessEnv,
   ) {
+    // Claude resolves an inherited relative directory in the turn's cwd. Keep the spawn env literal.
+    const configDir = path.resolve(cwd ?? ".", environment.CLAUDE_CONFIG_DIR?.trim() || homePath);
     const [{ readEnv, envSources }, managedAuth] = yield* Effect.all(
       [
-        readSettingsSnapshot(cwd, launchArgSettings),
-        readClaudeManagedAuthEnv(fileSystem, path, hostPlatform, adapterOptions.environment),
+        readSettingsSnapshot(cwd, launchArgSettings, configDir),
+        readClaudeManagedAuthEnv(fileSystem, path, configDir, resolveSettings),
       ],
       { concurrency: "unbounded" },
     );
@@ -17505,6 +17510,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             compiledSelection = compileClaudeModelSelection(turnInput.modelSelection, catalog);
           }
 
+          const launchEnvironment = {
+            ...adapterOptions.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+          };
           // Read before closing the live process so a bad path leaves it running.
           const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome] =
             yield* Effect.all(
@@ -17515,7 +17524,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   fileSystem,
                   path,
                 }),
-                resolveStartupSettings(turnInput.runtimePolicy.cwd, launchArgSettings),
+                resolveStartupSettings(
+                  turnInput.runtimePolicy.cwd,
+                  launchArgSettings,
+                  launchEnvironment,
+                ),
                 resolveClaudeInChrome(
                   mcpSession?.capabilities?.has("preview") === true,
                   turnInput.runtimePolicy.cwd,
@@ -17590,10 +17603,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             promptSuggestions,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              {
-                ...adapterOptions.environment,
-                ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
-              },
+              launchEnvironment,
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -17723,7 +17733,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             // Keep only the guidance for the environment this CLI started with.
-            authOverrideMessage: claudeOAuthTokenOverrideMessage(
+            authOverrideMessage: claudeTokenOverrideMessage(
               (name) => startupEnvSettings.readEnv(name, queryOptions.env),
               startupEnvSettings.managedAuth,
             ),

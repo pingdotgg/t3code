@@ -222,7 +222,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.live.each(["environment", "settings", "launch"])(
+  it.live.each(["environment", "settings", "launch", "managed"])(
     "checks the %s token before each sign-in or logout without stopping sessions",
     (source) =>
       Effect.gen(function* () {
@@ -234,7 +234,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         });
         const configDir = source === "settings" ? dir : `${dir}/.claude`;
         if (configDir !== dir) yield* fs.makeDirectory(configDir);
-        const settings = source === "launch" ? `${dir}/launch.json` : `${configDir}/settings.json`;
+        const file = source === "managed" ? "remote-settings.json" : "settings.json";
+        const settings = source === "launch" ? `${dir}/launch.json` : `${configDir}/${file}`;
         const writeEnv = (env: Record<string, string>) =>
           fs.writeFileString(settings, JSON.stringify({ env }));
         if (source !== "environment") yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: oauthToken });
@@ -245,7 +246,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         });
         const signIn = yield* Effect.flip(controller.start(owner, stopSessions, "claudeai"));
         assert.include(signIn.detail, "CLAUDE_CODE_OAUTH_TOKEN");
-        if (source === "launch") {
+        if (source === "launch" || source === "managed") {
           yield* fs.writeFileString(
             `${configDir}/settings.json`,
             JSON.stringify({
@@ -253,10 +254,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
             }),
           );
         }
-        yield* writeEnv({
-          ...(source === "launch" ? {} : { CLAUDE_CODE_OAUTH_TOKEN: oauthToken }),
-          ANTHROPIC_AUTH_TOKEN: "private-bearer",
-        });
+        // The settings case now has only a bearer token. It must still protect the login.
+        yield* writeEnv({ ANTHROPIC_AUTH_TOKEN: "private-bearer" });
         const signOut = yield* Effect.flip(controller.logout(stopSessions));
         assert.include(signOut.detail, "ANTHROPIC_AUTH_TOKEN");
         assert.notInclude(JSON.stringify([signIn, signOut]), "private-");
@@ -265,7 +264,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude Code si
         assert.isTrue(yield* fs.exists(`${dir}/signed-in`));
         assert.strictEqual(changes(), 0);
 
-        // Clearing the setting can also mask a token inherited from the process.
+        // An explicit empty value masks a lower-priority token.
         if (source === "settings") yield* fs.remove(settings);
         else yield* writeEnv({ CLAUDE_CODE_OAUTH_TOKEN: "" });
         yield* controller.logout(stopSessions);

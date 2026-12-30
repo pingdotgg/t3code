@@ -2286,6 +2286,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       const resolveCalls: Array<Parameters<typeof ClaudeSdk.resolveSettings>[0]> = [];
       const h = yield* makeClaudeHarness({
         resolveSettings: async (opts) => {
+          // A managed-only auth lookup is independent of the permission-mode cache.
+          if (opts?.settingSources?.length === 0) return NOOP_RESOLVE_SETTINGS();
           resolveCalls.push(opts);
           return {
             effective:
@@ -2473,6 +2475,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         const hRecover = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: failHome },
           resolveSettings: async (opts) => {
+            if (opts?.settingSources?.length === 0) return NOOP_RESOLVE_SETTINGS();
             recoveryCalls.push(opts);
             if (recoveryCalls.length === 1) throw new Error("Cannot resolve managed settings");
             return { effective: {}, provenance: {}, sources: [] };
@@ -7903,7 +7906,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       extra: { ANTHROPIC_AUTH_TOKEN: "" },
       userToken: "private-user-fixture",
     },
-    { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, workspaceToken: "private-workspace-fixture" },
+    {
+      override: "ANTHROPIC_AUTH_TOKEN",
+      extra: { CLAUDE_CODE_OAUTH_TOKEN: "" },
+      workspaceToken: "private-workspace-fixture",
+    },
     { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, launchToken: "private-launch-fixture" },
     {
       override: "CLAUDE_CODE_OAUTH_TOKEN",
@@ -7931,34 +7938,43 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = yield* fs.makeTempDirectoryScoped();
+        const configDir = userToken === undefined ? home : "./profile";
         const settings = (token: string) =>
           encodeJsonString({ env: { ANTHROPIC_AUTH_TOKEN: token } });
         if (userToken !== undefined) {
-          yield* fs.writeFileString(NodePath.join(home, "settings.json"), settings(userToken));
-        }
-        if (managedToken !== undefined) {
-          yield* fs.makeDirectory(NodePath.join(home, "ClaudeCode"));
+          yield* fs.makeDirectory(NodePath.join(home, configDir));
           yield* fs.writeFileString(
-            NodePath.join(home, "ClaudeCode", "managed-settings.json"),
-            settings(managedToken),
+            NodePath.join(home, configDir, "settings.json"),
+            settings(userToken),
           );
         }
         const h = yield* makeClaudeHarness({
           environment: {
-            CLAUDE_CONFIG_DIR: home,
+            CLAUDE_CONFIG_DIR: configDir,
             CLAUDE_CODE_OAUTH_TOKEN: "private-token-fixture",
-            ProgramFiles: home,
             ...extra,
           },
-          runtimePolicy: workspaceToken
-            ? { environment: { ANTHROPIC_AUTH_TOKEN: Redacted.make(workspaceToken) } }
-            : {},
+          runtimePolicy: {
+            cwd: home,
+            ...(workspaceToken && {
+              environment: { ANTHROPIC_AUTH_TOKEN: Redacted.make(workspaceToken) },
+            }),
+          },
+          resolveSettings: async (options) => ({
+            effective:
+              managedToken !== undefined && options?.settingSources?.length === 0
+                ? { env: { ANTHROPIC_AUTH_TOKEN: managedToken } }
+                : {},
+            sources: [],
+            provenance: {},
+          }),
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,
             launchArgs: launchToken === undefined ? "" : `--settings '${settings(launchToken)}'`,
           },
-        }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+        });
         yield* h.startTurn("Continue.");
+        assert.equal(h.claude.latestOptions()?.env?.CLAUDE_CONFIG_DIR, configDir);
         yield* h.claude.emitAll([
           F.assistantError("authentication_failed"),
           F.result({ result: "API Error: 401 Credentials expired.", terminalReason: "api_error" }),
