@@ -207,15 +207,46 @@ describe("modelMentionLinkPattern", () => {
   });
 
   it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
-    const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(["model:codex/team"])) ?? [];
-    expect(first).toBeDefined();
-    expect(first).not.toMatch(/[*+{]/u);
+    for (const sources of [["model:codex/team"], ["model:codex/team”", "model:codex/team’s"]]) {
+      const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(sources)) ?? [];
+      expect(first).toBeDefined();
+      expect(first).not.toMatch(/[*+{]/u);
+    }
   });
 
   it("links a saved model whose name ends in a curly quote or ’s before the shorter one", () => {
-    const sources = ["model:codex/team", "model:codex/team’s", "model:codex/team”"];
+    const sources = [
+      "model:codex/team",
+      "model:codex/team’",
+      "model:codex/team’s",
+      "model:codex/team”",
+    ];
+    const pattern = new RegExp(modelMentionLinkPattern(sources), "gu");
     expect(link("model:codex/team’s please", sources)).toBe("model:codex/team’s");
     expect(link("model:codex/team” please", sources)).toBe("model:codex/team”");
+    expect([..."(model:codex/team”)和".matchAll(pattern)].map((m) => m[0])).toEqual([
+      "model:codex/team”",
+    ]);
+    expect(
+      [..."model:codex/team” please (“model:codex/team”)和".matchAll(pattern)].map((m) => m[0]),
+    ).toEqual(["model:codex/team”", "model:codex/team"]);
+    expect(
+      [..."model:codex/team” please (“\u200Emodel:codex/team”)和".matchAll(pattern)].map(
+        (m) => m[0],
+      ),
+    ).toEqual(["model:codex/team”", "model:codex/team"]);
+    expect(
+      [..."model:codex/team” please “model:codex/team”".matchAll(pattern)].map((m) => m[0]),
+    ).toEqual(["model:codex/team”", "model:codex/team"]);
+    expect(
+      [..."model:codex/team’ please (‘model:codex/team’)和".matchAll(pattern)].map((m) => m[0]),
+    ).toEqual(["model:codex/team’", "model:codex/team"]);
+    expect(
+      [..."model:codex/team’s please (‘model:codex/team’s)和".matchAll(pattern)].map((m) => m[0]),
+    ).toEqual(["model:codex/team’s", "model:codex/team"]);
+    expect([..."“model:codex/team’s”".matchAll(pattern)].map((m) => m[0])).toEqual([
+      "model:codex/team’s",
+    ]);
   });
 });
 

@@ -166,7 +166,13 @@ const LINK_TAIL = "(?:’s|[.;:!?”’])";
 export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string {
   const known = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
+    .map((source) => {
+      // A curly quote that opens a mention closes it too, so matching slugs cannot consume that closing quote.
+      const guard =
+        (source.includes("”") ? `(?<!“${DIRECTION_MARK}{0,8})` : "") +
+        (source.includes("’") ? `(?<!‘${DIRECTION_MARK}{0,8})` : "");
+      return `${guard}${escapeRegExp(source)}`;
+    })
     .join("|");
   // ICU and java.util.regex need a bounded lookbehind. Past the bound, a known mention links.
   const closed = (open: string, close: string) =>
