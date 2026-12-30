@@ -666,6 +666,9 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { workflowRun: input.workflowRun }),
       });
+      const membership = scope.launchGroup
+        ? yield* McpInvocationContext.LaunchGroupResult
+        : undefined;
       const result = yield* (
         caller === undefined
           ? launch
@@ -676,6 +679,23 @@ const launchesThread = McpToolAccess.startsThreads(
               (launched) => launched.projection.thread.group,
             )
       ).pipe(
+        // The launch may have committed before its projection read failed.
+        Effect.tapError(
+          Effect.fnUntraced(function* (error) {
+            if (
+              !membership ||
+              !scope.threadGroups ||
+              error._tag !== "ThreadLaunchError" ||
+              isAboveCeilingError(error.cause)
+            )
+              return;
+            const joined = yield* context.threads.getThreadShell(threadId).pipe(
+              Effect.map((shell) => shell?.group?.id === scope.launchGroup?.id),
+              Effect.catch(() => context.threads.hasAcceptedReceipt(commandId)),
+            );
+            if (joined) membership.joined = true;
+          }),
+        ),
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -700,12 +720,9 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
-      if (scope.launchGroup) {
-        const membership = yield* McpInvocationContext.LaunchGroupResult;
-        if (membership)
-          membership.joined =
-            scope.threadGroups === true && thread.group?.id === scope.launchGroup.id;
-      }
+      if (membership && scope.launchGroup)
+        membership.joined =
+          scope.threadGroups === true && thread.group?.id === scope.launchGroup.id;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)

@@ -408,6 +408,10 @@ const make = Effect.gen(function* () {
       if (body.result === undefined)
         return yield* unreadable("The linked environment returned no result.");
       const text = body.result.content.map((part) => part.text ?? "").join("");
+      const meta = body.result._meta;
+      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
+      if (meta && typeof meta === "object" && key in meta && typeof meta[key] === "boolean")
+        input.onLaunchGroupResult?.(meta[key]);
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
@@ -426,10 +430,6 @@ const make = Effect.gen(function* () {
               ),
         );
       }
-      const meta = body.result._meta;
-      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
-      if (meta && typeof meta === "object" && key in meta && typeof meta[key] === "boolean")
-        input.onLaunchGroupResult?.(meta[key]);
       const success = Schema.fromJsonString(input.success);
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),

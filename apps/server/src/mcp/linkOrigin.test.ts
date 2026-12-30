@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -470,6 +471,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(replayed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], false);
       assert.deepEqual((replayed.structuredContent as { threadId: ThreadId }).threadId, whileOff);
       assert.isNull((yield* threads.getThreadShell(whileOff))?.group ?? null);
+      const missing = threads.getThreadProjection(ThreadId.make("missing-projection"));
+      using _read = vi.spyOn(threads, "getThreadProjection").mockReturnValueOnce(missing);
+      const failed = yield* call({ ...peer, launchGroup: original }, "t3_thread_launch", {
+        projectId,
+        title: "Fail projection",
+        clientRequestId: "post-commit",
+        modelSelection: { instanceId, model: "gpt-5" },
+      });
+      assert.isTrue(failed.isError, JSON.stringify(failed.content));
+      assert.equal(failed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], true);
+      const committed = yield* start("post-commit", claimed);
+      assert.deepEqual((yield* threads.getThreadShell(committed))?.group, original);
       const worker = yield* start("group-lost-reply", original);
       assert.equal(yield* start("group-lost-reply", claimed), worker);
       assert.deepEqual((yield* threads.getThreadShell(worker))?.group, original);
