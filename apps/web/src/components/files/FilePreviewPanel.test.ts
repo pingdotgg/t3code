@@ -179,7 +179,7 @@ describe("document preview contents", () => {
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
+        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\comment begin body}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
       ),
     );
     expect(result.type).toBe("document");
@@ -298,15 +298,15 @@ describe("document preview contents", () => {
     );
   });
 
-  it("shows Word's own Symbol and Wingdings list bullets, written as symbol font bytes", () => {
+  it("shows Word's own Symbol text and Symbol and Wingdings list bullets, written as symbol font bytes", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}{\f10\fnil\fcharset2 Wingdings;}{\f11\fcharset0 Courier New;}}{\listtext\pard\plain \f3\loch\af3\hich\f3 \'b7\tab}one\par{\listtext\pard\plain \f11 o\tab}two\par{\listtext\pard\plain \f10\loch\af10\hich\f10 \'a7\tab}three\par body {\f3 \'b7}}`,
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}{\f10\fnil\fcharset2 Wingdings;}{\f11\fcharset0 Courier New;}{\f12\fcharset0 Symbol;}}{\listtext\pard\plain \f3\loch\af3\hich\f3 \'b7\tab}one\par{\listtext\pard\plain \f11 o\tab}two\par{\listtext\pard\plain \f10\loch\af10\hich\f10 \'a7\tab}three\par body {\f3 m\'b7<\\}{\f10 m}{\f12 m}}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>\u2022\tone<br>o\ttwo<br>\u25aa\tthree<br>body \u00b7</p>",
+      "<p data-rtf-whitespace>\u2022\tone<br>o\ttwo<br>\u25aa\tthree<br>body \u03bc\u2022&lt;\u2234mm</p>",
     );
   });
 
@@ -531,7 +531,7 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251 A;}{\f0\fcharset0 B;}}\f0 \'df}`, "ß"],
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
-      [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b}`, "日本"],
+      [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b\'a0ABC}`, "日本\u00a0ABC"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -643,6 +643,18 @@ describe("document preview contents", () => {
                     "application/json": "a".repeat(256_001),
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": { type: "Point", coordinates: [90.4, 23.8] },
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "application/json": ["a", "b"] } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
@@ -717,6 +729,8 @@ describe("document preview contents", () => {
             { kind: "text", text: "$$\\frac{a}{b}$$" },
             { kind: "text", text: '{"rows":["a","b"]}' },
             { kind: "text", text: "<IPython.core.display.JSON object>" },
+            { kind: "text", text: '{"type":"Point","coordinates":[90.4,23.8]}' },
+            { kind: "text", text: "<IPython.display.GeoJSON object>" },
             { kind: "text", text: '["a","b"]' },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
@@ -1200,11 +1214,11 @@ describe("document preview contents", () => {
     );
   });
 
-  it("continues ODT numbering past markerless nested lists", async () => {
+  it("continues ODT numbering past markerless nested lists and inside them", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
     const style =
-      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style>';
+      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style><text:list-style style:name="Fifth"><text:list-level-style-number text:level="2" text:start-value="5" style:num-format="a"/></text:list-style>';
     const nested =
       "<text:list><text:list-item><text:p>Subitem</text:p></text:list-item></text:list>";
     const archive = new JSZip().file(
@@ -1220,19 +1234,35 @@ describe("document preview contents", () => {
           <text:list-item text:start-value="19">${nested}</text:list-item>
           <text:list-item><text:p>Five</text:p></text:list-item>
         </text:list>
-        <text:list text:style-name="Numbered" text:continue-list="second">
+        <text:list text:style-name="Numbered" text:continue-list="second" xml:id="third">
           <text:list-item><text:p>Six</text:p></text:list-item>
-          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}
+          </text:list-item>
         </text:list>
-      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+        <text:p>Note</text:p>
+        <text:list text:style-name="Numbered" text:continue-numbering="true">
+          <text:list-item>${nested}</text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered">
+          <text:list-item>${nested}${nested.replace("<text:list", '<text:list text:style-name="Fifth"')}</text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-list="third">
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Eight</text:p>${nested}</text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`,
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
-    expect(result.pages[0]!.html).toBe(
+    const continuedSublist = (start: number) => sublist.replace("<ol", `<ol start="${start}"`);
+    expect(result.pages[0]!.html.replaceAll(/>\s+</g, "><").trim()).toBe(
       `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
         `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
-        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol>`,
+        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol><p>Note</p>` +
+        `<ol start="8">${continuedSublist(2)}</ol>` +
+        `<ol start="3">${sublist}${continuedSublist(5)}</ol>` +
+        `<ol start="8">${continuedSublist(3)}<li><p>Eight</p>${sublist}</li></ol>`,
     );
   });
 
@@ -1860,10 +1890,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo and Observable Plot text needs in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz, Visio and Qt drawings need in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
     // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
     // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
+    // Graphviz <SUP> needs baseline-shift, Visio vertical text writing-mode, Qt thin lines vector-effect.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1875,7 +1906,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/></svg></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1885,6 +1916,9 @@ describe("document preview contents", () => {
     expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
     expect(html).toMatch(/<g [^>]*paint-order="stroke"/);
     expect(html).toMatch(/<g [^>]*font-variant="tabular-nums"/);
+    expect(html).toContain('<text baseline-shift="super">6</text>');
+    expect(html).toContain('<text writing-mode="tb-rl">DataStore</text>');
+    expect(html).toMatch(/<path [^>]*vector-effect="non-scaling-stroke"/);
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
