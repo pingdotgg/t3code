@@ -8268,18 +8268,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       for (const excludeLocalSubagents of [false, true]) {
         const visible = excludeLocalSubagents ? expected.filter((id) => id !== childId) : expected;
-        for (let cursor = 0; cursor <= visible.length; cursor++) {
-          const page = yield* projectionStore.listActiveThreadPage({
-            projectId,
-            cursor,
-            limit: 1,
-            excludeLocalSubagents,
-          });
-          assert.equal(page.total, visible.length);
-          assert.deepEqual(
-            page.threads.map(({ id }) => id),
-            visible.slice(cursor, cursor + 1),
-          );
+        for (const limit of [1, 10]) {
+          for (let cursor = 0; cursor <= visible.length; cursor++) {
+            const page = yield* projectionStore.listActiveThreadPage({
+              projectId,
+              cursor,
+              limit,
+              excludeLocalSubagents,
+            });
+            assert.equal(page.total, visible.length);
+            assert.deepEqual(
+              page.threads.map(({ id }) => id),
+              visible.slice(cursor, cursor + limit),
+            );
+          }
         }
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
