@@ -62,6 +62,7 @@ anything.
 - [16 · Performance regression checks](./internals/16_performance-regressions.md)
 - [17 · Scripts](./internals/17_scripts.md)
 - [18 · Client parity](./internals/18_client-parity.md)
+- [27 · Tandem telemetry](./internals/27_tandem-telemetry.md)
 
 ### Runbooks
 
