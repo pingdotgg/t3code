@@ -345,9 +345,9 @@ export function useQueuedRunEdit(input: {
             contextIds: attachmentContextIds(attachment),
           }));
 
-  const focusComposerSoon = (method: "focus" | "focusAtEnd") => {
+  const focusComposerSoon = () => {
     window.requestAnimationFrame(() => {
-      if (currentRouteThreadKeyRef.current === editKey) composerRef.current?.[method]();
+      if (currentRouteThreadKeyRef.current === editKey) composerRef.current?.focusAtEnd();
     });
   };
   const clearEditDraft = (runId: RunId) => {
@@ -490,7 +490,7 @@ export function useQueuedRunEdit(input: {
         },
       },
     );
-    if (!resume) focusComposerSoon("focusAtEnd");
+    if (!resume) focusComposerSoon();
   };
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, false));
   const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
@@ -532,7 +532,7 @@ export function useQueuedRunEdit(input: {
     if (editing === null || isSaveInFlight()) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
-    focusComposerSoon("focus");
+    focusComposerSoon();
   });
   /** Cancels the queued run of an edit already written to the stash. */
   const removeEditedRun = useStableCallback(async (move: QueuedMessageStashMove) => {
@@ -570,7 +570,7 @@ export function useQueuedRunEdit(input: {
       // Clears the draft without releasing the uploads the stash entry now holds.
       move.clearComposer();
       discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
-      focusComposerSoon("focus");
+      focusComposerSoon();
     }
     return true;
   });

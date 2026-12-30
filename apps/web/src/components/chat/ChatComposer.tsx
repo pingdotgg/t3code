@@ -2008,6 +2008,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (typeof nextCustomAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
+        const { cursor, trigger } = composerStateAtPromptEnd(prompt);
+        setComposerCursor(cursor);
+        resetComposerTrigger(trigger);
       }
       lastSyncedPendingInputRef.current = null;
       return;
@@ -2045,10 +2048,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
-  const shownTextKey = `${composerSessionKey}:${composerDraftTargetKey}:${answeringPendingQuestion}`;
-  const [previousShownTextKey, setPreviousShownTextKey] = useState(shownTextKey);
-  if (previousShownTextKey !== shownTextKey) {
-    setPreviousShownTextKey(shownTextKey);
+  const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
+  if (shownComposerSessionKey !== composerSessionKey) {
+    setShownComposerSessionKey(composerSessionKey);
     setComposerHighlightedItemId(null);
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);

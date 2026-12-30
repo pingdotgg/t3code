@@ -296,11 +296,7 @@ describe("useQueuedRunEdit", () => {
     const composer: ComposerRefs = {
       promptRef: { current: "changed" },
       composerRef: {
-        current: {
-          focus: vi.fn(),
-          focusAtEnd: vi.fn(),
-          resetCursorState,
-        } as unknown as ChatComposerHandle,
+        current: { focusAtEnd: vi.fn(), resetCursorState } as unknown as ChatComposerHandle,
       },
     };
     await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
