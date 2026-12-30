@@ -11,7 +11,7 @@ const MARKDOWN = [
   "- [x] shipped\n- [ ] review",
   "## Release \\#",
   "Line one\\\nline two, [go](https://a.test/a\\)b) and [docs](<https://a.test/a\\\\) b>)",
-  "- first\n\n  second\n\n  2. third",
+  "- first\n\n  second\n\n  2. third\n- steps\n\n  0. setup\n  1. run",
   "| a | b |\n| --- | --- |\n| 1 | 2 |",
   "---",
   // Jira text that only looks like markdown stays literal.
