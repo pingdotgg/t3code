@@ -759,6 +759,48 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("keeps a change that another program makes during a save", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        const file = path.join(cwd, "notes.md");
+
+        const fsPromises: {
+          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              if (contents === "mine\n") await writeFile(file, "from an agent\n");
+              await writeFile(target, contents, ...rest);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const refused = yield* Effect.flip(
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "notes.md",
+            contents: "mine\n",
+            ifRevisions: [fileContentRevision("one\n")],
+          }),
+        );
+        expect(refused._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
+        expect(yield* fileSystem.readDirectory(cwd)).toEqual(["notes.md"]);
+      }),
+    );
+
     it.effect("rejects writes outside the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

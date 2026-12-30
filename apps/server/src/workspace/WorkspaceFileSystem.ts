@@ -244,6 +244,10 @@ const NO_SWAP = new Set([
   "EXDEV",
 ]);
 
+class ChangedDuringSave extends Schema.TaggedError<ChangedDuringSave>()("ChangedDuringSave", {}) {}
+
+const isChangedDuringSave = Schema.is(ChangedDuringSave);
+
 // Writes a copy beside the file and renames it over, so a killed server leaves the old text.
 // False means the file was left as it was.
 async function swapContents(
@@ -270,13 +274,17 @@ async function swapContents(
     } finally {
       await copy.close();
     }
-    const current = await NodeFSP.lstat(filePath);
+    const current = await NodeFSP.lstat(filePath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
     if (
-      current.dev !== original.dev ||
+      current?.dev !== original.dev ||
       current.ino !== original.ino ||
-      current.ctimeMs !== original.ctimeMs
+      current.size !== original.size ||
+      current.mtimeMs !== original.mtimeMs
     ) {
-      throw new Error("The file changed during the save.");
+      throw new ChangedDuringSave({});
     }
     await NodeFSP.rename(copyPath, filePath);
     copied = false;
@@ -870,14 +878,20 @@ export const make = Effect.gen(function* () {
             replaceContents(realTargetPath, decodeBase64(input.contents), null)
           : replaceContents(realTargetPath, contents, compared),
       catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+        isChangedDuringSave(cause)
+          ? new WorkspaceFileChangedError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+            })
+          : new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: realTargetPath,
+              operation: "write-file",
+              cause,
+            }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
     }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
