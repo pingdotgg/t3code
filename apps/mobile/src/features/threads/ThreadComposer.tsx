@@ -23,7 +23,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import {
-  collectProviderUsageLimits,
+  collectPooledUsageLimits,
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
@@ -413,19 +413,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  const usageLimitSourcesAtom = environmentPresentations.pooledUsageLimitSourcesAtom(
+  const foreignSourcesAtom = environmentPresentations.foreignUsageLimitSourcesAtom(
     props.environmentId,
   );
-  // Selected here so a hub reading does not render the composer.
   const providerOffersUsageLimits = useAtomValue(
-    usageLimitSourcesAtom,
-    (sources) =>
+    foreignSourcesAtom,
+    (foreign) =>
       selectedProviderStatus !== null &&
-      hasProviderUsageLimits(
-        selectedProviderStatus.driver,
-        props.serverConfig?.providers ?? [],
-        sources,
-      ),
+      hasProviderUsageLimits(selectedProviderStatus.driver, props.serverConfig?.providers ?? [], [
+        ...(props.serverConfig?.usageLimitSources ?? []),
+        ...foreign,
+      ]),
   );
   // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered = queuedEdit === null && providerOffersUsageLimits;
@@ -454,10 +452,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const sendLabel = sendPresentation.label;
   const openUsageLimits = useCallback(() => {
-    const report = collectProviderUsageLimits(
+    const report = collectPooledUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
-      appAtomRegistry.get(usageLimitSourcesAtom),
+      props.serverConfig?.usageLimitSources ?? [],
+      appAtomRegistry.get(foreignSourcesAtom),
       Date.now(),
       currentModelSelection.model,
     );
@@ -469,7 +468,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  }, [currentModelSelection, props.serverConfig, usageLimitSourcesAtom, onShowUsageLimits, gt]);
+  }, [currentModelSelection, props.serverConfig, foreignSourcesAtom, onShowUsageLimits, gt]);
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.

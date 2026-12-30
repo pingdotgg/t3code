@@ -7,7 +7,7 @@ import type {
   UsageLimitsReport,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
-  collectProviderUsageLimits,
+  collectPooledUsageLimits,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -53,15 +53,16 @@ export function ComposerUsageLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const picks = useThreadPicks(props.threadRef);
-  const sources = useAtomValue(
-    environmentPresentations.pooledUsageLimitSourcesAtom(props.threadRef.environmentId),
+  const foreignSources = useAtomValue(
+    environmentPresentations.foreignUsageLimitSourcesAtom(props.threadRef.environmentId),
   );
   const report =
     picks.selection && picks.config
-      ? collectProviderUsageLimits(
+      ? collectPooledUsageLimits(
           picks.selection.instanceId,
           picks.config.providers,
-          sources,
+          picks.config.usageLimitSources ?? [],
+          foreignSources,
           props.openedAt,
           picks.selection.model,
         )

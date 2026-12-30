@@ -9,6 +9,7 @@ import {
   type LimitAccount,
   collectExternalUsageLinks,
   collectLimitNotices,
+  collectPooledUsageLimits,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -17,10 +18,10 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  foreignUsageLimitSources,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
-  poolUsageLimitSources,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -1192,25 +1193,19 @@ describe("/usage-limits", () => {
       creditId: "oss-credit",
     });
 
-    // A credit is spent for good, so another machine's hub is listed without one, also when its
-    // name repeats or looks like a hub here.
-    const here = EnvironmentId.make("here");
-    const there = EnvironmentId.make("there");
-    const own = [...hubs, { ...hubs[0]!, id: UsageLimitSourceId.make("there:hub") }];
-    const pooled = poolUsageLimitSources(here, own, new Map([[there, hubs]]), () => true);
-    const accounts = collectProviderUsageLimits(
-      selected.instanceId,
-      [selected],
-      pooled,
-      now,
-    )!.accounts.filter((account) => account.id.endsWith(":oss"));
-    expect(new Set(accounts.map((account) => account.id)).size).toBe(3);
-    expect(accounts.map((account) => account.resetCreditInput)).toEqual([
-      { sourceId: "hub", accountId: "oss", creditId: "oss-credit" },
-      { sourceId: "there:hub", accountId: "oss", creditId: "oss-credit" },
-      undefined,
-    ]);
-    expect(accounts[2]?.limits.resetCredits).toBeUndefined();
+    // A credit is spent for good, so another machine's hub adds its rows without one, and never
+    // changes a row this environment reads itself.
+    const foreign = foreignUsageLimitSources(
+      EnvironmentId.make("here"),
+      new Map([[EnvironmentId.make("there"), { usageLimitSources: hubs }]]),
+    );
+    const pooled = (own: typeof hubs) =>
+      collectPooledUsageLimits(selected.instanceId, [selected], own, foreign, now, null)!.accounts;
+    expect(pooled(hubs).slice(0, report!.accounts.length)).toEqual(report!.accounts);
+    const added = pooled([]).slice(1);
+    expect(added.map((account) => account.label)).toEqual(["Accounts · oss"]);
+    expect(added[0]).not.toHaveProperty("resetCreditInput");
+    expect(added[0]?.limits).not.toHaveProperty("resetCredits");
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

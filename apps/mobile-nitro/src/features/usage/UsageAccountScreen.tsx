@@ -18,7 +18,6 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
-import * as Equal from "effect/Equal";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -93,35 +92,23 @@ export function ResetCredits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  // A live reading can change the credit or its environment, so what was shown is what is sent.
-  const [confirming, setConfirming] = useState<{
-    readonly environmentId: EnvironmentId;
-    readonly choice: ResetCreditChoice;
-  } | null>(null);
   const canManage = useAtomValue(
-    environmentSession.sessionStateAtom(confirming?.environmentId ?? props.environmentId),
+    environmentSession.sessionStateAtom(props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
-  // Hub credits all share one key, so the input tells whether this is still the same credit.
-  const stillOffered =
-    confirming?.environmentId === props.environmentId &&
-    choices.some(
-      (choice) => choice.availableCount > 0 && Equal.equals(choice.input, confirming.choice.input),
-    );
-  if (confirming !== null && !(canManage && stillOffered)) setConfirming(null);
 
-  const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
-    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+  const redeem = async (choice: ResetCreditChoice) => {
+    if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
     setBusyKey(choice.key);
     setStatus(null);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.consumeResetCredit,
-      { environmentId, input: choice.input },
+      { environmentId: props.environmentId, input: choice.input },
       { reportFailure: false },
     );
     setBusyKey(null);
@@ -134,13 +121,13 @@ export function ResetCredits(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {choices.map((choice) => (
+      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
               {choice.summary}
             </Text>
-            {choice.availableCount > 0 && confirming?.choice.key !== choice.key ? (
+            {choice.availableCount > 0 && confirming !== choice.key ? (
               <PillButton
                 label={
                   busyKey === choice.key
@@ -148,21 +135,21 @@ export function ResetCredits(props: {
                     : choice.actionLabel
                 }
                 disabled={busyKey !== null || !canManage}
-                onPress={() => setConfirming({ environmentId: props.environmentId, choice })}
+                onPress={() => setConfirming(choice.key)}
               />
             ) : null}
           </View>
-          {confirming?.choice.key === choice.key ? (
+          {confirming === choice.key ? (
             <View layout={{ gap: 8 }}>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Use a reset credit?"))}
               </Text>
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                {confirming.choice.confirmDescription}
+                {choice.confirmDescription}
               </Text>
               <View layout={{ flexDirection: "row", gap: 8 }}>
                 <PillButton label={m(msg("Cancel"))} onPress={() => setConfirming(null)} />
-                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(confirming)} />
+                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(choice)} />
               </View>
             </View>
           ) : null}

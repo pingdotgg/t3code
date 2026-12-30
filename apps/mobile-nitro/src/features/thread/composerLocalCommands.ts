@@ -116,12 +116,14 @@ export function useComposerLocalCommands(
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
     null;
-  // Selected here so a hub reading does not render the composer.
   const providerOffersUsageLimits = useAtomValue(
-    environmentPresentations.pooledUsageLimitSourcesAtom(threadRef.environmentId),
-    (sources) =>
+    environmentPresentations.foreignUsageLimitSourcesAtom(threadRef.environmentId),
+    (foreign) =>
       provider !== null &&
-      hasProviderUsageLimits(provider.driver, config?.providers ?? [], sources),
+      hasProviderUsageLimits(provider.driver, config?.providers ?? [], [
+        ...(config?.usageLimitSources ?? []),
+        ...foreign,
+      ]),
   );
   // Side chats do not nest or start from subagents, and need a server that forks them.
   const sideChatUnavailableReason = !hasThread
