@@ -109,6 +109,10 @@ describe("ACP command snapshots", () => {
         .eventsOf("turn_item.updated")
         .map((e) => e.turnItem)
         .filter((item) => item.type === "command_execution"),
+      tools: harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .filter((item) => item.type === "dynamic_tool"),
     };
   });
   const start = {
@@ -121,6 +125,11 @@ describe("ACP command snapshots", () => {
   } as const;
   const update = { sessionUpdate: "tool_call_update", toolCallId: "build" } as const;
   const output = "x".repeat(96 * 1024);
+  const content = (text: string) => [
+    { type: "content" as const, content: { type: "text" as const, text } },
+  ];
+  const replay = (frames: ReadonlyArray<{ chunk: string; replace?: boolean | undefined }>) =>
+    frames.reduce((text, frame) => (frame.replace ? frame.chunk : text + frame.chunk), "");
 
   it.effect(
     "streams every append, checkpoints growth and stores skipped input with the next output",
@@ -170,16 +179,54 @@ describe("ACP command snapshots", () => {
           live = frame.replace ? frame.chunk : live + frame.chunk;
           expect(live).toBe(output.slice(0, (i + 1) * 512));
         }
-        expect(live).toBe(output);
+        expect(replay(frames)).toBe(output + "!!");
         expect(frames.at(-1)?.snapshot?.()).toBe(output + "!!");
       }).pipe(Effect.provide(AdapterHarness.testLayer())),
   );
 
+  // The parser cuts all but `message` to a tail that moves with every update.
+  const log = Array.from({ length: 1200 }, (_, i) => `line ${i} done`).join("\n");
+  it.effect.each([
+    ["message", (text: string) => ({ rawOutput: { message: text } })],
+    ["stdout beside stderr", (text: string) => ({ rawOutput: { stdout: text, stderr: "warn" } })],
+    ["content", (text: string) => ({ content: content(text) })],
+    [
+      "mirrored output",
+      (text: string) => ({ rawOutput: { output: text }, content: content(text) }),
+    ],
+  ] as const)("stores cumulative %s in proportion to its length", ([, report]) =>
+    Effect.gen(function* () {
+      const { rows, tools, frames } = yield* run((_p, _o, ctrl) =>
+        Effect.gen(function* () {
+          for (const [toolCallId, kind] of [
+            ["build", "execute"],
+            ["task", "other"],
+          ] as const) {
+            yield* ctrl.emitSessionUpdate({ ...start, toolCallId, kind, rawInput: {} });
+            for (let end = 16; end < log.length; end += 16) {
+              yield* ctrl.emitSessionUpdate({
+                ...update,
+                toolCallId,
+                ...report(log.slice(0, end)),
+              });
+            }
+            yield* ctrl.emitSessionUpdate({ ...update, toolCallId, ...report(log) });
+            yield* ctrl.emitSessionUpdate({ ...update, toolCallId, status: "completed" });
+          }
+          return { stopReason: "end_turn" as const };
+        }),
+      );
+      for (const stored of [rows, tools]) {
+        const outputs = stored.map((row) => JSON.stringify(row.output ?? ""));
+        expect(outputs.join("").length).toBeLessThan(20 * log.length);
+        expect(outputs.at(-1)).toContain("line 1199 done");
+      }
+      expect(replay(frames)).toContain(log.slice(-7_000));
+    }).pipe(Effect.provide(AdapterHarness.testLayer())),
+  );
+
   it.effect("distinguishes cumulative content from a replacement, clear and tool failure", () =>
     Effect.gen(function* () {
-      const content = (text: string) => [
-        { type: "content" as const, content: { type: "text" as const, text } },
-      ];
       const prefix = "log".repeat(1024);
       const { rows, frames } = yield* run((_p, _o, ctrl) =>
         Effect.gen(function* () {

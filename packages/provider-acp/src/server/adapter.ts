@@ -123,6 +123,7 @@ import {
   parsePermissionRequest,
   parseSessionUpdateEvent,
   sessionUpdateIsReplay,
+  TOOL_CALL_CONTENT_TRUNCATION_MARKER,
   toolCallVisibleOutputChanged,
   unreadToolCallUpdate,
   withTrackedChangedPaths,
@@ -1536,18 +1537,6 @@ function decodeByteText(value: unknown): string | undefined {
   }
 }
 
-const OUTPUT_TEXT_FIELDS = [
-  "output_for_prompt",
-  "stdout",
-  "stderr",
-  "output",
-  "combinedOutput",
-  "combined_output",
-  "content",
-  "text",
-  "message",
-] as const;
-
 function textFromUnknown(value: unknown): string | undefined {
   if (typeof value === "string") {
     return value;
@@ -1567,7 +1556,17 @@ function textFromUnknown(value: unknown): string | undefined {
   if (record === undefined) {
     return undefined;
   }
-  for (const key of OUTPUT_TEXT_FIELDS) {
+  for (const key of [
+    "output_for_prompt",
+    "stdout",
+    "stderr",
+    "output",
+    "combinedOutput",
+    "combined_output",
+    "content",
+    "text",
+    "message",
+  ]) {
     const direct = record[key];
     if (typeof direct === "string" && direct.length > 0) {
       const stderr = key === "stdout" ? record.stderr : undefined;
@@ -2772,6 +2771,8 @@ const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 const OUTPUT_STORED_PER_CHUNK_CHARS = 16 * 1024;
 const OUTPUT_GROWTH_PER_STORE = 1 / 8;
+/** Below the parser's cut, so a tool that resends its whole output gets past it. */
+const OUTPUT_STORED_PER_SNAPSHOT_CHARS = 2 * 1024;
 
 /**
  * Whether a chunk can wait for the row's next stored update. Each update repeats the whole
@@ -2783,12 +2784,11 @@ function holdsOutput(
   key: string,
   chunkLength: number,
   outputLength: number,
-  minimum = OUTPUT_STORED_PER_CHUNK_CHARS,
 ): boolean {
   const held = (context.heldOutput.get(key) ?? 0) + chunkLength;
   const holds =
     context.toolStartedAt.has(key) &&
-    outputLength > minimum &&
+    outputLength > OUTPUT_STORED_PER_CHUNK_CHARS &&
     held < outputLength * OUTPUT_GROWTH_PER_STORE;
   if (holds) context.heldOutput.set(key, held);
   return holds;
@@ -2797,67 +2797,97 @@ function holdsOutput(
 const toolOutputLength = (toolCall: AcpToolCallState): number =>
   textFromUnknown(toolCall.data.rawOutput ?? toolCall.data.content)?.length ?? 0;
 
-// Keep every non-text field, including exit codes, errors, terminal links and diffs.
-function toolSnapshotMetadata(tool: AcpToolCallState) {
-  const { rawOutput, content, ...data } = tool.data;
-  const record = unknownRecord(rawOutput);
-  const fields = record === undefined ? undefined : { ...record };
-  if (fields !== undefined) {
-    for (const key of OUTPUT_TEXT_FIELDS) {
-      if (key !== "message" && typeof fields[key] === "string") delete fields[key];
-    }
-  }
-  return {
-    ...tool,
-    // A titleless content update derives detail from the output itself.
-    detail: content === undefined ? tool.detail : undefined,
-    data: {
-      ...data,
-      rawOutput: fields ?? (typeof rawOutput === "string" ? undefined : rawOutput),
-      content: Array.isArray(content)
-        ? content.map((entry: unknown) => {
-            const item = unknownRecord(entry);
-            const block = unknownRecord(item?.content);
-            return item?.type === "content" && block?.type === "text"
-              ? { ...item, content: { ...block, text: "" } }
-              : entry;
-          })
-        : content,
-    },
-  };
-}
-
 const commandOutputText = (tool: AcpToolCallState) =>
   textFromUnknown(tool.data.rawOutput) || textFromUnknown(tool.data.content);
 
-function heldSnapshotAppend(
+/** What `after` adds to `before`; the parser cuts long output to a tail that moves forward. */
+function appendedText(before: string, after: string): string | undefined {
+  if (after.startsWith(before)) return after.slice(before.length);
+  if (!after.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)) return undefined;
+  const tail = after.slice(TOOL_CALL_CONTENT_TRUNCATION_MARKER.length);
+  const seen = before.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)
+    ? before.slice(TOOL_CALL_CONTENT_TRUNCATION_MARKER.length)
+    : before;
+  const head = tail.slice(0, 256);
+  let at = seen.indexOf(head);
+  // Repetitive output can match in many places; giving up only stores the row.
+  for (let tries = 0; at !== -1 && tries < 4; tries++) {
+    const kept = seen.slice(at);
+    if (tail.startsWith(kept)) return tail.slice(kept.length);
+    at = seen.indexOf(head, at + 1);
+  }
+  return undefined;
+}
+
+/** Characters the text in `after` gained, or undefined when anything else changed. */
+function textGrowth(before: unknown, after: unknown): number | undefined {
+  if (before === after) return 0;
+  if (typeof before === "string" && typeof after === "string") {
+    return appendedText(before, after)?.length;
+  }
+  if (Array.isArray(before) || Array.isArray(after)) {
+    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length) {
+      return undefined;
+    }
+    let growth = 0;
+    for (let index = 0; index < before.length; index++) {
+      const grown = textGrowth(before[index], after[index]);
+      if (grown === undefined) return undefined;
+      growth = Math.max(growth, grown);
+    }
+    return growth;
+  }
+  const from = unknownRecord(before);
+  const to = unknownRecord(after);
+  if (from === undefined || to === undefined) return undefined;
+  const keys = Object.keys(from);
+  if (keys.length !== Object.keys(to).length) return undefined;
+  let growth = 0;
+  for (const key of keys) {
+    const grown = key in to ? textGrowth(from[key], to[key]) : undefined;
+    if (grown === undefined) return undefined;
+    growth = Math.max(growth, grown);
+  }
+  return growth;
+}
+
+/** Like `holdsOutput`, for an agent that resends its whole output instead of a chunk. */
+function holdsSnapshot(
   context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt" | "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
   liveCommand: boolean,
-) {
+): boolean {
   if (
     previous === undefined ||
+    !context.toolStartedAt.has(key) ||
     previous.status !== next.status ||
     (toolStatus(next.status) !== "running" && next.status !== "pending") ||
+    previous.title !== next.title ||
+    previous.kind !== next.kind ||
     // The stored row still misses a skipped update, such as the final arguments.
-    (context.toolUpdatesSkipped.get(key) ?? 0) > 0
+    (context.toolUpdatesSkipped.get(key) ?? 0) > 0 ||
+    textGrowth(previous.data.rawInput, next.data.rawInput) !== 0 ||
+    textGrowth(previous.data.locations, next.data.locations) !== 0
   )
-    return;
-  // Live viewers get even small appends immediately. Other tools still need frequent early rows.
-  const minimum = liveCommand ? 0 : OUTPUT_STORED_PER_CHUNK_CHARS;
-  const output = commandOutputText(next);
-  if (!output || output.length <= minimum) return;
-  const before = commandOutputText(previous);
-  if (
-    !before ||
-    !output.startsWith(before) ||
-    !Equal.equals(toolSnapshotMetadata(previous), toolSnapshotMetadata(next))
-  )
-    return;
-  const growth = output.length - before.length;
-  if (holdsOutput(context, key, growth, output.length, minimum)) return output.slice(before.length);
+    return false;
+  const rawGrowth = textGrowth(previous.data.rawOutput, next.data.rawOutput);
+  if (rawGrowth === undefined) return false;
+  const contentGrowth = textGrowth(previous.data.content, next.data.content);
+  if (contentGrowth === undefined) return false;
+  const output = commandOutputText(next) ?? "";
+  // Live viewers get every append, so a command's row can wait from the start.
+  if (output.length <= (liveCommand ? 0 : OUTPUT_STORED_PER_SNAPSHOT_CHARS)) return false;
+  const held = (context.heldOutput.get(key) ?? 0) + Math.max(rawGrowth, contentGrowth);
+  // A cut row stops growing, so a live command's waits until its whole tail is new.
+  const share =
+    liveCommand && output.startsWith(TOOL_CALL_CONTENT_TRUNCATION_MARKER)
+      ? 1
+      : OUTPUT_GROWTH_PER_STORE;
+  if (held >= output.length * share) return false;
+  context.heldOutput.set(key, held);
+  return true;
 }
 
 // Agents can resend whole calls while streaming arguments.
@@ -5250,7 +5280,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !acpSubagentStatusIsTerminal(subagent.task.status) &&
               (chunkLength > 0
                 ? holdsOutput(context, key, chunkLength, toolOutputLength(merged))
-                : heldSnapshotAppend(context, key, previous, merged, false) !== undefined)) ||
+                : holdsSnapshot(context, key, previous, merged, false))) ||
               !shouldPersistToolUpdate(context, key, previous, merged, merged.status))
           )
             return;
@@ -7170,16 +7200,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           if (stoppedStatus === undefined && !context.finalized) {
             const live = context.liveCommandRows.has(toolCall.toolCallId);
-            const append = heldSnapshotAppend(
-              context,
-              toolCall.toolCallId,
-              previous,
-              toolCall,
-              live,
-            );
-            if (append !== undefined) {
-              if (live && append.length > 0) {
-                yield* streamCommandOutput(context, toolCall, append, "snapshot");
+            if (holdsSnapshot(context, toolCall.toolCallId, previous, toolCall, live)) {
+              const before = previous === undefined ? undefined : commandOutputText(previous);
+              const output = commandOutputText(toolCall) ?? "";
+              if (live && output !== before) {
+                yield* streamCommandOutput(context, toolCall, {
+                  append: appendedText(before ?? "", output),
+                });
               } else {
                 yield* rearmDeferredFinalize(context);
               }
@@ -7510,23 +7537,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const streamCommandOutput = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCall: AcpToolCallState,
-          chunk: string,
-          source: "chunk" | "snapshot" = "chunk",
+          output: string | { readonly append: string | undefined },
         ) {
           const row = context.liveCommandRows.get(toolCall.toolCallId);
           if (row === undefined) return false;
           const snapshot = () =>
             (commandOutputText(toolCall) ?? "").slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           context.tools.set(toolCall.toolCallId, toolCall);
-          // Whole snapshots already have a flush marker and retain their original output bounds.
-          if (source === "chunk") context.liveCommandRows.set(toolCall.toolCallId, "streaming");
+          const isChunk = typeof output === "string";
+          const chunk = isChunk ? output : output.append;
+          // `heldOutput` already marks a held snapshot for the final flush.
+          if (isChunk) context.liveCommandRows.set(toolCall.toolCallId, "streaming");
           yield* emitProviderEvent({
             type: "command_output.delta",
             driver,
             threadId: context.input.threadId,
             itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${toolCall.toolCallId}`),
             // The first chunk after a stored update carries what the row already showed.
-            ...(row === "streaming" || source === "snapshot"
+            ...(chunk !== undefined && (row === "streaming" || !isChunk)
               ? { chunk, snapshot }
               : { chunk: snapshot(), replace: true }),
           });
