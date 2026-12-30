@@ -102,13 +102,19 @@ const TandemIrreversibleStep = Schema.Struct({
   to: Schema.String,
 });
 
+const TandemClearStep = Schema.Struct({
+  ...TandemIrreversibleStep.fields,
+  /** The user's own words that asked for it. Words from before Stop, or already acted on, ask for none. */
+  words: Schema.optionalKey(Schema.String),
+});
+
 /** A bubble starts as soon as both are filled. */
 export const TandemIntentSlip = Schema.Struct({
   action: Schema.NullOr(Schema.String),
   target: Schema.NullOr(Schema.String),
   status: TandemStatusLabel,
   /** As on `start`. */
-  clear: Schema.optionalKey(TandemIrreversibleStep),
+  clear: Schema.optionalKey(TandemClearStep),
 });
 export type TandemIntentSlip = typeof TandemIntentSlip.Type;
 
@@ -122,7 +128,7 @@ export const TandemAction = Schema.Union([
     goal: Schema.String,
     status: TandemStatusLabel,
     /** The step that can't be undone which the instruction clearly and completely asked for. */
-    clear: Schema.optionalKey(TandemIrreversibleStep),
+    clear: Schema.optionalKey(TandemClearStep),
   }),
   /** Reaches the bubble at its next safe step. */
   Schema.Struct({
@@ -157,7 +163,7 @@ export const TandemAction = Schema.Union([
     kind: Schema.Literal("approved"),
     bubbleId: Schema.String,
     via: TandemApprovalVia,
-    /** The words that said yes, which tell what was on screen at that moment. */
+    /** The words that asked for it or said yes, which also tell what was on screen at that moment. */
     words: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
