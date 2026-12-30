@@ -3,15 +3,19 @@ import { useEffect, useState } from "react";
 
 // StyledDiffCodeView's diffHeaderHeight.
 const STICKY_HEADER_HEIGHT = 32;
-// Pierre blocks hit tests for 120 ms after each scroll.
-const SAVE_TOP_LINE_DELAY_MS = 150;
+
+interface ViewerFile {
+  /** The first row at or below an offset into the file. */
+  getNumericScrollAnchor(
+    top: number,
+  ): { lineNumber: number; top: number; side?: TopLine["side"] } | undefined;
+}
 
 interface Viewer {
   getHeight(): number;
   getScrollHeight(): number;
-  getRenderedItems(): ReadonlyArray<{ id: string; element?: HTMLElement }>;
+  getRenderedItems(): ReadonlyArray<{ id: string; instance: ViewerFile }>;
   getTopForItem(id: string): number | undefined;
-  getContainerElement(): HTMLElement | undefined;
   getScrollTop(): number;
 }
 
@@ -36,50 +40,21 @@ interface SavedPosition {
 // Session-only, like the panel's folds.
 const positionByScopeKey = new Map<string, SavedPosition>();
 
-// Looks under whatever covers the diff: the menu that switches it is still open when it detaches.
-function hitRow(root: ShadowRoot, bounds: DOMRect, y: number, selector: string) {
-  // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
-  for (const fraction of [0.5, 0.75, 0.25]) {
-    for (const hit of root.elementsFromPoint(bounds.left + bounds.width * fraction, y)) {
-      const row = hit.closest(selector);
-      if (row) return row;
-    }
-  }
-  return null;
-}
-
-// The first line under the sticky file header, by hit tests in the file's shadow root.
+// The first line under the sticky file header, from the viewer's layout: a closing sheet has
+// already removed the rows from the document.
 function topLine(viewer: Viewer): TopLine | null {
-  const container = viewer.getContainerElement();
-  if (!container) return null;
-  const y = container.getBoundingClientRect().top + STICKY_HEADER_HEIGHT + 1;
-  for (const { id, element } of viewer.getRenderedItems()) {
-    const bounds = element?.getBoundingClientRect();
-    if (!bounds || bounds.top > y || bounds.bottom <= y) continue;
-    const root = element?.shadowRoot;
-    if (!root) return null;
-    let probeY = y;
-    let row = hitRow(root, bounds, probeY, "[data-line]");
-    // The next file's header, a hunk separator, or one under the other can sit above the line.
-    for (let skipped = 0; !row && skipped < 2; skipped++) {
-      const cover = hitRow(root, bounds, probeY, "[data-diffs-header], [data-separator]");
-      if (!cover) break;
-      probeY = cover.getBoundingClientRect().bottom + 1;
-      row = hitRow(root, bounds, probeY, "[data-line]");
+  const scrollTop = viewer.getScrollTop();
+  for (const { id, instance } of viewer.getRenderedItems()) {
+    const fileTop = viewer.getTopForItem(id);
+    if (fileTop === undefined) return null;
+    // Scroll positions round to device pixels, so a line can start just above the header's edge.
+    const line = instance.getNumericScrollAnchor(scrollTop + STICKY_HEADER_HEIGHT - 1 - fileTop);
+    if (line) {
+      if (fileTop + line.top >= scrollTop + viewer.getHeight()) return null;
+      return { id, lineNumber: line.lineNumber, side: line.side ?? "additions" };
     }
-    // A row cut by the header is not the first one the user could read.
-    const next = row?.nextElementSibling;
-    if (row && row.getBoundingClientRect().top < y - 1 && next?.hasAttribute("data-line")) {
-      row = next;
-    }
-    const lineNumber = Number(row?.getAttribute("data-line"));
-    if (!row || !Number.isInteger(lineNumber)) return null;
-    const side =
-      row.getAttribute("data-line-type") === "change-deletion" ||
-      row.closest("[data-deletions]") != null
-        ? "deletions"
-        : "additions";
-    return { id, lineNumber, side };
+    // A file without lines, such as a folded one, is what the user left at the top.
+    if (fileTop >= scrollTop) return null;
   }
   return null;
 }
@@ -101,7 +76,8 @@ export function createCodeViewScrollRestore() {
   let pending: SavedPosition | null = null;
   // The user scrolled first: the saved position still loads its files but no longer moves them.
   let userScrolled = false;
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  // The attached viewer has reported a position of its own.
+  let scrolled = false;
   const flush = () => {
     if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
     const { line } = pending;
@@ -132,9 +108,9 @@ export function createCodeViewScrollRestore() {
   };
   const saveTopLine = () => {
     const saved = viewerScopeKey === null ? undefined : positionByScopeKey.get(viewerScopeKey);
-    // Development mounts detach once mid-restore, at another offset.
-    if (viewerScopeKey === null || !saved || !viewer || viewer.getScrollTop() !== saved.scrollTop)
-      return;
+    // Development mounts detach once mid-restore, before any scroll. The offsets can differ after a
+    // scroll too: the viewer corrects its own once it has measured new rows.
+    if (viewerScopeKey === null || !saved || !viewer || !scrolled) return;
     const line = topLine(viewer);
     if (line !== null) positionByScopeKey.set(viewerScopeKey, { ...saved, line });
   };
@@ -153,8 +129,6 @@ export function createCodeViewScrollRestore() {
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
       if (next === null) {
-        clearTimeout(saveTimer);
-        // A closing sheet has already removed the rows here; the line saved after the last scroll stays.
         saveTopLine();
         return;
       }
@@ -164,6 +138,7 @@ export function createCodeViewScrollRestore() {
         viewerScopeKey = scopeKey;
         pending = scopeKey === null ? null : (positionByScopeKey.get(scopeKey) ?? null);
         userScrolled = false;
+        scrolled = false;
       }
       flush();
     },
@@ -172,12 +147,9 @@ export function createCodeViewScrollRestore() {
       // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
       if (pending !== null && !userScrolled && scrollTop === 0) return;
       if (pending !== null) userScrolled = true;
-      clearTimeout(saveTimer);
+      scrolled = true;
       if (scrollTop === 0) positionByScopeKey.delete(viewerScopeKey);
-      else {
-        positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
-        saveTimer = setTimeout(saveTopLine, SAVE_TOP_LINE_DELAY_MS);
-      }
+      else positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
