@@ -30,6 +30,7 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+// Nodes the browser makes in a thread pop-out, such as `textContent` text, fail `instanceof` here.
 const isElementNode = (node: Node | null | undefined): node is Element =>
   node?.nodeType === Node.ELEMENT_NODE;
 const isTextNode = (node: Node | null | undefined): node is Text =>
