@@ -504,4 +504,4 @@ minimumReleaseAgeExclude:
   - nitro-ui-renderer@0.6.1
   - nitro-ui-runtime@0.6.1
   - knip@6.53.0
-  - agent-device@0.22.0
+  - agent-device@0.22.21
