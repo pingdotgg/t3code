@@ -46,13 +46,53 @@ function proseText(node: HastNode, skipMath: boolean): string {
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
-function isolateInlineCode(node: HastNode): void {
+// In right-to-left text the bidi algorithm moves a sign, and digit groups joined by spaces or
+// hyphens, to the other side of their digits. A match never starts or ends inside a longer number.
+const NUMBER = /\d+(?:[.,:/]\d+)*/.source;
+const REORDERED_NUMBER = new RegExp(
+  `(?<![\\p{L}\\p{N}+\\-.,:/])(?:\\+${NUMBER}(?:[ -]${NUMBER})*|-?${NUMBER}(?:-${NUMBER}){2,}|-${NUMBER})(?![\\p{L}\\p{N}]|[-.,:/]\\d)`,
+  "gu",
+);
+
+function isolateNumbers(text: HastNode): HastNode[] | undefined {
+  const value = text.value ?? "";
+  let parts: HastNode[] | undefined;
+  let end = 0;
+  for (const match of value.matchAll(REORDERED_NUMBER)) {
+    parts ??= [];
+    if (match.index > end) parts.push({ type: "text", value: value.slice(end, match.index) });
+    parts.push({
+      type: "element",
+      tagName: "span",
+      properties: { dir: "ltr" },
+      children: [{ type: "text", value: match[0] }],
+    });
+    end = match.index + match[0].length;
+  }
+  if (parts && end < value.length) parts.push({ type: "text", value: value.slice(end) });
+  return parts;
+}
+
+/** Inline code reads left to right everywhere; so do numbers in a block with right-to-left letters. */
+function isolateLeftToRight(node: HastNode, numbers: boolean): void {
   if (node.tagName === "pre") return;
   if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
     return;
   }
-  node.children?.forEach(isolateInlineCode);
+  if (!node.children) return;
+  if (node.tagName === "svg" || node.properties?.dataMarkdownMath) numbers = false;
+  let isolated: HastNode[] | undefined;
+  node.children.forEach((child, index) => {
+    const parts = numbers && child.type === "text" ? isolateNumbers(child) : undefined;
+    if (parts) isolated ??= node.children!.slice(0, index);
+    if (parts) isolated!.push(...parts);
+    else {
+      isolated?.push(child);
+      isolateLeftToRight(child, numbers);
+    }
+  });
+  if (isolated) node.children = isolated;
 }
 
 /**
@@ -63,21 +103,35 @@ function isolateInlineCode(node: HastNode): void {
  */
 export function rehypeTextDirection() {
   return (tree: HastNode) => {
-    blockTextDirections(tree);
-    isolateInlineCode(tree);
+    const rightToLeft = blockTextDirections(tree);
+    for (const block of tree.children ?? []) isolateLeftToRight(block, rightToLeft.has(block));
   };
 }
 
-/** Each top-level block's direction: an authored ltr or rtl dir, else what its prose says. */
-function blockTextDirections(tree: HastNode) {
+/**
+ * Each top-level block's direction: an authored ltr or rtl dir, else what its prose says.
+ * Returns the blocks that hold right-to-left letters or were authored right to left.
+ */
+function blockTextDirections(tree: HastNode): Set<HastNode> {
+  const rightToLeft = new Set<HastNode>();
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
-    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
+    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) {
+      if (/^rtl$/i.test(authored)) rightToLeft.add(block);
+      continue;
+    }
+    const directionOf = (skipMath: boolean) => {
+      const script = scriptOf(block, skipMath);
+      if (script !== "rtl") return script;
+      rightToLeft.add(block);
+      return textDirection(proseText(block, skipMath));
+    };
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
+    const dir = directionOf(true) ?? directionOf(false);
     if (dir) block.properties = { ...block.properties, dir };
   }
+  return rightToLeft;
 }
 
 /** "rtl" when any prose letter is right-to-left; otherwise what textDirection would say. */
@@ -94,9 +148,4 @@ function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined 
     return (current.children ?? []).some(visit);
   };
   return visit(node) ? "rtl" : found;
-}
-
-function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
-  const script = scriptOf(block, skipMath);
-  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
 }

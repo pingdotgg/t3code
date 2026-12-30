@@ -130,6 +130,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "<dl><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>",
     '<dl dir="rtl"><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>',
   ],
+  [
+    "الفرق -1.5 من 1 2 3 أو 10-20 في 10:30\n\nOff by -1 on 2026-12-30",
+    '<p dir="rtl">الفرق <span dir="ltr">-1.5</span> من 1 2 3 أو 10-20 في 10:30</p>\n<p dir="ltr">Off by -1 on 2026-12-30</p>',
+  ],
 ];
 
 describe("wordsHast", () => {
