@@ -50,6 +50,15 @@ function moveToPopoutRealm(root: ShadowRoot) {
   return { [Symbol.dispose]: () => frame.remove() };
 }
 
+/** Markup parsed from HTML in a pop-out is made by the pop-out's window. */
+function moveElementToPopoutRealm(element: HTMLPreElement) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  Object.setPrototypeOf(element, view.HTMLPreElement.prototype);
+  return { [Symbol.dispose]: () => frame.remove() };
+}
+
 describe("workspace area focus", () => {
   it("cycles in workspace order in both directions, independent of DOM order", () => {
     using fixture = setup();
@@ -89,6 +98,36 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(composer.button);
     fixture.controller.move(1);
     expect(host.shadowRoot!.activeElement).toBe(editor);
+  });
+
+  it("returns to a code block parsed from HTML in a pop-out", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const conversation = fixture.area("conversation", 1);
+    const timeline = conversationScroller(100);
+    timeline.innerHTML = '<pre tabindex="0">const a = 1;</pre>';
+    conversation.element.append(timeline);
+    const code = timeline.querySelector("pre")!;
+    using _popout = moveElementToPopoutRealm(code);
+
+    code.focus();
+    fixture.controller.move(1);
+    expect(document.activeElement).toBe(composer.button);
+    fixture.controller.move(-1);
+    expect(document.activeElement).toBe(code);
+  });
+
+  it("recovers focus when a focused code block parsed in a pop-out is removed", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const conversation = fixture.area("conversation", 1);
+    conversation.element.insertAdjacentHTML("beforeend", '<pre tabindex="0">const a = 1;</pre>');
+    const code = conversation.element.querySelector("pre")!;
+    using _popout = moveElementToPopoutRealm(code);
+
+    code.focus();
+    code.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
   it("skips hidden, inert, and maximized-away areas", () => {
