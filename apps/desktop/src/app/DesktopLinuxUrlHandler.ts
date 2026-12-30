@@ -92,7 +92,8 @@ export function renderUrlHandlerDesktopEntry(input: {
     ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
     "Terminal=false",
     "NoDisplay=true",
-    "StartupNotify=false",
+    // Firefox needs startup notification to pass a Wayland activation token.
+    "StartupNotify=true",
     `MimeType=x-scheme-handler/${input.scheme};`,
     "",
   ].join("\n");

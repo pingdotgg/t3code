@@ -6,7 +6,12 @@ import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
-import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import {
+  OpenPopupRegistration,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
 const ComboboxContext = React.createContext<{
@@ -184,6 +189,7 @@ function ComboboxPopup({
         collisionAvoidance={collisionAvoidance}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="combobox-positioner"
+        render={renderWithCloseOnBack}
         side={side}
         sideOffset={sideOffset}
       >

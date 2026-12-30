@@ -36,6 +36,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
+  Mark,
   Slice,
   type Node as ProseMirrorNode,
   type NodeType,
@@ -82,6 +83,7 @@ import {
   caretLineDirection,
   ComposerTextDirectionExtension,
 } from "@t3tools/client-runtime/composer-editor/text-direction";
+import { listToPaste, pasteList } from "@t3tools/client-runtime/composer-editor/list-paste";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
@@ -111,7 +113,6 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
-  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -125,6 +126,7 @@ import {
   type SkillMeta,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
+  closedCodeBlockNode,
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
@@ -277,7 +279,7 @@ export type ComposerCitationCommentRequest = {
   previousValue: string;
   value: string;
   citationStart: number;
-  sourceAnchor: AssistantCitationSourceAnchor;
+  sourceAnchor: AssistantCitationSourceAnchor | undefined;
   insertedSpaces: CitationInsertedSpaces;
 };
 
@@ -293,7 +295,7 @@ type CitationInsertedSpaces = { before: boolean; after: boolean };
 
 type OpenCitationComment = {
   key: string;
-  sourceAnchor?: AssistantCitationSourceAnchor;
+  sourceAnchor?: AssistantCitationSourceAnchor | undefined;
   removeOnCancel?: CitationInsertedSpaces;
   voiceIdentity?: AssistantCitationOccurrence | undefined;
 };
@@ -964,24 +966,60 @@ function isInCode(view: EditorView): boolean {
     schema,
   } = view.state;
   if (schema.marks.code?.isInSet($from.marks())) return true;
-  const sourceType = schema.marks[MARKDOWN_SOURCE_MARK];
-  if (!sourceType) return false;
+  const at = $from.parentOffset;
+  const units = shownCodeUnits($from.parent, at, at);
+  return Boolean(units[at - 1] || units[at]);
+}
+
+/**
+ * Like `isInCode`, but a selection counts only when all of it is text of one code span. Dragging
+ * with the mouse leaves the span styled; selecting with the keyboard shows its source.
+ */
+function isSelectionInInlineCode(view: EditorView): boolean {
+  const { empty, $from, $to } = view.state.selection;
+  if (empty) return isInCode(view);
+  if (!$from.sameParent($to)) return false;
+  const { parent, parentOffset: from } = $from;
+  const to = $to.parentOffset;
+  const marks = $from.nodeAfter?.marks ?? [];
+  if (marks.some((mark) => mark.type.name === "code")) {
+    // Touching spans that differ in styling are separate pieces of code.
+    let sameSpan = true;
+    parent.nodesBetween(from, to, (node) => {
+      sameSpan &&= Mark.sameSet(node.marks, marks);
+    });
+    return sameSpan;
+  }
+  const units = shownCodeUnits(parent, from, to);
+  for (let at = from; at < to; at += 1) if (!units[at]) return false;
+  return true;
+}
+
+/** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
+function pastesIntoCode(view: EditorView): boolean {
+  return isInCode(view) || isSelectionInInlineCode(view);
+}
+
+/**
+ * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
+ * its delimiters as text, so it has to be parsed.
+ */
+function shownCodeUnits(parent: ProseMirrorNode, start: number, end: number): boolean[] {
   const regions: { from: number; to: number }[] = [];
-  $from.parent.forEach((child, offset) => {
-    if (!sourceType.isInSet(child.marks)) return;
+  parent.forEach((child, offset) => {
+    if (!child.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) return;
     const last = regions.at(-1);
     if (last?.to === offset) last.to += child.nodeSize;
     else regions.push({ from: offset, to: offset + child.nodeSize });
   });
-  const caret = $from.parentOffset;
-  const region = regions.find(({ from, to }) => from <= caret && caret <= to);
-  if (!region) return false;
-  // Shown source keeps its delimiters as text, so parse it to see whether the caret sits in a code span.
-  const units = inlineMarkdownUnitMarks(
-    $from.parent.textBetween(region.from, region.to, undefined, "￼"),
-  );
-  const at = caret - region.from;
-  return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
+  const units: boolean[] = [];
+  for (const { from, to } of regions) {
+    if (to < start || from > end) continue;
+    inlineMarkdownUnitMarks(parent.textBetween(from, to, undefined, "\uFFFC")).forEach(
+      (marks, index) => (units[from + index] = marks?.includes("code") ?? false),
+    );
+  }
+  return units;
 }
 
 function isComposingSelectAll(view: EditorView, event: KeyboardEvent) {
@@ -1586,7 +1624,7 @@ function ComposerPromptEditorTiptapInner(
     const { text: pastedText } = paste;
     if (!pastedText) return false;
     const onNewLine = newLineAt !== undefined;
-    // Paste verbatim inside fences; markdown parsing would split blocks and create unsupported chips.
+    // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
       view.dispatch(
@@ -1594,6 +1632,14 @@ function ComposerPromptEditorTiptapInner(
           view.state.tr.insertText(pastedText, from, to),
           "paste",
         ).scrollIntoView(),
+      );
+      return true;
+    }
+    if (!onNewLine && !pastedText.includes("`") && isSelectionInInlineCode(view)) {
+      const text = pastedText.replace(/\r\n?|\n/g, " ");
+      const { from, to } = view.state.selection;
+      view.dispatch(
+        markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
       );
       return true;
     }
@@ -1656,6 +1702,11 @@ function ComposerPromptEditorTiptapInner(
               $paste.node(-1),
             )
           : undefined;
+      // A list or quote cannot hold a code block, so a paste of exactly one closed block ends it.
+      const pastedCode =
+        nested && !onNewLine && !literalLength
+          ? closedCodeBlockNode(view.state.schema, text)
+          : null;
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1675,16 +1726,23 @@ function ComposerPromptEditorTiptapInner(
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
               if (pastedList) {
-                // Open edges join the first item to the caret's item and the last to the rest of it.
-                const $at = tr.selection.$from;
-                const listPos = $at.before(-2);
-                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
-                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
-                if (list.type.name === "orderedList") {
-                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
-                  const marker = String($at.node(-1).attrs.marker);
-                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
+                pasteList(tr, pastedList);
+                return true;
+              }
+              if (pastedCode) {
+                tr.delete(tr.selection.from, tr.selection.to);
+                const { $from, from } = tr.selection;
+                if ($from.depth < 4 && $from.parentOffset === 0 && $from.parent.content.size > 0) {
+                  // Before the first character it goes above the item, which keeps its marker.
+                  tr.insert($from.before($from.index(1) === 0 ? 1 : 2), pastedCode);
+                  return true;
                 }
+                // The rest of the caret's line goes on a new line below. Unlike replaceSelection,
+                // this keeps a list whose only item is empty.
+                const line = tr.doc.type.schema.nodes.paragraph!.create();
+                tr.replace(from, from, new Slice(Fragment.from([pastedCode, line]), 0, 1));
+                const below = from + $from.depth + pastedCode.nodeSize + 1;
+                tr.setSelection(TextSelection.create(tr.doc, below));
                 return true;
               }
               const nodes = Array.isArray(content)
@@ -2040,20 +2098,27 @@ function ComposerPromptEditorTiptapInner(
           }
           return handled;
         },
-        handleTextInput: (view, from, to, text) => {
+        handleTextInput: (view, inputFrom, inputTo, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
+          const textSelection =
+            selection instanceof AllSelection
+              ? TextSelection.between(selection.$from, selection.$to)
+              : selection;
           // Compose preedit updates replace a range even without a user selection.
+          // After Select All, a key press reports the document's range and a DOM edit the text's.
           if (
             !closer ||
-            !(selection instanceof TextSelection) ||
-            selection.empty ||
-            selection.from !== from ||
-            selection.to !== to
+            !(textSelection instanceof TextSelection) ||
+            textSelection.empty ||
+            ![selection, textSelection].some(
+              (range) => range.from === inputFrom && range.to === inputTo,
+            )
           ) {
             return false;
           }
+          const { from, to } = textSelection;
           // Do not wrap chips, atoms, or styled text; default replacement preserves marks.
           // Shown Markdown source is plain text, so typed delimiters wrap it.
           let touchesSpecial = false;
@@ -2068,7 +2133,7 @@ function ComposerPromptEditorTiptapInner(
             return true;
           });
           if (touchesSpecial) return false;
-          if (!selectionInOneCodeBlock(view.state)) {
+          if (!selectionInOneCodeBlock({ selection: textSelection })) {
             const map = serializeEditorDoc(view.state.doc);
             const startMd = flatToMarkdown(map, pmToFlat(map, from));
             const endMd = flatToMarkdown(map, pmToFlat(map, to));
@@ -2090,7 +2155,8 @@ function ComposerPromptEditorTiptapInner(
           const captured = capturedPastes.current.get(event);
           capturedPastes.current.delete(event);
           const paste =
-            captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
+            captured ??
+            readPastedComposerClipboard(clipboardData, literalText || pastesIntoCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
           if (!insertClipboardText(view, paste)) return false;
@@ -2156,7 +2222,7 @@ function ComposerPromptEditorTiptapInner(
     onPaste(event, (plainTextOnly) => {
       const paste = readPastedComposerClipboard(
         event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && isInCode(editor.view)),
+        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
       );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
@@ -2781,56 +2847,6 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
-}
-
-/**
- * Several lines pasted at the start of a list item continue its list: a pasted list of the same
- * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
- */
-function listToPaste(
-  blocks: JSONContent[],
-  list: ProseMirrorNode,
-  item: ProseMirrorNode,
-): JSONContent | undefined {
-  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
-    type: item.type.name,
-    attrs:
-      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
-    content: [paragraph],
-  });
-  const [first, ...lines] = blocks;
-  let pasted: JSONContent | undefined;
-  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
-  if (
-    first?.type === list.type.name &&
-    lines.every((line) => line.type === "paragraph" && !line.content?.length)
-  ) {
-    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
-    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
-  } else if (blocks.every((block) => block.type === "paragraph")) {
-    pasted = { type: list.type.name, content: blocks.map(lineItem) };
-  }
-  if (!pasted?.content || pasted.content.length < 2) return undefined;
-  if (list.type.name !== "orderedList") return pasted;
-  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
-  const [head, ...rest] = pasted.content;
-  return {
-    ...pasted,
-    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
-  };
-}
-
-/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
-function indentListItems(node: JSONContent, indent: string): JSONContent {
-  if (!indent) return node;
-  const isItem = node.type === "listItem" || node.type === "taskItem";
-  return {
-    ...node,
-    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
-    ...(node.content
-      ? { content: node.content.map((child) => indentListItems(child, indent)) }
-      : {}),
-  };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */

@@ -8,7 +8,7 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that resets only after a connection stays up;
+  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
   offline and auth failures wait for an explicit wakeup.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
@@ -21,9 +21,16 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
-- Android stops JS timers while the app is in the background (iOS runs them only during its short
-  background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
-  reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
+- On phones, reconnects stop soon after the app goes to the background and resume when it is
+  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
+  only costs battery and data. A move to a better route still goes through. Work that goes on in
+  the background and needs an environment, such as an unsent message or reading aloud, names it
+  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
+- React Native stops JS timers on Android while the app is in the background, and iOS runs them
+  only until it suspends the app, which without background audio is after a short grace. Pings,
+  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
+  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
+  running on Android.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
@@ -33,6 +40,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   a manual step. It never adds a T3 Connect route to an environment saved over another route. The
   catalog records each removal so a removed environment is not saved again; registering it by hand
   or the sign-out cleanup forgets the record.
+- The same listing drops the T3 Connect route of every saved environment missing from it, and what
+  was learned through that route. Only a list that loaded with the signed-in account's own token
+  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
+  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
+  clears its data like that of the listed ones.
 
 ## HTTP authorization vs. socket lifetime
 
@@ -53,7 +65,8 @@ active connections stay manageable without extending the credential's lifetime.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
   settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
   missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first. Clients commit a cursor after each
+  on absence must verify with the family or server first. A `thread.removed` item proves it only
+  when marked `deleted`: archiving a thread sends one too. Clients commit a cursor after each
   delta, so the shell stream sends a live child row only after every row its walk to a listed
   ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
   client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
@@ -88,11 +101,15 @@ active connections stay manageable without extending the credential's lifetime.
   subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
   load fetches the bounded snapshot over HTTP
   ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
-- A background load writes the saved copy and nothing else. It never installs its page in memory
-  and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
-  the next open, and a reader saves it without a sequence check when it leaves, so a page the
-  store refused could be written over a newer copy. The store replaces only an absent or older
-  copy, or one with another `eventLogId`, checked at the write, because another tab can save in between.
+- A background load skips a thread that has a reader: the reader saves its own state without a
+  sequence check when it leaves, so the page could be written over a newer copy or be overwritten.
+  Leaving a thread is not enough reason to skip it. A turn often finishes just after the user
+  leaves, even while that last save is still running, and nothing fetches that page later, so the
+  load waits for the save instead. The page also replaces an older resume snapshot, which otherwise
+  seeds the next open with the unfinished turn, but not when the user loaded earlier turns that the
+  page would drop. The store replaces only an absent or older copy, or one with another
+  `eventLogId`, checked at the write, because another tab can save in between. The resume
+  snapshot then moves up to that tab's copy, never to the refused page, which the store may lack.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.
