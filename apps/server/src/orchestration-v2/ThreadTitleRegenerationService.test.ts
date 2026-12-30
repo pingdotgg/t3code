@@ -712,39 +712,67 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("retries an initial title after a transient failure", () =>
+  it.effect("retries an initial title on transient failures and stops on permanent refusals", () =>
     Effect.gen(function* () {
-      const harness = makeHarness({
-        generateTitle: () =>
-          Effect.fail(
-            new TextGenerationError({
-              operation: "generateThreadTitle",
-              detail: "Codex CLI request timed out.",
-            }),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const threadId = yield* createThread({
-          command: "command:title:timeout:create",
-          thread: "thread:title:timeout",
+      for (const [key, detail, expectedCalls] of [
+        ["timeout", "Codex CLI request timed out.", 3],
+        [
+          "forbidden",
+          "Codex CLI command failed: unexpected status 403 Forbidden: model: gpt-6-luna",
+          1,
+        ],
+        [
+          "unsupported-model",
+          "Claude CLI command failed: API Error: 400 Unsupported model claude-haiku-5-5",
+          1,
+        ],
+        [
+          "anthropic-404",
+          'API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}',
+          1,
+        ],
+        [
+          "http-404",
+          'OpenRouter couldn\'t find that model or endpoint: model "claude-haiku-5-5" not found',
+          1,
+        ],
+        ["missing-model", "The model `claude-haiku-5-5` does not exist", 1],
+      ] as const) {
+        const harness = makeHarness({
+          generateTitle: () =>
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateThreadTitle",
+                detail,
+              }),
+            ),
         });
-        yield* dispatchUserMessage({
-          command: "command:title:timeout:message",
-          threadId,
-          text: "Fix the flaky login test",
-        });
-        const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
-        const messageId = MessageId.make("command:title:timeout:message:message");
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: `command:title:retry:${key}:create`,
+            thread: `thread:title:retry:${key}`,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:retry:${key}:message`,
+            threadId,
+            text: "Fix the flaky login test",
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:retry:${key}`,
+            threadId,
+          });
+          const messageId = MessageId.make(`command:title:retry:${key}:message:message`);
 
-        const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-        );
-        yield* TestClock.adjust("1 minute");
-        yield* Fiber.join(fiber);
+          const fiber = yield* Effect.forkChild(
+            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(fiber);
 
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
-      }).pipe(Effect.provide(harness.layer));
+          assert.equal(harness.generateThreadTitle.mock.calls.length, expectedCalls, key);
+        }).pipe(Effect.provide(harness.layer));
+      }
     }),
   );
 
