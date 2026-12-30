@@ -246,6 +246,24 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect("names an issue for a link in one request, as its detail does", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const api = yield* tracker(([, path = ""]) => {
+        requests += 1;
+        return path.includes("iids[]=404&") ? "[]" : answer(path);
+      });
+      const target = { cwd: "/w", host: "gitlab.example.com", scope: "acme/web", key: "42" };
+      const { title, url, displayKey } = yield* api.getIssue(target);
+      const readLink = api.getIssueLink ?? api.getIssue;
+      requests = 0;
+      expect(yield* readLink(target)).toMatchObject({ title, url, displayKey });
+      expect(requests).toBe(1);
+      const missing = yield* Effect.flip(readLink({ ...target, key: "404" }));
+      expect(missing.reason).toBe("not-found");
+    }),
+  );
+
   it.effect("keeps issue label changes from later resource event pages", () =>
     Effect.gen(function* () {
       const visited: Array<string> = [];

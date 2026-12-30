@@ -295,6 +295,27 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         : Effect.succeed({ number, path: `projects/${projectPath(input.scope)}/issues/${number}` });
     };
 
+    const readIssue = (
+      input: { readonly cwd: string; readonly host: string; readonly scope: string },
+      number: number,
+    ) =>
+      read({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "getIssue",
+        path: `projects/${projectPath(input.scope)}/issues?${query([
+          ["iids[]", String(number)],
+          ["with_labels_details", "true"],
+          ["per_page", "1"],
+        ])}`,
+        decode: decodeIssueDetailListJson,
+      }).pipe(
+        Effect.filterOrFail(
+          (issue) => issue !== null,
+          () => notFound("getIssue"),
+        ),
+      );
+
     /**
      * GitLab writes assignees by numeric id, which is what the candidates carry as `id`. An issue
      * names the people it already has by username, so a kept assignee is looked up.
@@ -570,27 +591,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         return items;
       }),
 
+      getIssueLink: (input) =>
+        issuePath(input, "getIssue").pipe(Effect.flatMap(({ number }) => readIssue(input, number))),
+
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(
           Effect.flatMap(({ number, path }) =>
             Effect.all(
               [
-                read({
-                  cwd: input.cwd,
-                  host: input.host,
-                  operation: "getIssue",
-                  path: `projects/${projectPath(input.scope)}/issues?${query([
-                    ["iids[]", String(number)],
-                    ["with_labels_details", "true"],
-                    ["per_page", "1"],
-                  ])}`,
-                  decode: decodeIssueDetailListJson,
-                }).pipe(
-                  Effect.filterOrFail(
-                    (issue) => issue !== null,
-                    () => notFound("getIssue"),
-                  ),
-                ),
+                readIssue(input, number),
                 viewer({ cwd: input.cwd, host: input.host, operation: "getIssue" }),
                 notesPage({
                   cwd: input.cwd,
