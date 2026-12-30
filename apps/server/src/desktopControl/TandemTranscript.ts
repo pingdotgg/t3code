@@ -13,6 +13,8 @@ interface Word {
   readonly unchanged: number;
   /** The utterance it belongs to. */
   readonly source: string;
+  /** Whether the end of that was heard, or never will be. Left out while it goes on. */
+  readonly end?: "heard" | "lost";
 }
 
 /** The live words, in memory only. Indexes count every word since the session began. */
@@ -75,7 +77,11 @@ export const hear = (
   const open = begins ? transcript.words.findIndex((word) => word.unchanged < SETTLED_AFTER) : -1;
   const cutFrom = open === -1 ? null : transcript.dropped + open;
   const words = begins
-    ? transcript.words.map((word) => ({ ...word, unchanged: SETTLED_AFTER }))
+    ? transcript.words.map((word): Word => ({
+        ...word,
+        unchanged: SETTLED_AFTER,
+        end: word.end ?? "lost",
+      }))
     : transcript.words;
   const begin = first === -1 ? words.length : first;
   const after = words.slice(begin).findIndex((word) => word.source !== input.id);
@@ -111,6 +117,7 @@ export const hear = (
           ? (old[index]?.unchanged ?? 0) + 1
           : 0,
     source: input.id,
+    ...(input.final ? { end: "heard" as const } : {}),
   }));
   const all = [...words.slice(0, begin), ...next, ...words.slice(finish)];
   const newWords = texts.slice(kept);
@@ -143,6 +150,23 @@ export const withoutWords = (transcript: Transcript): Transcript => ({
   ...transcript,
   dropped: wordCount(transcript),
   words: [],
+});
+
+/**
+ * How many words there are up to the end of the utterance with word `index`: "open" while it goes
+ * on, and "lost" when nobody heard how it ended.
+ */
+export const endOf = ({ dropped, words }: Transcript, index: number) => {
+  const word = words[index - dropped];
+  if (word === undefined) return "lost";
+  if (word.end !== "heard") return word.end ?? "open";
+  return dropped + words.findLastIndex(({ source }) => source === word.source) + 1;
+};
+
+/** Nobody will hear how the utterance that is still open ends. */
+export const cutOff = (transcript: Transcript): Transcript => ({
+  ...transcript,
+  words: transcript.words.map((word) => ({ ...word, end: word.end ?? "lost" })),
 });
 
 /** What a decision made on this transcript will have read. */

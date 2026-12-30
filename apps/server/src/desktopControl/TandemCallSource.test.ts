@@ -1086,9 +1086,46 @@ it.effect("an approval from the call waits for its words, and one that was mishe
     yield* say(4, "yesterday no yes", 2);
     yield* decides("c1", "d4", 4, yes());
     assert.deepStrictEqual(yield* told, []);
-    yield* say(5, "yesterday no yes", 3);
+    yield* hears("c1", 5, "yesterday no yes", { utterance: 2, final: true });
     assert.deepStrictEqual(yield* told, [GIVEN]);
     assert.strictEqual(yield* step(), "approved");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { rest: "honey dinner at six is fine", again: [], counts: false },
+  { rest: "send it", again: [yes()], counts: true },
+  { rest: "", again: undefined, counts: true },
+  { rest: "actually no", again: undefined, counts: false },
+])("a yes on the call counts once its sentence ended and the call still means it: %o", (one) =>
+  Effect.gen(function* () {
+    const { hears, decides, step, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "yes", { utterance: 2 });
+    yield* decides("c1", "d3", 2, yes());
+    yield* hears("c1", 3, "yes", { utterance: 2, settled: 1 });
+    assert.deepStrictEqual(yield* told, []);
+    const all = `yes ${one.rest}`.trim();
+    yield* hears("c1", 4, all, { utterance: 2, settled: 1 });
+    if (one.again) yield* decides("c1", "d4", 4, ...one.again);
+    assert.deepStrictEqual(yield* told, []);
+    yield* hears("c1", 5, all, { utterance: 2, final: true });
+    assert.deepStrictEqual(yield* told, one.counts ? [GIVEN] : []);
+    assert.strictEqual(yield* step(), one.counts ? "approved" : "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a yes in a sentence that the call dropped in the middle of sends nothing", () =>
+  Effect.gen(function* () {
+    const { hears, decides, drops, session, told } = yield* texting;
+    yield* decides("c1", "d2", 1, ask());
+    yield* hears("c1", 2, "yes", { utterance: 2, settled: 1 });
+    yield* decides("c1", "d3", 2, yes());
+    yield* drops;
+    yield* session.hear({ id: "m1", text: "what's the weather", final: true, typed: false });
+    assert.deepStrictEqual(yield* told, []);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
   }).pipe(Effect.scoped),
 );
 

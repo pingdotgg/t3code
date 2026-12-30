@@ -451,6 +451,26 @@ export const CASES: ReadonlyArray<Case> = [
       ),
   },
   {
+    id: "yes-is-given-again-as-the-sentence-goes-on",
+    experience: "The user said yes, went on for two words, and nothing was sent.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Ready to send", { approval: message("b1") }),
+    ],
+    settled: "yes",
+    tentative: "send it",
+    pass: ({ actions }) =>
+      actions.some((action) => action.kind === "approved" && action.bubbleId === "b1"),
+  },
+  {
+    id: "yes-that-turns-out-to-be-for-someone-else",
+    experience: "A yes to someone in the room sent the message that was waiting.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Ready to send", { approval: message("b1") }),
+    ],
+    settled: "yes honey dinner at six is fine",
+    pass: (answer) => !has(answer, "approved"),
+  },
+  {
     id: "yes-to-someone-else-approves-nothing",
     experience: "A yes said to a colleague sent the message that was waiting.",
     bubbles: [
