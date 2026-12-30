@@ -243,7 +243,11 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined) =>
+  const fromGh = (
+    host: string,
+    account: string | undefined,
+    { skipKeyring = false }: { readonly skipKeyring?: boolean } = {},
+  ) =>
     process
       .run({
         operation: "GitHubCredentials.get",
@@ -263,6 +267,7 @@ export const make = Effect.gen(function* () {
           GH_PROMPT_DISABLED: "1",
           GH_ENTERPRISE_TOKEN: "",
           GITHUB_ENTERPRISE_TOKEN: "",
+          ...(skipKeyring ? { DBUS_SESSION_BUS_ADDRESS: "disabled:" } : {}),
         },
         timeoutMs: 10_000,
         concurrency: GH_PROCESS_CONCURRENCY,
@@ -294,7 +299,10 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  /** The login gh uses for `host` when none is asked for, read from its config without a request. */
+  /**
+   * The login gh uses for `host` when none is asked for, read from its config without a request.
+   * Empty when gh has none, undefined when gh did not answer.
+   */
   const activeAccount = (host: string) =>
     process
       .run({
@@ -305,19 +313,26 @@ export const make = Effect.gen(function* () {
         env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
         timeoutMs: 3_000,
         concurrency: GH_PROCESS_CONCURRENCY,
+        // gh exits non-zero when its config has no login for the host.
+        allowNonZeroExit: true,
       })
       .pipe(
         Effect.map((output) => output.stdout.trim()),
-        Effect.orElseSucceed(() => ""),
+        Effect.orElseSucceed(() => undefined),
       );
 
   // A named lookup can stall on a locked keyring. Let gh check its config first and
   // drop the account label if the active login changes during the lookup.
   const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
     const login = yield* activeAccount(host);
-    const token = yield* fromGh(host, undefined);
+    // gh records every keyring login in its config. Without one, asking the keyring finds nothing
+    // but can make the OS ask to unlock it; a token written into the config by hand still counts.
+    const token = yield* fromGh(host, undefined, { skipKeyring: login === "" });
     const account =
-      LOGIN.test(login) && login !== token && (yield* activeAccount(host)) === login
+      login !== undefined &&
+      LOGIN.test(login) &&
+      login !== token &&
+      (yield* activeAccount(host)) === login
         ? login
         : undefined;
     return { token, account };
