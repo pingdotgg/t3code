@@ -18,8 +18,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -612,6 +614,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+const signedOutAgentSource = `
+import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  const reply =
+    method === "initialize"
+      ? { result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } }
+      : { error: { code: -32000, message: "Authentication required" } };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...reply }) + "\\n");
+});
+`;
+
 // Reports `effort` levels for its current model only and logs each model switch.
 const perModelEffortAgentSource = `
 import { appendFileSync, readFileSync } from "node:fs";
@@ -767,6 +782,52 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
     }),
+  );
+
+  it.effect("leaves a signed-out agent stopped on health checks until a manual refresh", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      yield* fileSystem.writeFileString(agentPath, signedOutAgentSource);
+      const launches = yield* Queue.unbounded<void>();
+
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId: "test-agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "test-agent",
+            version: "1.0.0",
+            distribution: "npx",
+          }),
+          resolve: () =>
+            Queue.offer(launches, undefined).pipe(
+              Effect.as({
+                distribution: "npx" as const,
+                spawn: { command: process.execPath, args: [agentPath] },
+              }),
+            ),
+        }),
+      );
+      yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.auth.status === "unauthenticated"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(launches);
+
+      yield* TestClock.adjust("21 minutes");
+      expect(yield* Queue.size(launches)).toBe(0);
+
+      yield* instance.snapshot.refresh;
+      yield* Queue.take(launches);
+    }).pipe(Effect.provide(Layer.mergeAll(TestProviderHost.layer(), TestClock.layer()))),
   );
 
   it.effect("keeps options learned for each model across a refresh", () =>
