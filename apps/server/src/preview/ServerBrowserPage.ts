@@ -1074,37 +1074,19 @@ export const orDialog = async <A, B>(
   }
 };
 
-const pendingPresses = new WeakMap<Page, Promise<void>>();
+const interruptedPresses = new WeakMap<Page, Promise<void>>();
 
-/**
- * Waits for a dialog-interrupted `press` to finish releasing its keys so held modifiers
- * cannot bleed into the next keyboard or pointer action.
- */
-const waitForPendingPress = async (page: Page, remaining: () => number) => {
-  const pending = pendingPresses.get(page);
-  if (pending === undefined) return;
-  const timeout = remaining();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new ServerBrowserOperationError({
-            tag: "PreviewAutomationTimeoutError",
-            message: `The previous key press did not finish releasing keys within ${timeout}ms.`,
-            detail: { timeoutMs: timeout },
-          }),
-        ),
-      timeout,
-    );
-  });
-  void expired.catch(Function.constVoid);
-  await orDialog(page, Promise.race([pending, expired]), () => {
+/** A press a dialog interrupted holds its modifiers until the page resumes; later input would inherit them. */
+const interruptedPressReleased = async (page: Page, remaining: () => number) => {
+  const released = interruptedPresses.get(page);
+  if (released === undefined) return;
+  await orDialog(page, pageAnswer(released, remaining()), () => {
     throw new BrowserControlInterrupted({
       message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
       reason: "dialogPending",
     });
-  }).finally(() => clearTimeout(timer));
+  });
+  interruptedPresses.delete(page);
 };
 
 export const click = async (
@@ -1115,7 +1097,7 @@ export const click = async (
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  await waitForPendingPress(page, remaining);
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
@@ -1448,7 +1430,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  await waitForPendingPress(page, remaining);
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   const timeout = remaining();
   await using field =
@@ -1563,7 +1545,7 @@ export const hover = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  await waitForPendingPress(page, remaining);
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
     await pointer(await targetPoint(page, locator, input, remaining), "move");
@@ -1629,7 +1611,7 @@ export const drag = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  await waitForPendingPress(page, remaining);
+  await interruptedPressReleased(page, remaining);
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
   await pointer(await targetPoint(page, source, {}, remaining), "move");
@@ -1659,7 +1641,7 @@ export const press = async (
 ) => {
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  await waitForPendingPress(page, remaining);
+  await interruptedPressReleased(page, remaining);
   if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
     const frame = await focusedChildFrame(page, remaining);
     if (frame !== null) await focusFrameChain(page, frame, remaining);
@@ -1673,17 +1655,9 @@ export const press = async (
     });
   }
   const pressed = page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
-  const settled = pressed.then(Function.constVoid, Function.constVoid);
-  let dialogOpened = false;
   await orDialog(page, pressed, () => {
-    dialogOpened = true;
+    interruptedPresses.set(page, pressed.then(Function.constVoid, Function.constVoid));
   });
-  if (dialogOpened) {
-    const tracked = settled.finally(() => {
-      if (pendingPresses.get(page) === tracked) pendingPresses.delete(page);
-    });
-    pendingPresses.set(page, tracked);
-  }
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
