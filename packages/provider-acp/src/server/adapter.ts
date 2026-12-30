@@ -3489,8 +3489,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const runtimeCallbackGeneration = yield* Ref.make(0);
         // The agent process that sent the latest wake: unset once it exits or is closed.
         let wakeAgentGeneration: number | undefined;
-        // An exit clears the wake's other state, but its dispatched run still loads the thread.
-        let wakeRunPending = false;
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
         const allocateRuntimeCallbackGeneration = Ref.updateAndGet(
           runtimeCallbackGenerationCounter,
@@ -7824,7 +7822,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
-              wakeAgentGeneration = yield* Ref.get(runtimeCallbackGeneration);
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -7844,6 +7841,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const claimed = yield* Ref.getAndSet(unassignedEndedDetachedAwaitedIds, new Set());
               yield* Ref.set(activeContinuationEndedAwaitedIds, claimed);
               yield* Ref.set(continuationRequested, source);
+              wakeAgentGeneration = yield* Ref.get(runtimeCallbackGeneration);
               const generation = yield* Ref.updateAndGet(
                 continuationGeneration,
                 (value) => value + 1,
@@ -7884,11 +7882,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
-            onRunEndedWithoutStarting: () =>
-              Effect.suspend(() => {
-                wakeRunPending = false;
-                return clearIfCurrent();
-              }),
+            onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
                 Effect.gen(function* () {
@@ -7900,11 +7894,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return Option.none();
                   }
                   if (!(yield* Ref.get(continuationRequested))) return Option.none();
-                  wakeRunPending = true;
                   // Retain the dispatch flag until continuation starts so late frames cannot enqueue duplicates.
                   const exit = yield* Effect.exit(effect);
                   if (Exit.isFailure(exit)) {
-                    wakeRunPending = false;
                     yield* clearOwner;
                     return yield* Effect.failCause(exit.cause);
                   }
@@ -12810,7 +12802,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(prewarmedSession, null);
               requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             }
-            wakeRunPending = false;
             // A wake whose agent is gone only has to end, so it starts and configures no agent.
             const wakeAgentLost = isContinuationTurn && !(yield* wakeAgentRuns);
             const restartAfterInterrupt =
@@ -13984,16 +13975,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const restorePreviousItemIdentity = Effect.sync(() => {
                     itemIdentityVersion = previousItemIdentityVersion;
                   });
-                  const wakeAgentLost = wakeRunPending && !(yield* wakeAgentRuns);
-                  const restartAfterInterrupt =
-                    !wakeAgentLost &&
-                    (yield* restartRuntimeAfterTeardownIfRequired(
-                      threadInput.providerThread.appThreadId,
-                    ).pipe(Effect.tapError(() => restorePreviousItemIdentity)));
-                  if (
-                    !wakeAgentLost &&
-                    ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt)
-                  ) {
+                  const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
+                    threadInput.providerThread.appThreadId,
+                  ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
+                  if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
                     yield* Ref.set(snapshot, emptySnapshotState());
                     const activated = yield* activateSession(
                       sessionId,
