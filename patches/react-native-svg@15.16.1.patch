@@ -246,6 +246,19 @@ index c56e98e97c71249ffec01b182302d2c2e66d5122..f94541c2dc6785e258d61261af685c43
      /*
          TODO list
  
+diff --git a/android/src/main/java/com/horcrux/svg/RenderableView.java b/android/src/main/java/com/horcrux/svg/RenderableView.java
+index 791eb57aaf7f7af607a7e4b1e053023eaeba6c3a..b21989ddd7bed93491baac8dbc861bc53dd4a208 100644
+--- a/android/src/main/java/com/horcrux/svg/RenderableView.java
++++ b/android/src/main/java/com/horcrux/svg/RenderableView.java
+@@ -403,7 +403,7 @@ public abstract class RenderableView extends VirtualView implements ReactHitSlop
+
+         // get renderableBounds
+         this.initBounds();
+-        RectF clientRect = this.getClientRect();
++        RectF clientRect = getSvgView().getFilterBounds(getClientRect());
+         if (this instanceof ImageView && clientRect == null) {
+           return;
+         }
 diff --git a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java b/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
 index 06095e45f25703137cc9c6c7b75ab77264550a0b..73372eb15d1e47b17df62763bfad536fb84b5dae 100644
 --- a/android/src/main/java/com/horcrux/svg/RenderableViewManager.java
@@ -310,10 +323,18 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            return list;
          }
 diff --git a/android/src/main/java/com/horcrux/svg/SvgView.java b/android/src/main/java/com/horcrux/svg/SvgView.java
-index f04da14fcbc42f05e36839f71256363528169f0b..1125abbd7b097e7b810fdf990a8b65057d26cc99 100644
+index f04da14fcbc42f05e36839f71256363528169f0b..d02ececb4af562a59a3c26e70ef1102692763d0a 100644
 --- a/android/src/main/java/com/horcrux/svg/SvgView.java
 +++ b/android/src/main/java/com/horcrux/svg/SvgView.java
-@@ -278,8 +278,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -60,6 +60,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+
+   private @Nullable Bitmap mBitmap;
+   private @Nullable Bitmap mCurrentBitmap;
++  private @Nullable Matrix mFilterToBitmap;
+   private boolean mRemovalTransitionStarted;
+
+   public SvgView(ReactContext reactContext) {
+@@ -278,8 +279,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
        return null;
      }
      Bitmap bitmap = Bitmap.createBitmap((int) width, (int) height, Bitmap.Config.ARGB_8888);
@@ -323,19 +344,34 @@ index f04da14fcbc42f05e36839f71256363528169f0b..1125abbd7b097e7b810fdf990a8b6505
      return bitmap;
    }
 
-@@ -299,15 +298,26 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -299,7 +299,33 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      return mCanvas.getMatrix();
    }
 
 -  synchronized void drawChildren(final Canvas canvas) {
++  // Only filters crop in bitmap pixels. Masks and hit testing need the original SVG coordinates.
++  @Nullable
++  RectF getFilterBounds(@Nullable RectF bounds) {
++    if (bounds == null || mFilterToBitmap == null || mFilterToBitmap.isIdentity()) {
++      return bounds;
++    }
++    RectF result = new RectF();
++    mFilterToBitmap.mapRect(result, bounds);
++    return result;
++  }
++
 +  // Filters read the backdrop from the bitmap being drawn, including for nested SVGs and exports.
 +  synchronized void drawChildren(final Canvas canvas, final Bitmap bitmap) {
 +    Bitmap previous = mCurrentBitmap;
++    Matrix previousTransform = mFilterToBitmap;
 +    mCurrentBitmap = bitmap;
 +    try {
++      // A child's client rect already includes its own viewBox.
++      mFilterToBitmap = getParent() instanceof VirtualView ? canvas.getMatrix() : null;
 +      drawChildren(canvas);
 +    } finally {
 +      mCurrentBitmap = previous;
++      mFilterToBitmap = previousTransform;
 +    }
 +  }
 +
@@ -343,27 +379,7 @@ index f04da14fcbc42f05e36839f71256363528169f0b..1125abbd7b097e7b810fdf990a8b6505
      mRendered = true;
      mCanvas = canvas;
      Matrix mViewBoxMatrix = new Matrix();
-+    boolean nested = getParent() instanceof VirtualView;
-     if (mAlign != null) {
-       RectF vbRect = getViewBox();
-       float width = canvas.getWidth();
-       float height = canvas.getHeight();
--      boolean nested = getParent() instanceof VirtualView;
-       if (nested) {
-         width = (float) PropHelper.fromRelative(mbbWidth, width, 0f, mScale, 12);
-         height = (float) PropHelper.fromRelative(mbbHeight, height, 0f, mScale, 12);
-@@ -320,6 +330,10 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
-       mInvertible = mViewBoxMatrix.invert(mInvViewBoxMatrix);
-       canvas.concat(mViewBoxMatrix);
-     }
-+    if (nested) {
-+      // Filter bounds are in bitmap pixels, so include the enclosing SVG's transform.
-+      canvas.getMatrix(mViewBoxMatrix);
-+    }
-
-     for (int i = 0; i < getChildCount(); i++) {
-       View node = getChildAt(i);
-@@ -352,7 +366,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -352,7 +378,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
 
      clearChildCache();
@@ -372,7 +388,7 @@ index f04da14fcbc42f05e36839f71256363528169f0b..1125abbd7b097e7b810fdf990a8b6505
      clearChildCache();
      this.invalidate();
      ByteArrayOutputStream stream = new ByteArrayOutputStream();
-@@ -366,7 +380,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+@@ -366,7 +392,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
      Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
 
      clearChildCache();
