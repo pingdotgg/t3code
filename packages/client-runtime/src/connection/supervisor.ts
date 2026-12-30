@@ -48,6 +48,7 @@ import {
   entryWithRoutes,
   insertRoute,
   routeHttpBaseUrl,
+  signsInThroughConnect,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -218,10 +219,12 @@ type Replacement = Fiber.Fiber<
 class EstablishmentProgress {
   synchronizedRoutes = 0;
   preparingTarget: ConnectionTarget | undefined;
+  preparedTarget: ConnectionTarget | undefined;
 
   readonly record = (progress: ConnectionDriver.ConnectionDriverProgress) =>
     Effect.sync(() => {
       this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
+      this.preparedTarget = progress.stage === "preparing" ? undefined : progress.prepared.target;
       if (progress.stage === "synchronizing") this.synchronizedRoutes += 1;
     });
 }
@@ -396,9 +399,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     (route) => route.target._tag === "RelayConnectionTarget",
   );
   const setupTimeout = msg`${{ host: target.label }} did not respond during connection setup.`;
-  const setupTimeoutDetail = usesRelay
-    ? translatableDetail(setupTimeout, RELAY_TIMEOUT_HINT)
-    : translatableDetail(setupTimeout);
   yield* annotateTarget(target);
 
   const connectivity = yield* Connectivity.Connectivity;
@@ -910,12 +910,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
-      yield* setLease(
-        openingSession,
-        progress.stage === "synchronizing"
-          ? Option.fromUndefinedOr(progress.session)
-          : Option.none(),
-      );
+      yield* setLease(openingSession, Option.fromUndefinedOr(progress.session));
     } else {
       yield* setLease(openingSession, Option.none());
     }
@@ -1688,6 +1683,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
     if (establishment._tag === "TimedOut") {
+      // A learned direct route needs T3 Connect only to sign in, before its socket opens.
+      const waitedOnConnect =
+        preparing === undefined
+          ? setupProgress.preparedTarget?._tag === "RelayConnectionTarget"
+          : signsInThroughConnect(
+              (yield* currentRoutes).find(
+                (route) => connectionRouteId(route.target) === connectionRouteId(preparing),
+              ),
+            );
       return {
         _tag: "Failure",
         established: false,
@@ -1695,7 +1699,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         failure: {
           error: new ConnectionTransientError({
             reason: "timeout",
-            ...setupTimeoutDetail,
+            ...(waitedOnConnect
+              ? translatableDetail(setupTimeout, RELAY_TIMEOUT_HINT)
+              : translatableDetail(setupTimeout)),
           }),
           attemptSpan: Option.none(),
         },
