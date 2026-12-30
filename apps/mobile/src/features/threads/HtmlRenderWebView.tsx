@@ -7,6 +7,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
@@ -215,7 +216,10 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
+          (props.nested
+            ? OVERFLOW_SCRIPT +
+              (Platform.OS === "android" ? HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT : "")
+            : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }

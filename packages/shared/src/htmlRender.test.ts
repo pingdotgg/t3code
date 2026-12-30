@@ -1,6 +1,8 @@
+import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT,
   htmlRenderFrameHeight,
   htmlRenderFitHeight,
   injectHtmlRenderBootstrap,
@@ -190,5 +192,85 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
+  });
+});
+
+describe("HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT", () => {
+  it("drains unzoomed offsetTop, keeps 1px at maxY, skips zoomed pans, and stays idempotent", () => {
+    const listeners: Record<string, Array<(e: { type: string }) => void>> = {};
+    const viewport = {
+      height: 608,
+      offsetTop: 0,
+      offsetLeft: 0,
+      scale: 1,
+      addEventListener: (t: string, fn: (e: { type: string }) => void) =>
+        (listeners[t] ??= []).push(fn),
+    };
+    const root = {
+      scrollHeight: 4827,
+      children: [] as Array<Record<string, unknown>>,
+      appendChild: (n: Record<string, unknown>) => ((n.parentNode = root), root.children.push(n)),
+    };
+    const win = {
+      innerHeight: 1150,
+      visualViewport: viewport,
+      scrollY: 0,
+      scrollX: 0,
+      scrollTo({ top }: { top?: number }) {
+        this.scrollY = Math.min(3677, Math.max(0, top ?? this.scrollY));
+      },
+      scrollBy({ top = 0 }: { top?: number }) {
+        this.scrollY = Math.min(3677, Math.max(0, this.scrollY + top));
+      },
+    };
+    const ctx = {
+      window: win,
+      getComputedStyle: () => ({ scrollPaddingTop: "24px" }),
+      document: {
+        documentElement: root,
+        scrollingElement: root,
+        createElement: (tag: string) => {
+          const style: Record<string, string> = {};
+          return {
+            tagName: tag.toUpperCase(),
+            style,
+            parentNode: null,
+            scrollIntoView: () =>
+              (viewport.offsetTop = Math.max(0, (Number.parseFloat(style.top ?? "0") || 0) - 24)),
+          };
+        },
+      },
+    };
+    const emit = (type: "scroll" | "resize") => listeners[type]?.forEach((fn) => fn({ type }));
+
+    NodeVM.runInNewContext(HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT, ctx);
+    NodeVM.runInNewContext(HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT, ctx);
+
+    viewport.offsetTop = 200;
+    emit("scroll");
+    expect([win.scrollY, viewport.offsetTop, root.children[0]?.tagName]).toEqual([
+      200,
+      0,
+      "T3-VV-PROBE",
+    ]);
+
+    win.scrollY = 3650;
+    viewport.offsetTop = 60;
+    emit("scroll");
+    expect([win.scrollY, viewport.offsetTop]).toEqual([3677, 1]);
+
+    viewport.scale = 1.5;
+    viewport.offsetTop = 120;
+    emit("scroll");
+    expect([win.scrollY, viewport.offsetTop]).toEqual([3677, 120]);
+
+    win.scrollY = 0;
+    viewport.scale = 1;
+    viewport.offsetTop = 200;
+    emit("resize");
+    viewport.height = 808;
+    viewport.offsetTop = 0;
+    emit("resize");
+    expect(win.scrollY).toBe(200);
   });
 });

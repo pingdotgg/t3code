@@ -24,6 +24,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  nativeAndroidScroll,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -554,6 +555,7 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+export const HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT = `${nativeAndroidScroll}true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

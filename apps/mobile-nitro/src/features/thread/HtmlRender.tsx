@@ -8,6 +8,7 @@ import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistant
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
   htmlRenderFileName,
@@ -20,6 +21,7 @@ import {
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
@@ -150,7 +152,12 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
+        injectedScript={
+          (props.nested
+            ? OVERFLOW_SCRIPT +
+              (Platform.OS === "android" ? HTML_RENDER_NATIVE_ANDROID_SCROLL_SCRIPT : "")
+            : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {
