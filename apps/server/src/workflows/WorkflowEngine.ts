@@ -797,10 +797,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // A place given to a queued step wakes its wait. A place given back to a resumed run, once it
   // has all it gave up, resumes it, apart from whatever handed the place out.
-  const placeWake = (runId: string, name: string) =>
-    Effect.ignore(
-      signalWait({ runId, wait: name }, null, { id: `place:${runId}/${name}` }, "grant"),
-    );
+  const placeWake = Effect.fnUntraced(function* (runId: string, name: string) {
+    // The wait opens before its place is asked for. It is claimed as itself, under no signal id: a
+    // sender can choose any id, and one kept in the mail would hold this back.
+    const wait = yield* store.waitAt({ runId, wait: name });
+    if (wait === undefined) return;
+    const woke = { expired: false, value: null };
+    if (yield* store.waitSignalled(runId, name, woke)) yield* wake(wait, woke);
+  });
   // Typed, as it and the resume it starts refer to each other.
   const placesTaken: (given: ReadonlyArray<WorkflowStore.PlaceRow>) => Effect.Effect<void> =
     Effect.fnUntraced(function* (given) {
@@ -1287,12 +1291,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     new WorkflowInputError({
       problem: `${name} waits for a place in a pool, and only the pool lets it in.`,
     });
-  /** With `grant`, the pool letting a queued step in; nothing else wakes one. */
+  /** With `questionToken`, the answer to that asking. It is never kept, so no mail is its copy. */
   const signalWait = Effect.fn("WorkflowEngine.signalWait")(function* (
     address: Parameters<Workflows["Service"]["signal"]>[0],
     value: Parameters<Workflows["Service"]["signal"]>[1],
     options: Parameters<Workflows["Service"]["signal"]>[2],
-    source: "signal" | "grant" | { readonly questionToken: string } = "signal",
+    questionToken?: string,
   ): Effect.fn.Return<"delivered" | "buffered" | "already_delivered", WorkflowInputError> {
     // A sender's retry of a signal that already woke a wait is not a second signal.
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
@@ -1304,18 +1308,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       answeredBySession: options.answeredBySession,
       answeredAt: DateTime.formatIso(yield* DateTime.now),
     };
-    let kept = yield* store.mailForSignal(options.id, address);
+    const isAnswer = questionToken !== undefined;
+    let kept = isAnswer ? undefined : yield* store.mailForSignal(options.id, address);
     // One signal per wait: a wait another signal took first sends this one to the next.
     while (kept === undefined) {
       const wait = yield* store.waitAt(address);
       // An answer belongs to one asking. If it closed, never keep the answer for another.
-      if (typeof source === "object" && wait?.token !== source.questionToken) {
+      if (isAnswer && wait?.token !== questionToken) {
         return "already_delivered" as const;
       }
       if (wait === undefined) break;
       // Looked at on the wait itself: a queue step is written before its wait opens, so one
       // that opened since the sender was checked is still seen here.
-      if (source !== "grant" && (yield* store.queuesForPlace(wait.run_id, wait.name))) {
+      if (yield* store.queuesForPlace(wait.run_id, wait.name)) {
         return yield* notForQueue(wait.name);
       }
       const answered = yield* answerOf(wait, value, sender);
@@ -1329,13 +1334,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
         });
       }
-      if (yield* store.waitSignalled(wait.run_id, wait.name, answered ?? woke, options.id)) {
+      const claim = { id: options.id, isAnswer };
+      if (yield* store.waitSignalled(wait.run_id, wait.name, answered ?? woke, claim)) {
         yield* wake(wait, answered ?? woke);
         return "delivered" as const;
       }
       // Refused for its id: the same signal, sent again at once, woke a wait.
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-      kept = yield* store.mailForSignal(options.id, address);
+      if (!isAnswer) kept = yield* store.mailForSignal(options.id, address);
     }
     if (kept === undefined) {
       const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
@@ -1347,19 +1353,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ? DateTime.formatIso(now)
           : "9999-12-31T23:59:59.999Z";
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-      const inserted = yield* store.mailPut({
-        signalId: options.id,
-        address,
-        valueJson,
-        expiresAt,
-        sender,
-      });
+      yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
       kept = yield* store.mailForSignal(options.id, address);
-      // Only the sender that stored the copy can treat immediate expiry as a successful first send.
-      // The sweep may have removed that copy already; one that is gone may also have been delivered.
+      // Its ttl ran out at once. With no wait to miss it, that is no error. A copy that is gone may
+      // also have been delivered.
       if (
-        inserted &&
-        (kept === undefined || kept === "expired") &&
+        kept === undefined &&
         !(yield* store.signalSeen(options.id)) &&
         (yield* store.waitAt(address)) === undefined
       ) {
@@ -1369,14 +1368,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // The first copy kept for an id determines where it can go and what it delivers.
     if (kept === "elsewhere") return "buffered" as const;
     // The wait may have opened and looked for mail between the look above and this write.
-    while (kept !== undefined && kept !== "expired") {
+    while (kept !== undefined) {
       const late = yield* store.waitAt(address);
       if (late === undefined) {
         // A wait that took the copy after we read it is no longer open.
         return (yield* store.signalSeen(options.id)) ? "delivered" : "buffered";
       }
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
-      if (source !== "grant" && (yield* store.queuesForPlace(late.run_id, late.name))) {
+      if (yield* store.queuesForPlace(late.run_id, late.name)) {
         yield* store.mailDelete(options.id);
         return yield* notForQueue(late.name);
       }
@@ -1426,7 +1425,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           answeredBy: answeredBy?.label,
           answeredBySession: answeredBy?.sessionId,
         },
-        { questionToken: wait.token },
+        wait.token,
       );
     },
   );

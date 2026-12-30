@@ -1402,14 +1402,17 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         yield* workflows.waitFor(other.runId, atVerdict);
         const address = { workflow: "review", channel: "other" };
         assert.equal(yield* workflows.signal(address, { merge: false }, { id: "s2" }), "buffered");
-        assert.equal(
-          yield* workflows.signal(
-            { workflow: "review", channel: "nobody" },
-            { merge: true },
-            { id: "swept", ttl: 0 },
-          ),
-          "buffered",
-        );
+        // Kept for no time at all, swept yet or not, it is no error, nor is a step's retry of it.
+        for (const id of ["swept", "retried", "retried"]) {
+          assert.equal(
+            yield* workflows.signal(
+              { workflow: "review", channel: "nobody" },
+              { merge: true },
+              { id, ttl: 0 },
+            ),
+            "buffered",
+          );
+        }
         assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
         const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
         assert.equal(otherDone.result, "2 checks, merge: true");
@@ -1433,8 +1436,8 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["stays live", "expires", "is delivered concurrently", "loses to a retry"] as const)(
-  "a signal sent before a wait opens %s",
+it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
+  "a signal buffered as its wait opens %s",
   (how) =>
     Effect.gen(function* () {
       const looked = yield* Deferred.make<void>();
@@ -1442,7 +1445,7 @@ it.effect.each(["stays live", "expires", "is delivered concurrently", "loses to 
       const checked = yield* Deferred.make<void>();
       const claiming = yield* Deferred.make<void>();
       const claim = yield* Deferred.make<void>();
-      // Hold the signal between finding no wait and buffering it.
+      // Holds the signal between finding no wait and buffering, while the wait opens and finds no mail.
       const store = Layer.effect(
         WorkflowStore.WorkflowStore,
         Effect.gen(function* () {
@@ -1483,16 +1486,6 @@ it.effect.each(["stays live", "expires", "is delivered concurrently", "loses to 
             ),
           );
           yield* Deferred.await(looked);
-          if (how === "loses to a retry") {
-            // Only the send that stored the signal can succeed with a zero TTL.
-            assert.equal(
-              yield* workflows.signal(address, { merge: false }, { id: "s9", ttl: 0 }),
-              "buffered",
-            );
-            yield* Deferred.succeed(opened, undefined);
-            assert.equal(yield* Fiber.join(sent), "WorkflowInputError");
-            return;
-          }
           const { runId } = yield* workflows.start(
             "review",
             { change: "c9" },
@@ -1521,13 +1514,9 @@ it.effect.each(["stays live", "expires", "is delivered concurrently", "loses to 
             const sql = yield* Effect.provide(SqlClient.SqlClient, database);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 's9'`, 1);
             assert.lengthOf(yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = 's9'`, 0);
-            // Retry by run instead of channel before the sweep removes the expired copy.
-            const expired = yield* workflows
-              .signal({ runId, wait: "verdict" }, { merge: true }, { id: "s9" })
-              .pipe(Effect.flip);
-            assert.include(expired.message, "expired");
+            // Expired is gone, swept yet or not: the id sent again is a new signal.
             assert.equal(
-              yield* workflows.signal(address, { merge: false }, { id: "replacement" }),
+              yield* workflows.signal(address, { merge: false }, { id: "s9" }),
               "delivered",
             );
           }
@@ -1775,6 +1764,11 @@ it.effect(
             .signal({ runId, wait: "merge" }, { choice: "Maybe" }, { id: "a0" })
             .pipe(Effect.flip);
           assert.include(refused.message, "merge waits for");
+          // A signal kept elsewhere under the answer's id is not the answer.
+          const asked = yield* kept!.waitAt({ runId, wait: "merge" });
+          yield* workflows.signal({ workflow: "review", channel: "unused" }, null, {
+            id: `answer:${asked!.token}`,
+          });
           // Clicked twice: one answer, and nothing kept to answer it again.
           const before = yield* DateTime.now;
           const laptop = Effect.succeed({ label: "Laptop", sessionId: "session-laptop" });
@@ -4250,6 +4244,11 @@ it.effect("a workflow with a concurrency runs that many at once and queues the r
         );
         assert.equal(refused._tag, "WorkflowInputError");
         assert.equal((yield* workflows.get(second.runId)).run.detail, "queue solo");
+        // Nor can a sender's choice of id for a signal kept elsewhere hold the pool's wake back.
+        yield* workflows.signal({ workflow: "solo", channel: "unused" }, null, {
+          id: `place:${second.runId}/${PLACE}solo`,
+          ttl: "Infinity",
+        });
         yield* workflows.signal({ runId: first.runId, wait: "done" }, null, { id: "done-a" });
         yield* workflows.waitFor(second.runId, (run) => run.detail === "done");
         assert.deepStrictEqual(entered, ["a", "b"]);

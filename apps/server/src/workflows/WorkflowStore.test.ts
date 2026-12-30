@@ -340,7 +340,7 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
       assert.isDefined(yield* store.waitAt({ runId: "r2", wait: "go" }));
       assert.isTrue(yield* store.signalSeen("s1"));
       // Nor can the id, sent again straight to that wait, claim it: one id wakes one wait.
-      assert.isFalse(yield* store.waitSignalled("r2", "go", woke, "s1"));
+      assert.isFalse(yield* store.waitSignalled("r2", "go", woke, { id: "s1", isAnswer: false }));
       assert.isDefined(yield* store.waitAt({ runId: "r2", wait: "go" }));
       // And a kept copy of an id that already woke a wait straight wakes none: the two sends of a
       // retry that overlapped, one buffered and one delivered.
@@ -389,6 +389,7 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
       const address = { workflow: "gate", channel: "ready" };
       yield* store.runStarted({
         runId: "r1",
@@ -438,7 +439,8 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
           }),
           waitOpen: (yield* store.waitAt({ runId: "r1", wait: "go" })) !== undefined,
           receipt: yield* store.signalSeen("first"),
-          rowPresent: (yield* store.mailForSignal("first", address)) !== undefined,
+          rowPresent:
+            (yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 'first'`).length > 0,
         },
         live
           ? { next: "first", claim: "delivered", waitOpen: false, receipt: true, rowPresent: false }

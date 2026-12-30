@@ -348,12 +348,14 @@ export class WorkflowStore extends Context.Service<
     /**
      * Claims an open wait for one wake and keeps what it is woken with. False when something else
      * already claimed it. A signal's id is recorded with the claim, so a retry never claims twice.
+     * Nor does a signal whose id has a live copy in the mail, unless it is an answer: those are
+     * never kept, so that copy is another signal's.
      */
     readonly waitSignalled: (
       runId: string,
       name: string,
       woke: Schema.Json,
-      signalId?: string,
+      signal?: { readonly id: string; readonly isAnswer: boolean },
     ) => Effect.Effect<boolean>;
     /** Waits claimed a while ago whose runs are still not past them: their wake is redone. */
     readonly waitsToWake: Effect.Effect<ReadonlyArray<WaitRow>>;
@@ -481,7 +483,7 @@ export class WorkflowStore extends Context.Service<
       readonly expiresAt: string;
       /** Kept beside the value, never in it: the wait that takes the signal may be a question. */
       readonly sender: SignalSender;
-    }) => Effect.Effect<boolean>;
+    }) => Effect.Effect<void>;
     /** The oldest signal kept for any of these addresses, but `passed`. It stays until `mailDelete`. */
     readonly mailNext: (
       addresses: ReadonlyArray<SignalAddress>,
@@ -496,14 +498,16 @@ export class WorkflowStore extends Context.Service<
         }
       | undefined
     >;
-    /** A retry can deliver the kept signal only at its original address. */
+    /**
+     * The live copy of a signal, which a retry can deliver only at its original address. One that
+     * expired is none, whether or not the sweep has removed it.
+     */
     readonly mailForSignal: (
       signalId: string,
       address: SignalAddress,
     ) => Effect.Effect<
       | { readonly valueJson: string; readonly sender: SignalSender | undefined }
       | "elsewhere"
-      | "expired"
       | undefined
     >;
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
@@ -1253,14 +1257,16 @@ export const make = Effect.gen(function* () {
       );
     }),
     waitSignalled: Effect.fn("WorkflowStore.waitSignalled")(
-      function* (runId, name, woke, signalId) {
+      function* (runId, name, woke, signal) {
         const at = yield* now;
         const [taken] = yield* claimWait(runId, name, woke, at);
-        if (taken !== undefined && signalId !== undefined) {
+        if (taken !== undefined && signal !== undefined) {
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
-            SELECT ${signalId}, ${yield* idsKeptUntil}
-            WHERE NOT EXISTS (SELECT 1 FROM workflow_mail WHERE signal_id = ${signalId})
+            SELECT ${signal.id}, ${yield* idsKeptUntil}
+            WHERE ${signal.isAnswer ? 1 : 0} = 1 OR NOT EXISTS (
+              SELECT 1 FROM workflow_mail WHERE signal_id = ${signal.id} AND expires_at > ${at}
+            )
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
           `;
@@ -1756,9 +1762,12 @@ export const make = Effect.gen(function* () {
       WHERE watch_json IS NOT NULL AND signalled_at IS NULL ORDER BY opened_at
     `.pipe(Effect.orDie),
     mailPut: Effect.fn("WorkflowStore.mailPut")(function* (mail) {
-      const inserted = yield* sql
+      const at = yield* now;
+      yield* sql
         .withTransaction(
-          Effect.tap(
+          Effect.all([
+            // Removed, not overwritten: a new copy goes behind the signals kept before it.
+            sql`DELETE FROM workflow_mail WHERE signal_id = ${mail.signalId} AND expires_at <= ${at}`,
             sql`
               INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
               VALUES (
@@ -1766,17 +1775,15 @@ export const make = Effect.gen(function* () {
                 ${mail.expiresAt}, ${senderText(mail.sender)}
               )
               ON CONFLICT (signal_id) DO NOTHING
-              RETURNING signal_id
             `,
             // A copy kept by a retry that raced the first delivery outlives no receipt of it.
             sql`
               UPDATE workflow_signals SET kept_until = ${mail.expiresAt}
               WHERE signal_id = ${mail.signalId} AND kept_until < ${mail.expiresAt}
             `,
-          ),
+          ]),
         )
         .pipe(Effect.orDie);
-      return inserted.length > 0;
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
@@ -1810,12 +1817,11 @@ export const make = Effect.gen(function* () {
         address: string;
         value_json: string;
         sender_json: string | null;
-        expires_at: string;
       }>`
-        SELECT address, value_json, sender_json, expires_at FROM workflow_mail WHERE signal_id = ${signalId}
+        SELECT address, value_json, sender_json FROM workflow_mail
+        WHERE signal_id = ${signalId} AND expires_at > ${yield* now}
       `.pipe(Effect.orDie);
       if (mail === undefined) return undefined;
-      if (mail.expires_at <= (yield* now)) return "expired" as const;
       if (mail.address !== mailAddress(address)) return "elsewhere" as const;
       return {
         valueJson: mail.value_json,
