@@ -162,6 +162,17 @@ describe("Codex MCP elicitation approvals", () => {
       ),
       { action: "accept", content: { approve: false, force: false } },
     );
+    // A lone "remember" box is for the "Always allow" choice, not for a one-time approval.
+    const remembered = consent("approve");
+    remembered.requestedSchema.properties["approve"] = {
+      type: "boolean",
+      title: "Always allow",
+      default: false,
+    };
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(remembered, "accept", byPerson), {
+      action: "accept",
+      content: { approve: false },
+    });
   });
 
   it("does not approve URL elicitations without opening their requested URL", () => {

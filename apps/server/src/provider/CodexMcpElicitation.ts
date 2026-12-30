@@ -123,7 +123,7 @@ function isMcpElicitationPersistenceField(
 
 /**
  * The form's one field when all it asks is whether to go ahead, like an unticked "Approve this
- * call" box. Any other required field needs an answer the approval card cannot collect.
+ * call" box. A box that would remember the answer, like "Always approve", asks for more than that.
  */
 function mcpElicitationConsentField(payload: McpElicitationResponseInput): string | undefined {
   const form = mcpElicitationFormFields(payload);
@@ -132,7 +132,8 @@ function mcpElicitationConsentField(payload: McpElicitationResponseInput): strin
   const [key, field] = entry;
   return field.type === "boolean" &&
     form?.required?.includes(key) === true &&
-    /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i.test(key)
+    /^(?:approved?|approval|allow|accept|confirm(?:ed)?|consent)$/i.test(key) &&
+    !isMcpElicitationPersistenceField(key, field)
     ? key
     : undefined;
 }
