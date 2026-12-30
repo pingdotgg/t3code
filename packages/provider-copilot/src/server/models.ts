@@ -35,12 +35,18 @@ const contextTier = (selection: ModelSelection, model: CopilotModel | undefined)
   getModelSelectionStringOptionValue(selection, "contextWindow") ??
   (model !== undefined && promptBudgets(model).longIsFree ? "long_context" : "default");
 
+/** A model from `providers.json`, listed as `provider/model`. */
+export const isSavedCopilotModel = ({ id }: CopilotModel) => id.includes("/");
+
 export function copilotInference(
   selection: ModelSelection,
   models: ReadonlyArray<CopilotModel> = [],
 ) {
-  const reasoningEffort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
   const model = models.find(({ id }) => id === copilotModel(selection));
+  // Clients leave out a default nobody picked, and Copilot knows none for a saved model.
+  const reasoningEffort =
+    getModelSelectionStringOptionValue(selection, "reasoningEffort") ??
+    (model !== undefined && isSavedCopilotModel(model) ? model.defaultReasoningEffort : undefined);
   return {
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     // Left out, Copilot picks the larger window even where it is dearer.

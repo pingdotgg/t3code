@@ -137,7 +137,13 @@ const readSavedReasoningEfforts = Effect.fn("CopilotSdk.readSavedReasoningEffort
       models.flatMap((model) =>
         Option.match(decodeReasoningCapabilities(model.capabilities), {
           onNone: () => [],
-          onSome: ({ supports }) => [[savedModelId(model), supports.reasoning_effort] as const],
+          // Clients drop the whole provider over a blank level.
+          onSome: ({ supports }) => [
+            [
+              savedModelId(model),
+              supports.reasoning_effort.map((effort) => effort.trim()).filter(Boolean),
+            ] as const,
+          ],
         }),
       ),
     );
@@ -150,11 +156,16 @@ const readSavedReasoningEfforts = Effect.fn("CopilotSdk.readSavedReasoningEffort
   ),
 );
 
+/** The level Copilot's CLI starts a saved model on. */
+const savedDefaultEffort = (efforts: ReadonlyArray<string>) =>
+  efforts.includes("medium") ? "medium" : efforts.find((effort) => effort !== "none");
+
 /** A model from Copilot's `providers.json`, in the shape of the account's own. */
 const savedModel = (
   model: SavedModel,
-  reasoningEfforts: ReadonlyArray<string> | undefined,
+  reasoningEfforts: ReadonlyArray<string> = [],
 ): CopilotModel => {
+  const defaultEffort = savedDefaultEffort(reasoningEfforts);
   const maxPromptTokens = model.maxPromptTokens ?? model.capabilities?.limits?.max_prompt_tokens;
   return {
     id: savedModelId(model),
@@ -162,7 +173,8 @@ const savedModel = (
     capabilities: {
       limits: maxPromptTokens === undefined ? {} : { max_prompt_tokens: maxPromptTokens },
     },
-    ...(reasoningEfforts === undefined ? {} : { supportedReasoningEfforts: [...reasoningEfforts] }),
+    ...(reasoningEfforts.length === 0 ? {} : { supportedReasoningEfforts: [...reasoningEfforts] }),
+    ...(defaultEffort === undefined ? {} : { defaultReasoningEffort: defaultEffort }),
   };
 };
 
@@ -989,7 +1001,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
   const ownModels = async () => {
     const { models } = await savedProviders();
     if (models.length === 0 || environmentProvider !== undefined) {
-      return models.map((model) => savedModel(model, undefined));
+      return models.map((model) => savedModel(model));
     }
     const efforts = await runPromise(savedReasoningEfforts);
     return models.map((model) => savedModel(model, efforts.get(savedModelId(model))));

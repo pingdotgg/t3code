@@ -21,7 +21,7 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
-import { copilotProviderModels } from "./models.ts";
+import { copilotInference, copilotProviderModels } from "./models.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -1197,7 +1197,9 @@ describe("CopilotAdapter", () => {
               models: [
                 {
                   ...model,
-                  capabilities: { supports: { vision: true, reasoning_effort: ["low", "high"] } },
+                  capabilities: {
+                    supports: { vision: true, reasoning_effort: ["", "none", "low", "high"] },
+                  },
                 },
               ],
             }),
@@ -1226,18 +1228,28 @@ describe("CopilotAdapter", () => {
             environment: { COPILOT_HOME: home },
             cwd: CWD,
           });
-          const [listed] = copilotProviderModels(
-            yield* Effect.promise(() => copilot.ownModels()),
-            [],
-          );
+          const models = yield* Effect.promise(() => copilot.ownModels());
+          const [listed] = copilotProviderModels(models, []);
           assert.equal(listed?.slug, "azure/gpt-6-luna");
           const reasoning = listed?.capabilities?.optionDescriptors?.find(
             ({ id }) => id === "reasoningEffort",
           );
           assert.deepEqual(
-            reasoning?.type === "select" ? reasoning.options.map(({ id }) => id) : [],
-            ["low", "high"],
+            reasoning?.type === "select"
+              ? reasoning.options.map(({ id, isDefault }) => [id, isDefault === true])
+              : [],
+            [
+              ["none", false],
+              ["low", true],
+              ["high", false],
+            ],
           );
+          // Clients show the default without sending it.
+          const selection = {
+            instanceId: MODEL.instanceId,
+            model: "azure/gpt-6-luna",
+          };
+          assert.equal(copilotInference(selection, models).reasoningEffort, "low");
         }),
       ),
     );
