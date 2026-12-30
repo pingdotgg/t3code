@@ -632,16 +632,24 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
       );
-      // Staged for a commit, then edited again.
+      // Staged for a commit, then edited again, in a merge that is not committed yet.
       for (const cwd of Object.values(folders)) {
+        const tree = yield* thread.run(cwd, "rev-parse", "HEAD^{tree}");
+        const theirs = yield* thread.run(cwd, "commit-tree", tree, "-p", "HEAD", "-m", "theirs");
+        yield* thread.run(cwd, "merge", "--no-commit", "--no-ff", theirs);
         yield* write(path.join(cwd, "staged.txt"), "staged");
         yield* thread.run(cwd, "add", "a.txt", "staged.txt");
         yield* write(path.join(cwd, "staged.txt"), "edited");
       }
+      const merging = (cwd: string) =>
+        Effect.flatMap(thread.run(cwd, "rev-parse", "--git-path", "MERGE_HEAD"), (file) =>
+          read(path.resolve(cwd, file)),
+        );
       const staging = Effect.forEach(Object.values(folders), (cwd) =>
         Effect.all([
           thread.run(cwd, "ls-files", "--stage"),
           thread.run(cwd, "status", "--porcelain"),
+          merging(cwd),
         ]),
       );
       const before = yield* staging;
@@ -666,9 +674,18 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ["2", "2", "2"],
       );
       assert.deepEqual(yield* staging, before);
+      assert.isNotNull(yield* merging(folders.shop));
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
+
+      yield* thread.fileSystem.remove(lock);
+      thread.onRollbackThread(() => Effect.void);
+      yield* thread.rewind(1);
+      assert.deepEqual(
+        yield* Effect.forEach(Object.values(folders), merging),
+        Object.values(folders).map(() => null),
+      );
     }),
   ),
 );

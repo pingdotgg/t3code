@@ -2177,6 +2177,35 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each([
+  { started: "after", capturedAt: 0, parents: 1 },
+  // Later than any file written here.
+  { started: "before", capturedAt: 2_000_000_000_000, parents: 2 },
+])(
+  "a commit after a rewind has $parents parent(s) when its merge started $started the checkpoint",
+  ({ capturedAt, parents }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* git(["commit", "-qam", "mine"]);
+      const theirs = yield* git(["commit-tree", "HEAD~^{tree}", "-p", "HEAD~", "-m", "theirs"]);
+      const merge = git(["merge", "-q", "--no-commit", "--no-ff", theirs.stdout.trim()]);
+      if (parents === 2) yield* merge;
+      yield* TestClock.setTime(capturedAt);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      if (parents === 1) yield* merge;
+
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      yield* driver.checkpoints.endNewerMerge({ cwd, checkpointRef });
+
+      yield* git(["commit", "-q", "--allow-empty", "-m", "next"]);
+      const commit = (yield* git(["log", "-1", "--format=%P"])).stdout.trim();
+      assert.lengthOf(commit.split(" "), parents);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

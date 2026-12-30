@@ -4658,6 +4658,54 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ),
     ),
 
+    endNewerMerge: Effect.fn("GitVcsDriver.checkpoints.endNewerMerge")(function* (input) {
+      const operation = "GitVcsDriver.checkpoints.endNewerMerge";
+      const mergeHead = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["rev-parse", "--git-path", "MERGE_HEAD"],
+      });
+      const startedAt = yield* fileSystem.realPath(input.cwd).pipe(
+        Effect.flatMap((realCwd) =>
+          fileSystem.stat(path.resolve(realCwd, mergeHead.stdout.replace(/\r?\n$/, ""))),
+        ),
+        Effect.map(({ mtime }) => Option.getOrUndefined(mtime)?.getTime()),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (
+        startedAt !== undefined &&
+        startedAt >= (yield* readCapturedAt(operation, input.cwd, input.checkpointRef))
+      ) {
+        // Unlike `--abort`, leaves the files alone and keeps an autostash in the stash list.
+        yield* execute({ operation, cwd: input.cwd, args: ["merge", "--quit"] });
+      }
+      if (!(yield* hasGitlinks(input.cwd))) return;
+      // Submodules restore on a best-effort basis, and one without this ref was not restored.
+      yield* listSubmodules(input.cwd).pipe(
+        Effect.flatMap((submodules) =>
+          Effect.forEach(
+            submodules,
+            (cwd) =>
+              checkpoints.endNewerMerge({ cwd, checkpointRef: input.checkpointRef }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not end a submodule's merge after a rewind", {
+                    cwd,
+                    cause,
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not end submodule merges after a rewind", {
+            cwd: input.cwd,
+            cause,
+          }),
+        ),
+      );
+    }),
+
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
       if (input.filePaths?.length === 0) return "";

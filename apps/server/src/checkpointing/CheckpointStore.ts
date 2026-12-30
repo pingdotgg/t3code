@@ -124,6 +124,10 @@ export class CheckpointStore extends Context.Service<
 
     readonly saveIndex: VcsCheckpointOps["saveIndex"];
 
+    readonly endNewerMerge: (
+      input: Omit<RestoreCheckpointInput, "fallbackToHead">,
+    ) => Effect.Effect<void, CheckpointStoreError>;
+
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
     ) => Effect.Effect<string, CheckpointStoreError>;
@@ -266,6 +270,13 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => Effect.void),
   );
 
+  const endNewerMerge: CheckpointStore["Service"]["endNewerMerge"] = Effect.fn(
+    "CheckpointStore.endNewerMerge",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    yield* checkpoints.endNewerMerge(input);
+  });
+
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
   )(function* (input) {
@@ -309,6 +320,7 @@ export const make = Effect.gen(function* () {
     isIndexLocked,
     restoreCheckpoint,
     saveIndex,
+    endNewerMerge,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,
