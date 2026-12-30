@@ -605,6 +605,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`clone cache`,
           ],
           open: serverPage("worktrees"),
         },
