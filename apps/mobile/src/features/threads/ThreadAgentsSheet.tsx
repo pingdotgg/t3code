@@ -340,6 +340,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       input: { threadId: target.threadId },
     }),
   );
+  const toolsLoading = toolsQuery.data === null && toolsQuery.error === null;
   const tools = deriveThreadLoadedTools(
     toolsQuery.data,
     parentShell?.providerInstanceId ?? null,
@@ -458,6 +459,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       data={listItems}
       ListFooterComponent={
         <View>
+          {toolsLoading ? (
+            <Text className="pt-6 text-center text-sm text-foreground-muted">
+              <T>Loading…</T>
+            </Text>
+          ) : null}
           {toolsQuery.error !== null ? (
             <View className="mt-4 flex-row items-center gap-3">
               <Text accessibilityRole="alert" className="flex-1 text-sm text-foreground-muted">
@@ -503,7 +509,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         </View>
       }
       ListEmptyComponent={
-        toolSections.length || toolsQuery.error !== null ? null : (
+        toolsLoading || toolSections.length || toolsQuery.error !== null ? null : (
           <Text className="pt-6 text-center text-sm text-foreground-muted">
             <T>No agents yet</T>
           </Text>

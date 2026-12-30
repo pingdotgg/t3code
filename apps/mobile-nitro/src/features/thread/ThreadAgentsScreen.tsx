@@ -493,6 +493,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const refreshTools = useAtomRefresh(toolsAtom);
   const toolsError =
     toolsResult._tag === "Failure" ? atomCommandFailureMessage(toolsResult, m) : null;
+  const toolsLoading = AsyncResult.isInitial(toolsResult);
   const tools = deriveThreadLoadedTools(
     AsyncResult.getOrElse(toolsResult, () => null),
     parentShell?.providerInstanceId ?? null,
@@ -635,7 +636,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
         own, so only the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 && toolSections.length === 0 && toolsError === null ? (
+        {sections.length === 0 &&
+        toolSections.length === 0 &&
+        !toolsLoading &&
+        toolsError === null ? (
           <Text
             key="empty"
             fontSize={14}
@@ -692,6 +696,17 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             });
           })
         )}
+        {toolsLoading ? (
+          <Text
+            key="tools-loading"
+            fontSize={14}
+            color={theme.muted}
+            textAlign="center"
+            layout={{ paddingTop: 24 }}
+          >
+            {m(msg("Loading…"))}
+          </Text>
+        ) : null}
         {toolsError !== null ? (
           <View
             key="tools-error"
