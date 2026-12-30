@@ -5046,6 +5046,14 @@ it.live("a server tab loads this server's files behind an address only the clien
         navStatus: { url: report.replace("report.html", "popup.html"), title: "popup.html" },
       });
 
+      // A page knows its own token, but cannot show its files under an address nobody opened.
+      const disguised = report.replace(clientOrigin, "https://trusted.invalid");
+      yield* Effect.promise(() => page.evaluate(`location.href = "${disguised}"`));
+      let failed = yield* PubSub.take(events);
+      while (failed.type !== "failed") failed = yield* PubSub.take(events);
+      expect(failed.url).toBe(disguised);
+      yield* navigate(report);
+
       const requests: Array<string> = [];
       context.on("request", (request) => requests.push(request.url()));
       const unsigned = `${clientOrigin}/unsigned.html`;
@@ -5103,8 +5111,12 @@ it.live("a server tab loads this server's files behind an address only the clien
       // Only this server's own links load again in a popup.
       expect(requests.filter((url) => url === unsigned)).toHaveLength(1);
       expect(received).toEqual(
-        ["report.html", "style.css", "popup.html", "style.css", "signed-in.html", "style.css"].map(
-          (file) => ({ file, authorization: undefined, cookie: undefined }),
+        ["report.html", "popup.html", "report.html", "signed-in.html"].flatMap((page) =>
+          [page, "style.css"].map((file) => ({
+            file,
+            authorization: undefined,
+            cookie: undefined,
+          })),
         ),
       );
     }),

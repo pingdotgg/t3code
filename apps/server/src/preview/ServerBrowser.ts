@@ -665,10 +665,18 @@ const make = Effect.gen(function* () {
       : null;
   // Clients resolve this server's file links on their own origin, which this machine may not
   // reach. Headless tabs load them from where the server listens and keep the client's URL.
-  const rebaseAssetUrl =
+  // A page can read its own token, so only an origin a user or agent opened such a link on counts;
+  // otherwise a workspace file could show itself under any site's address.
+  const clientAssetOrigins = new Set<string>();
+  const signedAssetUrl = async (url: string) =>
     listenOrigin === null
       ? null
-      : (url: string) => runAssetPromise(AssetAccess.rebaseSignedAssetUrl(url, listenOrigin));
+      : runAssetPromise(AssetAccess.rebaseSignedAssetUrl(url, listenOrigin));
+  const rebaseAssetUrl = async (url: string) =>
+    clientAssetOrigins.has(URL.parse(url)?.origin ?? "") ? signedAssetUrl(url) : null;
+  const allowAssetOrigin = async (url: string) => {
+    if (await signedAssetUrl(url)) clientAssetOrigins.add(new URL(url).origin);
+  };
   const launchServices = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
@@ -1471,14 +1479,17 @@ const make = Effect.gen(function* () {
     await answered(
       installPdfDocumentNavigation(cdp, {
         handleAuthRequests: !desktop,
-        rebaseAssetUrl: desktop ? null : rebaseAssetUrl,
+        rebaseAssetUrl: desktop || listenOrigin === null ? null : rebaseAssetUrl,
       }),
     );
+    // A page chooses its popup's address, so a popup never adds an origin.
+    if (snapshot.navStatus._tag === "Loading" && snapshot.openerTabId === undefined)
+      await allowAssetOrigin(snapshot.navStatus.url);
     // A popup's first request precedes interception, so this server's own file link can have failed.
     const failedUrl = adopted
       ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
       : undefined;
-    const retryUrl = failedUrl && (await rebaseAssetUrl?.(failedUrl)) ? failedUrl : undefined;
+    const retryUrl = failedUrl && (await rebaseAssetUrl(failedUrl)) ? failedUrl : undefined;
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -2632,6 +2643,7 @@ const make = Effect.gen(function* () {
         message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
         reason: "dialogPending",
       });
+    await allowAssetOrigin(url);
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -3949,6 +3961,7 @@ const make = Effect.gen(function* () {
           const url = normalizePreviewUrl(message.url);
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
+          await allowAssetOrigin(url);
           tab.control.trackUntilHandoff(
             settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
           );
