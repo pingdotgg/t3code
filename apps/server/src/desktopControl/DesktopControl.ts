@@ -156,6 +156,7 @@ const HelperUtterance = Schema.Struct({
   voiceStart: Schema.optional(Schema.Number),
   voiceEnd: Schema.optional(Schema.Number),
   sentAt: Schema.optional(Schema.Number),
+  otherAccount: Schema.optional(Schema.Boolean),
   call: Schema.optional(TandemCallSource.HeardByCall),
 });
 /** All of the utterance so far, whenever it changes; only while the live session listens. */
@@ -163,6 +164,7 @@ const HelperTranscript = Schema.Struct({
   event: Schema.Literal("transcript"),
   id: Schema.String,
   text: Schema.String,
+  otherAccount: Schema.optional(Schema.Boolean),
   call: Schema.optional(TandemCallSource.HeardByCall),
 });
 /** What the microphone does now, whoever changed it; only with the live session. */
@@ -217,12 +219,14 @@ export type PillEvent =
       readonly text: string;
       readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
+      readonly otherAccount?: boolean | undefined;
       readonly call?: TandemCallSource.HeardByCall | undefined;
     }
   | {
       readonly kind: "transcript";
       readonly id: string;
       readonly text: string;
+      readonly otherAccount?: boolean | undefined;
       readonly call?: TandemCallSource.HeardByCall | undefined;
     }
   | { readonly kind: "call"; readonly said: TandemCallSource.HelperCall }
@@ -3013,6 +3017,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                       ...(value.interrupt === undefined ? {} : { interrupt: value.interrupt }),
                       text: value.text,
                       generation: value.generation ?? 0,
+                      otherAccount: value.otherAccount,
                       ...(value.call === undefined ? {} : { call: value.call }),
                       timing: {
                         receivedAt,
@@ -3030,7 +3035,13 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                 ? PubSub.publish(
                     prompts,
                     value.event === "transcript"
-                      ? { kind: "transcript", id: value.id, text: value.text, call: value.call }
+                      ? {
+                          kind: "transcript",
+                          id: value.id,
+                          text: value.text,
+                          otherAccount: value.otherAccount,
+                          call: value.call,
+                        }
                       : value.event === "listening"
                         ? { kind: "listening", state: value.state }
                         : { kind: "call", said: value },

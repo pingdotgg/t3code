@@ -146,7 +146,9 @@ export class TandemMicrophone {
     }
     if ("accountChanged" in line) {
       this.held.clear();
-      this.call?.close("closed");
+      if (this.call === undefined) return;
+      this.call.otherAccount = true;
+      this.call.close("closed");
       return;
     }
     if ("refused" in line) {
@@ -300,7 +302,7 @@ export class TandemMicrophone {
         this.show();
         return this.ports.emit({ event: "call", callId, state: "live" });
       case "words":
-        for (const utterance of event.utterances) this.say(callId, utterance, event);
+        for (const utterance of event.utterances) this.say(call, utterance, event);
         return;
       case "heard-out":
         if (this.closing !== undefined) this.stop();
@@ -311,7 +313,7 @@ export class TandemMicrophone {
         this.call = undefined;
         // Before the end, so that whoever decides next has every word.
         const { unfinished } = call;
-        if (unfinished !== undefined) this.say(callId, unfinished.utterance, unfinished);
+        if (unfinished !== undefined) this.say(call, unfinished.utterance, unfinished);
         this.ports.emit({ event: "call", callId, state: "ended", reason: event.reason });
         if (this.state === "listening") {
           if (event.reason !== "dropped") return this.unheard();
@@ -326,7 +328,7 @@ export class TandemMicrophone {
   }
 
   private say(
-    callId: string,
+    { callId, otherAccount }: TandemCallConnection,
     { id, text, settled, final }: CallUtterance,
     { rev, audioMs }: { readonly rev: number; readonly audioMs: number },
   ) {
@@ -337,6 +339,7 @@ export class TandemMicrophone {
       event: finished ? "utterance" : "transcript",
       id,
       text,
+      ...(otherAccount ? { otherAccount } : {}),
       call: { callId, rev, settled, audioMs },
     });
   }

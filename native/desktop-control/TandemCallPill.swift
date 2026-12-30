@@ -20,6 +20,11 @@ extension Launcher {
       if state == "off" { _ = setListening(false) } else { sessionMood.sleeping = state == "sleeping" }
       return
     }
+    if request["accountChanged"] != nil {
+      othersCall = call.callId
+      if !realtimeEndpointer.shown.isEmpty { othersUtterance = realtimeEndpointer.currentId() }
+      return listener.accountChanged()
+    }
     if let connect = request["connect"] as? [String: Any],
       let callId = connect["callId"] as? String, let endpoint = connect["endpoint"] as? String,
       let token = connect["token"] as? String
@@ -88,7 +93,13 @@ extension Launcher {
       callAsked = false
       return
     }
+    listener.callJoined()
     call.join(hello, listening: callListening, pushToTalk: pushToTalk)
+  }
+
+  /// Whether some of it was said before the account changed, so the next account's call isn't told.
+  func isOthers(_ utterance: String) -> Bool {
+    utterance == othersUtterance || (!othersCall.isEmpty && utterance.hasPrefix("\(othersCall):"))
   }
 
   private func callSays(_ event: TandemCall.Event) {
@@ -145,7 +156,8 @@ extension Launcher {
       "quietMs": quietMs,
     ]
     guard utterance.final, isMeaningfulUtterance(utterance.text) else {
-      let event: [String: Any] = ["event": "transcript", "id": utterance.id, "text": utterance.text]
+      var event: [String: Any] = ["event": "transcript", "id": utterance.id, "text": utterance.text]
+      if isOthers(utterance.id) { event["otherAccount"] = true }
       return reply(event.merging(heard) { _, new in new })
     }
     sendUtterance(
