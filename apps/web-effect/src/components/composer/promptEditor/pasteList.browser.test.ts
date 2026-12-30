@@ -107,6 +107,14 @@ it.each([
   },
 );
 
+it("pastes a task above a checked item without moving its checkmark, as apps/web (#69001)", () => {
+  const value = "- [x] built";
+  assert.strictEqual(
+    pasteAt(value, value.indexOf("built"), "- [ ] test\n"),
+    "- [ ] test\n- [x] built",
+  );
+});
+
 // `|` marks the caret before and after the paste.
 it.each([
   ["1. a| b\n2. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n| b\n\n2. c"],
@@ -331,6 +339,24 @@ it("an image pasted mid-composition waits for the input method to finish the wor
     dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     await new Promise<void>((resolve) => queueMicrotask(resolve));
     assert.strictEqual(pasted(), 1);
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
+
+it("extends a selection to the start of a checkbox on the first line, as apps/web (#68942)", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("- [ ] first task"), draftKey: "select-to-checkbox" },
+    () => undefined,
+  );
+  try {
+    controller.focusAt(null);
+    window.getSelection()!.modify("extend", "backward", "documentboundary");
+    assert.strictEqual(window.getSelection()?.toString(), "first task");
   } finally {
     controller.destroy();
     host.remove();

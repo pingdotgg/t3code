@@ -316,3 +316,48 @@ export function drawMentionChips(
     );
   }
 }
+
+/**
+ * apps/web's minimap preview: where `node` would draw a known model as a chip, the text reads the
+ * model's slug. In a `cut` text, the last block and text after a `[` in its block keep the
+ * mention as written, since the text past the cut can still change them.
+ */
+export function modelMentionsAsSlugs(
+  node: ParentNode,
+  models: ReadonlyArray<MarkdownModelMention>,
+  cut: boolean,
+) {
+  if (models.length === 0) return;
+  const unfinished = cut
+    ? [...node.children].findLast((child) => !child.hasAttribute("data-footnotes"))
+    : undefined;
+  const mentions: MarkdownMentions = { models, skills: [] };
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const bracketed = new Set<Element>();
+  const texts: Array<{ text: Text; bracketed: boolean }> = [];
+  for (let next = walker.nextNode(); next !== null; next = walker.nextNode()) {
+    const parent = next.parentElement;
+    const host = parent?.closest(MENTION_HOSTS);
+    if (!(next instanceof Text) || parent === null || host == null) continue;
+    if (parent.closest(MENTION_SKIPPED) !== null || unfinished?.contains(next)) continue;
+    texts.push({ text: next, bracketed: bracketed.has(host) });
+    if (cut && next.data.includes("[")) bracketed.add(host);
+  }
+  for (const { text, bracketed: before } of texts) {
+    if (before) continue;
+    const value = text.data;
+    let read = 0;
+    text.data = mentionSegments(value, mentions)
+      .map((segment) => {
+        const start = read;
+        const source = typeof segment === "string" ? segment : segment.source;
+        read += source.length;
+        return typeof segment === "string" ||
+          segment.kind !== "model" ||
+          (cut && value.lastIndexOf("[", start) !== -1)
+          ? source
+          : segment.model.model;
+      })
+      .join("");
+  }
+}

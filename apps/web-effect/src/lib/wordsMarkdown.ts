@@ -166,7 +166,9 @@ import {
   drawMentionChips,
   MarkdownMentionCatalog,
   MarkdownMentions,
+  type MarkdownModelMention,
   mentionsInMarkdown,
+  modelMentionsAsSlugs,
 } from "./markdown/mentions.ts";
 import {
   fileMenuItems,
@@ -855,10 +857,6 @@ function renderedText(node: Node): string {
 }
 
 /**
- * apps/web markdownPlainText: Markdown as one line of the text it renders, without markup, link
- * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
- */
-/**
  * The text find reads from a piece of a Markdown file once drawn, from its sanitized `html`,
  * outside the DOM. Blocks are joined by "\0", not whitespace, so query spaces never match across
  * blocks. File chips and formulas are included, each formula as its `source` reads; other labels
@@ -891,10 +889,20 @@ export function markdownFindText(
     .join("\0");
 }
 
-export function markdownPlainText(markdown: string, userMessage: boolean): string {
+/**
+ * apps/web markdownPlainText: Markdown as one line of the text it renders, without markup, link
+ * targets or rendered math. `userMessage` reads it as a sent message does, a single `~` as text.
+ * With `models`, a model the message draws as a chip reads as its slug.
+ */
+export function markdownPlainText(
+  markdown: string,
+  userMessage: boolean,
+  models?: { readonly known: ReadonlyArray<MarkdownModelMention>; readonly cut: boolean },
+): string {
   if (typeof document === "undefined") return markdown.replace(/\s+/g, " ").trim();
   const template = document.createElement("template");
   template.innerHTML = renderWordsHtml(markdown, false, userMessage, false);
+  if (models !== undefined) modelMentionsAsSlugs(template.content, models.known, models.cut);
   return renderedText(template.content).replace(/\s+/g, " ").trim();
 }
 

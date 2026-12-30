@@ -3,6 +3,8 @@ import { assert, it } from "@effect/vitest";
 
 import {
   buildDiffReviewComment,
+  buildFileReviewComment,
+  fileReviewCommentMatches,
   relocateDiffReviewComment,
   stackedSelectionHidesComment,
 } from "./reviewCommentContext.ts";
@@ -60,4 +62,27 @@ it("a selection ending on a context row's left side has no comment button in sta
   assert.isTrue(stackedSelectionHidesComment(diff, { start: 2, side: "deletions", end: 3 }));
   assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "deletions", end: 2 }));
   assert.isFalse(stackedSelectionHidesComment(diff, { start: 1, side: "additions", end: 3 }));
+});
+
+it("a file comment quotes its lines whichever way the file breaks them, as apps/web (#68947)", () => {
+  const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
+  for (const lineBreak of ["\n", "\r", "\r\n"]) {
+    const contents = `${lines.join(lineBreak)}${lineBreak}`;
+    const comment = (startLine: number, endLine: number) =>
+      buildFileReviewComment({
+        id: "comment",
+        filePath: "src/server.ts",
+        startLine,
+        endLine,
+        text: "Check these",
+        contents,
+      });
+    assert.strictEqual(comment(2, 3).diff, "const b = 2;\nconst c = 3;");
+    // The empty line after the last break is the file's fourth.
+    assert.strictEqual(comment(2, 4).diff, "const b = 2;\nconst c = 3;\n");
+    assert.strictEqual(comment(5, 6).diff, "");
+    assert.isTrue(fileReviewCommentMatches(comment(1, 2), contents));
+    assert.isFalse(fileReviewCommentMatches(comment(3, 5), contents));
+    assert.isFalse(fileReviewCommentMatches(comment(1, 2), contents.replace("b = 2", "b = 3")));
+  }
 });

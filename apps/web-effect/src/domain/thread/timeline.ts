@@ -67,6 +67,7 @@ import {
 import {
   contextCompactionLabel,
   contextCompactionTokenCounts,
+  collapseWorkEntryWhitespace,
   commandlessCommandLabel,
   genericCommandStatusLabel,
   liveActivityToolStatus,
@@ -1612,7 +1613,7 @@ export function liveWorkEntryLabel(
   const status = liveActivityToolStatus(presentation.toolLifecycleStatus, active);
   if (presentation.itemType === "reasoning") {
     return (
-      presentation.detail?.trim().replace(/\s+/g, " ") ||
+      collapseWorkEntryWhitespace(presentation.detail ?? "") ||
       (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought")))
     );
   }

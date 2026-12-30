@@ -322,6 +322,58 @@ it.effect("in the answer box, Option (Alt) and a digit picks the question's opti
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect(
+  "question option shortcuts ignore presses while the stash drawer is open, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Park this idea"));
+      yield* play.press("s", { meta: true });
+      play.root.setProps({
+        ...threadComposerProps,
+        pendingQuestion: {
+          requestId: RuntimeRequestId.make("req-1"),
+          dismissible: false,
+          canRespond: true,
+          questions: [
+            {
+              id: "tests",
+              header: "Tests",
+              question: "Which suites?",
+              options: [
+                { label: "unit", description: "Fast", value: "unit" },
+                { label: "e2e", description: "Slow", value: "e2e" },
+              ],
+              multiSelect: true,
+              allowCustomAnswer: true,
+            },
+          ],
+        },
+      });
+      const prompt = Locator.attr("data-composer-prompt", "true");
+      const e2e = HtmlLocator.role("button", { name: /^e2e/ });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The question waits out the typing pause.
+      yield* TestClock.adjust("1500 millis");
+      yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
+        .toExist();
+      yield* play.press("2");
+      yield* play.keydown(prompt, "™", { code: "Digit2", alt: true });
+      yield* play.expectIgnored();
+      yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+
+      yield* play.press("Escape");
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
+        .toBeAbsent();
+      yield* play.press("2");
+      yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
+    }).pipe(Effect.provide(playComposer())),
+);
+
 it.effect("a question takes back the answers given before its composer was here", () =>
   Effect.gen(function* () {
     const first = yield* HtmlPlay.make(HostedComposer, askedProps);

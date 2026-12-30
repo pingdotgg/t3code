@@ -4846,6 +4846,12 @@ const ThreadViewBase = Html.component({
               renderMinimap(h, snapshot.rows, m, {
                 hoverRowId: model.minimapHover,
                 currentRowId: minimapTurnAt(snapshot.rows, model.firstVisibleRowId),
+                models: () =>
+                  markdownMentionsOf(
+                    Option.getOrNull(AsyncResult.value(h.queries.config)),
+                    undefined,
+                    "",
+                  ).models,
               }),
 
             // Mounted only while this thread is on screen so hidden kept threads don't retain

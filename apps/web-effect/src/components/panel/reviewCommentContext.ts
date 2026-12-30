@@ -65,17 +65,37 @@ export function inferReviewCommentFenceLanguage(filePath: string): string {
   return "text";
 }
 
-/** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
-function fileLineRange(contents: string, startLine: number, endLine: number): Array<string> {
-  return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
+/**
+ * Lines `startLine` to `endLine` joined by `\n`, and how many the file has of them. Lines break
+ * where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. Comments are rebuilt on every
+ * edit, so this finds the lines' offsets instead of splitting the file.
+ */
+function fileLineRange(contents: string, startLine: number, endLine: number) {
+  const lineBreak = /\r\n|\r|\n/g;
+  let line = 1;
+  while (line < startLine) {
+    if (lineBreak.exec(contents) === null) return { text: "", count: 0 };
+    line += 1;
+  }
+  const start = lineBreak.lastIndex;
+  let end = contents.length;
+  for (; ; line += 1) {
+    const next = lineBreak.exec(contents);
+    if (next === null) break;
+    if (line === endLine) {
+      end = next.index;
+      break;
+    }
+  }
+  const quote = contents.slice(start, end).replace(/\r\n?/g, "\n");
+  // Draft comments can outlive the file. Detach a slice that would keep its text alive.
+  return { text: ` ${quote}`.slice(1), count: Math.min(line, endLine) - startLine + 1 };
 }
 
 /** apps/web's fileReviewCommentMatches: the lines a file comment points at still hold its code. */
 export function fileReviewCommentMatches(comment: ReviewCommentContext, contents: string): boolean {
   const lines = fileLineRange(contents, comment.startIndex + 1, comment.endIndex + 1);
-  return (
-    lines.length === comment.endIndex - comment.startIndex + 1 && lines.join("\n") === comment.diff
-  );
+  return lines.count === comment.endIndex - comment.startIndex + 1 && lines.text === comment.diff;
 }
 
 /** apps/web's buildFileReviewComment: a comment on a file's lines, quoting them. */
@@ -89,7 +109,6 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  const selectedLines = fileLineRange(input.contents, startLine, endLine);
   const sectionId = `file:${input.filePath}`;
   return {
     id: input.id,
@@ -106,7 +125,7 @@ export function buildFileReviewComment(input: {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
     text: input.text.trim(),
-    diff: selectedLines.join("\n"),
+    diff: fileLineRange(input.contents, startLine, endLine).text,
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
 }
