@@ -1473,6 +1473,60 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a retired run past its timeout stops no schedule, and ends once it is restored", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const hourly = workflow(
+      "hourly",
+      { version: 1, payload: Tick, triggers: [every("1 hour")] },
+      () => Effect.void,
+    );
+    const approval = workflow("approval", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.map(
+        wait("approved", { returns: Schema.Boolean, timeout: "30 minutes" }),
+        Option.match({ onNone: () => "nobody answered", onSome: String }),
+      ),
+    );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const { runId } = yield* workflows.start("approval", {}, { idempotencyKey: "a1" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        // Long enough for the engine to note that the run is suspended.
+        yield* TestClock.adjust("1 minute");
+        return runId;
+      }),
+      [hourly, approval] as never,
+    );
+    yield* TestClock.adjust("2 hours");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // The engine waits a while for a workflow to register before it gives up on its runs.
+        yield* TestClock.adjust("5 minutes");
+        yield* workflows.sweep;
+        yield* TestClock.adjust("61 minutes");
+        yield* workflows.sweep;
+        const ticked = (yield* workflows.list()).filter((run) => run.workflow === "hourly");
+        assert.lengthOf(ticked, 2);
+        assert.equal((yield* workflows.get(runId)).run.status, "waiting");
+      }),
+      [hourly] as never,
+    );
+    yield* TestClock.adjust("1 hour");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "nobody answered");
+      }),
+      [hourly, approval] as never,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a wait past its timeout wakes with nothing, and a workflow may stop on its own", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
