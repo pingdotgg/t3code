@@ -118,7 +118,7 @@ describe("a compliance token", () => {
         );
       }
     }
-    expect(read).toBe(14);
+    expect(read).toBe(15);
     expect(
       await instance.rows(
         `select count(*) from cabricode_audit_logs where action not like 'session%'`,

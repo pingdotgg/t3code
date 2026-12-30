@@ -231,6 +231,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CabriCodePosture from "./cloud/CabriCodePosture.ts";
+import * as CabriCodeSkillSync from "./cloud/CabriCodeSkillSync.ts";
 import * as CabriCodeUsageReporter from "./cloud/CabriCodeUsageReporter.ts";
 import * as CabriCodeTunnelClient from "./cloud/CabriCodeTunnelClient.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
@@ -854,6 +855,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(Layer.merge(layerIssueService, IssueTrackerBindings.layer)),
     Layer.provide(layerPullRequestService),
   ),
+  CabriCodeSkillSync.layer,
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(

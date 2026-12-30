@@ -50,6 +50,7 @@ import * as IssueStream from "./issues/IssueStream.ts";
 import { pruneRateLimits } from "./rateLimits.ts";
 import * as ScimService from "./scim/ScimService.ts";
 import * as SharedThreads from "./sharing/SharedThreads.ts";
+import * as OrgSkills from "./skills/OrgSkills.ts";
 import { refuseUpgrade } from "./tunnel/refuseUpgrade.ts";
 import * as TunnelHttpClient from "./tunnel/TunnelHttpClient.ts";
 import * as TunnelProxy from "./tunnel/TunnelProxy.ts";
@@ -82,6 +83,7 @@ export const layerServices = Layer.mergeAll(
   ScimService.layer,
   AccountService.layer,
   SharedThreads.layer,
+  OrgSkills.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(

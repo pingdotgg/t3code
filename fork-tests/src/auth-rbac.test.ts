@@ -428,6 +428,10 @@ describe("an open instance", () => {
         "read",
         (by, { orgId }) => status(by("GET", `/v1/orgs/${orgId}/issues/stream`)),
       ],
+      "GET /v1/orgs/:orgId/skills": [
+        "read",
+        (by, { orgId }) => status(by("GET", `/v1/orgs/${orgId}/skills`)),
+      ],
       "POST /v1/issue-scopes/:scopeKey/issues": [
         "write",
         (by, { scope }) => status(by("POST", `${scope}/issues`, newIssue)),

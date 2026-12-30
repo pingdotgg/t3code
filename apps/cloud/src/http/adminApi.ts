@@ -22,6 +22,7 @@ import * as WebhookService from "../admin/WebhookService.ts";
 import * as BudgetService from "../analytics/BudgetService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
+import * as OrgSkills from "../skills/OrgSkills.ts";
 import { answerRateLimit } from "./cloudApi.ts";
 
 const DELETED = { deleted: true } as const;
@@ -395,6 +396,29 @@ const layerOrgThemes = HttpApiBuilder.group(
   }),
 );
 
+const layerOrgSkills = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "orgSkillsAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const orgSkills = yield* OrgSkills.OrgSkills;
+    return handlers
+      .handle("list", ({ params, query }) =>
+        asAdmin((caller) =>
+          orgSkills
+            .list(caller, params.orgId, query)
+            .pipe(Effect.map((found) => ({ skills: found }))),
+        ),
+      )
+      .handle("create", ({ params, payload }) =>
+        asAdmin((caller) => orgSkills.create(caller, params.orgId, payload)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => orgSkills.update(caller, params, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => orgSkills.delete(caller, params)));
+  }),
+);
+
 const layerWebhooks = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "webhooks",
@@ -482,6 +506,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerOrgPolicy,
     layerMcpCatalog,
     layerOrgThemes,
+    layerOrgSkills,
     layerWebhooks,
     layerAdminTokens,
     layerScimTokens,

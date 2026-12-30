@@ -30,6 +30,7 @@ import {
   environmentGrants,
   environmentLinks,
   orgBudgets,
+  orgSkills,
   teamMembers,
   teams,
 } from "../persistence/schema.ts";
@@ -80,7 +81,7 @@ export class TeamAdminService extends Context.Service<
       target: TeamTarget,
       input: CabriCodeAdminTeamUpdateInput,
     ) => Effect.Effect<CabriCodeAdminTeam, ChangeError | CabriCodeValidationError>;
-    /** Drops its budget, revokes the grants to it, and ends the sessions machines gave out for them. */
+    /** Drops its skills and its budget, revokes the grants to it, and ends the sessions machines gave out for them. */
     readonly delete: (caller: AdminCaller, target: TeamTarget) => Effect.Effect<void, ChangeError>;
     readonly listMembers: (
       caller: AdminCaller,
@@ -329,6 +330,13 @@ export const layer = Layer.effect(
             .delete(teamMembers)
             .where(eq(teamMembers.teamId, team.id))
             .returning({ userId: teamMembers.userId });
+          // They go with the team. In one order for everyone, or the cascade could deadlock.
+          const deletedSkills = await tx
+            .select({ id: orgSkills.id })
+            .from(orgSkills)
+            .where(eq(orgSkills.teamId, team.id))
+            .orderBy(asc(orgSkills.id))
+            .for("update");
           await tx.delete(teams).where(eq(teams.id, team.id));
           const granted = await tx
             .selectDistinct({ environmentId: environmentGrants.environmentId })
@@ -351,6 +359,7 @@ export const layer = Layer.effect(
             removedMembers: removed.length,
             revokedGrants,
             removedBudgets: removedBudgets.length,
+            ...(deletedSkills.length > 0 && { deletedSkills: deletedSkills.length }),
           });
           return EnvironmentSessions.queueRevocations(tx, {
             hosts: await EnvironmentSessions.selectHosts(
