@@ -41,6 +41,7 @@ export interface VideoPlayerViewProps extends Pick<SharedViewProps, "layout" | "
   readonly muted?: boolean;
   readonly loop?: boolean;
   readonly showsControls?: boolean;
+  readonly playerRef?: (player: NativeVideoPlayerView | null) => void;
   readonly onReady?: (width: number, height: number, durationSec: number) => void;
   readonly onError?: (message: string) => void;
 }
@@ -52,9 +53,13 @@ export function VideoPlayerView(props: VideoPlayerViewProps) {
   });
   const [attach] = useState(() => (view: NativeVideoPlayerView | null) => {
     if (view === null) return;
-    view.setOnReady((w, h, d) => handlers.current.onReady?.(w, h, d));
+    view.setOnReady((w, h, d) => {
+      handlers.current.playerRef?.(view);
+      handlers.current.onReady?.(w, h, d);
+    });
     view.setOnError((message) => handlers.current.onError?.(message));
     return () => {
+      handlers.current.playerRef?.(null);
       view.pause();
       view.setOnReady(undefined);
       view.setOnError(undefined);
