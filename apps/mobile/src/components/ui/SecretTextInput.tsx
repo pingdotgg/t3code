@@ -23,7 +23,7 @@ export function SecretTextInput({
         style={plain ? PLAIN_INPUT_LINE_STYLE : undefined}
         accessibilityLabel={props.accessibilityLabel}
         placeholder={props.placeholder}
-        value={props.value}
+        value={props.saving && secret ? "" : props.value}
         onChangeText={props.onChangeText}
         editable={props.editable}
         secureTextEntry={secret && !revealed}

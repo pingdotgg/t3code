@@ -1,10 +1,8 @@
-import type {
-  EnvironmentId,
-  IssueTrackerConnectionList,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
@@ -33,6 +31,7 @@ export function useOpenIssueLink(
   trackers?: IssueTrackerConnectionList,
 ) => boolean {
   const navigate = useNavigate();
+  const router = useRouter();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
     // Shift and Alt keep their browser meaning (new window, download), as on commit links.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
@@ -73,7 +72,7 @@ export function useOpenIssueLink(
         key: target.ref.key,
       };
       // Already on the Issues page, the list keeps the filters it is showing.
-      if (window.location.pathname === "/issues") {
+      if (router.state.location.pathname === "/issues") {
         void navigate({
           from: "/issues",
           to: "/issues",
