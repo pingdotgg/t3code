@@ -17,9 +17,9 @@ Braden's decisions (2026-12-29):
   small self-hosted orchestrator model run on the cluster (the tf-ai mini boxes). Words stream into
   the model's memory one by one (incremental prefill with prefix caching), and it decides
   continuously while the user is still speaking: corrections cut in at once and newer words replace
-  older actions. Nothing waits for the user to stop talking, except a spoken yes. A bubble starts as soon as there is an
-  action and a target. Everyone reaches it through TruSphere
-  over one live connection, as the click finder is reached today.
+  older actions. Nothing waits for the user to stop talking, except a spoken yes. A bubble starts as
+  soon as there is an action and a target. Everyone reaches it through TruSphere over one live
+  connection, as the click finder is reached today.
 - **The fallback.** When the cluster is busy or down, the session asks a warm fast model on the
   user's subscription about once a second while words are changing (and at once on a correction
   word).
@@ -182,12 +182,13 @@ Tandem does not depend on detecting the end of speech: not for decisions, not fo
 steps, not on the fallback. There is one exception, decided by Braden on 2026-12-30: **a spoken yes
 to a waiting approval counts only once the sentence it is in is finished,** as "Yes honey, dinner at
 six is fine" answers someone else. A clear instruction is its own approval and still starts as the
-user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed, and how often the
-orchestrator decides is a tuning detail for the spike. The only other place that detects the end of
-speech is the last-resort path, today's Tandem thread, which is kept unchanged. The pill leaves that
-path once a signed-in provider offers such a model or the pill is opened again, at the first new
-request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
-the work the thread has. An utterance the thread was given any part of stays the thread's.
+user speaks, and "no", corrections and Stop act at once. The pause question is closed as not needed,
+and how often the orchestrator decides is a tuning detail for the spike. The only other place that
+detects the end of speech is the last-resort path, today's Tandem thread, which is kept unchanged.
+The pill leaves that path once a signed-in provider offers such a model or the pill is opened again,
+at the first new request that finds the thread with no turn at work and nothing it asks: "yes" and
+"also add" are for the work the thread has. An utterance the thread was given any part of stays the
+thread's.
 
 Neither side knows what the other did, so each move tells it. To the session goes what was said in
 the thread, in order and with its age: a "yes" to a question asked there is the user's own word for
@@ -306,13 +307,14 @@ before the handler):
   sentence and still gave the approval, so a sentence that ends with words the model has read costs
   no other question. Until then every answer has to give it again, and one that leaves it out takes
   it back. The question stays open meanwhile, and is all that is left when the end is never heard,
-  the answer can't be read, or Tandem falls asleep. A typed yes is finished already. "Yes", a pause long enough to end the utterance, and then "honey" are two sentences.
+  the answer can't be read, or Tandem falls asleep. A typed yes is finished already. "Yes", a pause
+  long enough to end the utterance, and then "honey" are two sentences.
 - **An instruction on tentative words waits** until those settle, and is dropped if they change. It
-  rests on everything the model had read, and while the user goes on it also waits for
-  the model to read on, so it is approved as it ended. When an answer
-  can't be read, an instruction the user had gone on about goes back to being a question at once, and
-  the next question to a model holds those words, however long ago they were said. Then they are
-  over: they hold back nothing that is asked for later.
+  rests on everything the model had read, and while the user goes on it also waits for the model to
+  read on, so it is approved as it ended. When an answer can't be read, an instruction the user had
+  gone on about goes back to being a question at once, and the next question to a model holds those
+  words, however long ago they were said. Then they are over: they hold back nothing that is asked
+  for later.
 - **Stop is one moment, and it counts at once.** It is noted before anything else, and the check on a
   step compares with it, so no approval from before it is valid, whatever the board shows or a
   decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
