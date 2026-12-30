@@ -1371,7 +1371,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     // The wait may have opened and looked for mail between the look above and this write.
     while (kept !== undefined && kept !== "expired") {
       const late = yield* store.waitAt(address);
-      if (late === undefined) return "buffered" as const;
+      if (late === undefined) {
+        // A wait that took the copy after we read it is no longer open.
+        return (yield* store.signalSeen(options.id)) ? "delivered" : "buffered";
+      }
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
       if (source !== "grant" && (yield* store.queuesForPlace(late.run_id, late.name))) {
         yield* store.mailDelete(options.id);

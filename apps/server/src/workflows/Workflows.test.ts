@@ -1366,6 +1366,9 @@ it.effect("a wait survives a restart, checks what it is signalled with, and step
 
 it.effect("a buffered signal stays on its original channel when retried on another", () =>
   Effect.gen(function* () {
+    const read = yield* Deferred.make<void>();
+    const taken = yield* Deferred.make<void>();
+    let retrying = false;
     // The sweep can remove a copy that has run out before its sender reads it back.
     const store = Layer.effect(
       WorkflowStore.WorkflowStore,
@@ -1376,6 +1379,12 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
             Effect.tap(real.mailPut(mail), () =>
               mail.signalId === "swept" ? real.mailExpire : Effect.void,
             ),
+          mailForSignal: (id, address) =>
+            Effect.tap(real.mailForSignal(id, address), () =>
+              retrying && id === "s2"
+                ? Effect.andThen(Deferred.succeed(read, undefined), Deferred.await(taken))
+                : Effect.void,
+            ),
         }),
       ),
     );
@@ -1383,14 +1392,8 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        assert.equal(
-          yield* workflows.signal(
-            { workflow: "review", channel: "c2" },
-            { merge: false },
-            { id: "s2" },
-          ),
-          "buffered",
-        );
+        const original = { workflow: "review", channel: "c2" };
+        assert.equal(yield* workflows.signal(original, { merge: false }, { id: "s2" }), "buffered");
         const other = yield* workflows.start(
           "review",
           { change: "other" },
@@ -1410,6 +1413,11 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
         const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
         assert.equal(otherDone.result, "2 checks, merge: true");
+        // The original wait takes the copy between the retry's two lookups.
+        retrying = true;
+        const resend = workflows.signal(original, { merge: true }, { id: "s2" });
+        const retry = yield* Effect.forkChild(resend);
+        yield* Deferred.await(read);
         const { runId } = yield* workflows.start(
           "review",
           { change: "c2" },
@@ -1417,6 +1425,9 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         );
         const done = yield* workflows.waitFor(runId, status("completed"));
         assert.equal(done.result, "4 checks, merge: false");
+        yield* Deferred.succeed(taken, undefined);
+        assert.equal(yield* Fiber.join(retry), "delivered");
+        assert.equal(yield* resend, "already_delivered");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
