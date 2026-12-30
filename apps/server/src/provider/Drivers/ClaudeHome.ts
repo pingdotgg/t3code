@@ -194,9 +194,8 @@ export const readClaudeProjectOAuthToken = Effect.fn("readClaudeProjectOAuthToke
   cwd: string | null,
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
-  settingSources: string | null | undefined,
+  sources: readonly string[],
 ) {
-  const sources = settingSources?.split(",").map((source) => source.trim());
   for (const file of yield* claudeProjectSettingsPaths(cwd, fileSystem, path, sources)) {
     const raw = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
     if (raw === undefined) continue;

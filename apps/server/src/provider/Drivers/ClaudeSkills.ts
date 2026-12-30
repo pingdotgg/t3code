@@ -955,7 +955,7 @@ const decodeLaunchArgSettingsEnv = Schema.decodeUnknownOption(SettingsEnv);
  * `launchArgEnv` is the `env` of `--settings`, which ranks between them.
  */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
+  config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
   launchArgEnv?: unknown,
@@ -967,7 +967,9 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   const managedPaths = claudeManagedSettingsPaths(path, platform, environment);
   const settingsEnv: typeof SettingsEnv.Type = {};
   for (const settingsPath of [
-    path.join(configDirPath, "settings.json"),
+    ...(claudeSettingSources(config.launchArgs).includes("user")
+      ? [path.join(configDirPath, "settings.json")]
+      : []),
     "--settings",
     ...managedPaths,
   ]) {
@@ -1037,6 +1039,16 @@ export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<s
 
 // The Claude CLI takes the next token as this flag's value even when it starts with `--`.
 export const claudeLaunchArgParseOptions = { valueFlags: ["append-system-prompt"] };
+
+// Omitted loads every file source. An explicit empty list leaves only flags and managed settings.
+export function claudeSettingSources(launchArgs = "") {
+  const selected = parseCliArgs(launchArgs, claudeLaunchArgParseOptions)
+    .flags["setting-sources"]?.split(",")
+    .map((source) => source.trim());
+  return (["user", "project", "local"] as const).filter(
+    (source) => selected === undefined || selected.includes(source),
+  );
+}
 
 export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
   "ClaudeSettingsLaunchArgError",

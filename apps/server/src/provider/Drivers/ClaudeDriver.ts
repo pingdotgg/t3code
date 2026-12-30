@@ -82,11 +82,10 @@ import {
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 import {
-  claudeLaunchArgParseOptions,
   claudeLaunchArgSettingsScope,
+  claudeSettingSources,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "./ClaudeSkills.ts";
@@ -301,8 +300,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Claude Code lets a token in its settings replace the process one, and the settings can change
     // while the server runs. Compare the query's launch token with the current settings on a report.
     const settingsScope = yield* claudeLaunchArgSettingsScope(effectiveConfig);
-    const settingSources = parseCliArgs(effectiveConfig.launchArgs, claudeLaunchArgParseOptions)
-      .flags["setting-sources"];
+    const settingSources = claudeSettingSources(effectiveConfig.launchArgs);
     const launchSettings = (cwd: string | null) =>
       readClaudeLaunchArgSettings({
         settings: effectiveConfig,

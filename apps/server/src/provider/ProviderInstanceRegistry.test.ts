@@ -607,6 +607,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const sameToken = ProviderInstanceId.make("token_a_again");
       const otherToken = ProviderInstanceId.make("token_b");
       const savedLogin = ProviderInstanceId.make("saved_login");
+      const projectOnly = ProviderInstanceId.make("project_only");
       const settingsToken = ProviderInstanceId.make("settings_token");
       const relative = ProviderInstanceId.make("relative_token");
       const cwd = yield* fs.makeTempDirectoryScoped();
@@ -640,6 +641,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [sameToken]: entry("fake-token-a", otherHomePath),
           [otherToken]: entry("fake-token-b", fixtures.claudeHomePath, "--setting-sources user"),
           [savedLogin]: entry(),
+          [projectOnly]: entry(
+            "fake-token-f",
+            fixtures.claudeHomePath,
+            "--setting-sources=project,local",
+          ),
           [relative]: entry("fake-token-a", fixtures.claudeHomePath, "--settings launch.json"),
           [settingsToken]: entry(
             "fake-token-a",
@@ -791,6 +797,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject({
           _tag: "DelegateQuotaExceeded",
         });
+        // The same home file is excluded for this instance, so its process token stays usable.
+        expect(yield* canStart(projectOnly)).toBe(true);
         // A token edited in Claude's settings while the server runs is another account.
         yield* fs.writeFileString(
           path.join(otherHomePath, "settings.json"),

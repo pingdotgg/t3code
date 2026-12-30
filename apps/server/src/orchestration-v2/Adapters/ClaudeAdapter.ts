@@ -241,6 +241,7 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   claudeManagedSettingsPaths,
+  claudeSettingSources,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
@@ -17663,7 +17664,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         turnInput.runtimePolicy.cwd,
                         fileSystem,
                         path,
-                        queryOptions.extraArgs?.["setting-sources"],
+                        claudeSettingSources(adapterOptions.settings.launchArgs),
                       );
                 return yield* adapterOptions.captureUsageLogin(token);
               }),
