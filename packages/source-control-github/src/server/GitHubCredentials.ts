@@ -141,7 +141,7 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
   "GitHubCliFailedError",
-  { host: Schema.String, cause: Schema.Defect() },
+  { host: Schema.String, account: Schema.optional(Schema.String), cause: Schema.Defect() },
 ) {
   override get message(): string {
     return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
@@ -159,7 +159,12 @@ export class GitHubCliOutdatedError extends Schema.TaggedError<GitHubCliOutdated
 
 export class GitHubCliTimeoutError extends Schema.TaggedError<GitHubCliTimeoutError>()(
   "GitHubCliTimeoutError",
-  { host: Schema.String, timeoutMs: Schema.Number, cause: Schema.Defect() },
+  {
+    host: Schema.String,
+    account: Schema.optional(Schema.String),
+    timeoutMs: Schema.Number,
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
     return `The GitHub CLI did not hand over a credential for ${this.host} within ${this.timeoutMs / 1000} seconds. The server may be overloaded; try again.`;
@@ -243,7 +248,7 @@ export const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const fromGh = (host: string, account: string | undefined) =>
+  const fromGh = (host: string, account: string | undefined, asked = account) =>
     process
       .run({
         operation: "GitHubCredentials.get",
@@ -275,8 +280,13 @@ export const make = Effect.gen(function* () {
           error.cause.reason._tag === "NotFound"
             ? new GitHubCliMissingError({ host })
             : error._tag === "VcsProcessTimeoutError"
-              ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-              : new GitHubCliFailedError({ host, cause: error }),
+              ? new GitHubCliTimeoutError({
+                  host,
+                  account: asked,
+                  timeoutMs: error.timeoutMs,
+                  cause: error,
+                })
+              : new GitHubCliFailedError({ host, account: asked, cause: error }),
         ),
         Effect.flatMap(
           (output): Effect.Effect<string, GitHubCliOutdatedError | GitHubNotSignedInError> => {
@@ -313,9 +323,12 @@ export const make = Effect.gen(function* () {
 
   // A named lookup can stall on a locked keyring. Let gh check its config first and
   // drop the account label if the active login changes during the lookup.
-  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
+  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (
+    host: string,
+    asked?: string,
+  ) {
     const login = yield* activeAccount(host);
-    const token = yield* fromGh(host, undefined);
+    const token = yield* fromGh(host, undefined, asked);
     const account =
       LOGIN.test(login) && login !== token && (yield* activeAccount(host)) === login
         ? login
@@ -363,7 +376,7 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({
           GitHubNotSignedInError: () => Effect.succeed(null),
           // Older versions of gh can read the active login but cannot select one with --user.
-          GitHubCliOutdatedError: () => fromActive(host),
+          GitHubCliOutdatedError: () => fromActive(host, choice),
         }),
       );
     }

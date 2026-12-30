@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -115,4 +116,114 @@ describe("GitHubAgentEnvironment", () => {
       ).toEqual({});
     }),
   );
+
+  // regression: #69097 a lookup that did not finish must not read as "no login chosen"
+  it.effect("keeps the chosen login while git or gh does not answer", () => {
+    type Get = ReturnType<GitHubCredentials.GitHubCredentials["Service"]["get"]>;
+    const host = "github.com";
+    const remote = (path: string) => `origin\thttps://github.com/${path}.git (fetch)\n`;
+    const signedIn = (account: string): Get =>
+      Effect.succeed({
+        host,
+        fingerprint: "fp",
+        source: "gh",
+        account,
+        token: Redacted.make(`${account}-token`),
+      });
+    const ghTimeout = (account: string): Get =>
+      Effect.fail(
+        new GitHubCredentials.GitHubCliTimeoutError({
+          host,
+          account,
+          timeoutMs: 10_000,
+          cause: "slow",
+        }),
+      );
+    // What git and gh answer next. A null git read times out.
+    let remotes: string | null = remote("acme/web");
+    let marks: string | null = "";
+    let gh = signedIn("work");
+    let duringGit: Effect.Effect<void> = Effect.void;
+
+    return Effect.gen(function* () {
+      const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+      const choose = (choice?: { account?: string; owners?: Record<string, string> }) =>
+        settings.update({
+          sourceControlHosts: {
+            github: { hosts: choice ? { [host]: { enabled: true, ...choice } } : {} },
+          },
+        });
+      const make = yield* GitHubAgentEnvironment.make;
+      const token = make("/repo").pipe(
+        Effect.map(({ GH_TOKEN }) => GH_TOKEN && Redacted.value(GH_TOKEN)),
+      );
+
+      yield* choose({ account: "work" });
+      expect(yield* token).toBe("work-token");
+      remotes = marks = null;
+      expect(yield* token).toBe("work-token");
+      gh = ghTimeout("work");
+      expect(yield* token).toBe("work-token");
+
+      // Settings still decide, also when they change while git or gh runs.
+      yield* choose({ account: "personal" });
+      expect(yield* token).toBeUndefined();
+      yield* choose({ account: "work" });
+      duringGit = choose();
+      expect(yield* token).toBeUndefined();
+      yield* choose({ account: "work" });
+      duringGit = Effect.void;
+      gh = choose().pipe(Effect.andThen(ghTimeout("work")));
+      expect(yield* token).toBeUndefined();
+
+      // A remote that did answer counts, even when the marks did not.
+      yield* choose({ owners: { acme: "work" } });
+      gh = ghTimeout("work");
+      expect(yield* token).toBe("work-token");
+      remotes = remote("other/web");
+      expect(yield* token).toBeUndefined();
+
+      // gh found no "work" login before "personal" stalled. That outlasts the next timeout.
+      remotes = remote("acme/web");
+      yield* choose({ account: "personal", owners: { acme: "work" } });
+      gh = ghTimeout("personal");
+      expect(yield* token).toBeUndefined();
+      gh = signedIn("personal");
+      expect(yield* token).toBe("personal-token");
+      gh = ghTimeout("work");
+      expect(yield* token).toBe("personal-token");
+      yield* choose({ account: "work" });
+      expect(yield* token).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args }) =>
+                Effect.suspend(() => {
+                  const stdout = args[0] === "remote" ? remotes : marks;
+                  const timeout = { operation: "test", command: "git", cwd: "/", timeoutMs: 5_000 };
+                  return stdout === null
+                    ? Effect.fail(new VcsProcessTimeoutError(timeout))
+                    : Effect.succeed(TestSourceControlHost.processOutput(stdout));
+                }).pipe(
+                  Effect.tap(() => duringGit),
+                  Effect.tapError(() => duringGit),
+                ),
+            },
+          }),
+          Layer.succeed(
+            GitHubCredentials.GitHubCredentials,
+            GitHubCredentials.GitHubCredentials.of({
+              get: () => Effect.suspend(() => gh),
+              saved: () => Effect.succeedNone,
+              fingerprint: () => Effect.succeed("fp"),
+              invalidate: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
 });

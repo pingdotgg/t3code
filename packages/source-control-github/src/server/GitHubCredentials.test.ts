@@ -320,13 +320,14 @@ describe("GitHubCredentials", () => {
   );
 
   it.effect("remembers a gh that timed out, so the next readers do not each wait on it", () => {
-    const { layer, calls } = harness({}, [], {}, "personal", "timeout");
+    const hosts = { "github.com": { account: "work" } };
+    const { layer, calls } = harness(hosts, [], {}, "personal", "timeout");
     const tokenRuns = () => calls.filter((args) => args[0] === "auth").length;
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       for (let i = 0; i < 3; i++) {
         const error = yield* Effect.flip(credentials.get("github.com"));
-        expect(error._tag).toBe("GitHubCliTimeoutError");
+        expect(error).toMatchObject({ _tag: "GitHubCliTimeoutError", account: "work" });
       }
       expect(tokenRuns()).toBe(1);
 
