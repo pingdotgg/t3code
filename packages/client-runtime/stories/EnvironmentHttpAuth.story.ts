@@ -222,6 +222,25 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     );
   });
 
+  it.effect("loads earlier turns with the desktop's renewed session on an open socket", () => {
+    const host = HttpAuth.host("env-http-primary", { httpBaseUrl: "http://127.0.0.1:3773" });
+    return Story.make({ name: "desktop-session-renewal", hosts: [host] })(
+      Story.Client.setPlatformPrimary(host, { bearerToken: "at-connect" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      HttpAuth.respond(host, "thread-history", { kind: "ok" }),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectLastCall({ authorizationHeader: "Bearer at-connect" }),
+
+      Story.do("desktop renews the expired session", (state) =>
+        state.platform.setPrimaryBearerToken("renewed"),
+      ),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectSuccess(THREAD_HISTORY),
+      HttpAuth.expectLastCall({ authorizationHeader: "Bearer renewed" }),
+      Story.Connection.expectTransport(host, { socketCount: 1 }),
+    );
+  });
+
   it.effect("bypasses relay renewal and DPoP signing for cookie and bearer credentials", () => {
     const host = HttpAuth.host("env-http-cookie-bearer", {
       httpBaseUrl: CURRENT_ORIGIN,
