@@ -2139,6 +2139,58 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("branch refresh leaves a merge that is waiting to be committed", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      const other = yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Other"]);
+      yield* git(cwd, ["branch", "other", other]);
+      yield* git(cwd, ["merge", "--no-ff", "--no-commit", "other"]);
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+
+      yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.equal(
+        yield* git(cwd, ["rev-parse", "MERGE_HEAD"]),
+        yield* git(cwd, ["rev-parse", "other"]),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("branch refresh keeps the previous branch for `git switch -`", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      yield* git(cwd, ["switch", "-c", "work"]);
+      yield* git(cwd, ["switch", initialBranch]);
+
+      const refreshed = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.isTrue(refreshed.moved);
+      assert.equal(yield* git(cwd, ["rev-parse", "--abbrev-ref", "@{-1}"]), "work");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Git prints an error for an optional filter that fails and writes the file unfiltered.
+  it.effect("branch refresh moves when an optional filter fails", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin", initialBranch]);
+      yield* writeTextFile(cwd, ".git/info/attributes", "remote.txt filter=optional\n");
+      yield* git(cwd, ["config", "filter.optional.smudge", "false"]);
+
+      const refreshed = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.isTrue(refreshed.moved);
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "remote\n");
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // Git checkout prints the error and still exits 0 when it cannot write a file.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
     "branch refresh fails when an incoming file cannot be written",

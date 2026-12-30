@@ -12160,6 +12160,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
         }
+        // Checkout ends a merge, cherry-pick or revert that is waiting to be committed.
+        const gitDir = path.dirname(indexPath);
+        if (
+          ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].some((name) =>
+            NodeFS.existsSync(path.join(gitDir, name)),
+          )
+        ) {
+          return { headCommit, moved: false, onTarget: false };
+        }
 
         if (!isAncestor) {
           // Retain the reset-away commit; rewritten remote heads no longer provide a path back.
@@ -12233,13 +12242,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "GitVcsDriver.refreshCheckedOutBranch.move",
               input.cwd,
               moveArgs,
-              { ...whileLocked, allowNonZeroExit: true },
+              {
+                timeoutMs: null,
+                // Git reads the previous branch (`-`, `@{-1}`) from reflog entries named checkout.
+                env: { ...lockedIndex, GIT_REFLOG_ACTION: "refresh" },
+                allowNonZeroExit: true,
+              },
             );
             // Exit 1 is a refusal made before any file, the index or HEAD changed.
             if (move.exitCode === 1) return false;
             yield* restoreHead;
-            // Checkout exits 0 after failing to write a file, having only printed the error.
-            if (move.exitCode !== 0 || /^error: /m.test(move.stderr)) {
+            // Checkout exits 0 after failing to write a file, having only printed the error. It
+            // prints errors for less too, such as an optional filter that failed, so ask the files.
+            const complete =
+              move.exitCode === 0 &&
+              (!/^error: /m.test(move.stderr) ||
+                (yield* executeGit(
+                  "GitVcsDriver.refreshCheckedOutBranch.verifyMove",
+                  input.cwd,
+                  ["diff-files", "--quiet"],
+                  { ...whileLocked, allowNonZeroExit: true },
+                )).exitCode === 0);
+            if (!complete) {
               yield* moveBack;
               return yield* new GitCommandError({
                 ...gitCommandContext({
