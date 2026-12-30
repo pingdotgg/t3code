@@ -37,6 +37,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  collapseWorkEntryWhitespace,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -356,11 +357,21 @@ export interface ThreadFeedLatestRun {
 const WORK_LOG_LABEL_MAX_LENGTH = 200;
 
 function compactWorkEntryText(value: string): string {
-  return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
+  // Two UTF-16 units per code point plus lookahead for truncate's grapheme boundary.
+  const prefix = value.slice(0, 1_024).replace(/\s+/gu, " ").trim();
+  return truncate(
+    value.length <= 1_024 || prefix.length >= 2 * (WORK_LOG_LABEL_MAX_LENGTH + 1)
+      ? prefix
+      : collapseWorkEntryWhitespace(value),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {
-  return compactWorkEntryText(liveThoughtLine(markdown));
+  return truncate(
+    liveThoughtLine(markdown, undefined, WORK_LOG_LABEL_MAX_LENGTH),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function workEntryRowLabel(
