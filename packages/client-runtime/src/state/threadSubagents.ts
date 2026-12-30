@@ -67,10 +67,15 @@ function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): Reado
 }
 
 /** A settled child missing from a settled family read was archived or deleted. */
-function isGoneChildSubagent(subagent: Subagent, shellIds: ReadonlySet<ThreadId>): boolean {
+function isGoneChildSubagent(
+  subagent: Subagent,
+  shellIds: ReadonlySet<ThreadId>,
+  unloadedSubagentIds: ReadonlySet<ThreadId> | undefined,
+): boolean {
   return (
     subagent.childThreadId !== null &&
     !shellIds.has(subagent.childThreadId) &&
+    unloadedSubagentIds?.has(subagent.childThreadId) !== true &&
     !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
   );
 }
@@ -81,6 +86,8 @@ export function deriveThreadTurnSubagents(
     readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
     /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
     readonly childShellsComplete?: boolean | undefined;
+    /** Children the family read left out of `shells`; these still exist. */
+    readonly unloadedSubagentIds?: ReadonlySet<ThreadId> | undefined;
   },
 ): ThreadTurnSubagents | null {
   const rolledBackRunIds = new Set(
@@ -91,7 +98,7 @@ export function deriveThreadTurnSubagents(
   const eligible = projection.subagents.filter(
     (subagent) =>
       (subagent.runId === null || !rolledBackRunIds.has(subagent.runId)) &&
-      (shellIds === null || !isGoneChildSubagent(subagent, shellIds)),
+      (shellIds === null || !isGoneChildSubagent(subagent, shellIds, family?.unloadedSubagentIds)),
   );
   const [first] = eligible;
   if (first === undefined) return null;
@@ -456,10 +463,13 @@ export interface ThreadSubagentsOverview {
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
+  /** While some children are unloaded, only the running ones: those are never left out. */
   readonly statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>;
   readonly totalCount: number;
   readonly liveCount: number;
   readonly settledCount: number;
+  /** The newest unloaded subagent without a row, where the end of the list goes on. */
+  readonly nextUnlistedId: ThreadId | null;
 }
 
 interface OverviewTreeNode {
@@ -561,6 +571,8 @@ export function hasAnyThreadSubagents(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
   readonly childShellsComplete?: boolean | undefined;
+  /** Children the family read left out of `shells`; these still exist. */
+  readonly unloadedSubagentIds?: ReadonlySet<ThreadId> | undefined;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
@@ -577,7 +589,7 @@ export function hasAnyThreadSubagents(input: {
       // Matches deriveThreadSubagentsOverview.
       if (input.childShellsComplete === true) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
-        if (isGoneChildSubagent(subagent, shellIds)) continue;
+        if (isGoneChildSubagent(subagent, shellIds, input.unloadedSubagentIds)) continue;
       }
       return true;
     }
@@ -642,6 +654,8 @@ export function deriveThreadSubagentsOverview(input: {
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
   /** True once a settled family read backs `shells`, so a missing child shell means it is gone. */
   readonly childShellsComplete?: boolean | undefined;
+  /** Children the family read left out of `shells`; these still exist. */
+  readonly unloadedSubagentIds?: ReadonlySet<ThreadId> | undefined;
   readonly resolve?: M;
 }): ThreadSubagentsOverview {
   const resolve = input.resolve ?? mSource;
@@ -656,6 +670,7 @@ export function deriveThreadSubagentsOverview(input: {
     for (const [childThreadId, subagent] of latestByChildThread) {
       if (
         !shellIds.has(childThreadId) &&
+        input.unloadedSubagentIds?.has(childThreadId) !== true &&
         !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
       ) {
         goneChildThreadIds.add(childThreadId);
@@ -1191,12 +1206,20 @@ export function deriveThreadSubagentsOverview(input: {
   for (const descendants of workflowMemberDescendants.values()) {
     for (const row of descendants) countRow(row);
   }
+  let unloadedCount = 0;
+  let nextUnlistedId: ThreadId | null = null;
+  for (const id of input.unloadedSubagentIds ?? []) {
+    if (visited.has(id) || rolledBackOnlyChildThreadIds.has(id)) continue;
+    unloadedCount += 1;
+    nextUnlistedId ??= id;
+  }
 
   return {
     rows,
     workflowMemberDescendants,
-    statuses,
-    totalCount,
+    statuses: unloadedCount === 0 ? statuses : statuses.filter(isActiveSubagentStatus),
+    totalCount: totalCount + unloadedCount,
+    nextUnlistedId,
     liveCount,
     settledCount,
   };

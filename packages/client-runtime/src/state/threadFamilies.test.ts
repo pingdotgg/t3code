@@ -8,7 +8,6 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -331,37 +330,61 @@ describe("createThreadFamilyAtoms", () => {
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
 
-      // A large family shows its newest rows while the whole read stays pending.
-      registry.set(shellState, AsyncResult.success(shellAt(3)));
-      const showsNewest = yield* Deferred.make<void>();
-      const unsubscribe = registry.subscribe(family, (result) => {
-        if (AsyncResult.isSuccess(result)) Deferred.doneUnsafe(showsNewest, Effect.void);
-      });
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({ snapshotSequence: 6, threads: [child], partial: true }),
-      );
-      yield* Deferred.await(showsNewest);
-      unsubscribe();
-      expect(threadFamilyRead(registry.get(family))).toBe("pending");
-      expect(mergedIds()).toEqual(["parent", "idle-child"]);
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({ snapshotSequence: 7, threads: [child, row("older-child")] }),
-      );
-      yield* settle;
-      expect(threadFamilyRead(registry.get(family))).toBe("settled");
-      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
-
-      // A new session resumes the same generation: the whole family stays while it is read again.
+      // A large family settles with its newest rows and names the rest; nothing reads those yet.
       yield* Queue.takeAll(requests);
+      registry.set(shellState, AsyncResult.success(shellAt(3)));
+      const older = [ThreadId.make("older-child"), ThreadId.make("removed-child")];
+      const newest = { threads: [child], unloadedSubagentIds: older };
+      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 6, ...newest }));
+      yield* settle;
+      const unloaded = families.unloadedSubagentIdsAtom(TARGET.environmentId, parent.id);
+      registry.mount(unloaded);
+      expect(threadFamilyRead(registry.get(family))).toBe("settled");
+      expect(mergedIds()).toEqual(["parent", "idle-child"]);
+      expect([...registry.get(unloaded)]).toEqual(older);
+      const newestRequests = yield* Queue.takeAll(requests);
+      expect(newestRequests.map((request) => request.acceptPartial)).toEqual([true]);
+      // A removal after the read proves the thread is gone.
+      registry.set(
+        shellState,
+        AsyncResult.success({ ...shellAt(3), removedAt: new Map([[older[1]!, 7]]) }),
+      );
+      expect([...registry.get(unloaded)]).toEqual([older[0]]);
+
+      // A row asks from its own place in the list, and one that is loaded asks for nothing.
+      families.loadOlder(registry, TARGET.environmentId, parent.id, child.id);
+      expect(yield* Queue.size(requests)).toBe(0);
+      families.loadOlder(registry, TARGET.environmentId, parent.id, older[0]!);
+      const page = yield* Queue.take(requests);
+      expect(page.threadIds).toEqual([older[0]]);
+      expect(page.acceptPartial).toBeUndefined();
+      // A page in flight is not asked for twice.
+      families.loadOlder(registry, TARGET.environmentId, parent.id, older[0]!);
+      const olderRead = families.olderReadAtom(TARGET.environmentId, parent.id);
+      const settlePage = Effect.promise<void>(
+        () =>
+          new Promise((resolve) => {
+            const stop = registry.subscribe(olderRead, (state) => {
+              if (state !== "settled") return;
+              queueMicrotask(() => stop());
+              resolve();
+            });
+          }),
+      );
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 8, threads: [row("older-child")] }),
+      );
+      yield* settlePage;
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
+      expect(registry.get(unloaded).size).toBe(0);
+      expect(yield* Queue.size(requests)).toBe(0);
+
+      // A new session resumes the same generation: every loaded row stays while it is read again.
       yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session }));
-      expect((yield* Queue.take(requests)).acceptPartial).toBeUndefined();
+      yield* Queue.take(requests);
       expect(threadFamilyRead(registry.get(family))).toBe("pending");
       expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
-      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 8, threads: [child] }));
-      yield* settle;
-      expect(mergedIds()).toEqual(["parent", "idle-child"]);
     }),
   );
 });

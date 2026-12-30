@@ -25,6 +25,10 @@ import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReduc
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+const NO_OLDER_PAGES: ReadonlyArray<ReadonlyArray<ThreadId>> = [];
+const NONE_UNLOADED: ReadonlySet<ThreadId> = new Set();
+const NONE_REMOVED: ReadonlyMap<ThreadId, number> = new Map();
+const OLDER_PAGE_SIZE = 200;
 
 interface MountedRows {
   readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
@@ -34,6 +38,13 @@ const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
+
+interface FamilyReadInput {
+  readonly threadId: ThreadId;
+  readonly generation: number;
+  /** The ids are one page of the subagents the newest part left out. */
+  readonly part: "newest" | "whole" | ReadonlyArray<ThreadId>;
+}
 
 /** Whether a family read can decide anything yet. Only a settled read can prove a thread is gone. */
 export type ThreadFamilyRead = "pending" | "failed" | "settled";
@@ -71,10 +82,9 @@ function threadFamilyRowsMissingFromShell(input: {
 }
 
 /**
- * Shells with `omitIdleSubagents` or `omitOlderSettled` leave rows to on-demand reads: a family is
- * every active thread sharing a `lineage.rootThreadId`, read once per shell generation; shelf pages
- * and search rows mount through `mountRows`. All merge behind shell rows, which win (deltas carry
- * every change), and are never persisted.
+ * Reads the rows a shell leaves out: a family is every active thread sharing a `rootThreadId`, read
+ * once per shell generation, except that `loadOlder` pages a large one's older subagents. Shelf pages
+ * and search rows use `mountRows`. All merge behind shell rows, which win, and are never persisted.
  */
 export function createThreadFamilyAtoms<R, ER, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
@@ -96,11 +106,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     label: "environment-data:orchestration:thread-family",
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 60_000,
-    execute: Effect.fn("ThreadFamilies.read")(function* (
-      input: { readonly threadId: ThreadId; readonly generation: number },
-      emit: (family: OrchestrationV2ThreadFamily) => Effect.Effect<void>,
-      previous: Option.Option<OrchestrationV2ThreadFamily>,
-    ) {
+    execute: Effect.fn("ThreadFamilies.read")(function* (input: FamilyReadInput) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
       if (Option.isNone(session)) {
@@ -113,23 +119,21 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
-      const payload = { threadId: input.threadId, compactShell: true, compactIds: true };
-      // A read repeated on a new session keeps showing its rows, which can be the whole family.
-      if (Option.isSome(previous)) {
-        return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, payload);
-      }
-      const newest = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
-        ...payload,
-        acceptPartial: true,
+      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: input.threadId,
+        ...(input.part === "newest" ? { acceptPartial: true } : {}),
+        ...(typeof input.part === "string" ? {} : { threadIds: input.part }),
+        compactShell: true,
+        compactIds: true,
       });
-      if (newest.partial !== true) return newest;
-      // Shown while the read stays pending, since only the whole family proves a thread is gone.
-      yield* emit(newest);
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, payload);
     }),
   });
-  const queryFor = (environmentId: EnvironmentId, threadId: ThreadId, generation: number) =>
-    familyQueryAtom({ environmentId, input: { threadId, generation } });
+  const queryFor = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    generation: number,
+    part: FamilyReadInput["part"] = "newest",
+  ) => familyQueryAtom({ environmentId, input: { threadId, generation, part } });
 
   const familyAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
@@ -143,14 +147,22 @@ export function createThreadFamilyAtoms<R, ER, E>(
   const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
     JSON.stringify([environmentId, threadId]);
 
-  /** Reads the current generation's family again, so a failed read does not last the session. */
+  /** Reads the current generation's family again, or its failed pages when only those failed. */
   const refresh = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => {
     const generation = registry.get(generationAtom(environmentId));
-    if (generation !== 0) registry.refresh(queryFor(environmentId, threadId, generation));
+    if (generation === 0) return;
+    const family = queryFor(environmentId, threadId, generation);
+    const failedPages = registry
+      .get(olderReadsAtom(familyKey(environmentId, threadId)))
+      .filter(({ result }) => threadFamilyRead(result) === "failed");
+    for (const { query } of failedPages) registry.refresh(query);
+    if (failedPages.length === 0 || threadFamilyRead(registry.get(family)) === "failed") {
+      registry.refresh(family);
+    }
   };
 
   // Mounts can precede the first list subscriber. A debug label on this long-lived
@@ -159,11 +171,105 @@ export function createThreadFamilyAtoms<R, ER, E>(
     Atom.make(EMPTY_MOUNTS).pipe(Atom.keepAlive),
   );
 
+  // Pages keep the ids they were asked for, so a repeated read of the newest part never moves them.
+  const olderPagesAtom = Atom.family((_generationKey: string) =>
+    Atom.make(NO_OLDER_PAGES).pipe(Atom.setIdleTTL(60_000)),
+  );
+  const olderPagesFor = (key: string, generation: number) =>
+    olderPagesAtom(JSON.stringify([key, generation]));
+
+  const olderReadsAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      return get(olderPagesFor(key, generation)).map((threadIds) => {
+        const query = queryFor(environmentId, threadId, generation, threadIds);
+        return { threadIds, query, result: get(query) };
+      });
+    }).pipe(Atom.withLabel(`environment-thread-family-older:${key}`));
+  });
+
   const familyRowsAtom = Atom.family((key: string) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
       const family = selectEnvironmentQueryData(get(familyAtom(key)));
-      return family === null ? EMPTY_READS : [family];
+      if (family === null) return EMPTY_READS;
+      const older = get(olderReadsAtom(key)).flatMap(({ result }) => {
+        const page = selectEnvironmentQueryData(result);
+        return page === null ? [] : [page];
+      });
+      return [family, ...older];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
+  );
+
+  const removedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) => shellStateValue(get(shellStateAtom(environmentId)))?.removedAt ?? NONE_REMOVED,
+    ),
+  );
+
+  const unloadedSubagentIdsAtom = Atom.family((key: string) => {
+    const [environmentId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get): ReadonlySet<ThreadId> => {
+      const family = selectEnvironmentQueryData(get(familyAtom(key)));
+      if (family?.unloadedSubagentIds === undefined) return NONE_UNLOADED;
+      const removedAt = get(removedAtAtom(environmentId));
+      const unloaded = new Set(family.unloadedSubagentIds);
+      for (const { threadIds, result } of get(olderReadsAtom(key))) {
+        if (selectEnvironmentQueryData(result) === null) continue;
+        for (const id of threadIds) unloaded.delete(id);
+      }
+      for (const [id, sequence] of removedAt) {
+        if (sequence > family.snapshotSequence) unloaded.delete(id);
+      }
+      return unloaded;
+    }).pipe(Atom.withLabel(`environment-thread-family-unloaded:${key}`));
+  });
+
+  const olderReadAtom = Atom.family((key: string) =>
+    Atom.make((get): ThreadFamilyRead => {
+      const reads = get(olderReadsAtom(key)).map(({ result }) => threadFamilyRead(result));
+      return reads.includes("failed")
+        ? "failed"
+        : reads.includes("pending")
+          ? "pending"
+          : "settled";
+    }).pipe(Atom.withLabel(`environment-thread-family-older-read:${key}`)),
+  );
+
+  /** Reads a page of the older subagents a large family's read left out: `around` and those near it. */
+  const loadOlder = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    around: ThreadId,
+  ) => {
+    const key = familyKey(environmentId, threadId);
+    const reads = registry.get(olderReadsAtom(key));
+    if (reads.some(({ result }) => selectEnvironmentQueryData(result) === null)) return;
+    const unloaded = Array.from(registry.get(unloadedSubagentIdsAtom(key)));
+    const index = unloaded.indexOf(around);
+    if (index === -1) return;
+    // The list can render on either side of the row that asks first.
+    const start = Math.max(0, index - OLDER_PAGE_SIZE / 2);
+    const pages = olderPagesFor(key, registry.get(generationAtom(environmentId)));
+    registry.set(pages, [...registry.get(pages), unloaded.slice(start, start + OLDER_PAGE_SIZE)]);
+  };
+
+  /** The whole family, for a handler that searches every row. Reads again only for a large one. */
+  const wholeFamilyAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get) => {
+      const newest = get(familyAtom(key));
+      return selectEnvironmentQueryData(newest)?.unloadedSubagentIds === undefined
+        ? newest
+        : get(queryFor(environmentId, threadId, get(generationAtom(environmentId)), "whole"));
+    }).pipe(Atom.withLabel(`environment-thread-family-whole:${key}`));
+  });
+  const wholeFamilyRowsAtom = Atom.family((key: string) =>
+    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
+      const family = selectEnvironmentQueryData(get(wholeFamilyAtom(key)));
+      return family === null ? EMPTY_READS : [family];
+    }).pipe(Atom.withLabel(`environment-thread-family-whole-rows:${key}`)),
   );
 
   /**
@@ -206,14 +312,17 @@ export function createThreadFamilyAtoms<R, ER, E>(
     const key = familyKey(environmentId, threadId);
     const release = mountRows(registry, environmentId, `family:${key}`, familyRowsAtom(key));
     // Mounting again after a failure retries instead of keeping the failure until reconnect.
-    if (threadFamilyRead(registry.get(familyAtom(key))) === "failed") {
+    if (
+      threadFamilyRead(registry.get(familyAtom(key))) === "failed" ||
+      registry.get(olderReadAtom(key)) === "failed"
+    ) {
       refresh(registry, environmentId, threadId);
     }
     return release;
   };
 
   /**
-   * `read()` once the thread's family is merged in, or once its read fails or `timeoutMs` passes,
+   * `read()` once the thread's whole family is merged in, or once its read fails or `timeoutMs` passes,
    * for a handler that needs a row the shell left out (a finished subagent) once.
    */
   const readWithFamily = <A>(
@@ -227,7 +336,18 @@ export function createThreadFamilyAtoms<R, ER, E>(
     if (signal?.aborted) {
       return Promise.resolve().then(read);
     }
-    const release = mount(registry, environmentId, threadId);
+    const key = familyKey(environmentId, threadId);
+    const releaseNewest = mount(registry, environmentId, threadId);
+    const releaseWhole = mountRows(
+      registry,
+      environmentId,
+      `whole-family:${key}`,
+      wholeFamilyRowsAtom(key),
+    );
+    const release = () => {
+      releaseWhole();
+      releaseNewest();
+    };
     return new Promise<A>((resolve, reject) => {
       let done = false;
       let unsubscribe: (() => void) | undefined;
@@ -253,7 +373,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.sync(finish))),
       );
       unsubscribe = registry.subscribe(
-        familyAtom(familyKey(environmentId, threadId)),
+        wholeFamilyAtom(key),
         (result) => {
           if (threadFamilyRead(result) !== "pending") finish();
         },
@@ -350,6 +470,16 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
+    /**
+     * Active subagents under the thread that a settled read left out. Without a row, they are the
+     * only ones that are not archived or deleted.
+     */
+    unloadedSubagentIdsAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      unloadedSubagentIdsAtom(familyKey(environmentId, threadId)),
+    /** The state of the pages `loadOlder` asked for. */
+    olderReadAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      olderReadAtom(familyKey(environmentId, threadId)),
+    loadOlder,
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
       mountAtom(JSON.stringify([environmentId, threadId, scope])),

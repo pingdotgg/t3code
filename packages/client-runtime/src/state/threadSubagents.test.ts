@@ -420,6 +420,22 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(settled.totalCount).toBe(2);
     // A family read still pending or failed cannot prove the child is gone.
     expect(derive(false).totalCount).toBe(3);
+
+    // A child the read left out still exists. Its status is unknown unless this thread's records
+    // have it, so the summary keeps only the running ones.
+    const unloadedSubagentIds = new Set([archivedId, ThreadId.make("child-older")]);
+    const family = { shells, childShellsComplete: true, unloadedSubagentIds };
+    const partial = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: { runs, subagents },
+      ...family,
+    });
+    expect(partial.rows).toHaveLength(3);
+    expect(partial.totalCount).toBe(4);
+    expect(partial.nextUnlistedId).toBe("child-older");
+    expect(partial.statuses).toEqual(["running"]);
+    const archivedOnly = { runs, subagents: subagents.slice(0, 1) };
+    expect(deriveThreadTurnSubagents(archivedOnly, family)?.subagents).toHaveLength(1);
   });
 
   it("keeps an active grandchild under its settled parent", () => {

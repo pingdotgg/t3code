@@ -75,6 +75,7 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useSubagentChildShellsComplete,
+  useUnloadedSubagentIds,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -562,6 +563,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
   const childShellsComplete = useSubagentChildShellsComplete(ref);
+  const unloadedSubagentIds = useUnloadedSubagentIds(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -705,6 +707,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   // deleted thread from one archived since the archived snapshot was read.
   const isAgentWithoutThread = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
     childShellsComplete &&
+    !unloadedSubagentIds.has(threadId) &&
     edge.kind === "subagent" &&
     !isParentThreadRelationship(edge, props.threadId) &&
     isFinishedAgentStatus(edge.status) &&
@@ -755,22 +758,25 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
-    rows.some(({ threadId, edge }) => {
-      if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
-        return false;
-      }
-      const subagent = subagentsByThreadId.get(threadId);
-      return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
-    });
-  // Idle children are omitted from the shell. Load the family once an omitted child row is visible
+  const omittedAppOwnedChildIds = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
+    rows.flatMap(({ threadId, edge }) =>
+      edge.kind === "subagent" &&
+      !isParentThreadRelationship(edge, props.threadId) &&
+      subagentsByThreadId.get(threadId)?.origin === "app_owned" &&
+      !liveShellIds.has(threadId)
+        ? [threadId]
+        : [],
+    );
+  // Idle children are omitted from the shell. Load them once an omitted child row is visible
   // (typically when Previous agents is expanded).
+  const visibleOmittedChildIds = props.showLineage
+    ? omittedAppOwnedChildIds(previousExpanded ? [...active, ...previous] : active)
+    : [];
   const family = useEnvironmentQuery(
-    props.showLineage &&
-      (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
+    visibleOmittedChildIds.length > 0
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
-          input: { threadId: props.threadId },
+          input: { threadId: props.threadId, threadIds: visibleOmittedChildIds },
         })
       : null,
   );

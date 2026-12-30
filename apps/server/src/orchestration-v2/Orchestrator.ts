@@ -53,6 +53,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
@@ -278,6 +279,7 @@ import {
   type ActiveThreadPageQuery,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type ThreadFamilyQuery,
   isQuietRunForShell,
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
@@ -790,9 +792,9 @@ export interface OrchestratorV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
-  readonly listNewestThreadFamily: (
-    threadId: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<ThreadId> | null, OrchestratorV2Error>;
+  readonly getThreadFamily: (
+    query: ThreadFamilyQuery,
+  ) => Effect.Effect<OrchestrationV2ThreadFamily, OrchestratorV2Error>;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
@@ -22549,10 +22551,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .listOlderSettledThreads(query)
         .pipe(Effect.mapError(shellProjectionError));
     }),
-    listNewestThreadFamily: Effect.fn("OrchestratorV2.listNewestThreadFamily")(function (threadId) {
-      return projectionStore
-        .listNewestThreadFamily(threadId)
-        .pipe(Effect.mapError(shellProjectionError));
+    getThreadFamily: Effect.fn("OrchestratorV2.getThreadFamily")(function (query) {
+      return projectionStore.getThreadFamily(query).pipe(Effect.mapError(shellProjectionError));
     }),
     readShellSnapshot: Effect.fn("OrchestratorV2.readShellSnapshot")(function (options) {
       return projectionStore

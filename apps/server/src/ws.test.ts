@@ -4006,39 +4006,61 @@ it.effect("getThreadFamily answers a large family in parts only when the client 
     yield* seed("a-parent", "root");
     yield* seed("a-nested", "a-parent");
     yield* seed("z-nested", "a-parent");
-    const names = Array.from({ length: 500 }, (_, index) => `c-${String(index).padStart(3, "0")}`);
+    yield* seedOmittableShellThread({
+      id: id("archived"),
+      projectId,
+      instanceId,
+      rootThreadId: id("root"),
+      parentThreadId: id("root"),
+      archived: true,
+    });
+    const names = Array.from({ length: 300 }, (_, index) => `c-${String(index).padStart(3, "0")}`);
     yield* Effect.forEach(names, (name) => seed(name, "root"), { discard: true });
 
     const call = yield* makeOmittableShellWireCaller();
-    const read = Effect.fnUntraced(function* (threadId: ThreadId, acceptPartial?: boolean) {
+    const read = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      options: { readonly acceptPartial?: true; readonly threadIds?: ReadonlyArray<ThreadId> } = {},
+    ) {
       const family = yield* decodeWireThreadFamily(
         yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
           threadId,
           compactShell: true,
           compactIds: true,
-          ...(acceptPartial === undefined ? {} : { acceptPartial }),
+          ...options,
         }),
       );
-      return { partial: family.partial, ids: family.threads.map((thread) => thread.id) };
+      return {
+        ids: family.threads.map((thread) => thread.id),
+        unloaded: family.unloadedSubagentIds,
+      };
     });
 
-    const whole = yield* read(id("root"));
-    assert.isUndefined(whole.partial);
-    // In the order one statement returns.
-    assert.deepEqual(whole.ids, ["a-nested", "a-parent", ...names, "root", "z-nested"].map(id));
+    assert.deepEqual(yield* read(id("root")), {
+      ids: ["a-nested", "a-parent", ...names, "root", "z-nested"].map(id),
+      unloaded: undefined,
+    });
 
-    // The newest subagents, with the parent that links the nested one to the root.
-    const newest = yield* read(id("root"), true);
-    assert.strictEqual(newest.partial, true);
+    // The newest subagents, with the parent that links the nested one to the root. Every other
+    // active one is named, so the archived one is known to be gone.
+    const newest = yield* read(id("root"), { acceptPartial: true });
     assert.deepEqual(newest.ids, ["a-parent", ...names.slice(-98), "root", "z-nested"].map(id));
+    assert.deepEqual(newest.unloaded, [...names.slice(0, -98).toReversed(), "a-nested"].map(id));
+    const page = newest.unloaded!.slice(0, 2);
+    assert.deepEqual(yield* read(id("root"), { threadIds: page }), {
+      ids: page.toReversed(),
+      unloaded: undefined,
+    });
 
     // Only the asked thread's own subagents take up the first part, with its path to the root.
-    const nested = yield* read(id("a-parent"), true);
-    assert.strictEqual(nested.partial, true);
-    assert.deepEqual(nested.ids, ["a-nested", "a-parent", "root", "z-nested"].map(id));
-    const leaf = yield* read(id("a-nested"), true);
-    assert.strictEqual(leaf.partial, true);
-    assert.deepEqual(leaf.ids, ["a-nested", "a-parent", "root"].map(id));
+    assert.deepEqual(yield* read(id("a-parent"), { acceptPartial: true }), {
+      ids: ["a-nested", "a-parent", "root", "z-nested"].map(id),
+      unloaded: undefined,
+    });
+    assert.deepEqual(yield* read(id("a-nested"), { acceptPartial: true }), {
+      ids: ["a-nested", "a-parent", "root"].map(id),
+      unloaded: undefined,
+    });
   }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

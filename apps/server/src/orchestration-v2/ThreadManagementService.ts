@@ -574,12 +574,9 @@ export interface ThreadManagementServiceShape {
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
-  readonly listNewestThreadFamily: Orchestrator.OrchestratorV2["Service"]["listNewestThreadFamily"];
+  readonly getThreadFamily: Orchestrator.OrchestratorV2["Service"]["getThreadFamily"];
   readonly readShellSnapshot: (
-    options?: Pick<
-      ShellSnapshotOptions,
-      "location" | "familyOf" | "familyInBatches" | "worktreePath" | "threadIds"
-    >,
+    options?: Pick<ShellSnapshotOptions, "location" | "worktreePath" | "threadIds">,
   ) => Effect.Effect<
     Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>,
     Orchestrator.OrchestratorV2Error
@@ -2971,7 +2968,7 @@ const make = Effect.gen(function* () {
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     listActiveThreadPage: orchestrator.listActiveThreadPage,
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
-    listNewestThreadFamily: orchestrator.listNewestThreadFamily,
+    getThreadFamily: orchestrator.getThreadFamily,
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,
     findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,

@@ -4815,10 +4815,12 @@ export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2Subscribe
 export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
   /**
-   * Accepts a `partial` answer for a large family: the thread, its newest subagents and the
-   * subagents above them. Older servers ignore this and answer with the whole family.
+   * Accepts `unloadedSubagentIds` in place of the older subagents of a large family. Older servers
+   * ignore this and answer with the whole family.
    */
   acceptPartial: Schema.optionalKey(Schema.Boolean),
+  /** Reads only these threads, such as a page of `unloadedSubagentIds`. */
+  threadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
 });
@@ -4833,8 +4835,11 @@ export const OrchestrationV2ThreadFamily = withCompactShellWire(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
     threads: Schema.Array(OrchestrationV2ThreadShell),
-    /** Members are missing, so an absent thread is not gone. Only with `acceptPartial`. */
-    partial: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * Active subagents under the requested thread that `threads` leaves out, newest first and each
+     * after its parent. One in neither list is archived or deleted.
+     */
+    unloadedSubagentIds: Schema.optionalKey(Schema.Array(ThreadId)),
     compactShell: CompactShellMarker,
     idTable: IdTableMarker,
   }),

@@ -82,6 +82,7 @@ vi.mock(import("../../state/entities"), () => ({
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
   useSubagentChildShellsComplete: () => false,
+  useUnloadedSubagentIds: () => new Set(),
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({

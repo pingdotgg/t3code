@@ -751,7 +751,7 @@ const threadSubagentFamilySettledAtomFamily = Atom.family((key: string) => {
 
 /**
  * Whether `ref`'s descendant shells are backed by a settled family read, so a settled delegated
- * child missing from them was archived or deleted. Mounts the family only while such a child exists.
+ * child missing from them and from `useUnloadedSubagentIds` was archived or deleted. Mounts the family only while such a child exists.
  */
 export function useSubagentChildShellsComplete(ref: ScopedThreadRef | null): boolean {
   const key = ref === null ? null : threadKey(ref);
@@ -768,6 +768,25 @@ export function useSubagentChildShellsComplete(ref: ScopedThreadRef | null): boo
   );
 }
 
+const NO_UNLOADED_SUBAGENTS: ReadonlySet<ThreadId> = new Set();
+const NO_UNLOADED_SUBAGENTS_ATOM = Atom.make(NO_UNLOADED_SUBAGENTS);
+
+const unloadedSubagentIdsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    get(threadNeedsFamilyAtomFamily(key))
+      ? get(threadFamilies.unloadedSubagentIdsAtom(ref.environmentId, ref.threadId))
+      : NO_UNLOADED_SUBAGENTS,
+  ).pipe(Atom.withLabel(`web-thread-unloaded-subagents:${key}`));
+});
+
+/** Subagents that exist without a shell row, for readers of `useSubagentChildShellsComplete`. */
+export function useUnloadedSubagentIds(ref: ScopedThreadRef | null): ReadonlySet<ThreadId> {
+  return useAtomValue(
+    ref === null ? NO_UNLOADED_SUBAGENTS_ATOM : unloadedSubagentIdsAtomFamily(threadKey(ref)),
+  );
+}
+
 const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) =>
@@ -776,6 +795,7 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
       projection: get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
       shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
       childShellsComplete: get(threadSubagentFamilySettledAtomFamily(key)),
+      unloadedSubagentIds: get(unloadedSubagentIdsAtomFamily(key)),
     }),
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });

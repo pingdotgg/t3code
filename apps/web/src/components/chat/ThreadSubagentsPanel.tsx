@@ -46,7 +46,7 @@ import {
   GitForkIcon,
   SquareIcon,
 } from "lucide-react";
-import { createContext, Fragment, use, useState, type ReactNode } from "react";
+import { createContext, Fragment, use, useEffect, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
@@ -116,6 +116,7 @@ interface PanelCtxValue {
   readonly providersByInstanceId: ReadonlyMap<string, ServerProvider>;
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly openSurfaceIds: ReadonlySet<string>;
+  readonly unloadedSubagentIds: ReadonlySet<ThreadId>;
   readonly workflowMemberDescendants: ReadonlyMap<
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
@@ -462,6 +463,17 @@ function SubagentRowItem(props: {
   const workflowExpanded =
     ctx.expandedWorkflows.get(row.key) ?? (workflowGroup !== null && row.subtreeActive);
   const phaseOpen = ctx.openPhases.get(row.key);
+  const { threadRef, unloadedSubagentIds } = ctx;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the thread behind a row once the list renders it; a finished page lets rows it missed ask again
+  useEffect(() => {
+    if (childThreadId === null || !unloadedSubagentIds.has(childThreadId)) return;
+    threadFamilies.loadOlder(
+      appAtomRegistry,
+      threadRef.environmentId,
+      threadRef.threadId,
+      childThreadId,
+    );
+  }, [childThreadId, threadRef, unloadedSubagentIds]);
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -877,6 +889,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
   );
+  const olderReadState = useAtomValue(threadFamilies.olderReadAtom(environmentId, threadId));
+  const unloadedSubagentIds = useAtomValue(
+    threadFamilies.unloadedSubagentIdsAtom(environmentId, threadId),
+  );
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
@@ -911,6 +927,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     childShellsComplete: familyReadState === "settled",
+    unloadedSubagentIds,
     resolve: m,
   });
 
@@ -1015,6 +1032,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
+          unloadedSubagentIds,
           stoppingId,
           expandedWorkflows,
           openPhases,
@@ -1064,8 +1082,19 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 renderItem={({ item: row }) => <SubagentRowItem row={row} />}
                 estimatedItemSize={48}
                 drawDistance={480}
+                // Rows read their own threads; the end reads agents that have no row yet.
+                onEndReached={() => {
+                  if (overview.nextUnlistedId === null) return;
+                  threadFamilies.loadOlder(
+                    appAtomRegistry,
+                    environmentId,
+                    threadId,
+                    overview.nextUnlistedId,
+                  );
+                }}
+                onEndReachedThreshold={0.5}
               />
-              {familyReadState === "failed" ? (
+              {familyReadState === "failed" || olderReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
                     <T>Could not load subagents</T>
@@ -1084,8 +1113,9 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
 
           <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
             <span className="min-w-0 truncate tabular-nums">
-              {summarizeSubagentStatuses(overview.statuses, m)}
-              {" · "}
+              {overview.statuses.length === 0
+                ? null
+                : `${summarizeSubagentStatuses(overview.statuses, m)} · `}
               {gt`${plural(
                 { count: overview.totalCount },
                 {

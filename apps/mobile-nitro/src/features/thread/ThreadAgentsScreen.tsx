@@ -30,7 +30,8 @@ import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -86,6 +87,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
+const NO_UNLOADED_SUBAGENTS_ATOM = Atom.make<ReadonlySet<ThreadId>>(new Set<ThreadId>());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -101,6 +103,23 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
       ? NO_FAMILY_MOUNT_ATOM
       : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
   );
+}
+
+function useUnloadedSubagentIds(threadRef: ScopedThreadRef | null): ReadonlySet<ThreadId> {
+  return useAtomValue(
+    threadRef === null
+      ? NO_UNLOADED_SUBAGENTS_ATOM
+      : threadFamilies.unloadedSubagentIdsAtom(threadRef.environmentId, threadRef.threadId),
+  );
+}
+
+/** Loads agents that have no row yet when the native List mounts it near the viewport; each page gives it a new key. */
+function OlderAgentsRow(props: { readonly onLoad: () => void }) {
+  useEffect(() => {
+    props.onLoad();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mounted footer, not per render
+  }, []);
+  return <View layout={{ height: 1 }} />;
 }
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
@@ -127,6 +146,7 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       : environmentThreadShells.quietThreadShellAtom(threadRef),
     selectHasRunningSubagents,
   );
+  const unloadedSubagentIds = useUnloadedSubagentIds(threadRef);
   return useMemo(() => {
     if (threadRef === null) return false;
     if (hasRunningSubagent) return true;
@@ -135,8 +155,16 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       projection: subagentsSource,
       shells: descendantShells,
       childShellsComplete: familySettled,
+      unloadedSubagentIds,
     });
-  }, [descendantShells, familySettled, hasRunningSubagent, subagentsSource, threadRef]);
+  }, [
+    descendantShells,
+    familySettled,
+    hasRunningSubagent,
+    subagentsSource,
+    threadRef,
+    unloadedSubagentIds,
+  ]);
 }
 
 /** This turn's agents, without the archived children the agents screen leaves out. */
@@ -147,6 +175,7 @@ function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents
   );
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const unloadedSubagentIds = useUnloadedSubagentIds(threadRef);
   return useMemo(
     () =>
       subagentsSource === null
@@ -154,8 +183,9 @@ function useThreadTurnSubagents(threadRef: ScopedThreadRef): ThreadTurnSubagents
         : deriveThreadTurnSubagents(subagentsSource, {
             shells: descendantShells,
             childShellsComplete: familySettled,
+            unloadedSubagentIds,
           }),
-    [descendantShells, familySettled, subagentsSource],
+    [descendantShells, familySettled, subagentsSource, unloadedSubagentIds],
   );
 }
 
@@ -251,6 +281,9 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
 
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
+  /** The thread whose agents these are. */
+  readonly threadId: ThreadId;
+  readonly unloadedSubagentIds: ReadonlySet<ThreadId>;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
@@ -353,7 +386,13 @@ function AgentRowBody(props: {
   const m = useMessages();
   const { row, tree } = props;
   const { environmentId, reach } = tree;
-  const { childShell } = row;
+  const { childShell, childThreadId } = row;
+  const { unloadedSubagentIds } = tree;
+  // Reads the thread behind a row once the list renders it; a finished page lets rows it missed ask.
+  useEffect(() => {
+    if (childThreadId === null || !unloadedSubagentIds.has(childThreadId)) return;
+    threadFamilies.loadOlder(appAtomRegistry, tree.environmentId, tree.threadId, childThreadId);
+  }, [childThreadId, tree.environmentId, tree.threadId, unloadedSubagentIds]);
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -471,6 +510,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
+  const unloadedSubagentIds = useUnloadedSubagentIds(threadRef);
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
@@ -502,9 +542,17 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         projection: subagentsSource,
         shells: descendantShells,
         childShellsComplete: familyReadState === "settled",
+        unloadedSubagentIds,
         resolve: m,
       }),
-    [descendantShells, familyReadState, m, subagentsSource, threadRef.threadId],
+    [
+      descendantShells,
+      familyReadState,
+      m,
+      subagentsSource,
+      threadRef.threadId,
+      unloadedSubagentIds,
+    ],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(
@@ -579,6 +627,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+    unloadedSubagentIds,
     reach,
     providerLookup,
     parentShell,
@@ -586,7 +636,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
-  const running = overview.liveCount;
+  const { liveCount: running, nextUnlistedId } = overview;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -661,6 +711,19 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
               );
             });
           })
+        )}
+        {nextUnlistedId === null ? null : (
+          <OlderAgentsRow
+            key={`older:${nextUnlistedId}`}
+            onLoad={() =>
+              threadFamilies.loadOlder(
+                appAtomRegistry,
+                threadRef.environmentId,
+                threadRef.threadId,
+                nextUnlistedId,
+              )
+            }
+          />
         )}
       </ScrollPage>
     </View>
