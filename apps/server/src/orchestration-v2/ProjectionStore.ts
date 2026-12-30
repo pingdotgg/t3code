@@ -83,12 +83,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import {
-  LIMIT_RECOVERY_ARM_ID_PREFIX,
-  LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
-  LIMIT_RECOVERY_RESUME_ID_PREFIX,
-  LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX,
-} from "./LimitRecoveryRequest.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -100,7 +94,6 @@ import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity
 import {
   latestRootProviderFailure,
   latestUnheldRun,
-  REFUSED_CONTINUATION_BACKOFF_MINUTES,
   refusedContinuationRetryAt,
   runRanAfter,
   threadErrorSummary,
@@ -7676,25 +7669,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
-    // Legacy retries used worker IDs even when the user requested the original resume.
-    // Match isRefusedContinuationRetry only when the explicit flag is absent.
-    const resumeWasExplicit = sql`COALESCE(
-      json_extract(t.payload_json, '$.limitRecovery.explicitResume') = 1,
-      (json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
-        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX + "%"}
-        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
-        AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"})
-      OR EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs prior
-        WHERE prior.thread_id = t.thread_id
-          AND prior.run_id = json_extract(t.payload_json, '$.limitRecovery.runId')
-          AND CASE WHEN json_valid(prior.payload_json) THEN json_extract(prior.payload_json, '$.usageLimitContinuationOfRunId') END IS NOT NULL
-          AND ROUND((julianday(CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END)
-            - julianday(COALESCE(prior.completed_at, prior.requested_at))) * 86400000)
-            IN ${sql.in(REFUSED_CONTINUATION_BACKOFF_MINUTES.map((minutes) => minutes * 60_000))}
-      ),
-      1
-    )`;
+    // Older servers did not record who asked. Arming the thread again reads that from its runs.
+    const mayBeExplicitResume = sql`COALESCE(json_extract(t.payload_json, '$.limitRecovery.explicitResume'), 1) = 1`;
 
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
@@ -7850,11 +7826,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (${carriesRecovery} AND (
-                    json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${resumeWasExplicit}
+                    json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
                   ))
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND ((${carriesRecovery} AND ${resumeWasExplicit}) OR NOT EXISTS (
+                AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                     AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')

@@ -6601,14 +6601,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         explicitResume = command.limitRecovery.autoResume;
       } else if (previous?.autoResume === true) {
         // A refused retry keeps the choice; a limit with a later reset is a new one.
-        const previousRun =
-          previous.runId === run.id && previous.resetAt === resetAt
-            ? run
-            : previous.runId === run.usageLimitContinuationOfRunId &&
-                isRefusedContinuationRetry(run, resetAt)
-              ? projection.runs.find((candidate) => candidate.id === previous.runId)
-              : undefined;
-        explicitResume = previousRun !== undefined && explicitLimitResume(previous, previousRun);
+        const carries =
+          (previous.runId === run.id && previous.resetAt === resetAt) ||
+          (previous.runId === run.usageLimitContinuationOfRunId &&
+            isRefusedContinuationRetry(run, resetAt));
+        explicitResume = carries && explicitLimitResume(previous, projection.runs);
       }
       if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) {
         // The workflow owns the retry; a snooze is a separate preference.
@@ -9545,7 +9542,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
-      if (!explicitLimitResume(recovery, run)) {
+      if (!explicitLimitResume(recovery, projection.runs)) {
         // A parent may close between scheduling the retry and dispatching it.
         let owner = projection.thread;
         const visited = new Set<ThreadId>();
@@ -9735,24 +9732,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     const continuedTaskId = taskOwnerRun?.delegatedTaskId;
 
-    // Queuing a result cannot reopen a settled thread or replace the run a resume targets, and
-    // before the reset the provider would refuse it. Any other limit may have lifted by now.
+    // Queuing a result cannot reopen a settled thread or replace the run a resume targets.
+    // Nothing would release any other result, and its limit may have lifted early.
     const limited =
       command.delegatedCompletion !== undefined &&
       pendingMergeBackTransfersForThread(projection).length === 0
         ? usageLimitBlockedRun(projection.runs, projection.turnItems, null)
         : null;
-    const { limitRecovery } = projection.thread;
     const limitedRun =
       limited &&
       limited.providerInstanceId ===
         (command.modelSelection ?? projection.thread.modelSelection).instanceId &&
       (projection.thread.settledOverride === "settled" ||
-        (limitRecovery?.autoResume === true &&
-          (limitRecovery.runId === limited.id ||
-            limitRecovery.runId === limited.usageLimitContinuationOfRunId)) ||
-        Date.parse(latestRootProviderFailure(limited, projection.turnItems)?.resetAt ?? "") >
-          DateTime.toEpochMillis(yield* DateTime.now))
+        (yield* resumesAfterUsageLimit(command.threadId, limited.id).pipe(
+          mapDispatchError(command),
+        )))
         ? limited
         : undefined;
     // Idle compaction gives the agent no turn in which to keep its thread open again.
@@ -19629,7 +19623,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       includePendingResumes: true,
     });
     if (candidate === undefined) return false;
-    const { limitRecovery } = candidate;
+    const { limitRecovery, lineage } = candidate;
+    // The next sweep decides whether an older server's arm stays; most were automatic.
+    if (
+      lineage.workflowStep &&
+      limitRecovery?.autoResume &&
+      limitRecovery.explicitResume === undefined
+    )
+      return false;
     if (
       limitRecovery?.autoResume &&
       limitRecovery.runId === candidate.latestRunId &&

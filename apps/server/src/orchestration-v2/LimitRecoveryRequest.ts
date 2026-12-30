@@ -1,6 +1,6 @@
 export const LIMIT_RECOVERY_ARM_ID_PREFIX = "limit-arm:";
-export const LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX = "command:fixture:usage-limit-recovery:retry-arm:";
-export const LIMIT_RECOVERY_RECONCILE_ID_PREFIX = "command:runtime-reconcile:";
+const LIMIT_RECOVERY_RETRY_ARM_ID_PREFIX = "command:fixture:usage-limit-recovery:retry-arm:";
+const LIMIT_RECOVERY_RECONCILE_ID_PREFIX = "command:runtime-reconcile:";
 export const LIMIT_RECOVERY_RESUME_ID_PREFIX = "limit-resume:";
 
 export function explicitlyRequested(recovery: {

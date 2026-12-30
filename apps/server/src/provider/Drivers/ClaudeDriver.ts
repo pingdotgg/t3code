@@ -246,7 +246,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     const digest = yield* Digest.Digest;
     // Claude Code lets a token in its settings replace the process one, and the settings can change
-    // while the server runs. Only a delegate launch that needs the quota key reads them.
+    // while the server runs. Only a login that uses a token reads them, when a launch needs its key.
     const readOauthTokenHash = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const launchArgSettings = (yield* hasMachineWideLaunchArgSettings(effectiveConfig))
@@ -274,6 +274,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+    // From the last probe; undefined until one succeeds.
+    const tokenLogin = yield* Ref.make<boolean | undefined>(undefined);
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     // A token overrides that sign-in, so the file's organization is not the token's.
     const readOrganizationId = Effect.fnUntraced(function* (
@@ -289,6 +291,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
+          Effect.tap((capabilities) => Ref.set(tokenLogin, usesOauthToken(capabilities))),
           Effect.flatMap((capabilities) =>
             readOrganizationId(capabilities).pipe(
               Effect.map((workspaceId) => ({
@@ -405,6 +408,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
       const capabilities = probed.success;
+      yield* Ref.set(tokenLogin, usesOauthToken(capabilities));
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
@@ -588,7 +592,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       // Claude Code prefers a token to the directory's login, so its limits belong to the token.
       // macOS keys logins by the literal config directory, even across symlinks.
-      usageLimitKey: readOauthTokenHash.pipe(
+      usageLimitKey: Ref.get(tokenLogin).pipe(
+        Effect.flatMap((usesToken) =>
+          usesToken === false ? Effect.undefined : readOauthTokenHash,
+        ),
         Effect.map((hash) =>
           hash
             ? { key: `token:${hash}`, isCredential: true }

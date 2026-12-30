@@ -7192,6 +7192,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       autoResume: false,
       manualSnooze: false,
     },
+    // An older server armed these by itself, so the parent and the workflow decide.
+    {
+      name: "no-reset under an older automatic delegate resume",
+      key: "automatic-delegate",
+      reset: "none",
+      autoResume: true,
+      manualSnooze: false,
+    },
+    {
+      name: "no-reset under an older automatic workflow resume",
+      key: "automatic-workflow",
+      reset: "none",
+      autoResume: true,
+      manualSnooze: false,
+    },
     // Snooze-on-limit on, and the user snoozes longer after the sweep picked the thread.
     {
       name: "expired-reset past a later manual snooze",
@@ -7371,7 +7386,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             yield* writeLegacyRecovery(threadId);
             assert.equal(yield* projections.getLimitRecoveryWakeAt(yield* DateTime.now), retryAt);
           }
-          const legacy = scenario !== "workflow" && !row.autoResume && minutes === 2;
+          const automaticDelegate = scenario === "automatic-delegate";
+          const legacy =
+            automaticDelegate || (scenario !== "workflow" && !row.autoResume && minutes === 2);
+          if (scenario === "automatic-workflow") {
+            const { lineage } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+            yield* writeLegacyRecovery(threadId, { ...lineage, workflowStep: true });
+            yield* sweep();
+          }
           const parentThreadId = ThreadId.make(`refused-resume:parent:${scenario}`);
           if (legacy) {
             yield* orchestrator.dispatch({
@@ -7398,6 +7420,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               commandId: CommandId.make(`refused-resume:settle-parent:${scenario}`),
               threadId: parentThreadId,
             });
+          }
+          if (automaticDelegate || scenario === "automatic-workflow") {
+            yield* advanceTo(retryAt);
+            yield* sweep();
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.isFalse(after.thread.limitRecovery?.autoResume);
+            assert.isUndefined(yield* continuationOf(refused.id));
+            return;
           }
           refused = yield* continuesAt(refused.id, retryAt);
           if (scenario === "workflow" && minutes === 2) {

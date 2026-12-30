@@ -1061,7 +1061,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(first),
         Story.turnStarts(second),
         Story.emit(Provider.turnFailed(parent, usageLimit)),
-        ...(release === "resume at reset" ? [recover(parent, true)] : []),
+        recover(parent, true),
 
         Story.emit(Provider.assistantMessage(first, "FIRST_DONE")),
         Story.emit(Provider.turnCompleted(first)),
@@ -1089,30 +1089,41 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect.each(["whose reset has passed", "without a reset time"] as const)(
-    "a child's result starts its parent after a limit %s",
-    (limit) => {
-      const parent = Thread.ref("lifted-limit-parent");
-      const child = Thread.ref("lifted-limit-child");
-      return noContinueStory(
-        Story.runningTurn(parent, "Delegate a job"),
-        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
-        Story.turnStarts(child),
-        Story.emit(
-          Provider.turnFailed(
-            parent,
-            limit === "whose reset has passed"
-              ? usageLimit
-              : { class: "usage_limit", message: "Too many requests" },
-          ),
+  it.effect.each([
+    "whose reset has passed",
+    "that lifted before its reset",
+    "that ended an earlier resume",
+    "without a reset time",
+  ] as const)("a child's result starts its parent after a limit %s", (limit) => {
+    const parent = Thread.ref("lifted-limit-parent");
+    const child = Thread.ref("lifted-limit-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate a job"),
+      Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(
+        Provider.turnFailed(
+          parent,
+          limit === "without a reset time"
+            ? { class: "usage_limit", message: "Too many requests" }
+            : usageLimit,
         ),
-        Story.advance("61 minutes"),
-        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
-        Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /CHILD_DONE/),
-      );
-    },
-  );
+      ),
+      ...(limit === "that ended an earlier resume"
+        ? [
+            recover(parent, true),
+            Story.advance("61 minutes"),
+            recover(parent, false),
+            ...Story.turnStarts(parent, /Continue where you left off/),
+            Story.emit(Provider.turnFailed(parent, usageLimit)),
+          ]
+        : []),
+      ...(limit === "that lifted before its reset" ? [] : [Story.advance("61 minutes")]),
+      Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /CHILD_DONE/),
+    );
+  });
 
   it.effect("a queued result cannot reopen a settled parent with an undated limit", () => {
     const parent = Thread.ref("settled-limited-parent");

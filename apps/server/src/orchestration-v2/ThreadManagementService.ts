@@ -61,7 +61,11 @@ import {
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestUnheldRun,
+  runRanAfter,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -1587,7 +1591,12 @@ const make = Effect.gen(function* () {
       // Keep explicit run targets and user messages, just as delegated progress does.
       if (input.runId === undefined && untilDelegatedWorkSettled && current.status === "queued") {
         // The latest execution for the queued provider can predate the wait window.
-        if (runs.length >= WAIT_RUN_WINDOW) chain = yield* readRunsWith(undefined);
+        const { providerInstanceId } = current;
+        if (
+          runs.length >= WAIT_RUN_WINDOW &&
+          !latestExecutedRun(runs.filter((run) => run.providerInstanceId === providerInstanceId))
+        )
+          chain = yield* readRunsWith(undefined);
         const { limitedRunIds } = yield* orchestrator
           .delegatedWaitState(input.threadId, { runs: chain, subagents: [] })
           .pipe(Effect.mapError(loadError));
