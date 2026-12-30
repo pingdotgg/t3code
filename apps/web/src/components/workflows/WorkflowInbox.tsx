@@ -51,7 +51,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
-import { threadShortcutContext } from "../Sidebar.logic";
+import { isTrailingDoubleClick, threadShortcutContext } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
@@ -1785,7 +1785,10 @@ function InboxPreview({
                     type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
-                    onClick={() => onSubmit(choice)}
+                    onClick={(event) => {
+                      // The next question can already be here by the second click of a double click.
+                      if (!isTrailingDoubleClick(event.detail)) onSubmit(choice);
+                    }}
                     className={cn(
                       "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed

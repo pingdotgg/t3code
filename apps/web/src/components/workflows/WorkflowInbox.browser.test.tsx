@@ -264,6 +264,41 @@ describe("WorkflowInbox", () => {
     ]);
   });
 
+  it("a double click on a choice does not answer the next question", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
+
+    await userEvent.dblClick(screen.getByRole("button", { name: /Bug/ }), { delay: 80 });
+    expect(answered()).toEqual(["a"]);
+    await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
+
+    // A click of its own still answers the question that came up.
+    await userEvent.click(screen.getByRole("button", { name: /Intended/ }));
+    expect(answered()).toEqual(["a", "b"]);
+  });
+
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();
     await using _ = await desktop();
