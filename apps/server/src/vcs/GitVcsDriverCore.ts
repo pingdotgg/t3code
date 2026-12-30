@@ -12121,6 +12121,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         root,
         // On some disks the folder found above is spelled with another case than the added name.
         [
+          "--no-literal-pathspecs",
           "ls-files",
           "--others",
           "--ignored",
