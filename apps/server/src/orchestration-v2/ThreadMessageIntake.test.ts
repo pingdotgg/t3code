@@ -503,6 +503,83 @@ it.effect("a cancelled replay keeps the accepted attachment and drops only its o
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect.each(["edit", "send", "refused send"] as const)(
+  "an interrupted %s that stored nothing drops its attachment copy",
+  (kind) =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-cut-off");
+      const commandId = CommandId.make("cut-off");
+      const id = ChatAttachmentId.make(createPendingAttachmentId());
+      const upload = {
+        type: "image" as const,
+        id,
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      NodeFS.writeFileSync(
+        NodePath.join(config.attachmentsDir, `${id}.png`),
+        new Uint8Array([1, 2, 3]),
+      );
+      const copies = () =>
+        NodeFS.readdirSync(config.attachmentsDir).filter((file) =>
+          file.startsWith("thread-cut-off-"),
+        );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [threadCreatedEvent("cut-off:thread", makeThread(threadId, now), now)],
+        });
+        if (kind === "refused send") {
+          yield* sink.commitRejectedCommand({
+            commandId,
+            threadId,
+            commandType: "message.dispatch",
+            rejectedAt: now,
+            error: "The original reason.",
+          });
+        }
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const claimed = yield* Deferred.make<void>();
+        const request = yield* dispatchCommand(
+          kind === "edit"
+            ? {
+                type: "queued-run.edit",
+                commandId,
+                threadId,
+                runId: RunId.make("run-cut-off"),
+                text: "photo",
+                attachments: [upload],
+              }
+            : {
+                type: "message.dispatch",
+                commandId,
+                threadId,
+                messageId: MessageId.make("message-cut-off"),
+                text: "photo",
+                attachments: [upload],
+                dispatchMode: { type: "queue_after_active" },
+                createdBy: "user",
+                creationSource: "web",
+              },
+        ).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, {
+            ...threads,
+            // Waits like a dispatch behind the thread lock.
+            dispatch: () => Deferred.succeed(claimed, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(claimed);
+        expect(copies()).toHaveLength(1);
+        yield* Fiber.interrupt(request);
+      }).pipe(Effect.provide(makeIntakeRuntime([])));
+      expect(copies()).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
