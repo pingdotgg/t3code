@@ -1,5 +1,6 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { composerCodeBlockRanges } from "@t3tools/shared/composerCodeFence";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -120,11 +121,22 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
-/** The delimiter run at `at` that closes a styled span, which a space typed before it would split. */
+/** Reads `run` as delimiters closing the `open` styles, which it removes; returns the length read. */
+function closeStyles(run: string, open: Set<string>): number {
+  let read = 0;
+  while (read < run.length) {
+    const double = run[read + 1] === run[read];
+    const mark = run[read] === "~" ? "strike" : double && open.has("bold") ? "bold" : "italic";
+    if ((mark === "strike" && !double) || !open.delete(mark)) break;
+    read += mark === "italic" ? 1 : 2;
+  }
+  return read;
+}
+
+/** The delimiters at `at` that close spans opened before it, which a space before them would split. */
 function closingDelimiterAt(prompt: string, at: number): string {
-  if (prompt[at] !== "*" && prompt[at] !== "~") return "";
+  if ((prompt[at] !== "*" && prompt[at] !== "~") || /\s/.test(prompt[at - 1] ?? " ")) return "";
   const lineStart = prompt.lastIndexOf("\n", at - 1) + 1;
-  if (at === 0 || at === lineStart) return "";
   const lineEnd = prompt.indexOf("\n", at);
   const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
   const marks = inlineMarkdownUnitMarks(line);
@@ -135,15 +147,18 @@ function closingDelimiterAt(prompt: string, at: number): string {
   while (before >= 0 && marks[before] === null) before -= 1;
   let after = to;
   while (after < line.length && marks[after] === null) after += 1;
+  // A style that goes on after the run was not closed by it: the run opens the next span instead.
   const outer = marks[after] ?? [];
-  if (
-    to === from ||
-    !marks[before]?.some((mark) => !outer.includes(mark)) ||
-    isInsideMarkdownCode(prompt, lineStart)
-  ) {
-    return "";
-  }
-  return line.slice(from, to);
+  const open = new Set<string>(marks[before]?.filter((mark) => !outer.includes(mark)));
+  // Delimiters between the styled text and the caret have closed their spans already.
+  closeStyles(line.slice(before + 1, from).replace(/[^*~]/g, ""), open);
+  const closer = line.slice(from, from + closeStyles(line.slice(from, to), open));
+  if (closer === "") return "";
+  // Only a fence opened on an earlier line can make these delimiters code.
+  const fenced =
+    /```|~~~/.test(prompt.slice(0, lineStart)) &&
+    composerCodeBlockRanges(prompt).some(({ start, end }) => start <= at && at <= end);
+  return fenced ? "" : closer;
 }
 
 /**

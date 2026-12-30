@@ -274,6 +274,13 @@ it("puts a chip's trailing space after the closing delimiter it would split", ()
     ["**bold *it***", 10, `**bold *it ${ref}*** `],
     ["~~gone~~, next", 6, `~~gone ${ref}~~ , next`],
     ["hi\n*it*\nbye", 6, `hi\n*it ${ref}* \nbye`],
+    // Only the delimiters closing the span before the caret move; the next span's opener stays.
+    ["~~old~~**new**", 5, `~~old ${ref}~~ **new**`],
+    ["~~old~~**new**", 7, `~~old~~ ${ref} **new**`],
+    ["**bold**~~x~~", 8, `**bold** ${ref} ~~x~~`],
+    ["**bo***it*", 6, `**bo** ${ref} *it*`],
+    ["*it***bold**", 3, `*it ${ref}* **bold**`],
+    ["***both***", 7, `***both ${ref}*** `],
   ] as const) {
     expect(insertInlineContextReference(prompt, at, image).prompt, prompt).toBe(result);
   }

@@ -1650,8 +1650,9 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
   const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)}`;
-  // The separating space adds one character wherever it lands.
-  if (!assistantCitationDraftWithinLimit(`${target.text}${value} `)) return false;
+  const edit = withTrailingBoundary(target.text, target, value);
+  const text = target.text.slice(0, target.start) + edit.text + target.text.slice(edit.end);
+  if (!assistantCitationDraftWithinLimit(text)) return false;
   insertComposerDraftText(draftKey, value, target, { chip: true });
   return true;
 }

@@ -223,6 +223,7 @@ import {
   retargetNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
+  insertComposerCitation,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
   setComposerDraftAttachmentUpload,
@@ -825,6 +826,26 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).text).toBe(
       "**[notes.txt](t3-context://v1/file/bold) bold**",
     );
+  });
+
+  it("accepts a quote that replaces a selection in a draft near the length limit", () => {
+    const key = "environment-1:long-thread";
+    const text = "a".repeat(119_990);
+    setComposerDraftText(key, text);
+    rememberComposerDraftSelection(key, text, { start: 118_990, end: 119_990 });
+    const citation = {
+      version: 1,
+      environmentId: "e",
+      threadId: "t",
+      messageId: "m",
+      text: "ok",
+      start: 0,
+      end: 2,
+      prefix: "",
+      suffix: "",
+    } as Parameters<typeof insertComposerCitation>[1];
+    expect(insertComposerCitation(key, citation)).toBe(true);
+    expect(getComposerDraftSnapshot(key).text.length).toBeLessThan(119_990);
   });
 
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {
