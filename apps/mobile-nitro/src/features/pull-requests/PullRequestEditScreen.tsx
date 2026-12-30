@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -74,7 +75,7 @@ export function PullRequestEditScreen() {
                 msg`You can't edit this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
               );
   const unchanged = draft === null || draft === original;
-  const invalid = params.field === "title" && value.trim() === "";
+  const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
@@ -119,7 +120,7 @@ export function PullRequestEditScreen() {
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
   const loadError =

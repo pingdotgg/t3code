@@ -232,6 +232,7 @@ describe("Open VSX themes", () => {
           "editor.background": "#181818",
           "editor.foreground": "#eeeeee",
           "button.background": "#3b82f6",
+          "button.hoverBackground": "#60a5fa",
           "input.background": "#334155",
           "input.border": "#64748b"
         }
@@ -297,6 +298,14 @@ describe("Open VSX themes", () => {
     );
 
     const themes = await importOpenVsxThemeExtension(extension);
+    const webCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {});
+    try {
+      checksum = checksum.toUpperCase();
+      expect(await importOpenVsxThemeExtension(extension)).toEqual(themes);
+    } finally {
+      vi.stubGlobal("crypto", webCrypto);
+    }
 
     expect(themes).toHaveLength(2);
     expect(new Set(themes.map((theme) => theme.id)).size).toBe(2);
@@ -323,6 +332,7 @@ describe("Open VSX themes", () => {
     const solo = themes.find((theme) => theme.id !== paired.id)!;
     expect(solo.label).toBe("Demo 2");
     expect(themeColorToHex(solo.colors.input)).toBe("#334155");
+    expect(themeColorToHex(solo.colors.messageActionHover)).toBe("#60a5fa");
 
     packagedManifest.contributes.themes.push({
       label: "Demo 2",

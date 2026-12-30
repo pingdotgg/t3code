@@ -6,21 +6,23 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ProviderSessionId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
-  type ProjectMutation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectMutation } from "@t3tools/contracts/project";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -31,22 +33,36 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
+import * as Connectivity from "../connection/connectivity.ts";
+import * as ConnectionDriver from "../connection/driver.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "../connection/model.ts";
+import { isUsedInBackground } from "../connection/backgroundUse.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { EnvironmentThreads } from "../state/environmentThreads.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "../state/threadState.ts";
+import {
+  v2MessageRow,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
   confirmSideChatTurn,
@@ -473,9 +489,12 @@ describe("V2 environment commands", () => {
         Effect.forkChild,
       );
       yield* Deferred.await(firstAttemptLost);
+      yield* Effect.yieldNow;
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(true);
       yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
       const exit = yield* Fiber.await(sendFiber);
 
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(false);
       expect(commands.map((command) => [command.type, command.commandId])).toEqual([
         ["message.dispatch", "command-lost-ack"],
         ["message.dispatch", "command-lost-ack"],
@@ -537,6 +556,66 @@ describe("V2 environment commands", () => {
       // Callers keep the command id to resend it later rather than issuing a new command.
       expect(isLostTransportCause(exit.cause)).toBe(true);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each(["pending", "completed"] as const)(
+    "a %s native steer settles before its dispatch reply arrives",
+    (status) =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const sent = yield* Deferred.make<void>();
+        const client = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+
+        const { item } = v2MessageRow("first", 2);
+        assert(item.type === "user_message");
+        const steer = {
+          ...item,
+          inputIntent: "steer" as const,
+          runId: RunId.make("active"),
+          providerTurnId: ProviderTurnId.make("turn"),
+        };
+        const update = (sequence: number, change: Partial<typeof item>) => ({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          sequence,
+          status: "live" as const,
+          data: Option.some({ ...v2Projection, turnItems: [{ ...steer, ...change }] }),
+        });
+        const updates = Stream.make(
+          update(1, { status: "cancelled" }),
+          update(2, { messageId: MessageId.make("unrelated") }),
+          update(3, { providerTurnId: null }),
+          update(4, { status, completedAt: status === "pending" ? null : v2Now }),
+        );
+        const send = yield* startThreadTurn({
+          threadId: v2ThreadId,
+          message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "steer",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            EnvironmentThreads,
+            EnvironmentThreads.of({
+              changes: () => updates,
+              loadEarlier: () => Effect.die("unused"),
+              saveLatestPage: () => Effect.void,
+              forget: () => Effect.void,
+              reconcilePendingWork: () => Effect.void,
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(send)).toEqual({ sequence: 4 });
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("fails a message dispatch the host never answers on a live socket", () =>
@@ -646,6 +725,137 @@ describe("V2 environment commands", () => {
         "command-host-gone-false",
         "command-host-gone-true",
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  // The registry closes the supervisor's scope when it replaces or removes an environment.
+  it.effect("settles a lost message when its supervisor closes during the reconnect", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeSupervisor({ commands: [], projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(fake.session));
+      const closed = yield* Deferred.make<never, ConnectionTransientError>();
+      const lostSession: RpcSession.RpcSession = {
+        ...healthySession,
+        subscribeServerConfig: () => Stream.never,
+        closed: Deferred.await(closed),
+        client: {
+          ...healthySession.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.fail(
+              closed,
+              new ConnectionTransientError({ reason: "transport", detail: "socket closed" }),
+            ).pipe(
+              Effect.andThen(
+                new RpcClientError.RpcClientError({
+                  reason: new RpcClientError.RpcClientDefect({
+                    message: "socket closed",
+                    cause: new Error("socket closed"),
+                  }),
+                }),
+              ),
+            ),
+        } as unknown as WsRpcProtocolClient,
+      };
+      const reconnecting = yield* Deferred.make<void>();
+      let connects = 0;
+      const scope = yield* Scope.make();
+      const supervisor = yield* EnvironmentSupervisor.make(
+        { target: TARGET, profile: Option.none(), enabled: true },
+        { initiallyDesired: true },
+      ).pipe(
+        Scope.provide(scope),
+        Effect.provide([
+          Layer.succeed(ConnectionDriver.ConnectionDriver, {
+            connect: () =>
+              Effect.suspend(() => {
+                connects += 1;
+                return connects === 1
+                  ? Effect.succeed({
+                      session: lostSession,
+                      prepared: { target: TARGET } as PreparedConnection,
+                      refusedRouteIds: [],
+                    })
+                  : Deferred.succeed(reconnecting, undefined).pipe(Effect.andThen(Effect.never));
+              }),
+            preflight: () => Effect.succeed("ready"),
+            checkHost: () => Effect.succeed("answered"),
+          }),
+          Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
+          ConnectionWakeups.layer({ changes: Stream.never }),
+        ]),
+      );
+      yield* SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+      );
+
+      const send = yield* startThreadTurn({
+        commandId: CommandId.make("command-supervisor-closed"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-supervisor-closed"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(reconnecting);
+      expect(send.pollUnsafe()).toBeUndefined();
+
+      yield* Scope.close(scope, Exit.void);
+      yield* TestClock.adjust("2 minutes");
+      expect(send.pollUnsafe()).toBeDefined();
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("holds a message sent between two sessions for the next one, then gives it back", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const left: string[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const nextSession = yield* SubscriptionRef.get(supervisor.session);
+      const send = (name: string) =>
+        startThreadTurn({
+          commandId: CommandId.make(name),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(name),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          waitForSession: true,
+          onSent: () => left.push(name),
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const held = yield* send("held");
+      yield* TestClock.adjust("10 seconds");
+      expect(held.pollUnsafe()).toBeUndefined();
+      expect(left).toEqual([]);
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      expect(Exit.isSuccess(yield* Fiber.join(held))).toBe(true);
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const returned = yield* send("returned");
+      yield* TestClock.adjust("15 seconds");
+      const exit = yield* Fiber.join(returned);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
+      expect(left).toEqual(["held"]);
+      expect(commands.map((command) => command.commandId)).toEqual(["held"]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

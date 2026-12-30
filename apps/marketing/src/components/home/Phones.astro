@@ -1,0 +1,156 @@
+---
+import { Image } from "astro:assets";
+import liveActivity from "../../assets/home/live-activity.webp";
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { tweetBy } from "../../lib/tweets";
+import Phone from "./Phone.astro";
+import TweetLink from "./TweetLink.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+const screens = ["threads", "thread", "review", "terminal"] as const;
+const quotes = [
+  tweetBy("mvanhorn"),
+  tweetBy("greenzeta"),
+  tweetBy("kneath"),
+];
+---
+
+<section class="phones">
+  <div class="phones-head">
+    <h2 id="phones-title" style={`--fit: ${fitLines(t.phonesTitle, messagesFor("en").home.phonesTitle)}`}>
+      {t.phonesTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+    </h2>
+  </div>
+  <div class="phones-row" role="region" aria-labelledby="phones-title" tabindex="0">
+    {screens.map((screen) => (
+      <figure class="tilt">
+        <figcaption>{t.phoneCaptions[screen]}</figcaption>
+        <Phone screen={screen} alt="" sizes="(max-width: 1000px) 290px, 310px" />
+      </figure>
+    ))}
+    <div class="live tilt">
+      <Image
+        src={liveActivity}
+        alt={t.liveActivityAlt}
+        widths={[440, 880, 1064]}
+        sizes="(max-width: 1000px) 380px, 440px"
+        quality={90}
+      />
+    </div>
+  </div>
+  <div class="phones-quotes">
+    {quotes.map((tweet) => <div class="tilt"><TweetLink tweet={tweet} /></div>)}
+  </div>
+</section>
+
+<style>
+  .phones { padding-top: 130px; }
+
+  .phones-head { margin-left: 13%; }
+
+  .phones-head h2 { font-size: calc(clamp(38px, 5.4vw, 78px) * var(--fit)); }
+  .phones-head h2 span { display: block; }
+
+  .phones-row {
+    position: relative;
+    display: flex;
+    align-items: start;
+    justify-content: center;
+    margin: 76px calc(var(--gutter) * -1) 0;
+  }
+
+  .phones-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  figure {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 18px;
+    width: clamp(220px, 21.5vw, 310px);
+  }
+
+  figcaption {
+    padding-inline: 14px;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+
+  figure:nth-child(1) { --r: -7deg; margin-top: 64px; z-index: 1; }
+  figure:nth-child(2) { --r: 3deg; margin: -20px 0 0 14px; }
+  figure:nth-child(3) { --r: -3deg; margin: 120px 0 0 6px; z-index: 1; }
+  figure:nth-child(4) { --r: 5.5deg; margin: 10px 0 0 44px; flex-direction: column-reverse; }
+
+  /* These two captions would otherwise start under the phone next to them. */
+  figure:nth-child(3) figcaption { padding-left: 44px; }
+  figure:nth-child(4) figcaption { padding-left: 84px; }
+
+  .live {
+    --r: -5deg;
+    position: absolute;
+    bottom: 58px;
+    left: calc(50% - min(35vw, 510px));
+    z-index: 2;
+    width: min(31vw, 440px);
+  }
+
+  .live :global(img) {
+    width: 100%;
+    height: auto;
+    border-radius: 7% / 22%;
+    box-shadow: 0 20px 50px -10px #000;
+  }
+
+  .phones-quotes {
+    display: flex;
+    gap: 56px;
+    margin-top: 64px;
+  }
+
+  .phones-quotes > :nth-child(1) { --r: -1.5deg; --tweet-size: 27px; --tweet-leading: 1.2; width: 430px; }
+  .phones-quotes > :nth-child(2) { --r: 2deg; width: 260px; margin-top: 72px; }
+  .phones-quotes > :nth-child(3) { --r: -2.5deg; --tweet-size: 19px; --tweet-leading: 1.3; width: 320px; margin-top: 18px; }
+
+  @media (max-width: 1080px) {
+    .phones { padding-top: 96px; }
+    .phones-head { margin-left: 0; }
+    .phones-quotes { gap: 36px; }
+  }
+
+  @media (max-width: 1000px) {
+    figure { width: min(66vw, 290px); }
+    figure:nth-child(n) { margin-left: 0; }
+    figure:nth-child(n) figcaption { padding-left: 14px; }
+    figure:nth-child(2) { margin-top: 30px; }
+    figure:nth-child(3) { margin-top: 84px; }
+    figure:nth-child(4) { margin-top: 44px; }
+    .live { bottom: 20px; left: 60px; width: min(80vw, 380px); }
+    .phones-quotes { flex-direction: column; margin-top: 28px; }
+    .phones-quotes > :nth-child(n) { width: auto; margin-top: 0; }
+    .phones-quotes > :nth-child(2) { margin-left: 26%; }
+    .phones-quotes > :nth-child(3) { margin-right: 14%; }
+    .phones-row {
+      justify-content: start;
+      gap: 16px;
+      padding: 0 24px 70px 40px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
+      scroll-padding-inline: 40px;
+      scrollbar-width: none;
+      /* The next phone fades in at the edge, so its caption is not cut mid-word. */
+      -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+      mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+    }
+    figure { scroll-snap-align: start; }
+  }
+</style>
