@@ -13,7 +13,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const {
   writeDocumentFile,
@@ -391,32 +391,87 @@ it("returns the picked model with the edit's text when the run starts", () => {
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
 });
 
-it("keeps the drafts file intact until a failed read can be retried", async () => {
+async function draftStorage(initial: string) {
   await flushComposerDrafts();
   vi.resetModules();
-  const read = vi
-    .fn(async () => '{"version":1,"drafts":{"env:keep":{"text":"Saved"}}}')
-    .mockRejectedValueOnce(new Error("File locked"))
-    .mockResolvedValueOnce("invalid JSON");
-  const write = vi.fn(async (_name: string, _text: string) => {});
+  const files = new Map([["composer-drafts.json", initial]]);
+  const read = vi.fn(async (name: string) => files.get(name));
+  const write = vi.fn(async (name: string, text: string) => {
+    files.set(name, text);
+  });
   vi.doMock("../platform/native.ts", () => ({
+    randomUUID: () => "unique",
     t3Platform: () => ({ readDocumentFile: read, writeDocumentFile: write }),
   }));
-  try {
-    const drafts = await import("./composerDrafts.ts");
-    await expect(drafts.waitForComposerDraftsLoaded()).rejects.toThrow();
-    expect(appAtomRegistry.get(drafts.composerDraftsReadyAtom)).toBe(true);
-    drafts.setComposerDraftText("env:new", "Typed offline");
-    await drafts.flushComposerDrafts();
-    expect(write).not.toHaveBeenCalled();
-
-    drafts.setComposerDraftText("env:new", "Edited offline");
-    await drafts.flushComposerDrafts();
-    expect(JSON.parse(write.mock.lastCall![1]).drafts).toMatchObject({
-      "env:keep": { text: "Saved" },
-      "env:new": { text: "Edited offline" },
-    });
-  } finally {
+  const before = environmentClears.length;
+  onTestFinished(() => {
+    environmentClears.length = before;
     vi.doUnmock("../platform/native.ts");
-  }
+  });
+  const drafts = await import("./composerDrafts.ts");
+  return { drafts, read, write, files, clear: environmentClears[before]! };
+}
+
+it("preserves a malformed document before allowing new drafts to replace it", async () => {
+  const raw = '{"version":1,"drafts":{"cutOff":';
+  const { drafts, write, files } = await draftStorage(raw);
+  write.mockRejectedValueOnce(new Error("Disk full"));
+  await expect(drafts.waitForComposerDraftsLoaded()).rejects.toThrow();
+  expect([...files.values()]).toEqual([raw]);
+
+  drafts.setComposerDraftText("env:new", "New draft");
+  await drafts.flushComposerDrafts();
+  expect(files.get("composer-drafts-unreadable-unique.json")).toBe(raw);
+  expect(JSON.parse(files.get("composer-drafts.json")!).drafts).toEqual({
+    "env:new": { text: "New draft" },
+  });
+});
+
+it("flushes pending edits after storage recovers without needing another edit", async () => {
+  const { drafts, read, write, files } = await draftStorage(
+    '{"version":1,"drafts":{"env:keep":{"text":"Saved"}}}',
+  );
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  read.mockRejectedValueOnce(new Error("Locked")).mockRejectedValueOnce(new Error("Still locked"));
+  await expect(drafts.waitForComposerDraftsLoaded()).rejects.toThrow();
+  expect(appAtomRegistry.get(drafts.composerDraftsReadyAtom)).toBe(true);
+  drafts.setComposerDraftText("env:new", "Typed offline");
+  await drafts.flushComposerDrafts();
+  await vi.runOnlyPendingTimersAsync();
+  expect(write).not.toHaveBeenCalled();
+
+  await drafts.waitForComposerDraftsLoaded();
+  await vi.runOnlyPendingTimersAsync();
+  expect(JSON.parse(files.get("composer-drafts.json")!).drafts).toEqual({
+    "env:keep": { text: "Saved" },
+    "env:new": { text: "Typed offline" },
+  });
+});
+
+it("deletes only the removed machine's drafts even when cleanup cannot read them", async () => {
+  const { drafts, read, write, files, clear } = await draftStorage(
+    JSON.stringify({
+      version: 1,
+      drafts: {
+        "gone:saved": { text: "Removed" },
+        "gone:future": unreadableDraft,
+        "other:keep": { text: "Keep" },
+      },
+    }),
+  );
+  drafts.keepUnsentMessage("gone:pending", "Still here", []);
+  read.mockRejectedValueOnce(new Error("Locked")).mockRejectedValueOnce(new Error("Still locked"));
+  await expect(clear("gone")).rejects.toThrow();
+  await drafts.flushComposerDrafts();
+  expect(write).not.toHaveBeenCalled();
+
+  await drafts.flushComposerDrafts();
+  expect(drafts.readComposerDraft("gone:saved").text).toBe("");
+  expect(JSON.parse(files.get("composer-drafts.json")!)).toEqual({
+    version: 1,
+    drafts: { "other:keep": { text: "Keep" } },
+  });
 });
