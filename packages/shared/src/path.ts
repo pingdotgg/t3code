@@ -2,6 +2,11 @@ export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:([/\\]|$)/.test(value);
 }
 
+/** Git Bash, which runs Claude Code's Bash tool on Windows, writes `C:\x` as `/c/x`. */
+export function gitBashPathToWindows(path: string): string {
+  return path.replace(/^\/([a-zA-Z])(?:\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:/`);
+}
+
 export function isUncPath(value: string): boolean {
   return value.startsWith("\\\\");
 }
