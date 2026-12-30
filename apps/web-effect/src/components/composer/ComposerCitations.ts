@@ -75,12 +75,16 @@ const commentEditor = (
   const levelBesideStop =
     speech.dictatingHere && speech.draftHadText && (live || speech.voice === "transcribing");
   // Handled in the editor, so the popover's own Escape, which would drop the comment, stays out.
+  // apps/web: a held or modified Escape does nothing, so holding it after a picker closed keeps
+  // the comment.
   const escape = (press: Html.KeyPayload) =>
     press.key !== "Escape" || press.composing
       ? undefined
-      : recording && !confirmingDiscard
-        ? ComposerMessage.CancelledVoice()
-        : ComposerMessage.CancelledCitationComment();
+      : press.repeat || press.meta || press.ctrl || press.alt || press.shift
+        ? ComposerMessage.HeldCitationCommentKey()
+        : recording && !confirmingDiscard
+          ? ComposerMessage.CancelledVoice()
+          : ComposerMessage.CancelledCitationComment();
   return h.div.attr("data-citation-comment-editor", "true").children(
     h.div
       .class(
@@ -117,7 +121,9 @@ const commentEditor = (
             "keydown",
             (press) =>
               press.key === "Enter" && !press.shift && !press.alt && !press.composing
-                ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
+                ? press.repeat
+                  ? ComposerMessage.HeldCitationCommentKey()
+                  : ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
                 : escape(press),
             { preventDefault: true },
           ),
