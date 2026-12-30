@@ -60,7 +60,7 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission, quota or rejected-model refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL =
-  /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit|couldn't find that model|(?:unsupported|unknown|invalid|rejected)[_ ]model|model[_ ]not[_ ]found|not_found_error[^\n]{0,80}\bmodel\b|model(?: [`'"]?[^\s`'"]{1,120}[`'"]?)? (?:(?:is )?not (?:supported|found)|does not exist))\b/iu;
+  /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit|(?:unsupported|unknown|invalid) model|couldn't find that model|issue with the selected model|selected model is not available|not_found_error|model[_ ]not[_ ]found|model(?: \S{1,120})? (?:is not supported|not found|does not exist))\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));

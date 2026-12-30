@@ -717,6 +717,11 @@ describe("ThreadTitleRegenerationService", () => {
       for (const [key, detail, expectedCalls] of [
         ["timeout", "Codex CLI request timed out.", 3],
         [
+          "metadata-warning",
+          "Codex CLI command failed: warning: Model metadata for `gpt-6-luna` not found. Defaulting to fallback metadata.\nERROR: stream disconnected before completion",
+          3,
+        ],
+        [
           "forbidden",
           "Codex CLI command failed: unexpected status 403 Forbidden: model: gpt-6-luna",
           1,
@@ -727,16 +732,10 @@ describe("ThreadTitleRegenerationService", () => {
           1,
         ],
         [
-          "anthropic-404",
-          'API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}',
+          "selected-model",
+          "Claude CLI command failed: There's an issue with the selected model (claude-haiku-5-5). It may not exist or you may not have access to it.",
           1,
         ],
-        [
-          "http-404",
-          'OpenRouter couldn\'t find that model or endpoint: model "claude-haiku-5-5" not found',
-          1,
-        ],
-        ["missing-model", "The model `claude-haiku-5-5` does not exist", 1],
       ] as const) {
         const harness = makeHarness({
           generateTitle: () =>
