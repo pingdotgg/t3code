@@ -1951,11 +1951,11 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the SVG attributes Inkscape, Cairo, Observable Plot, Graphviz, Visio and Qt drawings need in EPUB pages", async () => {
-    // Inkscape marks each text element, not the drawing, with xml:space="preserve".
-    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
-    // Plot outlines its labels, and without paint-order="stroke" the outline covers the letters.
+  it("keeps the attributes that drawings and book styles need in EPUB pages", async () => {
+    // Inkscape marks each text element with xml:space. Cairo glyphs show only with overflow="visible".
+    // Without paint-order="stroke" the outline of a Plot label covers its letters.
     // Graphviz <SUP> needs baseline-shift, Visio vertical text writing-mode, Qt thin lines vector-effect.
+    // Mermaid 12 box colours need data-look and data-color-id, Pandoc 2.0 to 2.3 line numbers data-line-number.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1967,7 +1967,7 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol><g stroke="white" paint-order="stroke" font-variant="tabular-nums"><text>Tokyo</text></g><text baseline-shift="super">6</text><text writing-mode="tb-rl">DataStore</text><path vector-effect="non-scaling-stroke" d="M0,0 L10,10"/><g data-look="neo" data-color-id="color-0"><path d="M0 0H9"/></g></svg><pre><code><a class="sourceLine" data-line-number="10">x = 1</a></code></pre><a data-epub-index="7">Note</a></body></html>`,
       );
     const book = await openEpub(archive);
     const { html } = await book.page(0);
@@ -1980,29 +1980,10 @@ describe("document preview contents", () => {
     expect(html).toContain('<text baseline-shift="super">6</text>');
     expect(html).toContain('<text writing-mode="tb-rl">DataStore</text>');
     expect(html).toMatch(/<path [^>]*vector-effect="non-scaling-stroke"/);
-  });
-
-  it("keeps the data attributes that Mermaid and Pandoc styles read in EPUB pages", async () => {
-    // Mermaid 12 colours its boxes by data-look and data-color-id.
-    // Pandoc 2.0 to 2.3 prints code line numbers with content: attr(data-line-number).
-    const archive = new JSZip()
-      .file(
-        "META-INF/container.xml",
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      )
-      .file(
-        "book.opf",
-        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
-      )
-      .file(
-        "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><g class="node default" data-look="neo" data-color-id="color-0"><path d="M0 0H9"/></g></svg><pre class="numberSource"><code><a class="sourceLine" id="cb1-10" data-line-number="10">def add(a, b):</a></code></pre><a data-epub-index="7">x</a></body></html>`,
-      );
-    const { html } = await (await openEpub(archive)).page(0);
-    expect(html).toContain('<g class="node default" data-look="neo" data-color-id="color-0">');
-    expect(html).toContain('<a id="cb1-10" class="sourceLine" data-line-number="10">');
-    // The preview's own link attributes cannot come from the book.
-    expect(html).toContain("<a>x</a>");
+    expect(html).toContain('<g data-look="neo" data-color-id="color-0">');
+    expect(html).toContain('<a class="sourceLine" data-line-number="10">');
+    // The reader follows links by its own data-epub-* attributes, so a book must not set them.
+    expect(html).toContain("<a>Note</a>");
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
