@@ -1,7 +1,10 @@
-import { openProjectDraftLink } from "@t3tools/client-runtime/project-draft-link";
+import { useAtomSubscribe } from "@effect/atom-react";
+import { resolveProjectDraftLink } from "@t3tools/client-runtime/project-draft-link";
 import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { useRef, useState } from "react";
 import { LinkPage } from "../components/promptLinks/NewThreadLinkView";
 import {
   showLinkedPromptNotice,
@@ -25,41 +28,47 @@ function ProjectDraftLink({ search }: { readonly search: string }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const handleNewThread = useNewThreadHandler();
-  const openedRef = useRef(false);
+  const consumedRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const start = useEffectEvent((query: string) =>
-    openProjectDraftLink({
-      search: query,
-      resolve: m,
-      locale,
-      registry: appAtomRegistry,
-      environmentCatalog,
-      environmentShell,
-      environmentSession,
-      expectsPrimary: expectsPrimaryEnvironment(),
-      fail: setError,
-      open: ({ target, prompt }) => {
-        if (openedRef.current) return;
-        openedRef.current = true;
-        void handleNewThread(target, {
-          freshDraft: true,
-          environmentSelection: "manual",
-          replace: true,
-          ...(prompt ? { prompt: prompt.text } : {}),
-        })
-          .catch(() => null)
-          .then((opened) => {
-            if (!opened) setError(gt`T3 Code could not open a new thread.`);
-            else if (prompt) {
-              warnAboutHiddenCharacters(prompt, m);
-              showLinkedPromptNotice(m);
-            }
-          });
-      },
-    }),
+  const [resolution] = useState(() =>
+    Atom.make(
+      resolveProjectDraftLink({
+        search,
+        resolve: m,
+        locale,
+        registry: appAtomRegistry,
+        environmentCatalog,
+        environmentShell,
+        environmentSession,
+        expectsPrimary: expectsPrimaryEnvironment(),
+      }),
+    ),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the link only while its history entry is mounted
-  useEffect(() => start(search), [search]);
+  useAtomSubscribe(
+    resolution,
+    (result) => {
+      if (!AsyncResult.isSuccess(result) || consumedRef.current) return;
+      consumedRef.current = true;
+      const resolved = result.value;
+      if (!resolved.ok) return setError(resolved.error);
+      const { target, prompt } = resolved.value.link;
+      void handleNewThread(target, {
+        freshDraft: true,
+        environmentSelection: "manual",
+        replace: true,
+        ...(prompt ? { prompt: prompt.text } : {}),
+      })
+        .catch(() => null)
+        .then((opened) => {
+          if (!opened) setError(gt`T3 Code could not open a new thread.`);
+          else if (prompt) {
+            warnAboutHiddenCharacters(prompt, m);
+            showLinkedPromptNotice(m);
+          }
+        });
+    },
+    { immediate: true },
+  );
   return error === null ? (
     <LinkPage title={gt`Opening the link...`} />
   ) : (

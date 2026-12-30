@@ -121,53 +121,59 @@ function draftProjectAtom(
   });
 }
 
-/** Consume one navigation. Leaving its screen or following a newer link cancels the wait. */
+interface DraftLinkRequest extends DraftLinkSources {
+  readonly search: string;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly resolve: M;
+  readonly locale?: string | undefined;
+  readonly waitForDrafts?: () => Promise<void>;
+}
+
+export const resolveProjectDraftLink = Effect.fn("ProjectDraftLink.resolve")(function* (
+  input: DraftLinkRequest,
+) {
+  const parsed = parseProjectDraftLink(input.search, input.resolve, { locale: input.locale });
+  if (!parsed.ok) return parsed;
+  if (input.waitForDrafts) {
+    const loaded = yield* Effect.tryPromise({
+      try: input.waitForDrafts,
+      catch: () => input.resolve(msg("Drafts could not be loaded, so the prompt was not added.")),
+    }).pipe(Effect.result);
+    if (loaded._tag === "Failure") return { ok: false, error: loaded.failure } as const;
+  }
+  const project = draftProjectAtom(parsed.value.target, input);
+  const settled = yield* AtomRegistry.toStream(input.registry, project).pipe(
+    Stream.filter((value) => value !== "pending"),
+    Stream.runHead,
+    Effect.timeoutOption("30 seconds"),
+    Effect.map(Option.flatten),
+  );
+  // The target may have disconnected between the snapshot and the navigation callback.
+  const current = input.registry.get(project);
+  if (Option.isNone(settled) || settled.value === "unavailable" || typeof current === "string") {
+    return {
+      ok: false,
+      error: input.resolve(
+        msg(
+          "The selected project is unavailable. Check the machine and project, reconnect and open the link again.",
+        ),
+      ),
+    } as const;
+  }
+  return { ok: true, value: { link: parsed.value, title: current.title } } as const;
+});
+
+/** The mobile navigation handlers own cancellation until their route is replaced. */
 export function openProjectDraftLink(
-  input: DraftLinkSources & {
-    readonly search: string;
-    readonly registry: AtomRegistry.AtomRegistry;
-    readonly resolve: M;
-    readonly locale?: string | undefined;
-    readonly waitForDrafts?: () => Promise<void>;
+  input: DraftLinkRequest & {
     readonly open: (link: ProjectDraftLink, title: string) => void;
     readonly fail: (message: string) => void;
   },
 ): () => void {
   return Effect.runCallback(
-    Effect.gen(function* () {
-      const parsed = parseProjectDraftLink(input.search, input.resolve, { locale: input.locale });
-      if (!parsed.ok) return input.fail(parsed.error);
-      if (input.waitForDrafts) {
-        const loaded = yield* Effect.tryPromise({
-          try: input.waitForDrafts,
-          catch: () =>
-            input.resolve(msg("Drafts could not be loaded, so the prompt was not added.")),
-        }).pipe(Effect.result);
-        if (loaded._tag === "Failure") return input.fail(loaded.failure);
-      }
-      const project = draftProjectAtom(parsed.value.target, input);
-      const settled = yield* AtomRegistry.toStream(input.registry, project).pipe(
-        Stream.filter((value) => value !== "pending"),
-        Stream.runHead,
-        Effect.timeoutOption("30 seconds"),
-        Effect.map(Option.flatten),
-      );
-      // The target may have disconnected between the snapshot and the navigation callback.
-      const current = input.registry.get(project);
-      if (
-        Option.isNone(settled) ||
-        settled.value === "unavailable" ||
-        typeof current === "string"
-      ) {
-        return input.fail(
-          input.resolve(
-            msg(
-              "The selected project is unavailable. Check the machine and project, reconnect and open the link again.",
-            ),
-          ),
-        );
-      }
-      input.open(parsed.value, current.title);
+    Effect.map(resolveProjectDraftLink(input), (result) => {
+      if (!result.ok) return input.fail(result.error);
+      input.open(result.value.link, result.value.title);
     }),
   );
 }
