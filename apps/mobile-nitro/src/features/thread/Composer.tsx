@@ -48,6 +48,7 @@ import type {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
   collectAssistantCitations,
@@ -1655,17 +1656,18 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null &&
     !freshSession &&
     props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
-      ? (props.run?.promptSuggestion?.text ?? null)
+      ? (props.run?.promptSuggestion ?? null)
       : null;
-  const offeredPromptSuggestion = draft === "" ? promptSuggestion : null;
+  const suggestionRunId = promptSuggestion?.runId ?? null;
+  const offeredPromptSuggestion = draft === "" ? (promptSuggestion?.text ?? null) : null;
   const [suggestionSize, setSuggestionSize] = useState<{
-    text: string;
+    runId: RunId;
     height: number;
     expanded: boolean;
   } | null>(null);
   const editorWidth = useRef(0);
   // Native won't report the same draft size again when the suggestion goes away.
-  const suggestion = suggestionSize?.text === promptSuggestion ? suggestionSize : null;
+  const suggestion = suggestionSize?.runId === suggestionRunId ? suggestionSize : null;
   const expandedForSuggestion = suggestion?.expanded === true;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
@@ -1679,7 +1681,8 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     const handle = editor.current;
     const row = pillRow.current;
-    if (offeredPromptSuggestion === null || handle === null || row === null) return;
+    if (offeredPromptSuggestion === null || suggestionRunId === null) return;
+    if (handle === null || row === null) return;
     if (textSize.inlineWidth === 0) return;
     const inline = handle.measurePlaceholder(
       offeredPromptSuggestion,
@@ -1696,13 +1699,13 @@ export const Composer = memo(function Composer(props: {
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
     setSuggestionSize((size) =>
-      size?.text === offeredPromptSuggestion &&
+      size?.runId === suggestionRunId &&
       size.height === measured.height &&
       size.expanded === !fitsInline
         ? size
-        : { text: offeredPromptSuggestion, height: measured.height, expanded: !fitsInline },
+        : { runId: suggestionRunId, height: measured.height, expanded: !fitsInline },
     );
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+  }, [offeredPromptSuggestion, suggestionRunId, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -2232,7 +2235,7 @@ export const Composer = memo(function Composer(props: {
                   // old height from under a draft.
                   if (Math.abs(viewWidth - editorWidth.current) > 1) {
                     setSuggestionSize((size) =>
-                      draftRef.current === "" && size?.text === offeredPromptSuggestion
+                      draftRef.current === "" && size?.runId === suggestionRunId
                         ? { ...size, height }
                         : null,
                     );

@@ -14,7 +14,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -174,7 +175,7 @@ export interface ThreadComposerProps {
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-  readonly promptSuggestion?: string | null;
+  readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
@@ -651,12 +652,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const [replacedSuggestion, setReplacedSuggestion] = useState<{
-    text: string;
+    runId: RunId | undefined;
     height: number;
     rowWidth: number;
   } | null>(null);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+    draftMessage.length === 0 ? (props.promptSuggestion?.text ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
@@ -684,7 +685,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     Platform.OS === "ios" && isFocused,
     // Kept through a clear too: the editor reports the offer's own height only frames later.
     replacedSuggestion &&
-      replacedSuggestion.text === props.promptSuggestion &&
+      replacedSuggestion.runId === props.promptSuggestion?.runId &&
       replacedSuggestion.rowWidth === compactRowWidth
       ? replacedSuggestion.height
       : 0,
@@ -1214,7 +1215,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       setReplacedSuggestion(
                         offeredPromptSuggestion !== null && compactEditor.isExpanded
                           ? {
-                              text: offeredPromptSuggestion,
+                              runId: props.promptSuggestion?.runId,
                               height: compactEditor.contentHeight,
                               rowWidth: compactRowWidth,
                             }

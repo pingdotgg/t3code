@@ -615,25 +615,36 @@ class ComposerEditText(context: Context) : EditText(context) {
     applying = prevApplying
   }
 
+  /** Space above and below text that has more than one row; one row is centered instead. */
   var verticalInset = 0
     set(value) {
       field = value
-      setPadding(paddingLeft, value, paddingRight, value)
+      placeText(height)
     }
+  private var appliedInset = 0
 
-  // The renderer resets a text view's padding from its layout style after every layout.
-  override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
-    if (left == paddingLeft && right == paddingRight && paddingTop == verticalInset && paddingBottom == verticalInset) {
-      return
-    }
-    super.setPadding(left, verticalInset, right, verticalInset)
+  // One row sits level with the row's buttons, and a placeholder that wraps in it needs its full
+  // height. In a taller editor text starts at the top, as on iOS.
+  private fun placeText(height: Int) {
+    val oneRow = height - 2 * verticalInset < lineHeight * 1.5
+    appliedInset = if (oneRow) 0 else verticalInset
+    gravity = (if (oneRow) Gravity.CENTER_VERTICAL else Gravity.TOP) or Gravity.START
+    setPadding(paddingLeft, appliedInset, paddingRight, appliedInset)
   }
 
-  // One line sits level with the row's buttons; in a taller editor text starts at the top, as on iOS.
-  override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
-    super.onSizeChanged(width, height, oldWidth, oldHeight)
-    val oneLine = height - paddingTop - paddingBottom < lineHeight * 1.5
-    gravity = (if (oneLine) Gravity.CENTER_VERTICAL else Gravity.TOP) or Gravity.START
+  // The renderer resets a text view's padding from its layout style before every layout.
+  override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+    if (left == paddingLeft && right == paddingRight && paddingTop == appliedInset && paddingBottom == appliedInset) {
+      return
+    }
+    super.setPadding(left, appliedInset, right, appliedInset)
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+      placeText(MeasureSpec.getSize(heightMeasureSpec))
+    }
+    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
