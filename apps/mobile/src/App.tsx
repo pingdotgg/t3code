@@ -402,7 +402,7 @@ function QuickActionsLanguage() {
     if (Platform.OS !== "android" || publishedLocale.current === locale) return;
     publishedLocale.current = locale;
     republishAppShortcuts();
-    syncAndroidAgentNotificationLabels();
+    void syncAndroidAgentNotificationLabels();
   }, [locale]);
   return null;
 }

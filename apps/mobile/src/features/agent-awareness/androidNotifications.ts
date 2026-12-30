@@ -5,15 +5,11 @@ import { Linking, Platform } from "react-native";
 
 import { androidAgentNotificationLabels } from "@t3tools/client-runtime/android-agent-notifications";
 
+import { whenLaunchSettled } from "../../lib/launchSettled";
+
 interface AndroidAgentNotifications {
-  configure(
-    deviceId: string,
-    userId: string,
-    scheme: string,
-    ongoingEnabled: boolean,
-    labelsJson: string,
-  ): void;
-  setNotificationLabels?(labelsJson: string): void;
+  configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
+  setNotificationLabels?(labelsJson: string): Promise<void>;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
@@ -24,8 +20,6 @@ const native =
   Platform.OS === "android"
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
-
-let labelsJson = "";
 
 export function supportsAndroidAgentNotifications(): boolean {
   return typeof native?.configure === "function" && typeof native?.clear === "function";
@@ -41,18 +35,16 @@ export function configureAndroidAgentNotifications(
   userId: string,
   ongoingEnabled: boolean,
 ): void {
-  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled, labelsJson);
+  native?.configure?.(deviceId, userId, appScheme(), ongoingEnabled);
 }
 
-/** Re-resolves native notification copy after a language switch. */
-export function syncAndroidAgentNotificationLabels(): void {
-  if (!native) return;
-  void getMessages()
-    .then((messages) => {
-      labelsJson = JSON.stringify(androidAgentNotificationLabels(messages));
-      native.setNotificationLabels?.(labelsJson);
-    })
-    .catch(() => undefined);
+/** Stores notification copy in the app's language for pushes that arrive while the app is closed. */
+export async function syncAndroidAgentNotificationLabels(): Promise<void> {
+  if (!native?.setNotificationLabels) return;
+  await whenLaunchSettled();
+  const labels = androidAgentNotificationLabels(await getMessages());
+  // Without the copy, notifications stay in the last stored language or English.
+  await native.setNotificationLabels(JSON.stringify(labels)).catch(() => undefined);
 }
 
 export function showAndroidShowcaseAgentActivity(data: Record<string, string>): boolean {

@@ -362,7 +362,7 @@ object T3AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, labels.text("action.dismiss", "Dismiss"), dismissIntent)
+    if (ongoing) builder.addAction(0, labels.action("Dismiss"), dismissIntent)
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       val expiresAt = System.currentTimeMillis() + remainingMs

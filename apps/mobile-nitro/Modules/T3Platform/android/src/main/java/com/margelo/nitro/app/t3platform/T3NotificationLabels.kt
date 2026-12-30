@@ -19,7 +19,10 @@ internal class AgentNotificationLabels private constructor(private val values: M
   fun count(key: String, fallback: String, count: String): String =
     text(key, fallback).replace(COUNT, count)
 
-  fun status(raw: String): String = text("status.$raw", raw)
+  /** These keys end in the English text, which is what the relay sends. */
+  fun status(english: String): String = text("status.$english", english)
+  fun chip(english: String): String = text("chip.$english", english)
+  fun action(english: String): String = text("action.$english", english)
 
   companion object {
     val Empty = AgentNotificationLabels(emptyMap())
@@ -49,10 +52,10 @@ internal class AgentNotificationLabels private constructor(private val values: M
 
 internal fun localizeStatusPrefixed(raw: String, labels: AgentNotificationLabels): String {
   val match = STATUS_PREFIX.find(raw) ?: return raw
-  val status = match.groupValues[1]
-  val localized = labels.status(status)
-  if (localized == status) return raw
-  return "$localized：${raw.substring(match.value.length)}"
+  // The detail holds user text, so it goes in last.
+  return labels.text("status.line", "{status}: {detail}")
+    .replace("{status}", labels.status(match.groupValues[1]))
+    .replace("{detail}", raw.substring(match.value.length))
 }
 
 internal fun localizeRelayActivityTitle(raw: String, labels: AgentNotificationLabels): String {
@@ -99,9 +102,3 @@ internal fun localizeAlertBody(
   multiThread: Boolean,
   labels: AgentNotificationLabels
 ): String = if (multiThread) raw else localizeStatusPrefixed(raw, labels)
-
-internal fun localizeChip(raw: String, labels: AgentNotificationLabels): String = when (raw) {
-  "Review" -> labels.text("chip.review", raw)
-  "Active" -> labels.text("chip.active", raw)
-  else -> raw
-}

@@ -67,7 +67,7 @@ internal fun activityPhase(data: Map<String, String>, rows: List<ActivityRow>): 
 internal class ActivityPresentation(
   data: Map<String, String>,
   private val active: Boolean,
-  private val labels: AgentNotificationLabels = AgentNotificationLabels.Empty,
+  private val labels: AgentNotificationLabels,
 ) {
   private val rows = activityRows(data)
   private val hero = rows.firstOrNull()
@@ -103,20 +103,15 @@ internal class ActivityPresentation(
   }
 
   val chip = when {
-    !active -> if (phase == ActivityPhase.FAILED) {
-      labels.text("chip.failed", "Failed")
-    } else {
-      labels.text("chip.done", "Done")
-    }
-    phase == null -> data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7)
-      ?.let { localizeChip(it, labels) }
-      ?: labels.text("chip.active", "Active")
+    !active -> labels.chip(if (phase == ActivityPhase.FAILED) "Failed" else "Done")
+    phase == null ->
+      labels.chip(data["activity_chip"]?.takeIf { it.isNotBlank() }?.take(7) ?: "Active")
     phase == ActivityPhase.RUNNING && activeCount > 1 ->
       labels.count("summary.live", "{count} live", if (activeCount > 9) "9+" else "$activeCount")
-    else -> phaseChip(phase, labels)
+    else -> labels.chip(phase.chip)
   }
 
-  val action = if (active) phase?.let { phaseAction(it, labels) } ?: labels.text("action.open", "Open") else null
+  val action = if (active) labels.action(phase?.action ?: "Open") else null
 
   fun applyTo(builder: NotificationCompat.Builder, context: Context) {
     val tint = phase?.colorFor(context)
@@ -176,23 +171,5 @@ internal class ActivityPresentation(
     SpannableStringBuilder(text).apply {
       setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
       if (bold) setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-
-  private fun phaseChip(phase: ActivityPhase, labels: AgentNotificationLabels): String =
-    when (phase) {
-      ActivityPhase.STARTING, ActivityPhase.RUNNING ->
-        labels.text("chip.working", "Working")
-      ActivityPhase.APPROVAL -> labels.text("chip.approval", "Approve")
-      ActivityPhase.INPUT -> labels.text("chip.input", "Answer")
-      ActivityPhase.STALE -> labels.text("chip.waiting", "Waiting")
-      ActivityPhase.COMPLETED -> labels.text("chip.done", "Done")
-      ActivityPhase.FAILED -> labels.text("chip.failed", "Failed")
-    }
-
-  private fun phaseAction(phase: ActivityPhase, labels: AgentNotificationLabels): String =
-    when (phase) {
-      ActivityPhase.APPROVAL -> labels.text("action.approve", "Approve")
-      ActivityPhase.INPUT -> labels.text("action.answer", "Answer")
-      else -> labels.text("action.open", "Open")
     }
 }

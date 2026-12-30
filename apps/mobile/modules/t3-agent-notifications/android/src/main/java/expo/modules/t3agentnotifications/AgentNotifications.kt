@@ -60,10 +60,8 @@ object AgentNotifications {
     deviceId: String,
     userId: String,
     scheme: String,
-    ongoingEnabled: Boolean,
-    labelsJson: String = ""
+    ongoingEnabled: Boolean
   ) {
-    if (labelsJson.isNotBlank()) AgentNotificationLabels.store(context, labelsJson)
     val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
     // JS identity is empty on a cold start. Compare the durable identity here
     // so reopening preserves cards, dismissal and replay history for this user.
@@ -85,9 +83,13 @@ object AgentNotifications {
 
   @Synchronized
   fun setLabels(context: Context, labelsJson: String) {
-    if (labelsJson.isBlank()) return
     AgentNotificationLabels.store(context, labelsJson)
-    channels(context, AgentNotificationLabels.load(context))
+    // Before the first registration there are no channels, and a language switch must not add them.
+    if (Build.VERSION.SDK_INT >= 26 &&
+      manager(context).getNotificationChannel(ALERT_CHANNEL) != null
+    ) {
+      channels(context, AgentNotificationLabels.load(context))
+    }
   }
 
   @Synchronized
@@ -394,7 +396,7 @@ object AgentNotifications {
     presentation.applyTo(builder, context)
     val action = presentation.action
     if (action != null && openThread != null) builder.addAction(0, action, openThread)
-    if (ongoing) builder.addAction(0, labels.text("action.dismiss", "Dismiss"), dismissIntent)
+    if (ongoing) builder.addAction(0, labels.action("Dismiss"), dismissIntent)
     manager(context).notify(ACTIVITY_TAG, ACTIVITY_ID, builder.build())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       // Notification timeouts were added in API 26. One inexact alarm also

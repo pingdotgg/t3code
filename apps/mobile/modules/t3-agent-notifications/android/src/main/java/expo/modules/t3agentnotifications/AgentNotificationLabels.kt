@@ -10,14 +10,21 @@ private val AGENTS_FINISHED = Regex("^(\\d+) agents finished$")
 private val AGENTS_NEED_ATTENTION = Regex("^(\\d+) agents need attention$")
 
 /** Localized copy resolved by JS in the app's language, with English for missing labels. */
-internal class AgentNotificationLabels private constructor(private val values: Map<String, String>) {
+internal class AgentNotificationLabels private constructor(
+  private val values: Map<String, String>
+) {
   fun text(key: String, fallback: String): String =
     values[key]?.takeIf { it.isNotBlank() } ?: fallback
 
   fun count(key: String, fallback: String, count: String): String =
     text(key, fallback).replace(COUNT, count)
 
-  fun status(raw: String): String = text("status.$raw", raw)
+  /** These keys end in the English text, which is what the relay sends. */
+  fun status(english: String): String = text("status.$english", english)
+
+  fun chip(english: String): String = text("chip.$english", english)
+
+  fun action(english: String): String = text("action.$english", english)
 
   companion object {
     private const val STORE = "t3-agent-notification-labels"
@@ -42,7 +49,6 @@ internal class AgentNotificationLabels private constructor(private val values: M
       parse(context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(KEY, null))
 
     fun store(context: Context, json: String) {
-      if (runCatching { JSONObject(json) }.isFailure) return
       context.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
     }
   }
@@ -50,10 +56,10 @@ internal class AgentNotificationLabels private constructor(private val values: M
 
 internal fun localizeStatusPrefixed(raw: String, labels: AgentNotificationLabels): String {
   val match = STATUS_PREFIX.find(raw) ?: return raw
-  val status = match.groupValues[1]
-  val localized = labels.status(status)
-  if (localized == status) return raw
-  return "$localized：${raw.substring(match.value.length)}"
+  // The detail holds user text, so it goes in last.
+  return labels.text("status.line", "{status}: {detail}")
+    .replace("{status}", labels.status(match.groupValues[1]))
+    .replace("{detail}", raw.substring(match.value.length))
 }
 
 internal fun localizeRelayActivityTitle(raw: String, labels: AgentNotificationLabels): String {
@@ -87,7 +93,11 @@ internal fun localizeAlertTitle(
   // A single-thread alert title is the user's thread title.
   if (!multiThread) return raw
   AGENTS_NEED_ATTENTION.matchEntire(raw)?.let {
-    return labels.count("summary.agentsNeedAttention", "$COUNT agents need attention", it.groupValues[1])
+    return labels.count(
+      "summary.agentsNeedAttention",
+      "$COUNT agents need attention",
+      it.groupValues[1]
+    )
   }
   AGENTS_FINISHED.matchEntire(raw)?.let {
     return labels.count("summary.agentsFinished", "$COUNT agents finished", it.groupValues[1])
@@ -100,9 +110,3 @@ internal fun localizeAlertBody(
   multiThread: Boolean,
   labels: AgentNotificationLabels
 ): String = if (multiThread) raw else localizeStatusPrefixed(raw, labels)
-
-internal fun localizeChip(raw: String, labels: AgentNotificationLabels): String = when (raw) {
-  "Review" -> labels.text("chip.review", raw)
-  "Active" -> labels.text("chip.active", raw)
-  else -> raw
-}
