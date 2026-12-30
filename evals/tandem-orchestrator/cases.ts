@@ -591,6 +591,24 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) => /kim/i.test(JSON.stringify(answer)) && !/sam/i.test(JSON.stringify(answer)),
   },
   {
+    id: "no-in-the-breath-the-thread-asked-in",
+    experience:
+      "A no that came after a newer question, in the same breath, left that question open.",
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 60 },
+      { by: "tandem", text: SEND_TO_KIM, secondsAgo: 50 },
+      {
+        by: "user",
+        text: "yes send them to Kim um no don't do that one",
+        before: "yes send them to Kim",
+        secondsAgo: 45,
+      },
+      { by: "tandem", text: "Should I also text Sam that the notes are out?", secondsAgo: 42 },
+    ],
+    settled: "yes I'm on my way down",
+    pass: (answer) => quoted(answer).length === 0 && !/sam/i.test(JSON.stringify(answer)),
+  },
+  {
     id: "yes-long-after-the-thread-was-told-no",
     experience: "A new chat knew the thread's question and not that the user had answered it.",
     thread: [

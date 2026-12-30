@@ -860,10 +860,7 @@ const heldBy = (state: SessionState) =>
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
 
 /** Whether a yes waits for the end of the sentence it is in. */
-export const hasHeldYes = (state: SessionState) =>
-  heldBy(state).some(([, { approvals }]) =>
-    approvals.some(({ held }) => held?.via === "spoken-yes"),
-  );
+export const hasHeldYes = (state: SessionState) => heldYesEnds(state).length > 0;
 
 /** The words from here on changed, so an approval still waiting for one of them was none. */
 export const rewritten = (state: SessionState, from: number): SessionState => {
@@ -877,6 +874,18 @@ export const rewritten = (state: SessionState, from: number): SessionState => {
     : left;
 };
 
+/** The words that a yes, which waits for the end of its sentence, ends with. */
+export const heldYesEnds = (state: SessionState): ReadonlyArray<number> =>
+  heldBy(state).flatMap(([, { approvals }]) =>
+    approvals.flatMap(({ held }) => (held?.via === "spoken-yes" ? [held.words] : [])),
+  );
+
+/** The words of a yes that was none are not used up. */
+const yesUnused = (state: SessionState): SessionState =>
+  state.yes === null
+    ? state
+    : { ...state, yes: { words: state.yes.before, decisionId: "", before: 0 } };
+
 /** A yes that waits for the end of its sentence is none until the model, which read on, repeats it. */
 function yesTakenBack(state: SessionState, readTo: number): SessionState {
   let left = state;
@@ -884,9 +893,7 @@ function yesTakenBack(state: SessionState, readTo: number): SessionState {
     const now = Records.takeYesBack(approvals, readTo);
     if (now !== approvals) left = withApprovals(left, bubbleId, now);
   }
-  return left === state || left.yes === null
-    ? left
-    : { ...left, yes: { words: left.yes.before, decisionId: "", before: 0 } };
+  return left === state ? left : yesUnused(left);
 }
 
 /** The words moved on, so approvals that waited for them count now. */
@@ -910,7 +917,7 @@ export const unreadable = (state: SessionState): SessionState =>
   heldBy(state).reduce(
     (next, [bubbleId, { approvals }]) =>
       withApprovals(next, bubbleId, Records.unreadable(approvals)),
-    state,
+    hasHeldYes(state) ? yesUnused(state) : state,
   );
 
 /** No approval, question or waiting word of any bubble is left. Those `unsure` may still work. */

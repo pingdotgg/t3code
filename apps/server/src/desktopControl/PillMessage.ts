@@ -5,6 +5,8 @@ export interface UtteranceRevision {
   readonly id: string;
   readonly rev: number;
   readonly final: boolean;
+  /** The cluster call counted `rev`, and the Mac can count the same one. */
+  readonly byCall?: boolean;
 }
 
 export const openTasks = (summary: string) => `[Open Tandem tasks:\n${summary}]`;

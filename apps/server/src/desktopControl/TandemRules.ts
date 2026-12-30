@@ -139,8 +139,8 @@ const beforeText = ({
         [
           "[Before the words you hear now, Tandem's own thread worked for the person. What they asked there was handled there, so don't start it again. This is what was said, in order; an answer can be to any request before it. What they say now can be about it. A yes to a question it asked that is still open is their own word for that step, so start the step with `clear` and that yes as its `words`. Judge from how long ago it asked, and from what they said since, whether they mean that question. A new bubble knows nothing of this, so put what it needs in its goal]",
           ...thread.map(
-            ({ by, text, secondsAgo, cut: stop }) =>
-              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}`,
+            ({ by, text, secondsAgo, cut: stop, before }) =>
+              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}${before === undefined ? "" : ` [Only this had been heard of it when Tandem gave its next answer below: "${before}". The rest came after that answer, so it can be about it]`}`,
           ),
         ].join("\n"),
       ]),
@@ -157,11 +157,11 @@ export const recentText = (
   packet: Pick<AskPacket, "thread" | "unanswered" | "cut" | "settled" | "tentative">,
 ) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
 
-/** A request the thread gets long after it was said, because no model's answer could be read. */
 /** For the pill's thread, with the first message after a Stop. */
 export const STOPPED_SINCE =
   "[I pressed Stop after your last answer, so nothing you asked me before that is approved, and no yes from me here is for it.]";
 
+/** A request the thread gets long after it was said, because no model's answer could be read. */
 export const lateRequest = (text: string, secondsAgo: number) =>
   `[Said ${ago(secondsAgo)}, and Tandem didn't finish deciding on it] ${text}`;
 

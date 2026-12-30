@@ -145,6 +145,14 @@ export const hear = (
 
 export const wordCount = (transcript: Transcript) => transcript.dropped + transcript.words.length;
 
+/** How many of the first `within` words there are up to the last one that was typed, or said. */
+export const wordsTo = ({ dropped, words }: Transcript, within: number, typed: boolean) =>
+  dropped +
+  words
+    .slice(0, Math.max(0, within - dropped))
+    .findLastIndex(({ source }) => source.startsWith("typed:") === typed) +
+  1;
+
 /** Lets go of every word without losing count. */
 export const withoutWords = (transcript: Transcript): Transcript => ({
   ...transcript,

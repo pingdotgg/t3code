@@ -13,6 +13,9 @@ export interface Knows {
   readonly said: number;
 }
 
+/** Beside a call the fallback answers other words than the call does, and both are to be heard. */
+export type Answers = "main" | "beside";
+
 interface Spoken {
   readonly count: number;
   readonly threadId: ThreadId | undefined;
@@ -29,10 +32,10 @@ export const make = Effect.gen(function* () {
   });
   /** How many of those the model was told of. */
   const known = yield* Ref.make(0);
-  /** What the last reply answered: the words up to here, and the news by then. */
-  const answered = yield* Ref.make<{ readonly words: number; readonly news: number } | undefined>(
-    undefined,
-  );
+  /** What the last reply of each answered: the words up to here, and the news by then. */
+  const answered = yield* Ref.make<
+    ReadonlyMap<Answers, { readonly words: number; readonly news: number }>
+  >(new Map());
   const last = yield* Ref.make<{ readonly text: string; readonly at: number } | undefined>(
     undefined,
   );
@@ -42,7 +45,7 @@ export const make = Effect.gen(function* () {
     newsCame: Ref.update(news, (count) => count + 1),
     /** The words from here on changed. */
     rewritten: (from: number) =>
-      Ref.update(answered, (last) => (last !== undefined && from < last.words ? undefined : last)),
+      Ref.update(answered, (all) => new Map([...all].filter(([, { words }]) => words <= from))),
     telling: (threadId: ThreadId, text: string) =>
       Ref.update(spoken, ({ count }) => ({ count: count + 1, threadId, text })),
     /** The model hears of all that was said, with the next news or as a line of the talk. */
@@ -54,14 +57,19 @@ export const make = Effect.gen(function* () {
         one !== undefined && one.at > since ? one.text : undefined,
       ),
     /** Whether to say a reply that read `words` words, or else what was being said instead. */
-    judge: Effect.fnUntraced(function* (text: string, words: number, knew: Knows) {
-      const before = yield* Ref.get(answered);
+    judge: Effect.fnUntraced(function* (
+      text: string,
+      words: number,
+      knew: Knows,
+      answers: Answers,
+    ) {
+      const before = (yield* Ref.get(answered)).get(answers);
       if (before !== undefined && words <= before.words && knew.news <= before.news) {
         return "repeats";
       }
       const other = yield* Ref.get(spoken);
       if (other.count > knew.said) return other;
-      yield* Ref.set(answered, { words, news: knew.news });
+      yield* Ref.update(answered, (all) => new Map(all).set(answers, { words, news: knew.news }));
       yield* Ref.set(last, { text, at: yield* Clock.currentTimeMillis });
       return "says";
     }),
