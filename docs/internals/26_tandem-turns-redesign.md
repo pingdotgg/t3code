@@ -162,7 +162,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | Who decides a conflict                                   | Unwanted interrupts from the add-versus-steer misread                | Decided: the Decision Engine decides conflicts and the orchestrator acts.                                                                                                                                                                                                                                       |
 | Bubble feature rules ("promote first", refused sends)    | Keeping short-lived bubbles out of lasting features                  | Never a refusal. Sharing, linking a PR, delegating, forking, handoff or a scheduled task on a bubble promotes it automatically and then proceeds. An agent's send to a bubble is delivered through the session as an `add`.                                                                                     |
 | A user stop refusing the rest of the turn (today's rule) | Real: "stop" meaning stop for a model that keeps calling tools       | Kept, unchanged; the user's next message clears it.                                                                                                                                                                                                                                                             |
-| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | Today it tests the pill message's `final` flag; in the session it becomes the approval check: a clear instruction or a spoken yes.                                                                                                                                                                              |
+| The `t3_thread_send` forwarding gate                     | Real: forwarding as the user without their say-so                    | A bubble's forward needs an approval: a clear instruction or a spoken yes. Outside the live session it tests the pill message's `final` flag.                                                                                                                                                                   |
 | Decision engine limits (20 a minute per caller label)    | TruSphere's capacity, not ours                                       | Not a Tandem gate: Tandem gets its own label, and a limit hit fails open to the subscription model.                                                                                                                                                                                                             |
 
 ## Nothing waits for you to stop talking (decided)
@@ -222,7 +222,22 @@ on where the tool runs:
 | Screen clicks and keys (`desktop_act`, `desktop_step`)  | Not exactly: a click on a Send button cannot be classed from the click (doc 21).                                                                                                                                                                                              |
 
 So the guarantee holds for classed tools The Hub can see, and is open for shell and screen
-actions (question 9).
+actions (question 9). What the check does today (`TandemApprovals.ts`, applied in `McpHttpServer.ts`
+before the handler):
+
+- **The class is a list of tool names, not the annotations.** `destructive` doesn't mean "can't be
+  undone" here: it is on for tools that change the theme and off for ones that send a message.
+- **It covers a bubble's own calls of The Hub's tools.** Not covered, so held back only by the
+  bubble's rules: the provider's shell and web tools, MCP servers and connectors set up in the
+  provider (most ways to reach Slack or email), extension tools, `desktop_act` and `desktop_step`,
+  and threads a bubble starts. A bubble that became a normal thread is no longer checked.
+- **It compares the kind of action, not the words or the person.** The bubble is told exactly what
+  was approved. One approval lets it send, then edit or follow up with a later change, until it has
+  finished and gets more work.
+- **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
+  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  step stays undone and the bubble says what is ready.
+- **A yes on tentative words waits** until those words settle, and is dropped if they change.
 
 **Proposals, not decided:**
 
@@ -232,8 +247,9 @@ actions (question 9).
   and it costs little only if clear instructions are common.
 - **The trash.** _Proposal:_ moving to the trash counts as reversible. _Against:_ not every app has
   one, and a trash that empties itself is only reversible for a while.
-- **Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
-  (decided), so it moves with the action, and on pop it goes with the bubble.
+
+**Merge and pop.** An approval belongs to the action it approves; on merge everything is shared
+(decided), so it moves with the action, and on pop it goes with the bubble.
 
 **Closed by Braden:** how Tandem judges an instruction clear and completed (it comes from the
 orchestrator; no criteria are written), and misheard names are for later. **Leaning:** any "yes"
@@ -242,8 +258,12 @@ counts, more clearly soon after the bubble appears, with the orchestrator judgin
 **Decided: a yes approves the version he saw.** If the bubble changed just as he said yes, the
 version he saw is sent, then the sent message is edited to add the change, or a follow-up is sent if
 it can't be edited, with no second yes. So the helper reports when each version is on screen, and the
-session matches that to when the yes was spoken. Details like this are left to the orchestrator in
-the moment.
+session matches that to when the yes was spoken. Hearing runs behind speech, so the helper also says
+how long it had been quiet (`quietMs`), and the time a yes was spoken is not the time it arrived.
+Details like this are left to the orchestrator in the moment.
+
+**A bubble's question.** The voice answers approvals only. A provider's own question card in a
+bubble is still answered by keeping the bubble as a thread.
 
 ## Listening: push-to-talk and stop (decided)
 
@@ -697,7 +717,7 @@ feature is "bubbles excluded until promoted".
 | Provider limits (`limitRecovery`)                                                 | A bubble that hits a limit sends a report; the orchestrator decides (wait, pop, or tell the user). No automatic limit recovery flow.                                           |
 | Memory monitor and heavy-run queue                                                | Apply as to any run. Board shows the state.                                                                                                                                    |
 | Problem reports                                                                   | Nothing to mark: a report holds logs and crash facts, never threads.                                                                                                           |
-| `t3_thread_send` forwarding gate                                                  | Today it tests the pill message's `final` flag; in the session it is the approval check (a clear instruction or a spoken yes), and the forward still counts as the user's.     |
+| `t3_thread_send` forwarding gate                                                  | An approval (a clear instruction or a spoken yes), and the forward then counts as the user's. Outside the live session: the pill message's `final` flag.                       |
 | Product analytics                                                                 | Counted as bubbles, separately from threads.                                                                                                                                   |
 | Bot chats                                                                         | Unrelated kind. Bot chats keep their own rules.                                                                                                                                |
 
@@ -920,7 +940,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
    can see. A provider's shell runs outside it unless the bubble runs in a permission mode that
    asks, and a shell command or a click on Send cannot be classed exactly. How should approval cover
-   them? At stake: an irreversible step with no approval, against blocking harmless commands.
+   them? At stake: an irreversible step with no approval, against blocking harmless commands. Until
+   this is answered only the bubble's rules hold those back.
 10. **The speaking preference:** what choices does the per-user "when and how Tandem talks"
     preference offer?
 11. _Closed:_ the Decision Engine decides conflicts and the orchestrator acts. Still to confirm:

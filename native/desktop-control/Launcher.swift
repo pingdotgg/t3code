@@ -1960,18 +1960,20 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       resendUnacked(at: now)
-      if sessionVoice { sendTranscript() }
+      if sessionVoice { sendTranscript(at: now) }
       if let action = realtimeEndpointer.tick(at: now) { performRealtime(action) }
       return
     }
     if let action = endpointer.tick(at: now) { perform(action) }
   }
 
-  private func sendTranscript() {
+  private func sendTranscript(at now: TimeInterval) {
     let text = realtimeEndpointer.shown
     guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
     sentTranscript = text
-    reply(["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text])
+    var event: [String: Any] = ["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text]
+    if let quiet = realtimeEndpointer.quiet(at: now) { event["quietMs"] = Int(quiet * 1000) }
+    reply(event)
   }
 
   private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {

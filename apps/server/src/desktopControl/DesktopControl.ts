@@ -73,6 +73,7 @@ import { contextEpoch } from "./ContextEpoch.ts";
 import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
+import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemCards from "./TandemCards.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import { pillRules, SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
@@ -161,6 +162,8 @@ const HelperTranscript = Schema.Struct({
   event: Schema.Literal("transcript"),
   id: Schema.String,
   text: Schema.String,
+  /** How long the microphone had heard no voice when these words arrived. */
+  quietMs: Schema.optionalKey(Schema.Number),
 });
 /** What the microphone does now, whoever changed it; only with the live session. */
 const HelperListening = Schema.Struct({
@@ -215,7 +218,12 @@ export type PillEvent =
       readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
     }
-  | { readonly kind: "transcript"; readonly id: string; readonly text: string }
+  | {
+      readonly kind: "transcript";
+      readonly id: string;
+      readonly text: string;
+      readonly quietMs?: number;
+    }
   | { readonly kind: "listening"; readonly state: TandemListeningState }
   | { readonly kind: "closed" }
   /** The user is still talking into the pill (careful voice only); at most once a second. */
@@ -1228,12 +1236,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* turns.interrupt(threadId, `${STOPPED[reason]}, which stops Tandem`);
   });
   const liveSession = yield* Effect.serviceOption(TandemSession.TandemSession);
+  const approvals = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
   const placed =
     helper.cards !== undefined && Option.isSome(liveSession)
       ? yield* TandemCards.make({
           surface: helper.cards,
           session: liveSession.value,
           reader: helper.reader,
+          ...(Option.isSome(approvals)
+            ? { shown: approvals.value.shown, declined: approvals.value.declined }
+            : {}),
         })
       : undefined;
   /** Where the live session's words go; without it they stay on and under the pill. */
@@ -3044,7 +3056,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                 ? PubSub.publish(
                     prompts,
                     value.event === "transcript"
-                      ? { kind: "transcript", id: value.id, text: value.text }
+                      ? {
+                          kind: "transcript",
+                          id: value.id,
+                          text: value.text,
+                          ...(value.quietMs === undefined ? {} : { quietMs: value.quietMs }),
+                        }
                       : { kind: "listening", state: value.state },
                   )
                 : isHelperClosed(value)

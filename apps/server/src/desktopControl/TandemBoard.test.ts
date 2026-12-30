@@ -238,6 +238,66 @@ describe("applyDecision", () => {
     ]);
   });
 
+  it("moves approvals with a merge, asks for them one at a time, and drops them with a pop", () => {
+    const step = (what: string) => ({ action: "send" as const, what, to: "Sam" });
+    const two = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [
+        { kind: "approve", bubbleId: "b1", ...step("Late") },
+        { kind: "start", goal: "Send the report", clear: step("The report") },
+        { kind: "start", goal: "Send the invoice" },
+      ]),
+      context(),
+    );
+    expect(two.effects).toMatchObject([
+      { kind: "launch", bubbleId: "b2", approved: expect.stringContaining("The report") },
+      { kind: "launch", bubbleId: "b3" },
+    ]);
+    const merged = TandemBoard.applyDecision(
+      two.state,
+      decision("d3", [
+        { kind: "merge", from: "b2", into: "b1" },
+        { kind: "merge", from: "b1", into: "b3" },
+      ]),
+      context(),
+    ).state;
+    expect(TandemBoard.mayDo(merged, "b3", "send")).toBe("approved");
+    expect(TandemBoard.mayDo(merged, "b3", "delete")).toBe("refused");
+    expect(merged.board.bubbles[0]?.approval).toMatchObject({ bubbleId: "b3", what: "Late" });
+    const refused = TandemBoard.declined(merged, merged.board.bubbles[0]?.approval?.id ?? "");
+    expect(refused.board.bubbles[0]?.approval).toMatchObject({ what: "The report" });
+    const popped = TandemBoard.applyDecision(
+      merged,
+      decision("d4", [{ kind: "pop", bubbleId: "b3" }]),
+      context(),
+    ).state;
+    expect(TandemBoard.mayDo(popped, "b3", "send")).toBe("refused");
+  });
+
+  it("asks nothing for a clear instruction whose words can still change", () => {
+    const heard = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Send it", clear: { action: "send", what: "It", to: "Brian" } },
+      ]),
+      { ...context(), unsettled: 4 },
+    );
+    expect(heard.state.board.bubbles[0]?.approval).toBeUndefined();
+    expect(TandemBoard.mayDo(heard.state, "b1", "send")).toBe("hearing");
+    const settle = (settled: number, changedFrom: number | null) =>
+      TandemBoard.mayDo(
+        TandemBoard.settle(heard.state, { settled, changedFrom }).state,
+        "b1",
+        "send",
+      );
+    expect([settle(3, null), settle(4, null), settle(4, 3), settle(4, 4)]).toEqual([
+      "hearing",
+      "approved",
+      "refused",
+      "approved",
+    ]);
+  });
+
   it("never ends the thread of a task it only points at", () => {
     const state = TandemBoard.taskNews(
       TandemBoard.emptyState("fallback"),

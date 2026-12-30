@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as DecisionEngine from "../../apps/server/src/bots/DecisionEngine.ts";
 import * as ServerConfig from "../../apps/server/src/config.ts";
+import * as TandemApprovals from "../../apps/server/src/desktopControl/TandemApprovals.ts";
 import * as TandemBubbles from "../../apps/server/src/desktopControl/TandemBubbles.ts";
 import * as TandemFallbackSource from "../../apps/server/src/desktopControl/TandemFallbackSource.ts";
 import {
@@ -146,6 +147,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
     Effect.provide(
       Layer.mergeAll(
         TandemQueue.layer,
+        TandemApprovals.layer,
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         Layer.succeed(TandemFallbackSource.TandemFallback, source),
         Layer.succeed(TandemSessionLog.TandemSessionLog, {
@@ -174,6 +176,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
           }),
           send: ({ threadId, text, restart }) =>
             note(`${restart ? "steer" : "add"} ${threadId} ${text.replaceAll("\n", " ")}`),
+          isBubble: () => Effect.succeed(true),
           interrupt: (threadId) => note(`stop ${threadId}`),
           end: (threadId) => note(`end ${threadId} ${goals.get(threadId)}`),
           promote: (threadId) => note(`promote ${threadId}`),

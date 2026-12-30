@@ -143,7 +143,8 @@ stops the requests read before it, begun or not, and none after. A missing,
 late or out-of-order reply ends the helper, so an op a helper lacks must answer `ok: false`, never
 stay silent. Lines without an `id` are events: `{"event":"stop","reason":"escape"|"button"|"shortcut"}`
 plus the pill's `prompt`, `utterance`, `opened`, `closed`, `heard`, `frame` and `stream-stopped`, and
-`transcript` (every change of the words being said, tentative ones too) and `listening`
+`transcript` (every change of the words being said, tentative ones too, with `quietMs`, how long the
+user had been silent by then) and `listening`
 (`state`: `listening`, `sleeping` or `off`, whoever changed it) only after `voice` with `session`.
 Coordinates are global display points (on Windows, physical pixels under per-monitor DPI awareness
 v2); displays left of or above the main one have negative origins.

@@ -70,7 +70,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
 
   yield* session.boards.pipe(Stream.runForEach(status), Effect.forkScoped);
   yield* session.boards.pipe(
-    Stream.map((board) => board.bubbles.some(({ approval }) => approval !== undefined)),
+    Stream.map((board) => board.bubbles.some(TandemBoardLogic.asksUser)),
     Stream.changes,
     Stream.runForEach((asking) =>
       Effect.flatMap(session.on, (on) =>
@@ -111,7 +111,13 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           return false;
         case "transcript":
           if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) yield* look;
-          yield* session.hear({ id: event.id, text: event.text, final: false, typed: false });
+          yield* session.hear({
+            id: event.id,
+            text: event.text,
+            final: false,
+            typed: false,
+            ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
+          });
           return true;
         case "utterance": {
           // A draft is an early part of the transcript, which the session already has.

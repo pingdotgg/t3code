@@ -131,6 +131,7 @@ import {
   TandemWriteToolkit,
 } from "./toolkits/desktop/tandemTools.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as TandemCoreTools from "../desktopControl/TandemCoreTools.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
@@ -1842,6 +1843,50 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, askingServer));
 });
 
+/**
+ * A Tandem bubble's call of a tool that sends, deletes or changes access runs only with an approval
+ * on record, checked before the tool's handler.
+ */
+const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const server = yield* McpServer.McpServer;
+  const found = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
+  if (Option.isNone(found)) return yield* registration;
+  const approvals = found.value;
+  const askingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      const tool = options.tool.name;
+      const action = TandemApprovals.irreversibleAction(tool);
+      if (action === undefined) return server.addTool(options);
+      return server.addTool({
+        ...options,
+        handle: Effect.fnUntraced(function* (payload) {
+          const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+          const thread = Option.getOrUndefined(invocation)?.thread;
+          if (thread !== undefined) {
+            const verdict = yield* approvals.check({
+              threadId: thread.threadId,
+              action,
+              tool,
+              input: payload,
+            });
+            if (verdict === "refused") {
+              return new McpSchema.CallToolResult({
+                isError: true,
+                content: [{ type: "text", text: TandemApprovals.NOT_APPROVED }],
+              });
+            }
+          }
+          return yield* options.handle(payload);
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, askingServer));
+});
+
 /** `McpServer.registerToolkit` advertises the full codec schema; agents get the compact one. */
 const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(function* <
   Tools extends Record<string, Tool.Any>,
@@ -1896,8 +1941,13 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+          withTandemApproval(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),

@@ -68,11 +68,17 @@ const decodeReadScreen = Schema.decodeUnknownOption(ReadScreen);
 const windowOf = (anchor: TandemAnchor | undefined) =>
   anchor === undefined || anchor.kind === "cursor" ? undefined : anchor.windowId;
 
+const sameAnchor = (a: TandemAnchor, b: TandemAnchor) =>
+  a.kind === b.kind &&
+  windowOf(a) === windowOf(b) &&
+  (a.kind !== "element" || (b.kind === "element" && a.elementId === b.elementId));
+
 const isWorking = (bubble: TandemBubble) =>
   TandemBoardLogic.isOwned(bubble) && bubble.state !== "landed";
 
 const waitingId = (cardId: string) => `waiting:${cardId}`;
 const crashedId = (bubbleId: string) => `crashed:${bubbleId}`;
+const approvalId = (bubbleId: string) => `approval:${bubbleId}`;
 const statusId = (bubbleId: string) => `status:${bubbleId}`;
 
 const TO_DO: Readonly<Record<NonNullable<TandemCard["approval"]>["action"], string>> = {
@@ -88,6 +94,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     TandemSession.TandemSession["Service"],
     "on" | "board" | "boards" | "noted"
   >;
+  /** A version of an approval is on screen. */
+  readonly shown?: (approvalId: string, version: number) => Effect.Effect<void>;
+  /** The user closed the window an approval stood beside, which is a no. */
+  readonly declined?: (approvalId: string) => Effect.Effect<void>;
   readonly reader: (input: ReaderInput) => Effect.Effect<void, DesktopControlUnavailableError>;
 }) {
   const { surface, session } = input;
@@ -165,10 +175,24 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       const bubble = there.get(bubbleId);
       return (
         bubble === undefined ||
+        (id === approvalId(bubbleId) && !TandemBoardLogic.asksUser(bubble)) ||
         (!isWorking(bubble) && (id === statusId(bubbleId) || id === crashedId(bubbleId)))
       );
     });
     const all = yield* Ref.get(targets);
+    for (const bubble of board.bubbles) {
+      const { approval } = bubble;
+      if (approval === undefined || approval.approved !== undefined) continue;
+      const id = approvalId(bubble.id);
+      const anchor = bubble.threadId === null ? CURSOR : (all.get(bubble.threadId) ?? CURSOR);
+      const now = (yield* Ref.get(cards)).get(id);
+      const same =
+        now?.approval?.id === approval.id &&
+        now.approval.version === approval.version &&
+        sameAnchor(now.anchor, anchor);
+      if (same) continue;
+      yield* show({ id, kind: "approval", bubbleId: bubble.id, text: "", anchor, approval });
+    }
     for (const bubble of board.bubbles) {
       if (!isWorking(bubble) || bubble.threadId === null) continue;
       const windowId = windowOf(all.get(bubble.threadId));
@@ -242,15 +266,21 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       if (unread && card.kind === "answer") yield* show({ ...card, anchor: CURSOR });
       // The helper took it down already.
       else yield* forget(card.id);
+      if (approval !== undefined && input.declined !== undefined)
+        yield* input.declined(approval.id);
       if (bubble !== undefined) {
-        yield* session.noted(`The ${app} window ${bubble.id} (${bubble.goal}) was in closed.`);
+        yield* session.noted(
+          `The ${app} window ${bubble.id} (${bubble.goal}) was in closed${approval === undefined ? "" : ", which is a no to the step it asked about"}.`,
+        );
       }
       return;
     }
+    // The question outlives a crash: they may still want it once the app is back.
+    if (approval !== undefined) yield* show({ ...card, anchor: CURSOR });
     if (bubble === undefined || !isWorking(bubble)) {
       return yield* show({ ...card, anchor: CURSOR });
     }
-    yield* clear(card.id);
+    if (approval === undefined) yield* clear(card.id);
     const id = crashedId(bubble.id);
     // Several of a bubble's cards can sit beside the window that crashed.
     if ((yield* Ref.get(cards)).has(id)) return;
@@ -258,13 +288,18 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     yield* show({ id, kind: "notice", bubbleId: bubble.id, text, anchor: CURSOR });
     yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`);
   });
+  const onShown = Effect.fn("TandemCards.onShown")(function* (
+    event: Extract<TandemSessionHelperEvent, { readonly event: "card-shown" }>,
+  ) {
+    yield* Ref.update(shown, (all) => new Set(all).add(event.cardId));
+    const approval = (yield* Ref.get(cards)).get(event.cardId)?.approval;
+    if (approval === undefined || event.approvalVersion === undefined) return;
+    if (input.shown !== undefined) yield* input.shown(approval.id, event.approvalVersion);
+  });
   yield* surface.events.pipe(
-    Stream.runForEach((event) => {
-      if (event.event === "card-target") return onTarget(event);
-      return event.event === "card-shown"
-        ? Ref.update(shown, (all) => new Set(all).add(event.cardId))
-        : Effect.void;
-    }),
+    Stream.runForEach((event) =>
+      event.event === "card-target" ? onTarget(event) : onShown(event),
+    ),
     Effect.forkScoped,
   );
 

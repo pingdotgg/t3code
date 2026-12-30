@@ -326,6 +326,9 @@ struct RealtimeVoiceEndpointer {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// How long ago the microphone last heard a voice in this utterance.
+  func quiet(at now: TimeInterval) -> TimeInterval? { lastLoud.map { max(0, now - $0) } }
+
   /// Names the utterance being said now, as the drafts and final that follow will.
   mutating func currentId() -> String {
     let id = utteranceId ?? nextId()

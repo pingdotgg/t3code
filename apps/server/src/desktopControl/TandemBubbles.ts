@@ -111,10 +111,6 @@ export const editsOutside = (
       !roots.some((root) => isWithinRoot(path, path.resolve(root, file), path.resolve(root))),
   );
 
-/** What the user finished saying or typed may act outward; words still being said may not. */
-const FINISHED =
-  "[Finished request: you may send, delete, buy or change access where it asks for it.]";
-
 export class TandemBubbles extends Context.Service<
   TandemBubbles,
   {
@@ -122,7 +118,10 @@ export class TandemBubbles extends Context.Service<
     readonly warm: Effect.Effect<void>;
     readonly launch: (input: {
       readonly goal: string;
+      /** The user's own words, or a step they approved, which it may pass on as the user. */
       readonly finished: boolean;
+      /** What it may do that can't be undone. */
+      readonly approved?: string;
     }) => Effect.Effect<ThreadId, TandemBubbleError>;
     readonly send: (input: {
       readonly threadId: ThreadId;
@@ -138,6 +137,8 @@ export class TandemBubbles extends Context.Service<
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
     /** Stops the bubble's work and puts its thread away; nothing once it is a normal thread. */
     readonly end: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /** Whether the thread is a bubble, also one from before the server restarted. */
+    readonly isBubble: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** Every thread's steps and runs; the session keeps those of its own bubbles. */
     readonly events: Stream.Stream<BubbleEvent>;
   }
@@ -335,15 +336,14 @@ const make = Effect.gen(function* () {
     readonly finished: boolean;
     readonly mode: "auto" | "restart";
   }) {
-    const notes = [...input.notes, ...(input.finished ? [FINISHED] : [])];
     yield* threads.sendToThread({
       projectId: input.projectId,
       ...(yield* messageIds(input.finished)),
       threadId: input.threadId,
       text: input.text,
-      ...(notes.length === 0
+      ...(input.notes.length === 0
         ? {}
-        : { context: { version: 1, records: [], agentNote: notes.join("\n\n") } }),
+        : { context: { version: 1, records: [], agentNote: input.notes.join("\n\n") } }),
       attachments: [],
       mode: input.mode,
       ...(input.mode === "restart" ? { keepProcess: true as const } : {}),
@@ -384,7 +384,7 @@ const make = Effect.gen(function* () {
 
   return TandemBubbles.of({
     warm,
-    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished }) {
+    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished, approved }) {
       const wanted = yield* setup();
       const threadId = yield* Effect.gen(function* () {
         const ready = yield* takeSpare(wanted);
@@ -407,7 +407,7 @@ const make = Effect.gen(function* () {
         threadId,
         projectId,
         text: goal,
-        notes: [rules, TANDEM_BUBBLE_RULES],
+        notes: [rules, TANDEM_BUBBLE_RULES, ...(approved === undefined ? [] : [approved])],
         finished,
         mode: "auto",
       }).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
@@ -428,6 +428,9 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,
+    isBubble: Effect.fn("TandemBubbles.isBubble")((threadId) =>
+      Effect.map(shellOf(threadId), (shell) => shell !== null && isBubbleThread(shell)),
+    ),
     promote: Effect.fn("TandemBubbles.promote")(function* (threadId) {
       yield* threads
         .dispatch({ type: "thread.promote", commandId: yield* uniqueId("promote"), threadId })

@@ -28,12 +28,13 @@ import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as Kev from "../bots/Kev.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
-import { CALLED_BACK, leftBoard } from "./TandemRules.ts";
+import { CALLED_BACK, leftBoard, wantsApproval } from "./TandemRules.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
@@ -49,6 +50,8 @@ export interface Words {
   readonly final: boolean;
   /** Typed words are finished and never change. */
   readonly typed: boolean;
+  /** How long ago the microphone last heard a voice, as speech recognition runs behind. */
+  readonly quietMs?: number;
 }
 
 /** What the pill does for the session. */
@@ -115,6 +118,7 @@ export const make = Effect.gen(function* () {
   const engine = yield* DecisionEngine.DecisionEngine;
   const log = yield* TandemSessionLog.TandemSessionLog;
   const queue = yield* TandemQueue.TandemQueue;
+  const approvals = yield* TandemApprovals.TandemApprovals;
   const scope = yield* Effect.scope;
   const startedAt = yield* Clock.currentTimeMillis;
 
@@ -127,7 +131,14 @@ export const make = Effect.gen(function* () {
   const unread = yield* Ref.make<Words | undefined>(undefined);
   const typed = yield* Ref.make(false);
   const asked = yield* Ref.make<
-    { readonly heard: TandemHeard; readonly words: number; readonly typed: boolean } | undefined
+    | {
+        readonly heard: TandemHeard;
+        readonly words: number;
+        readonly typed: boolean;
+        /** The first word that was rewritten since. */
+        readonly changedFrom: number | null;
+      }
+    | undefined
   >(undefined);
   const decisions = yield* Ref.make<ReadonlyArray<MadeDecision>>([]);
   const decisionCount = yield* Ref.make(0);
@@ -151,6 +162,7 @@ export const make = Effect.gen(function* () {
       heard,
       words: TandemTranscript.wordCount(words),
       typed: yield* Ref.get(typed),
+      changedFrom: null,
     });
     return {
       heard,
@@ -177,39 +189,48 @@ export const make = Effect.gen(function* () {
     switch (effect.kind) {
       case "launch": {
         // Forked, so the next decision never waits for a thread to start.
-        yield* bubbles.launch({ goal: effect.goal, finished }).pipe(
-          Effect.matchEffect({
-            onSuccess: Effect.fnUntraced(function* (threadId) {
-              const applied = TandemBoardLogic.launched(
-                yield* SubscriptionRef.get(state),
-                effect.bubbleId,
-                threadId,
-              );
-              yield* SubscriptionRef.set(state, applied.state);
-              yield* carryOut(applied.effects, finished);
-              const bubble = TandemBoardLogic.bubbleOfThread(applied.state, threadId);
-              if (bubble?.state === "landed") {
-                yield* bubbles.interrupt(threadId, "The user stopped Tandem.");
-              }
-            }, lock.withPermits(1)),
-            onFailure: (error) =>
-              Effect.logWarning("Tandem could not start a bubble", {
-                bubbleId: effect.bubbleId,
-                cause: error,
-              }).pipe(
-                Effect.andThen(edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId))),
-                Effect.andThen(
-                  PubSub.publish(outputs, {
-                    kind: "reply",
-                    text: error.reason,
-                    subjectChanged: false,
-                  }),
+        yield* bubbles
+          .launch({
+            goal: effect.goal,
+            finished: finished || effect.approved !== undefined,
+            ...(effect.approved === undefined ? {} : { approved: effect.approved }),
+          })
+          .pipe(
+            Effect.matchEffect({
+              onSuccess: Effect.fnUntraced(function* (threadId) {
+                if (effect.approved !== undefined) yield* queue.favour(threadId, "approved");
+                const applied = TandemBoardLogic.launched(
+                  yield* SubscriptionRef.get(state),
+                  effect.bubbleId,
+                  threadId,
+                );
+                yield* SubscriptionRef.set(state, applied.state);
+                yield* carryOut(applied.effects, finished);
+                const bubble = TandemBoardLogic.bubbleOfThread(applied.state, threadId);
+                if (bubble?.state === "landed") {
+                  yield* bubbles.interrupt(threadId, "The user stopped Tandem.");
+                }
+              }, lock.withPermits(1)),
+              onFailure: (error) =>
+                Effect.logWarning("Tandem could not start a bubble", {
+                  bubbleId: effect.bubbleId,
+                  cause: error,
+                }).pipe(
+                  Effect.andThen(
+                    edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId)),
+                  ),
+                  Effect.andThen(
+                    PubSub.publish(outputs, {
+                      kind: "reply",
+                      text: error.reason,
+                      subjectChanged: false,
+                    }),
+                  ),
+                  Effect.asVoid,
                 ),
-                Effect.asVoid,
-              ),
-          }),
-          Effect.forkIn(scope),
-        );
+            }),
+            Effect.forkIn(scope),
+          );
         return;
       }
       case "send":
@@ -217,13 +238,15 @@ export const make = Effect.gen(function* () {
         if (effect.restart) {
           yield* queue.drop(effect.threadId, "corrected");
           yield* queue.favour(effect.threadId, "correction");
+        } else if (effect.approved === true) {
+          yield* queue.favour(effect.threadId, "approved");
         }
         yield* bubbles
           .send({
             threadId: effect.threadId,
             text: effect.text,
             restart: effect.restart,
-            finished,
+            finished: finished || effect.approved === true,
             ...(effect.goal === undefined ? {} : { goal: effect.goal }),
           })
           .pipe(
@@ -302,12 +325,43 @@ export const make = Effect.gen(function* () {
     return choice === "addition" ? { ...action, kind: "add" as const } : action;
   });
 
+  /** What a yes in this answer rests on: when it was said, and which of its words can still change. */
+  const yesOf = Effect.fn("TandemSession.yesOf")(function* (
+    actions: ReadonlyArray<TandemAction>,
+    basis: { readonly heard: TandemHeard; readonly words: number } | undefined,
+  ) {
+    const words = yield* Ref.get(transcript);
+    const quoted = actions.flatMap((action) =>
+      action.kind === "approved" && action.words !== undefined ? [action.words] : [],
+    )[0];
+    const heard = basis?.heard ?? TandemTranscript.heardOf(words, startedAt);
+    const read = basis?.words ?? TandemTranscript.wordCount(words);
+    const said = quoted === undefined ? undefined : TandemTranscript.endOf(words, quoted, read);
+    const upTo = said?.words ?? read;
+    return {
+      seen: yield* approvals.seenAt(said?.at ?? startedAt + heard.audioMs),
+      upTo,
+      settled: upTo <= heard.settled,
+    };
+  });
+
+  /** Under the lock: approvals that waited for their words count now, or go if those changed. */
+  const settleHeld = Effect.fn("TandemSession.settleHeld")(function* (changedFrom: number | null) {
+    const now = yield* SubscriptionRef.get(state);
+    if (!TandemBoardLogic.hasHeld(now)) return;
+    const { settled } = TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt);
+    const applied = TandemBoardLogic.settle(now, { settled, changedFrom });
+    yield* SubscriptionRef.set(state, applied.state);
+    yield* carryOut(applied.effects, false);
+  });
+
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const basis = yield* Ref.get(asked);
     if (basis?.heard.rev === (yield* Ref.get(transcript)).rev) yield* Ref.set(unread, undefined);
     const actions = yield* Effect.forEach(input.actions, judged);
     const id = `d${yield* Ref.updateAndGet(decisionCount, (count) => count + 1)}`;
     const made = yield* Ref.get(decisions);
+    const yes = yield* yesOf(actions, basis);
     const applied = TandemBoardLogic.applyDecision(
       yield* SubscriptionRef.get(state),
       {
@@ -319,6 +373,8 @@ export const make = Effect.gen(function* () {
       {
         now: yield* nowIso,
         rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
+        seen: yes.seen,
+        ...(yes.settled ? {} : { unsettled: yes.upTo }),
       },
     );
     yield* Ref.set(decisions, [
@@ -333,6 +389,7 @@ export const make = Effect.gen(function* () {
       bubbles: applied.state.board.bubbles.length,
     });
     yield* carryOut(applied.effects, basis?.typed === true);
+    yield* settleHeld((yield* Ref.get(asked))?.changedFrom ?? null);
     yield* PubSub.publish(outputs, { kind: "decided" });
   }, lock.withPermits(1));
   const source = yield* fallback.open(situation, decide);
@@ -344,8 +401,23 @@ export const make = Effect.gen(function* () {
     }
     if ((yield* SubscriptionRef.get(state)).board.path === "thread") return false;
     const at = yield* Clock.currentTimeMillis;
-    const heard = TandemTranscript.hear(yield* Ref.get(transcript), { ...words, at });
+    const heard = TandemTranscript.hear(yield* Ref.get(transcript), {
+      ...words,
+      at: at - (words.quietMs ?? 0),
+    });
     yield* Ref.set(transcript, heard.transcript);
+    const { changedFrom } = heard;
+    if (changedFrom !== null) {
+      yield* Ref.update(asked, (one) =>
+        one === undefined
+          ? one
+          : { ...one, changedFrom: Math.min(one.changedFrom ?? changedFrom, changedFrom) },
+      );
+    }
+    if (TandemBoardLogic.hasHeld(yield* SubscriptionRef.get(state))) {
+      // Forked: a decision can hold the board for a moment, and listening never waits for it.
+      yield* settleHeld(changedFrom).pipe(lock.withPermits(1), Effect.forkIn(scope));
+    }
     if (heard.changedFrom === null) {
       yield* Ref.update(unread, (waiting) => (waiting?.id === words.id ? words : waiting));
       const last = (yield* Ref.get(asked))?.heard;
@@ -424,6 +496,7 @@ export const make = Effect.gen(function* () {
                     : undefined;
             if (status === undefined || bubble.status === status) return;
             yield* SubscriptionRef.set(state, TandemBoardLogic.landed(now, bubble.id, status));
+            yield* queue.unfavour(event.threadId);
             yield* tell(
               event.limit === undefined
                 ? `${label}: ${status.toLowerCase()}`
@@ -444,6 +517,26 @@ export const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
+
+  yield* approvals.serve({
+    declined: (approvalId) => edit((now) => TandemBoardLogic.declined(now, approvalId)),
+    check: Effect.fn("TandemSession.mayStep")(function* (call) {
+      if (!(yield* on)) return "free";
+      const now = yield* SubscriptionRef.get(state);
+      const bubble = TandemBoardLogic.bubbleOfThread(now, call.threadId);
+      if (bubble === undefined)
+        return (yield* bubbles.isBubble(call.threadId)) ? "refused" : "free";
+      if (!TandemBoardLogic.isOwned(bubble)) return "free";
+      const answer = TandemBoardLogic.mayDo(now, bubble.id, call.action);
+      if (answer === "approved") return "approved";
+      // A yes that is still being heard needs no question; the bubble is told once it counts.
+      if (answer === "refused") {
+        yield* tell(wantsApproval(bubble, call));
+        yield* source.changed(true);
+      }
+      return "refused";
+    }),
+  });
 
   const workingBubbles = Effect.map(SubscriptionRef.get(state), ({ board }) =>
     board.bubbles.filter((bubble) => TandemBoardLogic.isOwned(bubble) && bubble.state !== "landed"),
@@ -556,7 +649,7 @@ export const fromOption = <A, E, R>(
   Option.isNone(session) ? Effect.fail(unavailable) : use(session.value);
 
 export const layer = Layer.effect(TandemSession, make).pipe(
-  Layer.provideMerge(TandemQueue.layer),
+  Layer.provideMerge(Layer.merge(TandemQueue.layer, TandemApprovals.layer)),
   Layer.provide(
     Layer.mergeAll(
       TandemBubbles.layer.pipe(Layer.provide(TandemTaskLedger.layer)),

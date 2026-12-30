@@ -8,10 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
@@ -33,16 +36,20 @@ const makeSession = (choice?: "conflict" | "addition") =>
     const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
     const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
+    const approvals = yield* TandemApprovals.TandemApprovals;
+    const queue = yield* TandemQueue.TandemQueue;
     const session = yield* TandemSession.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          TandemQueue.layer,
+          Layer.succeed(TandemQueue.TandemQueue, queue),
+          Layer.succeed(TandemApprovals.TandemApprovals, approvals),
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
           Layer.succeed(TandemBubbles.TandemBubbles, {
             warm: Effect.void,
             launch: () => Effect.succeed(THREAD),
             send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),
             interrupt: () => Effect.void,
+            isBubble: () => Effect.succeed(false),
             end: () => Effect.void,
             promote: (threadId) =>
               Queue.offer(threadEvents, { kind: "promoted", threadId }).pipe(Effect.asVoid),
@@ -92,8 +99,10 @@ const makeSession = (choice?: "conflict" | "addition") =>
       reads,
       threadEvents,
       logged,
+      approvals,
+      queue,
     };
-  });
+  }).pipe(Effect.provide(Layer.merge(TandemQueue.layer, TandemApprovals.layer)));
 
 const started = Effect.fnUntraced(function* (
   session: TandemSession.TandemSession["Service"],
@@ -246,6 +255,103 @@ it.effect(
       yield* pill!.listen("off");
       assert.strictEqual(yield* Queue.take(told), "microphone false");
     }).pipe(Effect.scoped),
+);
+
+const SEND_SAM = { action: "send", what: "Running late", to: "Sam" } as const;
+const mayStep = (approvals: TandemApprovals.TandemApprovals["Service"]) =>
+  approvals.check({ threadId: THREAD, action: "send", tool: "t3_messaging_send", input: {} });
+
+it.effect("lets a bubble send on a clear instruction, and asks the model about any other", () =>
+  Effect.gen(function* () {
+    const { session, decide, reads, sent, approvals } = yield* makeSession("conflict");
+    const bubbleId = yield* started(session, decide);
+    yield* Queue.takeAll(reads);
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    assert.lengthOf(yield* Queue.takeAll(reads), 1);
+
+    yield* session.hear(said("send it to Sam", true));
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...SEND_SAM },
+        { kind: "approved", bubbleId, via: "instruction" },
+      ],
+    });
+    assert.include(
+      (yield* Queue.take(sent)).text,
+      "[Approved by the user] send (Sam): Running late",
+    );
+    assert.strictEqual(yield* mayStep(approvals), "approved");
+
+    // What was approved was part of the work a correction replaces.
+    yield* decide({ actions: [{ kind: "steer", bubbleId, text: "Ask Kim instead" }] });
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    assert.isUndefined((yield* session.board).bubbles[0]?.approval);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("counts a yes once its words can no longer change, and never one that was misheard", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM }] });
+    const answer = (text: string, final = false) =>
+      session.hear({ ...said(text, final), id: "u2" });
+    const yes = decide({
+      actions: [{ kind: "approved", bubbleId, via: "spoken-yes", words: "yes" }],
+    });
+    yield* answer("yes");
+    yield* yes;
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    yield* answer("yesterday");
+    yield* answer("yesterday", true);
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+
+    yield* answer("yesterday no wait yes");
+    yield* yes;
+    yield* answer("yesterday no wait yes and check Stripe", true);
+    assert.include((yield* Queue.take(sent)).text, "[Approved by the user]");
+    assert.strictEqual(yield* mayStep(approvals), "approved");
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "sends the version that was on screen as they said yes, and tells what changed since",
+  () =>
+    Effect.gen(function* () {
+      const { session, decide, sent, approvals } = yield* makeSession();
+      const bubbleId = yield* started(session, decide);
+      const ask = (what: string) =>
+        decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM, what }] });
+      yield* ask("Running late");
+      const { id } = (yield* session.board).bubbles[0]!.approval!;
+      yield* approvals.shown(id, 1);
+      yield* TestClock.adjust("2 seconds");
+      yield* ask("Running late, sorry");
+      yield* approvals.shown(id, 2);
+      yield* TestClock.adjust("300 millis");
+      // Speech recognition is late: their voice ended before the second version appeared.
+      yield* session.hear({ ...said("yes", true), id: "u2", quietMs: 500 });
+      yield* decide({
+        actions: [{ kind: "approved", bubbleId, via: "spoken-yes", words: "yes" }],
+      });
+      const { text } = yield* Queue.take(sent);
+      assert.match(text, /^\[Approved by the user\] send \(Sam\): Running late\n/);
+      assert.include(text, "changed since to: send (Sam): Running late, sorry");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("calls off a corrected bubble's desktop work before its next message goes out", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, queue } = yield* makeSession("conflict");
+    const bubbleId = yield* started(session, decide);
+    const lease = yield* queue.acquire(THREAD);
+    const called = yield* Ref.make(false);
+    yield* queue.onDrop(Ref.set(called, true));
+    yield* decide({ actions: [{ kind: "steer", bubbleId, text: "Use Stripe" }] });
+    yield* Queue.take(sent);
+    assert.isTrue(yield* Ref.get(called));
+    yield* queue.release(lease!);
+  }).pipe(Effect.scoped),
 );
 
 it("keeps a corrected bubble at work while its next run waits to start", () => {

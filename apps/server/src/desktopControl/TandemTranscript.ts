@@ -43,10 +43,16 @@ export const hear = (
     readonly text: string;
     readonly final: boolean;
     readonly at: number;
+    /** Typed words can arrive while an utterance is still being said. */
+    readonly typed?: boolean;
   },
 ): Heard => {
-  const { words } = transcript;
-  const first = words.findIndex((word) => word.source === input.id);
+  const first = transcript.words.findIndex((word) => word.source === input.id);
+  // Someone says one thing at a time, so the utterance before a new one is over, final or not.
+  const words =
+    first === -1 && input.typed !== true
+      ? transcript.words.map((word) => ({ ...word, unchanged: SETTLED_AFTER }))
+      : transcript.words;
   const begin = first === -1 ? words.length : first;
   const after = words.slice(begin).findIndex((word) => word.source !== input.id);
   const finish = after === -1 ? words.length : begin + after;
@@ -100,6 +106,22 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
     tentative: open !== -1,
     audioMs: Math.max(0, Math.round((transcript.words.at(-1)?.at ?? startedAt) - startedAt)),
   };
+};
+
+/**
+ * Where these words end among the first `within` words, as said last: how many words that is, and
+ * when the last of them was said.
+ */
+export const endOf = (transcript: Transcript, said: string, within: number) => {
+  const wanted = split(said).map(bare).filter(Boolean);
+  if (wanted.length === 0) return undefined;
+  const words = transcript.words.slice(0, Math.max(0, within - transcript.dropped));
+  for (let end = words.length; end >= wanted.length; end--) {
+    const from = end - wanted.length;
+    if (!wanted.every((word, index) => bare(words[from + index]?.text ?? "") === word)) continue;
+    return { words: transcript.dropped + end, at: words[end - 1]?.at ?? 0 };
+  }
+  return undefined;
 };
 
 /** The last half minute: words that can still change are split off. */
