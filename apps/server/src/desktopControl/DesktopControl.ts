@@ -803,8 +803,8 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       // Real-time revisions never restart; careful revisions restart if active.
       yield* (
         utterance === undefined && revises === true && shell.activeRunId !== null
-          ? sendOnce(threads, firstCommandId, dispatch("restart"), dispatch("auto"))
-          : sendOnce(threads, firstCommandId, dispatch("auto"))
+          ? sendOnce(threads, threadId, firstCommandId, dispatch("restart"), dispatch("auto"))
+          : sendOnce(threads, threadId, firstCommandId, dispatch("auto"))
       ).pipe(Effect.mapError(couldNot("send")));
       const delivery = { messageId, dispatchedAt: yield* Clock.currentTimeMillis };
       yield* snooze(threadId);
