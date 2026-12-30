@@ -86,4 +86,21 @@ describe("environment release checks", () => {
     );
     expect(await findEnvironmentUpdate("1.0.0-preview.20260925.1", signal)).toBeNull();
   });
+
+  it("skips non-nightly/non-preview prerelease tags and GitHub prereleases on stable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url === "https://github.com/pingdotgg/t3code/releases/latest"
+          ? Response.json({ tag_name: "v0.1.20-pr.12345.1" })
+          : Response.json([
+              { tag_name: "v0.1.20-pr.12345.1", prerelease: true },
+              { tag_name: "v0.1.20-rc.1" },
+              { tag_name: "v0.1.20", prerelease: true },
+              { tag_name: "v0.1.19", prerelease: false },
+            ]),
+      ),
+    );
+    expect(await findEnvironmentUpdate("0.1.18", signal)).toBe("0.1.19");
+  });
 });

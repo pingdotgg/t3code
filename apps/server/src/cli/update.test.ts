@@ -108,8 +108,16 @@ it.effect("authenticates each release page until the requested channel is found"
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
       pages.push(`${page}/${url.searchParams.get("per_page")}`);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
+      const releases =
+        page === "1"
+          ? [
+              { tag_name: "v1.2.4-preview.20260101.1", prerelease: true },
+              { tag_name: "v1.2.4-pr.12345.1", prerelease: true },
+              { tag_name: "v1.2.4-rc.1", prerelease: true },
+              { tag_name: "v1.2.4", prerelease: true },
+            ]
+          : [{ tag_name: "v1.2.3", prerelease: false }];
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(releases)));
     });
     const version = yield* resolveNewestVersion("stable").pipe(
       Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
@@ -164,9 +172,17 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       "https://updates.example.com/t3code/nightly-linux-arm64.yml?token=abc",
       "https://updates.example.com/t3code/latest.yml?token=abc",
     ]);
-    // A feed for the wrong track is not trusted to mean the requested one.
+    // A feed for the wrong track or an unrecognized prerelease is not trusted for the requested track.
     assert.include(
       yield* resolve("stable", "win32", "x64", "version: 1.5.0-nightly.20261101.2\n"),
+      "Could not read latest.yml from Example Corp's update mirror.",
+    );
+    assert.include(
+      yield* resolve("stable", "win32", "x64", "version: 1.5.0-pr.12345.1\n"),
+      "Could not read latest.yml from Example Corp's update mirror.",
+    );
+    assert.include(
+      yield* resolve("stable", "win32", "x64", "version: 1.5.0-rc.1\n"),
       "Could not read latest.yml from Example Corp's update mirror.",
     );
     assert.include(yield* resolve("preview", "win32", "x64", ""), "has no preview builds");
@@ -222,7 +238,15 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
         { mode: "auto", allowNightly: false },
         { channel: "stable", requestedVersion: "1.2.0-nightly.20261028.1" },
       );
-      for (const error of [byChannel, byVersion]) {
+      const byPrVersion = yield* runWithPolicy(
+        { mode: "auto", allowNightly: false },
+        { channel: "stable", requestedVersion: "1.2.0-pr.12345.1" },
+      );
+      const byRcVersion = yield* runWithPolicy(
+        { mode: "auto", allowNightly: false },
+        { channel: "stable", requestedVersion: "1.2.0-rc.1" },
+      );
+      for (const error of [byChannel, byVersion, byPrVersion, byRcVersion]) {
         assert.equal(
           error.message,
           "Example Corp manages T3 Code updates. Only stable releases can be installed.",

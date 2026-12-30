@@ -28,6 +28,7 @@ import {
   CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
+  publishedCliReleaseChannelOf,
 } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -209,9 +210,12 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    const trimmedTargetVersion = input.targetVersion.trim();
     const policyRefusal = managedUpdateRefusal(
       policy.document,
-      capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
+      capability === "boot-service" && isExactServiceVersion(trimmedTargetVersion)
+        ? (publishedCliReleaseChannelOf(trimmedTargetVersion) ?? null)
+        : undefined,
     );
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);

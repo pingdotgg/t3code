@@ -85,9 +85,20 @@ export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
   "preview",
 ];
 
+const STABLE_CLI_RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
+const PRERELEASE_CLI_RELEASE_VERSION = /^\d+\.\d+\.\d+-(nightly|preview)\.\d{8}\.\d+$/;
+
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
+}
+
+/** The channel a published CLI release version belongs to, or `undefined` for unrecognized
+ * prerelease versions (such as `-pr.<pr>.<run>`, `-rc.1`, or `-beta.1`) and non-semver strings. */
+export function publishedCliReleaseChannelOf(version: string): CliReleaseChannel | undefined {
+  if (STABLE_CLI_RELEASE_VERSION.test(version)) return "stable";
+  const channel = PRERELEASE_CLI_RELEASE_VERSION.exec(version)?.[1];
+  return channel === "nightly" || channel === "preview" ? channel : undefined;
 }
 
 /** A version for a short line: "0.1.19 nightly" rather than its date and build number. */
@@ -138,7 +149,7 @@ export function acceptsTrackSwitchRelease(
   checked: string,
 ): boolean {
   return (
-    cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
+    publishedCliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
     compareSemverVersions(found, checked) >= 0
   );
 }
@@ -153,15 +164,17 @@ export function newestCliReleaseVersion(
   releases: ReadonlyArray<{
     readonly tag_name: string;
     readonly draft?: boolean | undefined;
+    readonly prerelease?: boolean | undefined;
   }>,
   channel: CliReleaseChannel,
   options?: { readonly includeDrafts?: boolean },
 ): string | undefined {
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
-    const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
-    if (version === undefined) continue;
-    if (cliReleaseChannelOf(version) === channel) return version;
+    if (channel === "stable" && release.prerelease === true) continue;
+    if (!release.tag_name.startsWith("v")) continue;
+    const version = release.tag_name.slice(1);
+    if (publishedCliReleaseChannelOf(version) === channel) return version;
   }
   return undefined;
 }

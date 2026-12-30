@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf, shortReleaseVersion } from "@t3tools/shared/cliRelease";
+import { publishedCliReleaseChannelOf, shortReleaseVersion } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
@@ -84,7 +84,7 @@ export function managedMachineUpdateDenial(
     (policy !== undefined &&
     policy.limits?.updates?.allowNightly === false &&
     targetVersion !== undefined &&
-    cliReleaseChannelOf(targetVersion) !== "stable"
+    publishedCliReleaseChannelOf(targetVersion) !== "stable"
       ? managedNightlyDeniedMessage(policy.organization, resolve)
       : undefined)
   );

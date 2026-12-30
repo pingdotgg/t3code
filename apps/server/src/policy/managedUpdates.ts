@@ -23,7 +23,7 @@ export function managedUpdateMirror(document: ManagedPolicyDocument | undefined)
  */
 export function managedUpdateRefusal(
   document: ManagedPolicyDocument | undefined,
-  targetChannel?: CliReleaseChannel,
+  targetChannel?: CliReleaseChannel | null,
 ): string | undefined {
   const updates = document?.limits?.updates;
   if (document === undefined || updates === undefined) return undefined;

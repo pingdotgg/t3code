@@ -5,6 +5,7 @@ import {
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
+  publishedCliReleaseChannelOf,
   releaseAssetUrl,
   updateFeedFileName,
   type CliReleaseChannel,
@@ -75,6 +76,7 @@ const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.optional(Schema.Boolean),
+    prerelease: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
@@ -217,7 +219,7 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
   const { version } = yield* Schema.decodeEffect(
     fromYaml(Schema.Struct({ version: Schema.String })),
   )(body).pipe(Effect.mapError(() => unreadable));
-  if (!isExactServiceVersion(version) || cliReleaseChannelOf(version) !== channel) {
+  if (!isExactServiceVersion(version) || publishedCliReleaseChannelOf(version) !== channel) {
     return yield* unreadable;
   }
   return version;
@@ -496,7 +498,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
   const refusal = managedUpdateRefusal(
     policy.document,
-    input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),
+    input.requestedVersion === undefined
+      ? channel
+      : isExactServiceVersion(input.requestedVersion)
+        ? (publishedCliReleaseChannelOf(input.requestedVersion) ?? null)
+        : undefined,
   );
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });

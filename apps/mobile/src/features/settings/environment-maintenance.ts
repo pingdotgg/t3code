@@ -24,6 +24,7 @@ export function canMaintainEnvironment(session: AuthSessionState | null, connect
 const Release = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
+  prerelease: Schema.optionalKey(Schema.Boolean),
 });
 const decodeRelease = Schema.decodeUnknownSync(Release);
 const decodeReleases = Schema.decodeUnknownSync(Schema.Array(Release));
