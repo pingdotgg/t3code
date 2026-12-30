@@ -229,6 +229,8 @@ interface ActiveTurn {
   unsent: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
+  /** OpenCode queued `promptId`, so it runs even if its request is cut off. */
+  promptQueued: boolean;
   /** Neither the prompt nor an earlier message of this turn is known to be in history yet. */
   awaitingFirstMessage: boolean;
   /** `ThreadState.starts` when a bare `/goal` began on an idle session. */
@@ -335,7 +337,7 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
-  /** A prompt whose request was cut off. OpenCode can still take it: `queued` once it did after its turn ended. */
+  /** A prompt whose request was cut off before OpenCode queued it. `queued` once it did after its turn ended. */
   abortedSend: { readonly id: string; queued: boolean } | undefined;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
   directory: string;
@@ -2087,6 +2089,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedJobs: undefined,
       unsent: false,
       promptId: undefined,
+      promptQueued: false,
       awaitingFirstMessage: false,
       goalShowStarts: undefined,
       steers: new Map(),
@@ -4683,9 +4686,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* emitSubagent(call);
         }
       }
-      if (event.type === "session.inbox.enqueued" && state.abortedSend?.id === event.data.inboxID) {
-        state.abortedSend.queued = true;
-        if (state.active?.promptId === event.data.inboxID) state.active.unsent = false;
+      if (event.type === "session.inbox.enqueued") {
+        if (state.active?.promptId === event.data.inboxID) {
+          state.active.promptQueued = true;
+          state.active.unsent = false;
+        } else if (state.abortedSend?.id === event.data.inboxID) {
+          state.abortedSend.queued = true;
+        }
       }
       if (
         event.type === "session.inbox.enqueued" &&
@@ -6634,7 +6641,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // A cancelled start aborts the request, which usually never arrives and so starts nothing Stop could end.
         Effect.onInterrupt(() =>
           Effect.sync(() => {
-            if (state.active !== turn || turn.unsent) return;
+            if (state.active !== turn || turn.unsent || turn.promptQueued) return;
             turn.unsent = true;
             state.abortedSend = { id, queued: false };
           }),
