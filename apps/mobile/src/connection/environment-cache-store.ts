@@ -1,8 +1,10 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  decodeStoredServerConfig,
   decodeStoredThreadSnapshot,
   Persistence,
+  StoredServerConfig,
   makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
@@ -13,7 +15,7 @@ import {
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
-import { ServerConfig, ServerProvider, ServerProviders } from "@t3tools/contracts/server";
+import { ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -32,11 +34,6 @@ const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollId
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  config: ServerConfig,
-});
 const StoredVcsRefs = Schema.Struct({
   schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
   environmentId: Schema.String,
@@ -44,20 +41,6 @@ const StoredVcsRefs = Schema.Struct({
   refs: VcsListRefsResult,
 });
 
-// ServerProviders also drops unreadable providers, but validates every readable one a second time.
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    StoredServerConfig.mapFields((fields) => ({
-      ...fields,
-      config: fields.config.mapFields((config) => ({
-        ...config,
-        providers: Schema.Array(
-          Schema.NullOr(ServerProvider).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
-        ),
-      })),
-    })),
-  ),
-);
 const encodeProvider = Schema.encodeEffect(ServerProviders);
 type EncodedProviders = typeof ServerProviders.Encoded;
 const encodeServerConfigEnvelope = Schema.encodeEffect(
@@ -304,16 +287,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         operation: "load-server-config",
         decode: (raw) =>
           serverConfigReuse.load(environmentId, raw, (text) =>
-            decodeStoredServerConfig(text).pipe(
-              Effect.map((stored) =>
-                stored.environmentId === environmentId
-                  ? Option.some({
-                      ...stored.config,
-                      providers: stored.config.providers.filter((provider) => provider !== null),
-                    })
-                  : Option.none(),
-              ),
-            ),
+            decodeStoredServerConfig(text, environmentId),
           ),
         select: (config) => config,
       }),
