@@ -159,8 +159,8 @@ struct TandemCatchUp {
   /// How far its words go, and how far they can no longer change.
   private var heard: TimeInterval = 0
   private var final: TimeInterval = 0
-  /// How far the first of its words went.
-  private var began: TimeInterval?
+  /// The earliest the first of its words can start, and how far they went.
+  private var began: (from: TimeInterval, through: TimeInterval)?
 
   /// `start`: when the audio to hear again was made, if there is any. `again`: what the call had shown
   /// of it.
@@ -176,10 +176,12 @@ struct TandemCatchUp {
     return nil
   }
 
-  mutating func result(through end: TimeInterval, final isFinal: Bool, isSpeech: Bool, given: Given) {
+  mutating func result(
+    from start: TimeInterval, through end: TimeInterval, final isFinal: Bool, isSpeech: Bool, given: Given
+  ) {
     heard = end
     if isFinal { final = end }
-    if isOn, isSpeech, given.replayEnd != nil { began = began ?? end }
+    if isOn, isSpeech, given.replayEnd != nil { began = began ?? (start, end) }
   }
 
   /// `quiet`: how long ago a voice was last heard, which quiet speech is not. `isOpen`: what is shown
@@ -195,9 +197,11 @@ struct TandemCatchUp {
     given: Given, in endpointer: inout RealtimeVoiceEndpointer, at now: TimeInterval
   ) -> RealtimeVoiceEndpointer.Action? {
     var newFrom: TimeInterval?
-    // Words come within a second of audio, so before these nothing was heard in what the call left.
-    if let began, let replayEnd = given.replayEnd, began >= replayEnd + 1 {
-      newFrom = now - (given.all - began)
+    // Words mostly come within a second of audio, so before these nothing was heard in what the call left.
+    if let began, let replayEnd = given.replayEnd,
+      began.from >= replayEnd || began.through >= replayEnd + 1
+    {
+      newFrom = now - (given.all - began.through)
     }
     stop()
     return endpointer.heardAgain(at: now, newFrom: newFrom)

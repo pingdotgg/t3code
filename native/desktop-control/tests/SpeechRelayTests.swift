@@ -75,17 +75,25 @@ func checkSpeechRelay() async throws {
 
   let lock = NSLock()
   var texts: [Int: String] = [:]
+  /// How much audio there was when it first had a word.
+  var firstAt: [Int: Int] = [:]
+  /// The earliest its words were said to start.
+  var starts: [Int: Int] = [:]
   var failures: [Error] = []
+  var fed = 0
   func relay(firstWaitsForSound: Bool = true) -> SpeechRelay {
     SpeechRelay(
       transcriber, firstWaitsForSound: firstWaitsForSound,
-      onWords: { result, part in
+      onWords: { result, start, part in
+        let from = Int(start.convertScale(16_000, method: .default).value)
+        lock.withLock { starts[part] = min(starts[part] ?? from, from) }
+        let isWord = result.text.characters.contains(where: \.isLetter)
+        lock.withLock { if isWord, firstAt[part] == nil { firstAt[part] = fed } }
         if result.isFinal { lock.withLock { texts[part, default: ""] += String(result.text.characters) } }
       },
       onFailure: { error in lock.withLock { failures.append(error) } })
   }
   let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
-  var fed = 0
   func hear(_ samples: [Int16], by relay: SpeechRelay, paced: Bool = true) async throws {
     for from in stride(from: 0, to: samples.count, by: 640) {
       let piece = samples[from..<min(from + 640, samples.count)]
@@ -131,6 +139,7 @@ func checkSpeechRelay() async throws {
   // Twice at once, with no audio in between.
   _ = two.handOver()
   let newest = two.handOver()
+  let paused = fed
   try await hear(quiet(200) + second + quiet(200), by: two)
   _ = two.handOver()
   two.close()
@@ -139,6 +148,10 @@ func checkSpeechRelay() async throws {
   check(
     said(0) == "open the spreadsheet." && said(newest) == "then email sam about the order.",
     "a sentence right after a pause is heard whole when another recognizer takes over: \(texts)")
+
+  check(
+    starts[0].map { !OtherAccountAudio().holds(Int64($0)) } == true && (starts[newest] ?? 0) >= paused + 200 * 16,
+    "words start no sooner than the sound that opened their recognizer: \(starts), \(paused)")
 
   // Such faint hiss alone is "Yeah." to a new recognizer.
   let hiss = (0..<(3_000 * 16)).map { _ in Int16.random(in: -5...5) }
@@ -155,6 +168,20 @@ func checkSpeechRelay() async throws {
   try await hear(hiss, by: pausing)
   pausing.close()
   check(await ends(pausing) && said(hisses).isEmpty, "nor is one after a pause: \(said(hisses))")
+
+  var waits: [Double] = []
+  for text in ["Stop.", "Find the last invoice."] {
+    let late = relay(), sentence = try say(text)
+    fed = 0
+    firstAt = [:]
+    try await hear(Array(hiss.prefix(1_500 * 16)), by: late)
+    let begins = fed + (sentence.firstIndex { abs(Int($0)) > 300 } ?? 0)
+    try await hear(sentence + quiet(1_500), by: late)
+    waits.append(Double(lock.withLock { firstAt[0] ?? .max } - begins) / 16_000)
+    late.close()
+    _ = await ends(late)
+  }
+  check(waits.allSatisfy { $0 < 1.2 }, "the first word after a silence shows about as soon as any: \(waits)")
 
   check(failures.isEmpty, "the recognizers go on: \(failures)")
   // Audio from before what it has heard is an error to Apple's.

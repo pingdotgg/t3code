@@ -2407,17 +2407,17 @@ final class Listener {
         guard let self else { return }
         let speech = SpeechRelay(
           makeTranscriber, firstWaitsForSound: waitsForSound,
-          onWords: { [weak self] result, part in
+          onWords: { [weak self] result, start, part in
             guard let self, self.isActive(currentSession) else { return }
             let text = String(result.text.characters)
             onText(
               .init(
                 text: text, final: result.isFinal,
-                otherAccount: self.isOthers(result.range.start)), part)
+                otherAccount: self.isOthers(start)), part)
             DispatchQueue.main.async {
               guard self.isActive(currentSession) else { return }
               self.catchUp.result(
-                through: result.range.end.seconds, final: result.isFinal,
+                from: start.seconds, through: result.range.end.seconds, final: result.isFinal,
                 isSpeech: isMeaningfulUtterance(text), given: self.given)
             }
           },

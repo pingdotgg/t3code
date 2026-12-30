@@ -226,12 +226,26 @@ func checkTandemCall() {
   check(after?.voiceStart == 10.8 && after?.voiceEnd == 11, "those words are as old as they are")
   check(after?.otherAccount == true, "and another account's if they were said before it changed")
 
+  /// The first words end 0.8 s past what the call left, which was up to 4.
+  func areNew(from start: TimeInterval) -> Bool {
+    var endpointer = RealtimeVoiceEndpointer(nextId: { "new" }), catchUp = TandemCatchUp()
+    _ = catchUp.begin(
+      from: 1, again: .init(id: "c:1", text: "archive that", settled: 2, final: false), listening: true, in: &endpointer, at: 10)
+    endpointer.heard("What", final: false, at: 11)
+    catchUp.result(from: start, through: 4.8, final: false, isSpeech: true, given: (5, 4))
+    guard case .send(let one)? = catchUp.end(given: (5, 4), in: &endpointer, at: 11) else { return false }
+    return one.id == "c:1" && one.text == "archive that" && endpointer.shown == "What"
+  }
+  check(
+    areNew(from: 4) && !areNew(from: 3.9),
+    "words that start right after what the call left don't replace what it had shown")
+
   func isDone(
     given: TimeInterval, heard: TimeInterval, final: TimeInterval, quiet: TimeInterval, isOpen: Bool
   ) -> Bool {
     var catchUp = TandemCatchUp()
-    catchUp.result(through: final, final: true, isSpeech: true, given: (given, 4))
-    catchUp.result(through: heard, final: false, isSpeech: true, given: (given, 4))
+    catchUp.result(from: 0, through: final, final: true, isSpeech: true, given: (given, 4))
+    catchUp.result(from: 0, through: heard, final: false, isSpeech: true, given: (given, 4))
     return catchUp.isDone(given: (given, 4), quiet: quiet, isOpen: isOpen)
   }
   check(
@@ -370,7 +384,7 @@ func checkTandemDrops() {
         }
         endpointer.heard(heard.joined(separator: " "), final: isFinal, at: clock)
         catchUp.result(
-          through: seconds(end), final: isFinal, isSpeech: !heard.isEmpty, given: given())
+          from: 0, through: seconds(end), final: isFinal, isSpeech: !heard.isEmpty, given: given())
         if isFinal { heardMs = heardMs.map { _ in 0 } }
       }
       func perform(_ action: RealtimeVoiceEndpointer.Action?) {

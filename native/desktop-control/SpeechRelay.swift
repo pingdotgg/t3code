@@ -20,8 +20,9 @@ final class SpeechRelay {
 
   private let transcriber: () -> SpeechTranscriber
   private let firstWaitsForSound: Bool
-  /// The words, and which of the recognizers they are from. Off the main thread.
-  private let onWords: (SpeechTranscriber.Result, Int) -> Void
+  /// The words, the earliest they can start in the audio, and which of the recognizers they are from. Off the
+  /// main thread.
+  private let onWords: (SpeechTranscriber.Result, CMTime, Int) -> Void
   private let onFailure: (Error) -> Void
   private let lock = NSLock()
   /// Nil until there is audio for it: without any, Apple's never ends.
@@ -35,7 +36,7 @@ final class SpeechRelay {
   init(
     _ transcriber: @escaping () -> SpeechTranscriber,
     firstWaitsForSound: Bool,
-    onWords: @escaping (SpeechTranscriber.Result, Int) -> Void,
+    onWords: @escaping (SpeechTranscriber.Result, CMTime, Int) -> Void,
     onFailure: @escaping (Error) -> Void
   ) {
     self.transcriber = transcriber
@@ -55,10 +56,11 @@ final class SpeechRelay {
       if part > 0 || firstWaitsForSound, !hasSound(audio.buffer) { return keep(audio) }
       let hears = Runner(transcriber())
       runner = hears
+      if let still = stillness(before: silence) { hears.input.yield(still) }
       for one in silence { hears.input.yield(one) }
-      silence = []
       hears.input.yield(audio)
-      read(hears, part)
+      read(hears, part, from: audio.bufferStartTime ?? .zero)
+      silence = []
     }
   }
 
@@ -96,11 +98,15 @@ final class SpeechRelay {
     await reading?.value
   }
 
-  private func read(_ runner: Runner, _ part: Int) {
+  /// `begin`: where the sound is that it was started for. No word is from before that, but Apple's
+  /// says they start with all it was given, even the stillness.
+  private func read(_ runner: Runner, _ part: Int, from begin: CMTime) {
     reading = Task { [onWords, onFailure] in
       do {
         try await runner.analyzer.start(inputSequence: runner.audio)
-        for try await result in runner.transcriber.results { onWords(result, part) }
+        for try await result in runner.transcriber.results {
+          onWords(result, max(result.range.start, begin), part)
+        }
       } catch is CancellationError {
       } catch {
         // One that was relieved ends no listening.
@@ -114,6 +120,23 @@ final class SpeechRelay {
     silence.append(audio)
     while silence.dropFirst().reduce(0, { $0 + seconds(of: $1.buffer) }) >= 0.5 { silence.removeFirst() }
   }
+}
+
+/// Apple's recognizer gives words once a second, counted from its own start. After half a second of
+/// silence the first time comes too early for a word, so stillness makes it 1.2 s: longer real silence
+/// would be heard as "Yeah.".
+private func stillness(before silence: [AnalyzerInput]) -> AnalyzerInput? {
+  guard let first = silence.first, let start = first.bufferStartTime else { return nil }
+  let format = first.buffer.format
+  let missing = 1.2 - silence.reduce(0) { $0 + seconds(of: $1.buffer) }
+  let count = AVAudioFrameCount(max(0, missing) * format.sampleRate)
+  guard count > 0, let still = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { return nil }
+  still.frameLength = count
+  for one in UnsafeMutableAudioBufferListPointer(still.mutableAudioBufferList) {
+    if let data = one.mData { memset(data, 0, Int(one.mDataByteSize)) }
+  }
+  let length = CMTime(value: Int64(count), timescale: CMTimeScale(format.sampleRate))
+  return AnalyzerInput(buffer: still, bufferStartTime: start - length)
 }
 
 /// Whether there is more in it than the hiss of a silent room, 64 dB below full. Speech 40 dB quieter
