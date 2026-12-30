@@ -168,6 +168,7 @@ function ColumnScreen(props: {
             />
             <ColumnContent
               primary={sidebar}
+              main={props.primary}
               column={props.primary ? "primary" : undefined}
               insetHorizontally={
                 (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
@@ -590,6 +591,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
           ) : (
             <V5CardStackView
               {...props}
+              workspaceRoot
               onRootVisibilityChange={setPrimaryVisible}
               onNativePopChange={followNativeCardPop}
               descriptors={slotDescriptors}

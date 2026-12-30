@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use, useLayoutEffect } from "react";
+import { use, useLayoutEffect, useState } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -11,7 +11,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useScreenOptionsWriter } from "../../native/StackHeader";
-import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import {
+  readMainColumnTop,
+  useDeviceType,
+  useNativeColumnLayoutMetrics,
+} from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 /**
@@ -59,6 +63,14 @@ export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
   return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
+}
+
+/** `useContentTopInset` for content that must not move as its screen opens. */
+export function useSteadyContentTopInset(): number {
+  const inset = useContentTopInset();
+  const measured = useNativeColumnLayoutMetrics() !== null;
+  const [expected] = useState(readMainColumnTop);
+  return Platform.OS === "ios" && !measured ? Math.max(inset, expected) : inset;
 }
 
 /** The content's bottom safe area on iOS, which a list with manual insets must add itself. */

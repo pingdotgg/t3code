@@ -1,3 +1,7 @@
+import {
+  createDraftSizeMemory,
+  draftLineCount,
+} from "@t3tools/client-runtime/composer-editor/restored-draft-size";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -189,7 +193,7 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
-import { nextComposerTextSize } from "./composerTextSize.logic.ts";
+import { type ComposerTextSize, nextComposerTextSize } from "./composerTextSize.logic.ts";
 import {
   ComposerCommandMenu,
   type ComposerMenuEdit,
@@ -229,6 +233,19 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
+const textSizes = createDraftSizeMemory<ComposerTextSize>();
+
+/**
+ * The native editor reports its size after the first frames, so a restored draft opens at the size
+ * it last had, or at its line breaks. The report then corrects what those miss.
+ */
+function initialTextSize(sizeKey: string, draft: string): ComposerTextSize {
+  const remembered = draft === "" ? undefined : textSizes.get(sizeKey);
+  if (remembered !== undefined) return remembered;
+  const lines = draftLineCount(draft, Math.ceil(MAX_INPUT_HEIGHT / LINE_HEIGHT));
+  return { height: lines * LINE_HEIGHT, expanded: lines > 1, inlineWidth: 0 };
+}
+
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 
 type Selection = { readonly start: number; readonly end: number };
@@ -751,11 +768,9 @@ export const Composer = memo(function Composer(props: {
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
-  const [textSize, setTextSize] = useState({
-    height: LINE_HEIGHT,
-    expanded: false,
-    inlineWidth: 0,
-  });
+  // Lines wrap differently after a rotation.
+  const textSizeKey = `${sides.contentWidth}:${draftKey}`;
+  const [textSize, setTextSize] = useState(() => initialTextSize(textSizeKey, draft));
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
@@ -2216,7 +2231,7 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  setTextSize((size) =>
+                  const measure = (size: ComposerTextSize) =>
                     nextComposerTextSize(
                       size,
                       { width, height, viewWidth },
@@ -2225,8 +2240,9 @@ export const Composer = memo(function Composer(props: {
                         lineHeight: LINE_HEIGHT,
                         minMeasurableWidth: MIN_MEASURABLE_WIDTH,
                       },
-                    ),
-                  );
+                    );
+                  textSizes.remember(textSizeKey, measure(textSize));
+                  setTextSize(measure);
                 }}
                 layout={EDITOR_FILL_LAYOUT}
               />

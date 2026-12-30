@@ -150,7 +150,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarOverlap, useSteadyContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -1241,6 +1241,7 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  const composerInFlow = questionInFlow || props.draftMode !== undefined;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
@@ -1326,7 +1327,11 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  const draftHeaderInset = useSteadyContentTopInset();
+  const draftViewportHeight = screenAreaHeight - draftHeaderInset - liveKeyboardHeight;
+  // A draft's popovers need a host that reaches above the composer to receive gestures. The host
+  // pads itself by this much and an equal negative margin keeps it out of the draft's space.
+  const popoverRoomAbove = props.draftMode ? screenAreaHeight : 0;
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1907,11 +1912,9 @@ function ThreadDetailBody(
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
-        )
+        <View className="flex-1">
+          {props.draftMode.content(draftHeaderInset, liveKeyboardHeight + 24, draftViewportHeight)}
+        </View>
       ) : showContent ? (
         <View
           style={{ flex: 1 }}
@@ -1975,8 +1978,9 @@ function ThreadDetailBody(
           enabled={keyboardStickyEnabled}
           pointerEvents="box-none"
           style={
-            questionInFlow
+            composerInFlow
               ? {
+                  marginTop: -popoverRoomAbove,
                   marginLeft: controlInsets.left,
                   marginRight: controlInsets.right,
                   marginBottom: controlInsets.bottom,
@@ -1988,7 +1992,8 @@ function ThreadDetailBody(
           <ComposerPopoverHost
             hidden={composerSlotHidden}
             popoverHeight={composerPopoverHeight}
-            inFlow={questionInFlow}
+            inFlow={composerInFlow}
+            roomAbove={popoverRoomAbove}
           >
             {/* The fixed sticky host gives this bottom-anchored child a stable
               coordinate space. Its top and height can then animate together
@@ -1996,7 +2001,7 @@ function ThreadDetailBody(
             <Animated.View
               pointerEvents="box-none"
               style={
-                questionInFlow
+                composerInFlow
                   ? (columnComposerWidthStyle ?? (isSplitLayout ? composerWidthStyle : undefined))
                   : columnComposerWidthStyle
                     ? [

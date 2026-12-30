@@ -7,6 +7,7 @@ type ComposerPopoverHostValue = {
   readonly hostRef: RefObject<ViewInstance | null>;
   readonly setContent: (content: ReactNode) => void;
   readonly layoutVersion: number;
+  readonly roomAbove: number;
   readonly popoverHeight: SharedValue<number>;
 };
 
@@ -20,13 +21,23 @@ export function useComposerPopoverHost() {
 export function ComposerPopoverHost(props: {
   readonly hidden: boolean;
   readonly inFlow?: boolean;
+  /** How far an in-flow host reaches above its children, for popovers to receive gestures there. */
+  readonly roomAbove?: number;
   readonly popoverHeight: SharedValue<number>;
   readonly children: ReactNode;
 }) {
   const hostRef = useRef<ViewInstance>(null);
   const [content, setContent] = useState<ReactNode>(null);
+  const roomAbove = props.roomAbove ?? 0;
   const [layoutVersion, setLayoutVersion] = useState(0);
-  const value = { hostRef, setContent, layoutVersion, popoverHeight: props.popoverHeight };
+  // Anchors measure themselves again when `layoutVersion` or `roomAbove` changes.
+  const value = {
+    hostRef,
+    setContent,
+    layoutVersion,
+    roomAbove,
+    popoverHeight: props.popoverHeight,
+  };
 
   return (
     <ComposerPopoverHostContext.Provider value={value}>
@@ -35,7 +46,13 @@ export function ComposerPopoverHost(props: {
         collapsable={false}
         pointerEvents="box-none"
         className={props.inFlow ? undefined : "absolute inset-0"}
-        onLayout={props.hidden ? undefined : () => setLayoutVersion((version) => version + 1)}
+        style={props.inFlow ? { paddingTop: roomAbove } : undefined}
+        // An in-flow host grows with the composer, which keeps its place in it.
+        onLayout={
+          props.hidden || props.inFlow
+            ? undefined
+            : () => setLayoutVersion((version) => version + 1)
+        }
       >
         {props.children}
         {props.hidden ? null : content}

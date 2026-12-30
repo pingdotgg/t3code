@@ -2,7 +2,7 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { use, useState, type ReactNode } from "react";
 import { View, type ColorValue } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { NativeColumnLayoutMetricsContext } from "./native-layout-metrics";
+import { NativeColumnLayoutMetricsContext, rememberMainColumnTop } from "./native-layout-metrics";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
 import {
@@ -17,6 +17,8 @@ export function NativeColumnContent(props: {
   readonly backgroundColor?: ColorValue;
   /** Shares this column's metrics across workspace tabs; see `WorkspaceColumnMetricsContext`. */
   readonly column?: string;
+  /** The workspace's first column, or the root of its single stack. */
+  readonly main?: boolean;
 }) {
   const tabActivity = use(NativeWorkspaceTabActivityContext);
   const shared = use(WorkspaceColumnMetricsContext);
@@ -25,6 +27,7 @@ export function NativeColumnContent(props: {
     // A hidden tab's insets lack the bars UIKit lays out only for the selected tab.
     if (tabActivity && !tabActivity.isActive()) return;
     setMeasured(next);
+    if (props.main) rememberMainColumnTop(next.safeArea.top);
     if (props.column !== undefined) shared?.publish(props.column, next);
   };
   const metrics =
