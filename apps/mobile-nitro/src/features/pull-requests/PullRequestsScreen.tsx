@@ -170,7 +170,7 @@ const renderers: ListRenderers<Rows> = {
   pullRequest: ({ item }) => (
     <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
-  notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
+  notice: ({ item }) => <ForgeListNotice message={item.data.message} numberOfLines={0} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),

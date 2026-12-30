@@ -344,7 +344,11 @@ export const FORGE_LIST_SKELETON_ROWS = Array.from({ length: 8 }, (_, index) => 
 }));
 
 /** A failure above the rows: an environment or tracker whose items are missing from the list. */
-export function ForgeListNotice(props: { readonly message: string }) {
+export function ForgeListNotice(props: {
+  readonly message: string;
+  /** Defaults to 3; 0 shows the whole message. */
+  readonly numberOfLines?: number;
+}) {
   const theme = useTheme();
   return (
     <View
@@ -358,7 +362,12 @@ export function ForgeListNotice(props: { readonly message: string }) {
       }}
     >
       <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
-      <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
+      <Text
+        fontSize={13}
+        color={theme.muted}
+        numberOfLines={props.numberOfLines ?? 3}
+        layout={{ flex: 1 }}
+      >
         {props.message}
       </Text>
     </View>
