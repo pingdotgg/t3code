@@ -608,6 +608,13 @@ class ComposerEditText(context: Context) : EditText(context) {
     applying = prevApplying
   }
 
+  // One line sits level with the row's buttons; in a taller editor text starts at the top, as on iOS.
+  override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+    super.onSizeChanged(width, height, oldWidth, oldHeight)
+    val oneLine = height - paddingTop - paddingBottom < lineHeight * 1.5
+    gravity = (if (oneLine) Gravity.CENTER_VERTICAL else Gravity.TOP) or Gravity.START
+  }
+
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
     super.onSelectionChanged(selStart, selEnd)
     if (applying) return

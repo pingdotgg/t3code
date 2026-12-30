@@ -653,6 +653,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [replacedSuggestion, setReplacedSuggestion] = useState<{
     text: string;
     height: number;
+    rowWidth: number;
   } | null>(null);
   const offeredPromptSuggestion =
     draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
@@ -681,9 +682,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
-    draftMessage.length > 0 &&
-      replacedSuggestion &&
-      replacedSuggestion.text === props.promptSuggestion
+    // Kept through a clear too: the editor reports the offer's own height only frames later.
+    replacedSuggestion &&
+      replacedSuggestion.text === props.promptSuggestion &&
+      replacedSuggestion.rowWidth === compactRowWidth
       ? replacedSuggestion.height
       : 0,
   );
@@ -1211,7 +1213,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (draftMessage.length === 0) {
                       setReplacedSuggestion(
                         offeredPromptSuggestion !== null && compactEditor.isExpanded
-                          ? { text: offeredPromptSuggestion, height: compactEditor.contentHeight }
+                          ? {
+                              text: offeredPromptSuggestion,
+                              height: compactEditor.contentHeight,
+                              rowWidth: compactRowWidth,
+                            }
                           : null,
                       );
                     }

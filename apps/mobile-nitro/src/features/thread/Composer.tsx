@@ -1663,6 +1663,7 @@ export const Composer = memo(function Composer(props: {
     height: number;
     expanded: boolean;
   } | null>(null);
+  const editorWidth = useRef(0);
   // Native won't report the same draft size again when the suggestion goes away.
   const suggestion = suggestionSize?.text === promptSuggestion ? suggestionSize : null;
   const expandedForSuggestion = suggestion?.expanded === true;
@@ -2228,6 +2229,11 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
+                  // A rotation or resize rewraps the offer, so its height no longer fits the draft.
+                  if (draftRef.current !== "" && Math.abs(viewWidth - editorWidth.current) > 1) {
+                    setSuggestionSize(null);
+                  }
+                  editorWidth.current = viewWidth;
                   setTextSize((size) =>
                     nextComposerTextSize(
                       size,
