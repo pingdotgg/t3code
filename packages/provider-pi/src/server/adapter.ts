@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
@@ -58,7 +59,10 @@ import {
   promptSuggestionSource,
   PROMPT_SUGGESTION_INSTRUCTION,
 } from "@t3tools/provider-core/server/promptSuggestion";
-import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "@t3tools/provider-core/server/attachmentPrompt";
 import {
   extractStreamedToolField,
   mcpToolPresentation,
@@ -528,6 +532,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ...options.environment,
               ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
               T3CODE_THREAD_ID: input.threadId,
+              [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
             },
             mcpSession,
             extensionPath,
@@ -4245,16 +4250,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           resolveExtractedTextPath: host.resolveExtractedTextPath,
         });
         for (const attachment of attachments) {
+          if (!isProviderNativeImageAttachment(attachment)) continue;
           const path = host.resolveAttachmentPath(attachment);
           if (path === null) continue;
-          if (attachment.mimeType.startsWith("image/")) {
-            const bytes = yield* fileSystem.readFile(path);
-            images.push({
-              type: "image",
-              data: Buffer.from(bytes).toString("base64"),
-              mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
-            });
-          }
+          const bytes = yield* fileSystem.readFile(path);
+          images.push({
+            type: "image",
+            data: Buffer.from(bytes).toString("base64"),
+            mimeType: imageMimeTypeFromBytes(bytes) ?? attachment.mimeType,
+          });
         }
         return { message, images };
       });
