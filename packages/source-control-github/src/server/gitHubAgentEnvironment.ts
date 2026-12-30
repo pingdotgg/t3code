@@ -114,8 +114,8 @@ export const make = Effect.gen(function* () {
     const current = now?.enabled === false ? [] : hostAccountsFor(now, repository);
     if (current.join() !== chosen.join()) return NONE;
     // gh is asked for the chosen logins in order, so it has none before the one it stopped at.
-    // An unlabelled token (older gh whose active-login check stalled) proves nothing about any login.
-    let stopped = answer !== null && "token" in answer && asked === undefined;
+    // An unresolved active login on older gh without --user proves nothing about any chosen login.
+    let stopped = answer !== null && "token" in answer && answer.accountUnresolved === true;
     for (const account of chosen) {
       const label = `${locator.host}/${account}`;
       stopped ||= account === asked;

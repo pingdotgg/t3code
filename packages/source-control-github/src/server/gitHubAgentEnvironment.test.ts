@@ -205,15 +205,24 @@ describe("GitHubAgentEnvironment", () => {
       marks = "";
       expect(yield* token).toBe("me-login-token");
 
-      // An unlabelled token from older gh keeps the remembered login instead of clearing it.
+      // An unresolved active-login lookup on older gh keeps the remembered login,
+      // while an unlabelled fallback after confirmed sign-out still clears it.
       remotes = remote("me/web");
+      gh = Effect.succeed({
+        host,
+        fingerprint: "fp",
+        source: "gh",
+        accountUnresolved: true,
+        token: Redacted.make("active-token"),
+      });
+      expect(yield* token).toBe("me-login-token");
       gh = Effect.succeed({
         host,
         fingerprint: "fp",
         source: "gh",
         token: Redacted.make("active-token"),
       });
-      expect(yield* token).toBe("me-login-token");
+      expect(yield* token).toBeUndefined();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

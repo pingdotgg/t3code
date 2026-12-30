@@ -46,6 +46,8 @@ export interface GitHubCredential {
   readonly source: GitHubCredentialSource;
   /** The gh login the token belongs to, when gh named it. */
   readonly account?: string;
+  /** True when an older gh without --user returned a token whose active login could not be read. */
+  readonly accountUnresolved?: boolean;
   readonly fingerprint: string;
   /** An owner or repository rule in Settings picked this login, not the host's own choice. */
   readonly ruled?: boolean;
@@ -367,8 +369,11 @@ export const make = Effect.gen(function* () {
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, ...accounts] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    let selected: { readonly token: string; readonly account: string | undefined } | null =
-      fromEnv === null ? null : { token: fromEnv, account: undefined };
+    let selected: {
+      readonly token: string;
+      readonly account: string | undefined;
+      readonly accountUnresolved?: true;
+    } | null = fromEnv === null ? null : { token: fromEnv, account: undefined };
     for (const choice of accounts) {
       if (selected !== null) break;
       selected = yield* fromGh(host, choice).pipe(
@@ -376,16 +381,26 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({
           GitHubNotSignedInError: () => Effect.succeed(null),
           // Older versions of gh can read the active login but cannot select one with --user.
-          GitHubCliOutdatedError: () => fromActive(host, choice),
+          GitHubCliOutdatedError: () =>
+            fromActive(host, choice).pipe(
+              Effect.map((active) => ({
+                ...active,
+                ...(active.account === undefined ? { accountUnresolved: true as const } : {}),
+              })),
+            ),
         }),
       );
     }
-    const { token, account } = selected ?? (yield* fromActive(host));
+    const resolved = selected ?? (yield* fromActive(host));
+    const { token, account } = resolved;
     return {
       host,
       token: Redacted.make(token),
       source: fromEnv !== null ? "env" : "gh",
       ...(account === undefined ? {} : { account }),
+      ...("accountUnresolved" in resolved && resolved.accountUnresolved
+        ? { accountUnresolved: true }
+        : {}),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
   });
