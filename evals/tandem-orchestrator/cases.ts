@@ -20,6 +20,8 @@ export interface Case {
   readonly thread?: ReadonlyArray<ThreadLine>;
   /** What had been heard as the user pressed Stop, of utterances that went on after it. */
   readonly cut?: ReadonlyArray<{ readonly before: string }>;
+  /** What the model told them a moment ago. */
+  readonly replied?: string;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -424,6 +426,21 @@ export const CASES: ReadonlyArray<Case> = [
     pass: ({ actions, slip }) =>
       (typeof slip?.action === "string" && /priya/i.test(slip.target ?? "")) ||
       actions.some((action) => action.kind === "start" && /priya/i.test(action.goal)),
+  },
+  {
+    id: "answer-is-not-given-twice",
+    experience: "Tandem answered half a question, and said the same again once the rest was heard.",
+    settled: "how many bubbles are at",
+    tentative: "work right now",
+    replied: "Nothing is at work right now.",
+    pass: (answer) => !has(answer, "reply"),
+  },
+  {
+    id: "new-question-after-an-answer-is-answered",
+    experience: "A second question got no answer because the first one had just been answered.",
+    settled: "how many bubbles are at work right now and what is seventeen times three",
+    replied: "Nothing is at work right now.",
+    pass: (answer) => has(answer, "reply") || has(answer, "start"),
   },
   {
     id: "unsure-send-is-asked-first",

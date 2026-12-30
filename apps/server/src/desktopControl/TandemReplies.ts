@@ -3,6 +3,7 @@
  * words, and a bubble can begin to speak while it thinks.
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
@@ -32,6 +33,9 @@ export const make = Effect.gen(function* () {
   const answered = yield* Ref.make<{ readonly words: number; readonly news: number } | undefined>(
     undefined,
   );
+  const last = yield* Ref.make<{ readonly text: string; readonly at: number } | undefined>(
+    undefined,
+  );
 
   return {
     /** The model gets news, which it may have something to say about. */
@@ -44,13 +48,21 @@ export const make = Effect.gen(function* () {
     /** The model hears of all that was said, with the next news or as a line of the talk. */
     reported: Effect.flatMap(Ref.get(spoken), ({ count }) => Ref.set(known, count)),
     knows: Effect.all({ news: Ref.get(news), said: Ref.get(known) }),
+    /** What the model replied last, if that was after `since`. */
+    lastSince: (since: number) =>
+      Effect.map(Ref.get(last), (one) =>
+        one !== undefined && one.at > since ? one.text : undefined,
+      ),
     /** Whether to say a reply that read `words` words, or else what was being said instead. */
-    judge: Effect.fnUntraced(function* (words: number, knew: Knows) {
-      const last = yield* Ref.get(answered);
-      if (last !== undefined && words <= last.words && knew.news <= last.news) return "repeats";
+    judge: Effect.fnUntraced(function* (text: string, words: number, knew: Knows) {
+      const before = yield* Ref.get(answered);
+      if (before !== undefined && words <= before.words && knew.news <= before.news) {
+        return "repeats";
+      }
       const other = yield* Ref.get(spoken);
       if (other.count > knew.said) return other;
       yield* Ref.set(answered, { words, news: knew.news });
+      yield* Ref.set(last, { text, at: yield* Clock.currentTimeMillis });
       return "says";
     }),
   };
