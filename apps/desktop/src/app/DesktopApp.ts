@@ -492,6 +492,7 @@ const scopedProgram = Effect.scoped(
     yield* Effect.annotateLogsScoped({ scope: "desktop", runId });
     yield* Effect.annotateCurrentSpan({ scope: "desktop", runId });
 
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
@@ -507,6 +508,9 @@ const scopedProgram = Effect.scoped(
     );
 
     yield* startup;
+    // Hand POSIX signals to coordinated shutdown only once shutdown.awaitRequest can observe it;
+    // before this point, makeRunMain interrupts startup so a blocked boot cannot hang on SIGTERM.
+    yield* lifecycle.takeOverSignals;
     yield* shutdown.awaitRequest;
   }),
 );

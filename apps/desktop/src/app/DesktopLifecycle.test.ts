@@ -400,6 +400,7 @@ describe("DesktopLifecycle", () => {
             Effect.gen(function* () {
               const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
               yield* lifecycle.register(Effect.succeed(false));
+              yield* lifecycle.takeOverSignals;
 
               const sigintBefore = process.rawListeners("SIGINT");
               const sigtermBefore = process.rawListeners("SIGTERM");
@@ -438,42 +439,60 @@ describe("DesktopLifecycle", () => {
       }),
   );
 
-  it.effect("interrupts the main fiber on pre-registration signals and hands off on POSIX", () =>
+  it.effect("interrupts the main fiber on startup signals and hands off on POSIX", () =>
     Effect.gen(function* () {
       const initialSigintCount = process.listenerCount("SIGINT");
       const initialSigtermCount = process.listenerCount("SIGTERM");
 
-      // Pre-registration signal interrupts the fiber and runs scope finalizers.
-      const preRegStarted = yield* Deferred.make<void>();
-      const preRegFinalized = yield* Deferred.make<void>();
-      const preRegExit = yield* Deferred.make<number>();
-      const preRegMain = DesktopLifecycle.makeRunMain({
+      // Signal during startup (even after lifecycle.register and Electron ready, before
+      // takeOverSignals) interrupts the fiber and runs scope finalizers instead of hanging.
+      const startupBlocked = yield* Deferred.make<void>();
+      const startupFinalized = yield* Deferred.make<void>();
+      const startupExit = yield* Deferred.make<number>();
+      const startupMain = DesktopLifecycle.makeRunMain({
         exit: (code) => {
-          Deferred.doneUnsafe(preRegExit, Exit.succeed(code));
+          Deferred.doneUnsafe(startupExit, Exit.succeed(code));
         },
       });
-      preRegMain.runMain(
+      const startupLayer = DesktopLifecycle.layer(startupMain.takeOverSignals).pipe(
+        Layer.provideMerge(layerElectronApp(new Map())),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+      startupMain.runMain(
         Effect.scoped(
           Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
             yield* Effect.addFinalizer(() =>
-              Deferred.succeed(preRegFinalized, undefined).pipe(Effect.asVoid),
+              Deferred.succeed(startupFinalized, undefined).pipe(Effect.asVoid),
             );
-            yield* Deferred.succeed(preRegStarted, undefined);
+            yield* lifecycle.register(Effect.succeed(false));
+            yield* Deferred.succeed(startupBlocked, undefined);
             return yield* Effect.never;
           }),
-        ),
+        ).pipe(Effect.provide(startupLayer)),
       );
-      yield* Deferred.await(preRegStarted);
+      yield* Deferred.await(startupBlocked);
       assert.equal(process.listenerCount("SIGINT"), initialSigintCount + 1);
       assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount + 1);
       process.listeners("SIGTERM").at(-1)?.("SIGTERM");
-      yield* Deferred.await(preRegFinalized);
-      assert.equal(yield* Deferred.await(preRegExit), 130);
+      yield* Deferred.await(startupFinalized);
+      assert.equal(yield* Deferred.await(startupExit), 130);
       assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
       assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
 
-      // On POSIX, DesktopLifecycle takes over SIGINT/SIGTERM while keeping the runner's
-      // listeners installed through backend-stop finalizers after lifecycle.register closes.
+      // On POSIX, DesktopLifecycle takes over SIGINT/SIGTERM once startup finishes while
+      // keeping the runner's listeners installed through backend-stop finalizers.
       const posixMain = DesktopLifecycle.makeRunMain({
         exit: (code) => {
           throw new Error(`unexpected process exit ${code}`);
@@ -538,6 +557,7 @@ describe("DesktopLifecycle", () => {
               ),
             );
             yield* lifecycle.register(Effect.succeed(false));
+            yield* lifecycle.takeOverSignals;
             yield* Deferred.succeed(posixRegistered, undefined);
             yield* shutdown.awaitRequest;
           }),
@@ -620,6 +640,7 @@ describe("DesktopLifecycle", () => {
               ),
             );
             yield* lifecycle.register(Effect.succeed(false));
+            yield* lifecycle.takeOverSignals;
             yield* Deferred.succeed(registered, undefined);
             yield* shutdown.awaitRequest;
           }),
@@ -699,6 +720,7 @@ describe("DesktopLifecycle", () => {
               ),
             );
             yield* lifecycle.register(Effect.succeed(false));
+            yield* lifecycle.takeOverSignals;
             yield* Deferred.succeed(winRegistered, undefined);
             yield* shutdown.awaitRequest;
           }),

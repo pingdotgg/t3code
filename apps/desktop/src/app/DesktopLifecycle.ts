@@ -65,6 +65,11 @@ export class DesktopLifecycle extends Context.Service<
     readonly register: (
       isInstallActive: Effect.Effect<boolean>,
     ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
+    readonly takeOverSignals: Effect.Effect<
+      void,
+      never,
+      Scope.Scope | DesktopLifecycleRegistrationServices
+    >;
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 
@@ -254,8 +259,8 @@ function reinstallProcessSignalListeners(signal: ProcessSignal): void {
 
 /**
  * Runs the desktop main program with NodeRuntime-style SIGINT/SIGTERM interruption
- * during pre-registration startup and on Windows, routing signals to DesktopLifecycle on POSIX
- * while keeping the process listeners installed until the main fiber finishes.
+ * during startup and on Windows, routing signals to DesktopLifecycle on POSIX once
+ * startup completes while keeping the process listeners installed until the main fiber finishes.
  */
 export function makeRunMain(options?: { readonly exit?: (code: number) => void }) {
   const exitProcess = options?.exit ?? ((code: number) => process.exit(code));
@@ -268,7 +273,7 @@ export function makeRunMain(options?: { readonly exit?: (code: number) => void }
   const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
     let receivedSignal = false;
     const onSignal = (signal: ProcessSignal) => {
-      if (signalHandler !== undefined) {
+      if (!receivedSignal && signalHandler !== undefined) {
         signalHandler(signal);
         return;
       }
@@ -429,21 +434,6 @@ const make = (
     );
 
     if (environment.platform !== "win32") {
-      const handleSignal = (signal: ProcessSignal) => {
-        quitFromSignal(signal, runEffect, quit);
-      };
-      if (onSignalTakeover !== undefined) {
-        yield* Effect.sync(() => {
-          onSignalTakeover(handleSignal);
-        });
-      } else {
-        yield* addScopedListener(process, "SIGINT", () => {
-          handleSignal("SIGINT");
-        });
-        yield* addScopedListener(process, "SIGTERM", () => {
-          handleSignal("SIGTERM");
-        });
-      }
       // Electron replaces libuv's POSIX signal handlers during startup; re-adding from 0 reclaims them.
       yield* Effect.forkScoped(
         electronApp.whenReady.pipe(
@@ -466,6 +456,27 @@ const make = (
       });
     }
   }),
+  takeOverSignals: Effect.gen(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform === "win32") return;
+    const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
+    const runEffect = Effect.runPromiseWith(context);
+    const handleSignal = (signal: ProcessSignal) => {
+      quitFromSignal(signal, runEffect, quit);
+    };
+    if (onSignalTakeover !== undefined) {
+      yield* Effect.sync(() => {
+        onSignalTakeover(handleSignal);
+      });
+    } else {
+      yield* addScopedListener(process, "SIGINT", () => {
+        handleSignal("SIGINT");
+      });
+      yield* addScopedListener(process, "SIGTERM", () => {
+        handleSignal("SIGTERM");
+      });
+    }
+  }).pipe(Effect.withSpan("desktop.lifecycle.takeOverSignals")),
 });
 
 export const layer = (onSignalTakeover?: (handler: (signal: ProcessSignal) => void) => void) =>
