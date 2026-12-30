@@ -31,7 +31,7 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { redactedPlaceholder } from "./RedactedSensitiveText";
+import { redactedPlaceholder, type SensitiveTextVisibility } from "./RedactedSensitiveText";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
@@ -246,12 +246,14 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  visibility,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  readonly visibility: SensitiveTextVisibility;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -264,7 +266,8 @@ export function SourceControlAccountSettings({
     label: `save ${label} account settings`,
   });
   const [saving, setSaving] = useState(false);
-  const [revealed, setRevealed] = useState(false);
+  const { revealed } = visibility;
+  const toggleRevealed = () => visibility.onChange(!revealed);
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -316,7 +319,7 @@ export function SourceControlAccountSettings({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
+          onClick={toggleRevealed}
           aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
           aria-pressed={revealed}
         >
@@ -340,7 +343,7 @@ export function SourceControlAccountSettings({
                     <RedactedLogin
                       revealed={revealed}
                       account={group.selectable[0]}
-                      onToggle={() => setRevealed((current) => !current)}
+                      onToggle={toggleRevealed}
                     />
                   </p>
                 ) : null}
@@ -454,7 +457,7 @@ export function SourceControlAccountSettings({
                     <RedactedLogin
                       revealed={revealed}
                       account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
+                      onToggle={toggleRevealed}
                     />{" "}
                     <span>
                       can&apos;t be used: <Var>{entry.error}</Var>
@@ -465,7 +468,7 @@ export function SourceControlAccountSettings({
                     <RedactedLogin
                       revealed={revealed}
                       account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
+                      onToggle={toggleRevealed}
                     />{" "}
                     <span>
                       can&apos;t be used: <Var>{cliName}</Var> reports this login as invalid.
