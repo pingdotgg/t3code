@@ -5,6 +5,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
   let shown = false;
   let changed = false;
   let release = null;
+  let touch = false;
   function report() {
     pending = false;
     const selection = document.getSelection();
@@ -62,8 +63,9 @@ if (window.parent !== window || window.ReactNativeWebView) {
   });
   // The menu follows the text during a drag and can end up under the cursor once it lets go.
   window.addEventListener(
-    "mousedown",
-    () => {
+    "pointerdown",
+    (event) => {
+      touch = event.pointerType === "touch";
       changed = false;
       release = null;
     },
@@ -72,7 +74,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "mouseup",
     (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || touch) return;
       release = event;
       if (changed) schedule();
     },

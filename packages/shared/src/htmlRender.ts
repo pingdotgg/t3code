@@ -704,7 +704,7 @@ export function readHtmlRenderSelection(data: unknown) {
     right: typeof right === "number" && Number.isFinite(right) ? right : undefined,
     top,
     bottom,
-    /** Where the mouse let go. Null for other selections and from older servers. */
+    /** Where a mouse or pen let go. Null for other selections and from older servers. */
     release:
       typeof releaseX === "number" &&
       Number.isFinite(releaseX) &&
