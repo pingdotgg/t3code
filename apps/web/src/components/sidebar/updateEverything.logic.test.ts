@@ -141,6 +141,26 @@ describe("collectServerUpdateTargets", () => {
       ["refused", "old launcher"],
     ]);
   });
+
+  it("skips stable and nightly servers when the fleet target is an unrecognized prerelease", () => {
+    for (const targetVersion of ["0.1.19-pr.12345.1", "0.1.20-rc.1"]) {
+      const { targets, skipped } = collectServerUpdateTargets(
+        [
+          machine("stable-service", "0.1.18", "boot-service"),
+          machine("stable-desktop", "0.1.18", "desktop-managed"),
+          machine("nightly-service", "0.1.18-nightly.20261001.3", "boot-service"),
+        ],
+        targetVersion,
+      );
+
+      expect(targets).toEqual([]);
+      expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
+        ["stable-service", "on the stable channel"],
+        ["stable-desktop", "on the stable channel"],
+        ["nightly-service", "on the nightly channel"],
+      ]);
+    }
+  });
 });
 
 describe("collectChannelSwitchTargets", () => {

@@ -108,6 +108,7 @@ export function collectServerUpdateTargets(
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  const targetChannel = publishedCliReleaseChannelOf(targetVersion);
   let hasRefusal = false;
   for (const machine of machines) {
     const config = machine.serverConfig;
@@ -130,7 +131,7 @@ export function collectServerUpdateTargets(
     // A desktop app installs its own track's newest release. Nightly builds run ahead of Stable, so a
     // Nightly host behind a Stable target has something newer; a Stable host may not.
     if (
-      serverChannel !== cliReleaseChannelOf(targetVersion) &&
+      serverChannel !== targetChannel &&
       (selfUpdate !== "desktop-managed" || serverChannel === "stable")
     ) {
       skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
