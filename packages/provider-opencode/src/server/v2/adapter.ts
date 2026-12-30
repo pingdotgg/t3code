@@ -594,6 +594,7 @@ const formQuestions = (
     if ((field.when?.length ?? 0) > 0) return { unsupported: "a field that depends on another" };
     const header = text(field.title, `Question ${index + 1}`);
     const minItems = field.type === "multiselect" ? (field.minItems ?? 0) : 0;
+    const maxItems = field.type === "multiselect" ? (field.maxItems ?? 0) : 0;
     const options = (field.options ?? []).map((option) => {
       const label = text(option.label, text(option.value, "Option"));
       return { label, description: text(option.description, label), value: option.value };
@@ -607,6 +608,7 @@ const formQuestions = (
       allowCustomAnswer: field.custom === true || options.length === 0,
       ...(field.required === true || minItems > 0 ? { required: true } : {}),
       ...(minItems > 1 ? { minSelections: minItems } : {}),
+      ...(maxItems > 0 && maxItems < options.length ? { maxSelections: maxItems } : {}),
     });
   }
   return { questions };
