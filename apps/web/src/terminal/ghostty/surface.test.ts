@@ -368,6 +368,42 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(output?.textContent).toBe(wrapped);
   });
 
+  it("releases the canvas backing while hidden and repaints everything on show", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("visible");
+    harness.flushFrame();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+
+    surface.setVisible(false);
+    harness.paint.mockClear();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
+
+    // Output, layout reads, font/theme changes and resize observers while hidden must not
+    // reallocate the backing store.
+    expect(surface.fit()).toBe(false);
+    surface.write("hidden");
+    surface.setTheme({
+      foreground: { r: 255, g: 255, b: 255 },
+      background: { r: 0, g: 0, b: 0 },
+      cursor: { r: 255, g: 255, b: 255 },
+    });
+    await surface.setFont({ size: 14 });
+    harness.flushFrame();
+    harness.resize();
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([0, 0]);
+    expect(harness.paint).not.toHaveBeenCalled();
+
+    // Showing again restores the backing store and paints the output written while hidden.
+    surface.setVisible(true);
+    expect([harness.canvas.width, harness.canvas.height]).toEqual([168, 104]);
+    const paintedText = harness.paint.mock.calls
+      .filter(([operation]) => operation === "fillText")
+      .map(([, args]) => String(args[0]))
+      .join("");
+    expect(paintedText).toContain("hidden");
+  });
+
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

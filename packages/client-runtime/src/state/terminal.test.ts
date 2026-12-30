@@ -735,6 +735,52 @@ effectIt.effect(
 );
 
 effectIt.effect(
+  "bounds cached terminal buffers so the oldest switched-away terminal re-attaches fresh",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makeTerminalAtomsHarness();
+      const visit = Effect.fnUntraced(function* (terminalId: string) {
+        const registry = AtomRegistry.make();
+        const ready = yield* Deferred.make<TerminalBufferState>();
+        const unmount = registry.subscribe(
+          harness.atoms.attach({ environmentId, input: { threadId, terminalId } }),
+          (result) => {
+            if (AsyncResult.isSuccess(result) && result.value.version >= 1) {
+              Deferred.doneUnsafe(ready, Exit.succeed(result.value));
+            }
+          },
+          { immediate: true },
+        );
+        const input = yield* Queue.take(harness.attachInputs);
+        yield* Queue.offer(harness.events, {
+          type: "snapshot",
+          snapshot: makeSnapshot({
+            terminalId,
+            history: `${terminalId}\r\n`,
+            sessionGeneration: "gen-1",
+            sequence: 1,
+          }),
+        });
+        yield* Deferred.await(ready);
+        unmount();
+        registry.dispose();
+        return input;
+      });
+
+      // The cache keeps 16 buffers; the 17th visit evicts the oldest terminal's resume cursor.
+      for (let index = 0; index < 17; index += 1) {
+        expect((yield* visit(`term-${index}`)).resume).toBeUndefined();
+      }
+      expect((yield* visit("term-0")).resume).toBeUndefined();
+      expect(yield* visit("term-16")).toMatchObject({
+        resume: true,
+        sessionGeneration: "gen-1",
+        afterSequence: 1,
+      });
+    }),
+);
+
+effectIt.effect(
   "observe sends cached incremental cursor on remount without emitting stale state",
   () =>
     Effect.gen(function* () {

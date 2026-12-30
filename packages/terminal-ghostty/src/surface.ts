@@ -843,6 +843,8 @@ export class GhosttyTerminalSurface {
     this.reducedMotionMedia?.addEventListener("change", this.onReducedMotionChange);
     mount.ownerDocument.fonts.addEventListener("loadingdone", this.onFontsLoaded);
     this.stopObservingResize = this.host.observeResize(mount, () => this.fit());
+    // A surface that starts hidden must not keep the canvas's default backing store either.
+    if (!this.visible) this.releaseCanvasBacking();
   }
 
   static async create(
@@ -976,9 +978,22 @@ export class GhosttyTerminalSurface {
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
+      this.releaseCanvasBacking();
       return;
     }
     this.fit();
+  }
+
+  /**
+   * A 2D canvas backing store is allocated in device pixels and stays resident until the canvas
+   * is resized, so hidden terminals release it and reconfigure on the next fit.
+   */
+  private releaseCanvasBacking(): void {
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.canvasConfigured = false;
+    this.canvasDevicePixelRatio = 0;
+    this.pendingCanvasConfiguration = null;
   }
 
   write(data: string): void {
