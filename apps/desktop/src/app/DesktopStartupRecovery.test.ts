@@ -101,6 +101,7 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
                 latest: updateState({ status: "up-to-date" }),
                 changes: Stream.empty,
               }),
+              previousInstallTarget: Effect.undefined,
               check: () => Deferred.succeed(checked, undefined),
             } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
           ),
@@ -351,7 +352,7 @@ it.effect("does not restart an app that started while its fix downloaded", () =>
   ).pipe(Effect.provide(DesktopState.layer)),
 );
 
-it.effect("installs a version that did not apply only when asked, and the next one by itself", () =>
+it.effect("says a version that did not apply will not install, and installs the next one", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const app = yield* recoveryHarness({ notApplied: "0.1.4" });
@@ -359,6 +360,9 @@ it.effect("installs a version that did not apply only when asked, and the next o
       yield* app.startup(crashed);
       yield* TestClock.adjust("30 minutes");
       expect(yield* Queue.size(app.installs)).toBe(0);
+      for (const page of yield* Queue.takeAll(app.pages)) {
+        expect(page).toContain("could not install a fix by itself");
+      }
       yield* app.publish("0.1.5");
       yield* TestClock.adjust("5 minutes");
       expect(yield* Queue.take(app.installs)).toBe("0.1.5");

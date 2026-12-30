@@ -197,12 +197,16 @@ export const listen: Effect.Effect<
   const { latest, changes: updateChanges } = yield* updates.subscribe;
   const updateStateRef = yield* Ref.make(latest);
 
-  const offerOf = (state: DesktopUpdateState) =>
-    Ref.get(failureRef).pipe(
-      Effect.map((failure) =>
-        resolveStartupRecoveryOffer(state, Option.isSome(failure) ? failure.value.kind : "generic"),
-      ),
+  const offerOf = Effect.fnUntraced(function* (state: DesktopUpdateState) {
+    const failure = yield* Ref.get(failureRef);
+    // The updater reports a failed install only after its grace period, but offering that version
+    // again could restart the app forever.
+    const notAppliedVersion = state.notAppliedVersion ?? (yield* updates.previousInstallTarget);
+    return resolveStartupRecoveryOffer(
+      notAppliedVersion === undefined ? state : { ...state, notAppliedVersion },
+      Option.isSome(failure) ? failure.value.kind : "generic",
     );
+  });
 
   const render = Effect.gen(function* () {
     const window = yield* Ref.get(windowRef);
@@ -234,7 +238,12 @@ export const listen: Effect.Effect<
     source: "automatic" | "asked",
   ) {
     let state = yield* updates.getState;
-    if ((yield* offerOf(state))._tag !== "Update") return false;
+    const offer = yield* offerOf(state);
+    if (offer._tag !== "Update") return false;
+    yield* logInfo("installing an update after a startup crash", {
+      version: offer.version,
+      source,
+    });
     if (state.downloadedVersion === null) {
       // The download re-checks first, so it can fetch a newer build than the one offered.
       const download = yield* updates.download;
@@ -259,11 +268,8 @@ export const listen: Effect.Effect<
       if (
         current._tag === "Update" &&
         !(yield* inUse) &&
-        // Installing it again by itself could restart the app forever.
-        current.version !== (yield* updates.previousInstallTarget) &&
         !(attempt?.version === current.version && now - attempt.at < RECOVERY_RETRY_MS)
       ) {
-        yield* logInfo("installing an update after a startup crash", { version: current.version });
         if (yield* installUpdate("automatic")) attempt = { version: current.version, at: now };
       }
       yield* Effect.sleep(RECOVERY_CHECK_INTERVAL);
