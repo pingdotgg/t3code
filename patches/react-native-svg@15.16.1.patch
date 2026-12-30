@@ -423,18 +423,10 @@ index fdf5cb2a063ad4578ae99b563f428636a848d4d9..7cd3afcab6c4728cb5e27324410fdeb6
          mAlignmentBaseline = AlignmentBaseline.baseline;
        }
 diff --git a/apple/RNSVGRenderable.mm b/apple/RNSVGRenderable.mm
-index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..507e0f52568758831eb77226c00981bd8bdc8b24 100644
+index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..c77611f1d30e6abb916e1eec1f8d13b434608558 100644
 --- a/apple/RNSVGRenderable.mm
 +++ b/apple/RNSVGRenderable.mm
-@@ -264,7 +264,6 @@ UInt32 saturate(CGFloat value)
-   RNSVGMask *maskNode = self.mask ? [self.svgView getDefinedMask:self.mask] : nil;
- 
-   if (maskNode || filterNode) {
--    CGRect bounds = CGContextGetClipBoundingBox(context);
-     // Get current context transformations for offscreenContext
-     CGAffineTransform currentCTM = CGContextGetCTM(context);
- 
-@@ -286,7 +285,7 @@ UInt32 saturate(CGFloat value)
+@@ -286,7 +286,7 @@ UInt32 saturate(CGFloat value)
      CGImage *contentImage = [RNSVGRenderUtils renderToImage:self ctm:currentCTM rect:rect clip:nil];
  #endif
  
@@ -443,7 +435,7 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..507e0f52568758831eb77226c00981bd
        // https://www.w3.org/TR/SVG11/filters.html#FilterElement
  
        CIImage *content = [CIImage imageWithCGImage:contentImage];
-@@ -317,7 +316,7 @@ UInt32 saturate(CGFloat value)
+@@ -317,7 +317,7 @@ UInt32 saturate(CGFloat value)
  
        CGImageRelease(backgroundImage);
      }
@@ -452,16 +444,6 @@ index 7aaf63a72ad68e3beacbc29eab58c850db1a6aaa..507e0f52568758831eb77226c00981bd
        // https://www.w3.org/TR/SVG11/masking.html#MaskElement
  
        // Allocate pixel buffer and bitmap context for mask
-@@ -351,7 +350,8 @@ UInt32 saturate(CGFloat value)
-         maskBounds = CGRectMake(self.pathBounds.origin.x + x, self.pathBounds.origin.y + y, w, h);
-       }
-       CGContextClipToRect(bcontext, maskBounds);
--      [maskNode renderLayerTo:bcontext rect:bounds];
-+      // `rect` sizes the offscreen bitmaps of masked or filtered children, so it stays the canvas, not the clip box
-+      [maskNode renderLayerTo:bcontext rect:rect];
- 
-       // Apply luminanceToAlpha filter primitive
-       // https://www.w3.org/TR/SVG11/filters.html#feColorMatrixElement
 diff --git a/apple/Text/RNSVGGlyphContext.mm b/apple/Text/RNSVGGlyphContext.mm
 index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075affe07fe 100644
 --- a/apple/Text/RNSVGGlyphContext.mm
@@ -493,54 +475,22 @@ index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075
  
    double weight = topFont_->absoluteFontWeight;
 diff --git a/apple/Utils/RNSVGRenderUtils.mm b/apple/Utils/RNSVGRenderUtils.mm
-index 21347a6af7aaad73b33829771ba3b3115278dda4..00f10cc390467321f29a1b34501e07b33b4d6176 100644
+index 21347a6af7aaad73b33829771ba3b3115278dda4..3269287fdf354a73239af787187937b7c2be8915 100644
 --- a/apple/Utils/RNSVGRenderUtils.mm
 +++ b/apple/Utils/RNSVGRenderUtils.mm
-@@ -38,14 +38,26 @@
-   CGFloat scale = [self getScreenScale];
+@@ -39,6 +39,12 @@
  #if TARGET_OS_OSX // [macOS
    RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, 1.0);
--#else // macOS]
--  RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
--#endif // [macOS]
-   CGContextRef cgContext = UIGraphicsGetCurrentContext();
-   CGContextConcatCTM(cgContext, CGAffineTransformInvert(CGContextGetCTM(cgContext)));
--#if TARGET_OS_OSX // [macOS
-   CGContextConcatCTM(cgContext, CGAffineTransformMakeScale(scale, scale));
--#endif // macOS]
-+#else // macOS]
-+  // UIGraphicsBeginImageContextWithOptions throws for an empty or too large size; this returns NULL
-+  CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-+  CGContextRef cgContext = CGBitmapContextCreate(
-+      NULL,
-+      (size_t)ceil(rect.size.width * scale),
-+      (size_t)ceil(rect.size.height * scale),
-+      8,
-+      0,
-+      colorSpace,
-+      (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-+  CGColorSpaceRelease(colorSpace);
-+  if (!cgContext) {
+ #else // macOS]
++  // UIGraphicsBeginImageContextWithOptions throws when it cannot allocate the bitmap: an empty size, or over 1 GB
++  CGFloat pixelWidth = ceil(rect.size.width * scale);
++  CGFloat pixelHeight = ceil(rect.size.height * scale);
++  if (!(pixelWidth > 0 && pixelHeight > 0 && pixelWidth * pixelHeight <= (1 << 28))) {
 +    return NULL;
 +  }
-+  UIGraphicsPushContext(cgContext);
-+#endif // [macOS]
-   CGContextConcatCTM(cgContext, ctm);
- 
-   if (clip) {
-@@ -53,7 +65,12 @@
-   }
-   [renderable renderLayerTo:cgContext rect:rect];
-   CGImageRef contentImage = CGBitmapContextCreateImage(cgContext);
-+#if TARGET_OS_OSX // [macOS
-   RNSVGUIGraphicsEndImageContext();
-+#else // macOS]
-+  UIGraphicsPopContext();
-+  CGContextRelease(cgContext);
-+#endif // [macOS]
-   return contentImage;
- }
- 
+   RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
+ #endif // [macOS]
+   CGContextRef cgContext = UIGraphicsGetCurrentContext();
 diff --git a/lib/commonjs/elements/Svg.js b/lib/commonjs/elements/Svg.js
 index 6fa971878af4cba2d925e5c2d8f567eff0049895..717b5d18821b4d24443e2cdabbefefaae074ab14 100644
 --- a/lib/commonjs/elements/Svg.js
