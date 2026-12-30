@@ -76,8 +76,11 @@ export function TimelineMinimap({
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
-  const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // Only an open preview reads the catalog, so mounting and catalog changes cost nothing without one.
+  const modelKeys = useAtomValue(
+    modelMentionKeysAtom(activeIndex === null ? "" : (environmentId ?? "")),
+  );
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
   const [atEnd, setAtEnd] = useState(false);

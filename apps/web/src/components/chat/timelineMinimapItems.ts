@@ -238,18 +238,23 @@ interface MarkdownPlainTextOptions {
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(markdown: string, options?: MarkdownPlainTextOptions): string {
   const tree = markdownTree(renderCodexDirectivesForCopy(markdown), options);
-  if (options?.knowsModel) modelMentionsAsModels(tree, options.knowsModel);
+  if (options?.knowsModel && markdown.includes("model:"))
+    modelMentionsAsModels(tree, options.knowsModel);
   return markdownNodeText(tree).replace(/\s+/g, " ").trim();
+}
+
+// Finishes a token matching `whole` at the limit: the start of a model's slug can name another model.
+function cutPreview(text: string, whole: RegExp): string {
+  const end = splitsSurrogatePair(text, 1_500) ? 1_499 : 1_500;
+  const cut = text.slice(0, end);
+  if (text.length <= end || !whole.test(cut)) return cut;
+  return cut + (/^[^\s,"']{0,256}/u.exec(text.slice(end, end + 512))?.[0] ?? "");
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
-  let text = markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500);
-  // The start of a cut mention can name another known model, so the preview ends before it.
-  if (/^[^\s,"']/.test(markdown.slice(text.length, text.length + 1)))
-    text = text.replace(/model:[^\s,"']*$/, "");
-  const compact = markdownPlainText(text, options);
+  const compact = markdownPlainText(cutPreview(markdown, /model:[^\s,"']*$/), options);
   return compact.length > 0 ? compact : null;
 }
 
@@ -271,7 +276,7 @@ function userMessagePreview(text: string, options: MarkdownPlainTextOptions) {
     singleTilde: false,
   });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
-  return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
+  return line ? cutPreview(line, /[^\s,"']$/) : null;
 }
 
 /** `knowsModel` names the models a message shows as chips; other mentions stay as written. */

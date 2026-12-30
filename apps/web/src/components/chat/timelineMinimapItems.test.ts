@@ -52,6 +52,7 @@ describe("resolveTimelineMinimapPreview", () => {
       "codex/o3",
       "codex/o4",
     ]);
+    const knowsModel = (instanceId: string, model: string) => known.has(`${instanceId}/${model}`);
     const preview = resolveTimelineMinimapPreview(
       {
         id: "turn-1",
@@ -60,12 +61,20 @@ describe("resolveTimelineMinimapPreview", () => {
         // The preview's length limit falls right after `o1`, inside another model's slug.
         assistantText: `Ran model:codex/o4. ${"a".repeat(1_465)} model:codex/o1-extra`,
       },
-      (instanceId, model) => known.has(`${instanceId}/${model}`),
+      knowsModel,
     );
     expect(preview?.userText).toBe(
       "Plan for model:codex/o1 Ask gpt_5_4_mini and claude-opus-5-5, not model:codex/gpt-5.4 or model:missing/custom-model, about model:codex/notes.mdo1 then gpt-5.5 Model o4 model:codex/o3",
     );
-    expect(preview?.assistantText).toBe(`Ran o4. ${"a".repeat(1_465)}`);
+    expect(preview?.assistantText).toBe(`Ran o4. ${"a".repeat(1_465)} model:codex/o1-extra`);
+    // The limit falls between the closing backtick and the period.
+    const code = `${"[Details](https://example.org/".padEnd(1_482, "a")}) \`model:codex/o1\`.`;
+    const cut = resolveTimelineMinimapPreview(
+      { id: "turn-2", rowIndex: 1, userText: code, assistantText: code },
+      knowsModel,
+    );
+    expect(cut?.userText).toBe("Details model:codex/o1.");
+    expect(cut?.assistantText).toBe("Details model:codex/o1.");
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
