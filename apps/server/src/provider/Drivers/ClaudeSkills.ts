@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseCliArgs, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -293,6 +294,14 @@ function parseSkillOverride(value: typeof SkillOverrideValue.Type): SkillOverrid
 // A message to Claude waits for discovery, and each read waits for a turn of the event loop. Reads run
 // side by side; precedence comes from applying their results in order.
 const DISCOVERY_CONCURRENCY = 16;
+// Shared by every discovery, since many threads can start at once and a read that finds no free file
+// descriptor would hide a skill.
+const openFiles = Semaphore.makeUnsafe(64);
+
+const readDiscoveryFile = Effect.fnUntraced(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* openFiles.withPermits(1)(fileSystem.readFileString(filePath));
+});
 
 const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   configDirPath: string,
@@ -315,9 +324,9 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
   const readSettingsFile = Effect.fnUntraced(function* (settingsPath: string) {
-    const contents = yield* fileSystem
-      .readFileString(settingsPath)
-      .pipe(Effect.orElseSucceed(() => undefined));
+    const contents = yield* readDiscoveryFile(settingsPath).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
     if (contents === undefined) return undefined;
     return yield* decodeSkillSettings(contents).pipe(
       Effect.tapError((cause) =>
@@ -464,14 +473,11 @@ function isInsideDirectory(path: Path.Path, directory: string, candidate: string
 }
 
 const readPluginManifest = Effect.fn("readPluginManifest")(function* (pluginPath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  return yield* fileSystem
-    .readFileString(path.join(pluginPath, ".claude-plugin", "plugin.json"))
-    .pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(PluginManifest)),
-      Effect.orElseSucceed(() => undefined),
-    );
+  return yield* readDiscoveryFile(path.join(pluginPath, ".claude-plugin", "plugin.json")).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(PluginManifest)),
+    Effect.orElseSucceed(() => undefined),
+  );
 });
 
 /** Declared skill folders that exist inside the install, through symlinks too, as the native loader requires. */
@@ -727,12 +733,12 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     const manifest =
       known === undefined
         ? undefined
-        : yield* fileSystem
-            .readFileString(path.join(known.installLocation, ".claude-plugin", "marketplace.json"))
-            .pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
-              Effect.orElseSucceed(() => undefined),
-            );
+        : yield* readDiscoveryFile(
+            path.join(known.installLocation, ".claude-plugin", "marketplace.json"),
+          ).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
+            Effect.orElseSucceed(() => undefined),
+          );
     const entries = new Map<string, MarketplaceEntry>();
     for (const candidate of manifest?.plugins ?? []) {
       const entry = Option.getOrUndefined(decodeMarketplaceEntry(candidate));
@@ -1195,11 +1201,10 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     }),
     { concurrency: DISCOVERY_CONCURRENCY },
   );
-  // One flat pass, so the limit also bounds open files: a read that ran out of them would hide a skill.
   const files = yield* Effect.forEach(
     listings.flat(),
     (file) =>
-      fileSystem.readFileString(file.skillPath).pipe(
+      readDiscoveryFile(file.skillPath).pipe(
         Effect.orElseSucceed(() => undefined),
         Effect.map((contents) => ({ ...file, contents })),
       ),
