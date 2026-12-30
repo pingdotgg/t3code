@@ -4,7 +4,10 @@ import * as Mount from "effect/ui/Mount";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import * as Html from "effect/ui/html/Html";
-import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestComment,
+  isPullRequestEditValueValid,
+} from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   canReactPullRequestComment,
@@ -311,7 +314,9 @@ export function CommentCard(
               Button(h, {
                 variant: "default",
                 size: "compact",
-                disabled: model.pending === "edit-comment",
+                disabled:
+                  model.pending === "edit-comment" ||
+                  !isPullRequestEditValueValid("comment", model.editingCommentBody),
                 onPress: Msg.PressedSaveComment({ kind: comment.kind }),
               }).children(m(msg("Save"))),
             ),
@@ -714,7 +719,9 @@ export function ThreadCard<Out>(
                         Button(h, {
                           variant: "default",
                           size: "compact",
-                          disabled: model.pending === "edit-comment",
+                          disabled:
+                            model.pending === "edit-comment" ||
+                            !isPullRequestEditValueValid("comment", model.editingCommentBody),
                           onPress: wrap(Msg.PressedSaveComment({ kind: "review-comment" })),
                         }).children(m(msg("Save"))),
                       ),
