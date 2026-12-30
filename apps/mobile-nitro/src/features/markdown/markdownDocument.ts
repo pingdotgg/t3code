@@ -1,3 +1,5 @@
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
+import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
@@ -346,6 +348,11 @@ export type MarkdownPart =
       readonly line: number;
       readonly slot?: number;
       readonly image: MarkdownImage;
+    }
+  | {
+      readonly kind: "template";
+      readonly line: number;
+      readonly template: CodexArtifactTemplate;
     };
 
 export function markdownCitationRange(
@@ -358,7 +365,7 @@ export function markdownCitationRange(
   let text = "";
   let offset = 0;
   for (const [index, part] of parts.entries()) {
-    if (part.kind === "image") continue;
+    if (part.kind !== "markdown") continue;
     const block = rendered(index);
     if (!block) continue;
     if (text) text += "\n";
@@ -874,6 +881,103 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   flush();
   return parts;
 });
+
+/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+export function markdownReferenceDefinitions(markdown: string): string[] {
+  if (!markdown.includes("]:")) return [];
+  const definitions: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
+    if (fenceMatch !== null) {
+      const marker = fenceMatch[1]!;
+      if (fence === null) fence = marker;
+      else if (
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        line.slice(fenceMatch[0].length).trim() === ""
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence !== null) continue;
+    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
+    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+      definitions.push(stripped.trim());
+    }
+  }
+  return definitions;
+}
+
+const TEMPLATE_DIRECTIVE = "::artifact-template{";
+
+function templateSegments(source: string): ReadonlyArray<string | CodexArtifactTemplate> {
+  if (!source.includes(TEMPLATE_DIRECTIVE)) return [source];
+  return splitCodexArtifactTemplateMarkdown(source).map((segment) =>
+    segment.kind === "markdown" ? segment.markdown : segment.template,
+  );
+}
+
+// The split parses the whole text it is given, so a streaming reply parses only its open block.
+const templateBlocks = createMarkdownBlockFold(templateSegments, (blocks) => blocks.flat());
+
+function splitTemplates(
+  part: Extract<MarkdownPart, { kind: "markdown" }>,
+): ReadonlyArray<MarkdownPart> {
+  if (!part.text.includes(TEMPLATE_DIRECTIVE)) return [part];
+  const blocks = templateBlocks(part.text);
+  const segments = blocks
+    ? [...blocks.finished, ...templateSegments(blocks.tail)]
+    : templateSegments(part.text);
+  const parts: MarkdownPart[] = [];
+  let line = part.line;
+  let text = "";
+  let afterTemplate = false;
+  const flush = () => {
+    // Text after a card starts on the next line: `line` keys the parts, so none may share one.
+    const lineEnd = afterTemplate ? /^[ \t]*\r?\n/.exec(text)?.[0] : undefined;
+    if (lineEnd !== undefined) {
+      text = text.slice(lineEnd.length);
+      line += 1;
+    }
+    afterTemplate = false;
+    if (text.trim().length > 0) parts.push({ kind: "markdown", line, text });
+    line += text.split("\n").length - 1;
+    text = "";
+  };
+  for (const segment of segments) {
+    if (typeof segment === "string") {
+      text += segment;
+      continue;
+    }
+    flush();
+    parts.push({ kind: "template", line, template: segment });
+    afterTemplate = true;
+  }
+  flush();
+  return parts;
+}
+
+const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
+  const whole = markdownParts(markdown);
+  const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
+  if (!parts.some((part) => part.kind === "template")) return whole;
+  // Each piece renders as its own document, so it carries the reply's link definitions.
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return parts;
+  const prefix = `${definitions.join("\n")}\n\n`;
+  return parts.map((part) =>
+    part.kind === "markdown" && part.text.includes("[")
+      ? { ...part, text: prefix + part.text }
+      : part,
+  );
+});
+
+/** `markdownParts` of an agent's text, also split around the templates Codex saved. */
+export function markdownPartsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
+  return markdown.includes(TEMPLATE_DIRECTIVE) ? templateParts(markdown) : markdownParts(markdown);
+}
 
 /**
  * Extracts inline markdown image destinations that remained inside a markdown text part

@@ -86,9 +86,8 @@ export function TextSettingSheet(props: {
     setSaving(true);
     setTried(true);
     setProblem(null);
-    const failure = await save(
-      shown,
-      planServerSettingsWrites(shown, props.projectSelected, { [setting]: text.trim() }),
+    const failure = await save(shown, (current) =>
+      planServerSettingsWrites(current, props.projectSelected, { [setting]: text.trim() }),
     );
     setSaving(false);
     if (failure === null) setOpen(false);
