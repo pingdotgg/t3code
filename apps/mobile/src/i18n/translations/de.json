@@ -3211,6 +3211,8 @@
   "3e18133e696d7e8c": "Als Text einfügen",
   "f68ff0d3f701cb10": "Privat speichern",
   "be8d454af1a073e6": "Der Schlüssel wurde aus deinem Entwurf entfernt. Füge ihn erneut ein, um es noch einmal zu versuchen.",
+  "caa7eab3d2b45bf3": [["environment"], " ist nicht verbunden."],
+  "db403fb62a8e472f": "Stelle die Verbindung wieder her oder wähle in den Spracheinstellungen einen anderen Ort für die Transkription.",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],

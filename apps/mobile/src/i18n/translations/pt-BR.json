@@ -3183,6 +3183,8 @@
   "3e18133e696d7e8c": "Colar como texto",
   "f68ff0d3f701cb10": "Salvar de forma privada",
   "be8d454af1a073e6": "A chave foi removida do seu rascunho. Cole-a de novo para tentar outra vez.",
+  "caa7eab3d2b45bf3": [["environment"], " não está conectado."],
+  "db403fb62a8e472f": "Reconecte-o ou escolha outro local para transcrever nas Configurações de voz.",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],

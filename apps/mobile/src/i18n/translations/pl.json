@@ -3192,6 +3192,8 @@
   "3e18133e696d7e8c": "Wklej jako tekst",
   "f68ff0d3f701cb10": "Zapisz prywatnie",
   "be8d454af1a073e6": "Klucz został usunięty z wersji roboczej. Wklej go ponownie, aby spróbować jeszcze raz.",
+  "caa7eab3d2b45bf3": [["environment"], " nie jest połączone."],
+  "db403fb62a8e472f": "Połącz ponownie lub wybierz inne miejsce transkrypcji w Ustawieniach głosu.",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],

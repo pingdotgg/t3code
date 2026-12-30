@@ -47,6 +47,7 @@ export {
   pendingAudioGrant,
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,
+  voiceDestinationDisconnected,
 } from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";
 export {

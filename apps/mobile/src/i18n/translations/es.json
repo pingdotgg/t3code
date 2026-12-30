@@ -3183,6 +3183,8 @@
   "3e18133e696d7e8c": "Pegar como texto",
   "f68ff0d3f701cb10": "Guardar en privado",
   "be8d454af1a073e6": "La clave se quitó de tu borrador. Pégala de nuevo para reintentarlo.",
+  "caa7eab3d2b45bf3": [["environment"], " no está conectado."],
+  "db403fb62a8e472f": "Vuelve a conectarlo o elige otro lugar para transcribir en Ajustes de voz.",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
