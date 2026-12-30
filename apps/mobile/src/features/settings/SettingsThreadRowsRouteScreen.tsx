@@ -95,6 +95,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       workspaceRoot: null,
       faviconPath: null,
     },
+    projectDisplayName: "t3code",
     branch: "t3/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
@@ -391,6 +392,7 @@ export function SettingsThreadRowsRouteScreen() {
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
+                  projectDisplayName={sample.project.title}
                   projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}

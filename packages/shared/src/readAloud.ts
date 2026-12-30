@@ -6,7 +6,8 @@ import remarkMath from "remark-math";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
-import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
+import { mayContainMath } from "./markdownDisplayMath.ts";
+import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
@@ -654,7 +655,7 @@ function speechOf(
       speak(spread(formula(node.value, node), node), node);
     else if (node.type === "code") {
       // A diagram's source says nothing a listener can follow.
-      if (!skipCodeBlocks && node.lang !== "mermaid")
+      if (!skipCodeBlocks && node.lang?.toLowerCase() !== "mermaid")
         speak(located(markdown, node.value, node), node);
     } else if (node.type !== "html" && node.type !== "definition" && "children" in node)
       for (const child of node.children) block(child);
@@ -712,6 +713,16 @@ export function readAloudSentenceStart(text: string, at: number) {
   let start = 0;
   while (RESTART_END.test(prefix)) start = RESTART_END.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
+}
+
+/** Where each sentence of `text` ends, after the space that follows it; the last is its length. */
+export function readAloudSentenceEnds(text: string) {
+  const ends: number[] = [];
+  for (const match of text.matchAll(RESTART_END)) {
+    const end = match.index + match[0].length;
+    if (end < text.length && text.slice(ends.at(-1) ?? 0, end).trim()) ends.push(end);
+  }
+  return [...ends, text.length];
 }
 
 export function splitReadAloudText(text: string, limit = 3500) {
