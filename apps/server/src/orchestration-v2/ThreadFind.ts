@@ -666,11 +666,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const cachedData = yield* snapshot(input, scans, renderedSnapshot);
         const stale = cachedData.files !== undefined && (yield* filesChanged(cachedData.files));
-        if (stale) {
-          scans.clear();
-          renderedSnapshot.current = undefined;
-        }
-        const data = stale ? yield* snapshot(input, scans, renderedSnapshot) : cachedData;
+        // Another search can store an outdated scan meanwhile, so this one reads no cache.
+        const data = stale ? yield* snapshot(input, new Map(), { current: undefined }) : cachedData;
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey } = data;
         const payloads = data.payloads ?? [];
