@@ -724,7 +724,7 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
             ordinalWithinScope,
             capturedAt: root.createdAt,
             baselineCapturedAt: root.createdAt,
-            baselineRecorded: true,
+            baselineRecorded: false,
           })
           .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
       const read = Ref.getAndSet(captures, 0);
@@ -744,8 +744,12 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
       yield* end(5);
       assert.strictEqual(yield* read, 0);
 
+      // A turn that commits everything is still recorded, as its start was never seen.
+      yield* start(5);
       cleanHead = "committed";
-      assert.deepEqual(yield* end(6), Option.some("ready"));
+      for (const _attempt of ["first", "again"]) {
+        assert.deepEqual(yield* end(6), Option.some("ready"));
+      }
       cleanHead = null;
       canStage = true;
       yield* end(7);

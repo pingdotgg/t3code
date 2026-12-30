@@ -613,6 +613,8 @@ export const layer: Layer.Layer<
         readonly seenAt: number;
       }
     >();
+    // Turns that started while their repository was paused, by scope. Their start is unknown.
+    const pausedStarts = new Map<CheckpointScopeId, number>();
     const noteRepositoryState = Effect.fnUntraced(function* (
       scopeId: CheckpointScopeId,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
@@ -741,7 +743,10 @@ export const layer: Layer.Layer<
             });
             if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
-            if (yield* isRepositoryPaused(cwd)) return;
+            if (yield* isRepositoryPaused(cwd)) {
+              pausedStarts.set(id, input.ordinalWithinScope);
+              return;
+            }
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore
                 .captureCheckpoint({
@@ -1441,7 +1446,9 @@ export const layer: Layer.Layer<
           // one. Such a turn is always recorded: a rewind reads no record as no change, and would
           // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
           let unknownStart =
-            wasOversized || (input.baselineRecorded && !baselineExists && cleanAtStart === null);
+            wasOversized ||
+            pausedStarts.get(id) === baselineOrdinal ||
+            (input.baselineRecorded && !baselineExists && cleanAtStart === null);
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
@@ -1521,6 +1528,7 @@ export const layer: Layer.Layer<
               scope.cwd,
               Effect.gen(function* () {
                 repositoryStates.delete(scope.id);
+                pausedStarts.delete(scope.id);
                 oversizedScopes.delete(scope.id);
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
