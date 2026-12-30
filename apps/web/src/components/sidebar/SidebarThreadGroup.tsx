@@ -45,7 +45,6 @@ import {
   Undo2Icon,
   UngroupIcon,
 } from "lucide-react";
-import { projectIconColorClassName } from "~/projectIconColors";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -289,17 +288,8 @@ export function SidebarThreadGroupPreview(props: {
     <div
       role="group"
       aria-label={group.name}
-      className="relative isolate mb-1 flex shrink-0 flex-col gap-0.5 rounded-xl border border-sidebar-foreground/16 bg-sidebar-foreground/3 p-px last:mb-2"
+      className="mb-1 flex shrink-0 flex-col gap-0.5 rounded-xl border border-sidebar-foreground/16 bg-sidebar-foreground/3 p-px last:mb-2"
     >
-      {group.icon && group.icon.kind !== "emoji" ? (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-current/10",
-            projectIconColorClassName(group.icon.color),
-          )}
-        />
-      ) : null}
       <ThreadHoverCardTrigger
         align="center"
         sideOffset={8}
