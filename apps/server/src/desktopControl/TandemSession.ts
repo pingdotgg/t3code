@@ -37,7 +37,7 @@ import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReading from "./TandemReading.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
-import { CALLED_BACK, leftBoard, STOPPED, wantsApproval } from "./TandemRules.ts";
+import { CALLED_BACK, leftBoard, STOPPED, wantsApproval, withApprovals } from "./TandemRules.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
@@ -231,7 +231,9 @@ export const make = Effect.gen(function* () {
     };
   });
   const carryOut = (effects: ReadonlyArray<TandemBoardLogic.SessionEffect>, finished: boolean) =>
-    Effect.forEach(effects, (effect) => perform(effect, finished), { discard: true });
+    Effect.forEach(withApprovals(effects), (effect) => perform(effect, finished), {
+      discard: true,
+    });
 
   const warnPromote = (threadId: ThreadId) =>
     Effect.catch((cause: TandemBubbles.TandemBubbleError) =>

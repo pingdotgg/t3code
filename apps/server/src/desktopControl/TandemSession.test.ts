@@ -521,6 +521,31 @@ const lateNews = Effect.fnUntraced(function* (
     : (yield* Queue.takeAll(sent)).map(({ text }) => text);
 });
 
+it.effect("a correction reaches the bubble with the approvals given along with it", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession("conflict");
+    const bubbleId = yield* started(session, decide);
+    yield* session.hear({ ...said("no wait send it to Sam and Kim", true), id: "u2" });
+    yield* decide({
+      actions: [
+        { kind: "steer", bubbleId, text: "Send it to Sam and Kim" },
+        ...clearly(bubbleId).actions,
+        { kind: "approve", bubbleId, ...SEND_SAM, to: "Kim" },
+        { kind: "approved", bubbleId, via: "instruction" },
+      ],
+    });
+    // On its own, an approval waits behind the turn that the correction starts.
+    const { text, restart } = yield* Queue.take(sent);
+    assert.isTrue(restart);
+    assert.match(
+      text,
+      /^\[Correction.*Sam and Kim\n\n\[Approved.*send \(Sam\).*\n\n\[Approved.*send \(Kim\)/,
+    );
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    assert.strictEqual(yield* mayStep(approvals), "approved");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a yes approves the step it was for, not another one asked before it was applied", () =>
   Effect.gen(function* () {
     const { session, decide, sent, approvals } = yield* makeSession();

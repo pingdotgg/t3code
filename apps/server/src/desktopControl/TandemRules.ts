@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/tandemSession";
 
 import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
+import type { SessionEffect } from "./TandemBoard.ts";
 
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
@@ -55,7 +56,7 @@ When its bubble b1 is on the board with no approval, whether it reports that the
 {"actions":[{"kind":"approve","bubbleId":"b1","action":"delete","what":"the project old-demo","to":"The Hub"},{"kind":"approved","bubbleId":"b1","via":"instruction","words":"delete the project called old-demo from The Hub"}]}`;
 
 /** Rules for a bubble's own thread, after the Tandem rules every pill thread gets. */
-export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends something to someone, deletes, buys or changes access, whatever tool or app it goes through, but take that step only once a message here starts with ${APPROVED}, and then exactly as it says. Each such message is a step of its own, so take all of them, also when they name different people. Until then, stop before it and tell me with tandem_speak_reply exactly what is ready and for whom, then end your turn; The Hub asks me for the approval, so don't ask for it or tell me what to say. You can reach people through Ping, the team chat (t3_messaging_contacts, t3_messaging_send), or through the apps on this computer. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
+export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends something to someone, deletes, buys or changes access, whatever tool or app it goes through, but take that step only once a message here, or a part of one, starts with ${APPROVED}, and then exactly as it says. Each such part is a step of its own, so take all of them, also when they name different people. Until then, stop before it and tell me with tandem_speak_reply exactly what is ready and for whom, then end your turn; The Hub asks me for the approval, so don't ask for it or tell me what to say. You can reach people through Ping, the team chat (t3_messaging_contacts, t3_messaging_send), or through the apps on this computer. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
 
 const line = (bubble: TandemBubble) =>
   [
@@ -108,6 +109,35 @@ export const correctionText = (text: string, findings: ReadonlyArray<string>) =>
     `[Correction from the user, which replaces what you were doing] ${text}`,
     ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
   ].join("\n\n");
+
+/**
+ * A correction and the approvals given with it, as one message. The correction restarts the bubble,
+ * and an approval on its own would wait behind the turn that starts, which then says it has none.
+ */
+export const withApprovals = (
+  effects: ReadonlyArray<SessionEffect>,
+): ReadonlyArray<SessionEffect> => {
+  const joined: Array<SessionEffect> = [];
+  for (const effect of effects) {
+    const last = joined.at(-1);
+    if (
+      effect.kind === "send" &&
+      effect.approved === true &&
+      last?.kind === "send" &&
+      last.restart &&
+      last.threadId === effect.threadId
+    ) {
+      joined[joined.length - 1] = {
+        ...last,
+        text: `${last.text}\n\n${effect.text}`,
+        approved: true,
+      };
+    } else {
+      joined.push(effect);
+    }
+  }
+  return joined;
+};
 
 /** A bubble tried a step without an approval. For the model's next answer only, never for a log. */
 export const wantsApproval = (
