@@ -1471,6 +1471,14 @@ function ThreadRouteContent(
         ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
         : null;
     }
+    // The creation is held until its detail loads, so a failed load would read as preparing forever.
+    if (
+      selectedThreadCreation.outcome?.kind === "delivered" &&
+      selectedThreadDetail === null &&
+      props.detailError !== null
+    ) {
+      return null;
+    }
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
@@ -1696,7 +1704,6 @@ function ThreadRouteContent(
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
         pendingCreationMessage={selectedThreadCreation?.message ?? null}
-        pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||
@@ -1713,6 +1720,7 @@ function ThreadRouteContent(
         worktreeSetup={
           worktreeSetup
             ? {
+                environmentId: selectedThread.environmentId,
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),
