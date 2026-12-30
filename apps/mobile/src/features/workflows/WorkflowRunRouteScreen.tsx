@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
   allWorkflowRunNodes,
+  createTrailingTapCheck,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -53,6 +54,8 @@ export type WorkflowRunParams = {
 
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
+
+const isTrailingTap = createTrailingTapCheck();
 
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
@@ -128,7 +131,9 @@ function QuestionCard(props: {
               fullWidth
               disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
               loading={busy === choice.value}
-              onPress={() => void choose(choice)}
+              onPress={() => {
+                if (!isTrailingTap(Date.now())) void choose(choice);
+              }}
             />
             {choice.description === null ? null : (
               <Text className="text-xs text-foreground-muted">{choice.description}</Text>

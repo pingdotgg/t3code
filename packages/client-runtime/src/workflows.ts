@@ -44,6 +44,22 @@ export interface WorkflowQuestionView {
   readonly links: ReadonlyArray<WorkflowQuestionLink>;
 }
 
+const DOUBLE_TAP_MS = 500;
+
+/**
+ * Tells whether a tap on a choice is the tail of a double tap, for clients whose presses carry no
+ * click count. A run can ask its next question under the finger before the second tap lands, so
+ * one check covers every question on screen.
+ */
+export function createTrailingTapCheck(): (nowMs: number) => boolean {
+  let lastTapMs = Number.NEGATIVE_INFINITY;
+  return (nowMs) => {
+    const trailing = Math.abs(nowMs - lastTapMs) < DOUBLE_TAP_MS;
+    lastTapMs = nowMs;
+    return trailing;
+  };
+}
+
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)[key]

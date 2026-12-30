@@ -63,6 +63,7 @@ import { textDirection } from "../../textDirection";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -2082,7 +2083,10 @@ function WorkflowQuestionCard({
               size="sm"
               variant={index === 0 ? "default" : "outline"}
               disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
+              onClick={(event) => {
+                // The run's next question can already be here by the second click of a double click.
+                if (!isTrailingDoubleClick(event.detail)) void choose(choice);
+              }}
             >
               {choice.value}
             </Button>

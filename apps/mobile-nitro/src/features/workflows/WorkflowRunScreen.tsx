@@ -3,6 +3,7 @@ import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-t
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  createTrailingTapCheck,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -60,6 +61,8 @@ function focusOnMount(input: TextInputRef | null) {
 
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
+
+const isTrailingTap = createTrailingTapCheck();
 
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
@@ -142,7 +145,9 @@ function QuestionCard(props: {
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
-              onPress={() => void choose(choice)}
+              onPress={() => {
+                if (!isTrailingTap(Date.now())) void choose(choice);
+              }}
             />
             {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>

@@ -12,6 +12,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  createTrailingTapCheck,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
@@ -482,6 +483,13 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("createTrailingTapCheck", () => {
+  it("drops every tap that follows another closely, and lets a tap of its own through", () => {
+    const isTrailingTap = createTrailingTapCheck();
+    expect([1_000, 1_200, 1_600, 2_100].map(isTrailingTap)).toEqual([false, true, true, false]);
   });
 });
 
