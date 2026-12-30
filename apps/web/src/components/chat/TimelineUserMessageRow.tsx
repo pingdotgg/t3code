@@ -548,7 +548,7 @@ function AutomationMessageRow({
       <UserMessageDeliveryMarker row={row} />
       <div
         className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground [--markdown-surface:var(--message-surface)]",
+          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground [--code-block-backdrop:var(--message-surface)]",
           BUBBLE_CHIP_CLASS_NAME,
           expanded && "w-full",
         )}
@@ -1239,7 +1239,7 @@ function UserTimelineRow({
             : !mediaOnly &&
                 !fileCardsOnly &&
                 !audioOnly &&
-                "bg-message [--markdown-surface:var(--message-surface)]",
+                "bg-message [--code-block-backdrop:var(--message-surface)]",
           !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
         )}
