@@ -19,6 +19,7 @@ import {
   holdEditingQueuedMessage,
   releaseEditingQueuedMessage,
 } from "../../state/use-thread-outbox";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { withThreadDismissal } from "./thread-dismissal";
 
 // A repeated Delete tap would read the first confirmation's hold as an editor's and drop it.
@@ -79,6 +80,7 @@ export function usePendingTaskListActions(
               text: m(msg({ context: "verb, discards a draft" })`Discard`),
               style: "destructive",
               onPress: () => {
+                appAtomRegistry.get(voiceInputAtom).session.cancel(pendingTask.draftKey);
                 void withThreadDismissal(
                   pendingTask.key,
                   async () =>
