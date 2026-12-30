@@ -1,4 +1,5 @@
 import {
+  type EnvironmentId,
   GitRefName,
   MessageId,
   ThreadId,
@@ -10,7 +11,10 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  orchestratorMcpOutsideLaunchNext,
+} from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
@@ -210,7 +214,7 @@ const access = Effect.gen(function* () {
   return yield* Project.ProjectService;
 });
 
-/** Settings, not the project record, hold the default model and actions that new threads use. */
+/** Settings, not the project record, hold the default model, workspace and actions that new threads use. */
 const withSavedProjectSettings = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
@@ -223,6 +227,10 @@ const withSavedProjectSettings = Effect.gen(function* () {
       defaultModelSelection:
         resolved.sources.defaultModelSelection === "project"
           ? resolved.settings.defaultModelSelection
+          : null,
+      defaultThreadEnvMode:
+        resolved.sources.defaultThreadEnvMode === "project"
+          ? resolved.settings.defaultThreadEnvMode
           : null,
       scripts: resolveProjectScripts(settings, project),
       autoPull: resolved.settings.defaultAutoPull,
@@ -255,6 +263,23 @@ const agentProjectRow = ({
   ...(pinnedAt == null ? {} : { pinnedAt }),
   ...(archivedAt == null ? {} : { archivedAt }),
 });
+
+/** A linked environment gets no `next`: its own caller may be a thread, which can be woken. */
+const withOutsideNext = (
+  scope: McpInvocationContext.McpInvocationScope,
+  launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+  environmentId?: EnvironmentId,
+) =>
+  scope.thread !== undefined || scope.client?.linked === true || launched.runId === null
+    ? launched
+    : {
+        ...launched,
+        next: orchestratorMcpOutsideLaunchNext({
+          ...(environmentId === undefined ? {} : { environmentId }),
+          threadId: launched.threadId,
+          runId: launched.runId,
+        }),
+      };
 
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
@@ -599,7 +624,7 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
-      const result = yield* ThreadMessageIntake.launchThread({
+      const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,
         projectId,
@@ -639,7 +664,17 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
-      }).pipe(
+      });
+      const result = yield* (
+        caller === undefined
+          ? launch
+          : SpawnGroup.besideLinkedLaunches(
+              context.threads,
+              caller.id,
+              launch,
+              (launched) => launched.projection.thread.group,
+            )
+      ).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -665,12 +700,6 @@ const launchesThread = McpToolAccess.startsThreads(
       );
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
-      // A retry leaves the thread's group to the user. One that raced the first call only
-      // shows as resumed.
-      if (caller !== undefined && !replaying && !result.resumed)
-        yield* SpawnGroup.groupSpawnedThread(scope, context.threads, caller.id, (group) =>
-          SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
-        );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* (yield* LaunchNotices.LaunchNotices).watch({
@@ -681,14 +710,14 @@ const launchesThread = McpToolAccess.startsThreads(
           runId: run.id,
           link: link ?? null,
         });
-      return {
+      return withOutsideNext(scope, {
         threadId: thread.id,
         link,
         projectId: thread.projectId,
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
-      };
+      });
     }),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
@@ -717,7 +746,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.delegatedFrom !== undefined ||
           input.workflowRun !== undefined
         )
-          return launched;
+          return withOutsideNext(scope, launched, environmentId);
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
         yield* SpawnGroup.groupSpawnedThread(
           scope,
