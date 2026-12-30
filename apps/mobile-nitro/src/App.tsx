@@ -38,7 +38,7 @@ import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
-import { useMessages } from "./i18n/messages.ts";
+import { useMessages, useReadyMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
@@ -170,8 +170,11 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 function AndroidNotificationLanguage() {
-  const resolve = useMessages();
-  useEffect(() => syncAndroidAgentNotificationLabels(resolve), [resolve]);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const resolve = useReadyMessages();
+  useEffect(() => {
+    if (preferencesLoaded && resolve) return syncAndroidAgentNotificationLabels(resolve);
+  }, [preferencesLoaded, resolve]);
   return null;
 }
 
