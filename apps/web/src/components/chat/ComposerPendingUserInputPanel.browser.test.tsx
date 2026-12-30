@@ -1,12 +1,14 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
+import { useCommandPaletteStore } from "../../commandPaletteStore";
 import type { PendingUserInput } from "../../session-logic";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -74,6 +76,71 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
+
+function NonFocusStealingDialogPopover({
+  onToggleOption,
+}: {
+  onToggleOption: (questionId: string, optionValue: string) => boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger render={<button type="button" />}>Thread details</PopoverTrigger>
+        <PopoverPopup role="dialog" initialFocus={() => false}>
+          <div>Details body</div>
+        </PopoverPopup>
+      </Popover>
+      {panel(onToggleOption)}
+    </>
+  );
+}
+
+it("ignores digit shortcuts while a non-focus-stealing dialog popover is open and resumes after close", async () => {
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(
+    <NonFocusStealingDialogPopover onToggleOption={onToggleOption} />,
+  );
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+
+  const trigger = screen.getByRole("button", { name: "Thread details" });
+  await userEvent.click(trigger);
+  await expect.element(screen.getByText("Details body")).toBeVisible();
+  await expect.element(trigger).toHaveFocus();
+
+  await userEvent.keyboard("1");
+  expect(onToggleOption).not.toHaveBeenCalled();
+
+  await userEvent.click(trigger);
+  await expect.element(screen.getByText("Details body")).not.toBeInTheDocument();
+  trigger.element().focus();
+
+  await userEvent.keyboard("1");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+});
+
+it("ignores composer Alt+1 while the command palette is open", async () => {
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
+      {panel(onToggleOption)}
+    </>,
+  );
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  screen.getByLabelText("Answer").element().focus();
+
+  useCommandPaletteStore.setState({ open: true });
+  try {
+    await userEvent.keyboard("{Alt>}1{/Alt}");
+    expect(onToggleOption).not.toHaveBeenCalled();
+  } finally {
+    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  }
+
+  await userEvent.keyboard("{Alt>}1{/Alt}");
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+});
 
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);
