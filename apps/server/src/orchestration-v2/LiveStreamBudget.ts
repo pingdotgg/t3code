@@ -25,8 +25,6 @@ export interface RetainedLiveItem<A> {
   readonly serializedBytes: number;
 }
 
-export { jsonStringBytes };
-
 const MAX_ESTIMATE_DEPTH = 32;
 // Cache immutable domain events and payloads nested inside per-subscriber stream wrappers.
 const NESTED_CACHE_MAX_DEPTH = 2;

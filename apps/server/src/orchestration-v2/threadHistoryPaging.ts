@@ -12,10 +12,11 @@ import {
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
+import { jsonStringBytes } from "@t3tools/provider-core/server/streamingText";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
+import { estimateJsonBytes, estimateSerializedBytes } from "./LiveStreamBudget.ts";
 
 /**
  * Every window stops at the byte budget. A window that holds a user turn also

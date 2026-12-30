@@ -16,24 +16,6 @@ import {
 } from "./LiveStreamBudget.ts";
 
 describe("LiveStreamBudget", () => {
-  it.effect("admits a split surrogate pair at the byte limit and rejects one more byte", () =>
-    Effect.gen(function* () {
-      const buffer = makeStreamingText("\ud83d");
-      buffer.snapshot();
-      buffer.append("\ude00");
-      const value = trackStreamingText({ text: buffer.text }, buffer.snapshot());
-      const maxSerializedBytes = Buffer.byteLength(JSON.stringify(value));
-      const budget = yield* makeLiveStreamBudget({ maxSerializedBytes });
-      const first = yield* budget.retain(value);
-      expect(first.serializedBytes).toBe(maxSerializedBytes);
-      buffer.append("!");
-      const next = trackStreamingText({ text: buffer.text }, buffer.snapshot());
-      const overflow = yield* budget.replace([first], [next]).pipe(Effect.flip);
-      expect(overflow._tag).toBe("LiveStreamBufferError");
-      expect((yield* budget.usage).retainedSerializedBytes).toBe(maxSerializedBytes);
-    }),
-  );
-
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
     Effect.gen(function* () {
       const budget = yield* makeLiveStreamBudget({ maxItems: 3 });

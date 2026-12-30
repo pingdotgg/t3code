@@ -1,6 +1,6 @@
-import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
+import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -2025,7 +2025,8 @@ interface ActiveTextSegment {
   readonly startedAt: DateTime.Utc;
   sourceMessageId: string | null;
   text: string;
-  buffer?: ReturnType<typeof makeStreamingText>;
+  // Tracks appended `text`; null until the first append and after a replacement.
+  buffer: ReturnType<typeof makeStreamingText> | null;
   // The running node and first text have been emitted.
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
@@ -4994,10 +4995,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   startedAt: yield* DateTime.now,
                   sourceMessageId,
                   text: "",
+                  buffer: null,
                   emitted: false,
                   dirty: false,
                 }
-              : { ...closed, emitted: false, dirty: false };
+              : // The closed segment can still be written, so it must not see text appended here.
+                { ...closed, buffer: null, emitted: false, dirty: false };
           if (closed === undefined) stream.nextSegment += 1;
           stream.current = segment;
           return segment;
@@ -5050,7 +5053,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* closeTextStream(context, kind);
             segment = yield* openTextSegment(context, kind, messageId);
           }
-          delete segment.buffer;
+          segment.buffer = null;
           segment.text = text;
           yield* publishTextSegment(context, kind);
         });

@@ -1,6 +1,7 @@
 import { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeStreamingText, trackStreamingText } from "@t3tools/provider-core/server/streamingText";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
@@ -238,11 +239,29 @@ const paragraphCases: ReadonlyArray<{
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-it.each(paragraphCases)(
-  "paragraph streaming holds and idle-delivers $name",
-  ({ mode, reasoning: isReasoning, steps }) => {
+// Reports text the way an adapter does: appends to one buffer, and starts a new one on a rewrite.
+function trackedItems(item: typeof snapshot | typeof reasoning) {
+  const buffers = new Map<string, ReturnType<typeof makeStreamingText>>();
+  return (id: string, text: string, streaming: boolean) => {
+    let buffer = buffers.get(id);
+    if (buffer && text.startsWith(buffer.text)) buffer.append(text.slice(buffer.text.length));
+    else buffers.set(id, (buffer = makeStreamingText(text)));
+    const event = item(id, buffer.text, streaming);
+    trackStreamingText("message" in event ? event.message : event.turnItem, buffer.snapshot());
+    return event;
+  };
+}
+it.each(
+  paragraphCases.flatMap((row) => [
+    { ...row, tracked: false },
+    { ...row, tracked: true },
+  ]),
+)(
+  "paragraph streaming holds and idle-delivers $name (tracked: $tracked)",
+  ({ mode, reasoning: isReasoning, steps, tracked }) => {
     const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-    const item = isReasoning ? reasoning : snapshot;
+    const plain = isReasoning ? reasoning : snapshot;
+    const item = tracked ? trackedItems(plain) : plain;
     for (const step of steps) {
       if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
       else if ("idle" in step)
