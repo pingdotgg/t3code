@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -27,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -229,8 +231,66 @@ async function restoreStart(
   }
 }
 
-// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
-// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+// Where a second copy cannot be made or swapped in, the save still goes through in place.
+const NO_SWAP = new Set([
+  "EACCES",
+  "EBUSY",
+  "EDQUOT",
+  "ENAMETOOLONG",
+  "ENOSPC",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "EXDEV",
+]);
+
+// Writes a copy beside the file and renames it over, so a killed server leaves the old text.
+// False means the file was left as it was.
+async function swapContents(
+  filePath: string,
+  contents: string | Uint8Array,
+  original: NodeFS.Stats,
+): Promise<boolean> {
+  const copyPath = NodePath.join(
+    NodePath.dirname(filePath),
+    `.t3-${SecureRandom.uuidV4Unsafe()}.tmp`,
+  );
+  let copied = false;
+  try {
+    const copy = await NodeFSP.open(copyPath, "wx", 0o600);
+    copied = true;
+    try {
+      await NodeFSP.writeFile(copy, contents);
+      const { uid, gid } = await copy.stat();
+      if (uid !== original.uid || gid !== original.gid) {
+        await copy.chown(original.uid, original.gid);
+      }
+      await copy.chmod(original.mode & 0o7777);
+      await copy.sync();
+    } finally {
+      await copy.close();
+    }
+    const current = await NodeFSP.lstat(filePath);
+    if (
+      current.dev !== original.dev ||
+      current.ino !== original.ino ||
+      current.ctimeMs !== original.ctimeMs
+    ) {
+      throw new Error("The file changed during the save.");
+    }
+    await NodeFSP.rename(copyPath, filePath);
+    copied = false;
+    return true;
+  } catch (error) {
+    if (NO_SWAP.has((error as NodeJS.ErrnoException).code ?? "")) return false;
+    throw error;
+  } finally {
+    if (copied) await NodeFSP.unlink(copyPath).catch(() => undefined);
+  }
+}
+
+// Falls back to writing in place: a full disk still takes a save that does not grow the file, and
+// hard links stay. `compared` is the text just read from the file, which saves reading it again.
 async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
@@ -243,7 +303,12 @@ async function replaceContents(
     NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
   );
   try {
-    const { size } = await handle.stat();
+    const original = await handle.stat();
+    const { size } = original;
+    // A rename would split a hard-linked file in two.
+    if (size > 0 && original.isFile() && original.nlink === 1) {
+      if (await swapContents(filePath, contents, original)) return;
+    }
     const length = Buffer.byteLength(contents);
     const overwritten =
       compared?.byteLength === size

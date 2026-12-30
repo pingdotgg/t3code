@@ -1,6 +1,5 @@
 import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +14,11 @@ import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
+import {
+  layerTest,
+  layerKnownWorkspacesTest,
+  UNKNOWN_WORKSPACE_PREFIX,
+} from "./WorkspaceFileSystem.testkit.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -24,30 +28,6 @@ const whitespaceFilePaths =
   HostProcess.Platform.defaultValue() === "win32"
     ? [" report.txt"]
     : [" report.txt", "report.txt ", "\treport.txt\t", " "];
-
-const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
-const layerKnownWorkspacesTest = Layer.succeed(
-  KnownWorkspaces.KnownWorkspaces,
-  KnownWorkspaces.KnownWorkspaces.of({
-    contains: (realPath) => Effect.succeed(!realPath.includes(UNKNOWN_WORKSPACE_PREFIX)),
-    assertContains: (cwd) =>
-      cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
-        ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
-        : Effect.void,
-  }),
-);
-
-const layerTest = WorkspaceFileSystem.layer.pipe(
-  Layer.provide(layerKnownWorkspacesTest),
-  Layer.provideMerge(WorkspaceEntries.layer),
-  Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(
-    ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-workspace-files-test-",
-    }),
-  ),
-  Layer.provideMerge(NodeServices.layer),
-);
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -609,6 +589,70 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
       }),
+    );
+
+    // Windows has neither POSIX modes nor a SIGKILL exit status.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "keeps the original file if the server dies during a save",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const file = path.join(cwd, "script");
+          yield* writeTextFile(cwd, "script", "original");
+          yield* fs.chmod(file, 0o751);
+          yield* fs.symlink("script", path.join(cwd, "alias"));
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const child = yield* spawner.spawn(
+            ChildProcess.make(
+              process.execPath,
+              [
+                "--input-type=module",
+                "-e",
+                `
+                import fs from "node:fs/promises";
+                import { syncBuiltinESMExports } from "node:module";
+                import * as Effect from "effect/Effect";
+                import { WorkspaceFileSystem } from "./WorkspaceFileSystem.ts";
+                import { layerTest } from "./WorkspaceFileSystem.testkit.ts";
+                const write = fs.writeFile;
+                fs.writeFile = async (target, text, ...args) => {
+                  if (text !== "replacement") return write(target, text, ...args);
+                  await write(target, text.slice(0, 4), ...args);
+                  process.kill(process.pid, "SIGKILL");
+                };
+                syncBuiltinESMExports();
+                await Effect.runPromise(WorkspaceFileSystem.use(service =>
+                  service.writeFile({ cwd: process.argv[1], relativePath: "alias", contents: "replacement" })
+                ).pipe(Effect.provide(layerTest)));
+              `,
+                cwd,
+              ],
+              { cwd: import.meta.dirname, stderr: "inherit", env: { TMPDIR: cwd } },
+            ),
+          );
+          expect(yield* child.exitStatus).toEqual({ _tag: "Signaled", signal: "SIGKILL" });
+          expect(yield* fs.readFileString(file)).toBe("original");
+          yield* service.writeFile({ cwd, relativePath: "alias", contents: "replacement" });
+          expect(yield* fs.readLink(path.join(cwd, "alias"))).toBe("script");
+          expect(yield* fs.readFileString(file)).toBe("replacement");
+          expect((yield* fs.stat(file)).mode & 0o777).toBe(0o751);
+          yield* fs.link(file, path.join(cwd, "linked"));
+          yield* service.writeFile({ cwd, relativePath: "linked", contents: "short" });
+          expect(yield* fs.readFileString(file)).toBe("short");
+
+          // A folder that takes no new files: the save still goes through, in place.
+          const locked = path.join(cwd, "locked");
+          yield* writeTextFile(cwd, "locked/notes.md", "original");
+          yield* fs.chmod(locked, 0o555);
+          yield* service
+            .writeFile({ cwd, relativePath: "locked/notes.md", contents: "replacement" })
+            .pipe(Effect.ensuring(Effect.orDie(fs.chmod(locked, 0o755))));
+          expect(yield* fs.readFileString(path.join(locked, "notes.md"))).toBe("replacement");
+          expect(yield* fs.readDirectory(locked)).toEqual(["notes.md"]);
+        }),
     );
 
     // A file size limit makes the kernel stop a write partway, as a full disk does.
