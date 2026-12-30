@@ -45,17 +45,16 @@ export const layer = Layer.effect(
     return AgentSourceControlEnvironment.of({
       forCheckout: Effect.fn("AgentSourceControlEnvironment.forCheckout")(function* (cwd) {
         // Git not answering is no sign that the checkout moved to another forge.
-        const provider = yield* identities.value.resolve(cwd).pipe(
-          Effect.map((identity) => identity?.provider),
-          Effect.tap((kind) => Cache.set(lastProvider, cwd, kind)),
-          Effect.catchTags({
-            RepositoryIdentityUnavailableError: () => Cache.get(lastProvider, cwd),
-          }),
-        );
+        const identity = yield* identities.value.resolve(cwd).pipe(Effect.option);
+        const gitUnavailable = Option.isNone(identity);
+        const provider = gitUnavailable
+          ? yield* Cache.get(lastProvider, cwd)
+          : identity.value?.provider;
+        yield* Cache.set(lastProvider, cwd, provider);
         if (provider === undefined) return NONE;
         const driver = yield* drivers.value.get(provider);
         if (driver?.agentEnvironment === undefined) return NONE;
-        return yield* driver.agentEnvironment(cwd);
+        return yield* driver.agentEnvironment(cwd, { gitUnavailable });
       }),
     });
   }),

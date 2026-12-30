@@ -13,7 +13,6 @@ import * as Redacted from "effect/Redacted";
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import {
-  type GitHubRepositoryLocator,
   parseGitHubRepositorySelector,
   resolveGitHubRepository,
 } from "./gitHubRepositoryResolution.ts";
@@ -36,9 +35,9 @@ export const make = Effect.gen(function* () {
 
   // A lookup that did not finish, such as Git timing out on a busy machine, repeats the last one that
   // did: a changed login replaces the agent's process, which its background work does not allow.
-  const lastRepository = yield* Cache.make({
+  const lastGitRead = yield* Cache.make({
     capacity: 512,
-    lookup: (_cwd: string) => Effect.succeed<GitHubRepositoryLocator | null | undefined>(undefined),
+    lookup: (_cwd: string) => Effect.succeed({ remotes: "", resolved: "" }),
   });
   const lastCredential = yield* Cache.make({
     capacity: 32,
@@ -62,34 +61,32 @@ export const make = Effect.gen(function* () {
       );
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
-  const repositoryOf = Effect.fnUntraced(function* (cwd: string) {
+  const repositoryOf = Effect.fnUntraced(function* (cwd: string, gitUnavailable: boolean) {
     const defaultHost = (environment.GH_HOST ?? "github.com").toLowerCase();
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
-    const [remotes, resolved] = yield* Effect.all(
-      [
-        gitRead(cwd, ["remote", "-v"]),
-        gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-      ],
-      { concurrency: 2 },
-    );
-    const answered = remotes !== null && resolved !== null;
-    if (!answered) {
-      const last = yield* Cache.get(lastRepository, cwd);
-      if (last !== undefined) return last;
-    }
-    const { locator } = resolveGitHubRepository({
-      remotes: remotes ?? "",
-      resolved: resolved ?? "",
-      hostHint: undefined,
-      defaultHost,
-    });
-    if (answered) yield* Cache.set(lastRepository, cwd, locator);
-    return locator;
+    const [freshRemotes, freshResolved] = gitUnavailable
+      ? [null, null]
+      : yield* Effect.all(
+          [
+            gitRead(cwd, ["remote", "-v"]),
+            gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
+          ],
+          { concurrency: 2 },
+        );
+    const last = yield* Cache.get(lastGitRead, cwd);
+    const remotes = freshRemotes ?? last.remotes;
+    // Marks name a remote, so they say nothing about a remote list that changed since.
+    const resolved = freshResolved ?? (remotes === last.remotes ? last.resolved : "");
+    yield* Cache.set(lastGitRead, cwd, { remotes, resolved });
+    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
   });
 
-  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
+  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (
+    cwd: string,
+    options?: { readonly gitUnavailable?: boolean },
+  ) {
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
     if (Option.isNone(settings)) return NONE;
     const { hosts } = readSourceControlHostSettings(
@@ -101,17 +98,24 @@ export const make = Effect.gen(function* () {
       ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
     );
     if (!mayApply) return NONE;
-    const locator = yield* repositoryOf(cwd);
+    const locator = yield* repositoryOf(cwd, options?.gitUnavailable === true);
     if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);
     if (chosen.length === 0) return NONE;
     const choice = [locator.host, ...chosen].join("\u0000");
+    // Only for the login whose own lookup did not finish: gh may have just said another is signed out.
+    const lastFor = (error: { readonly account?: string | undefined }) =>
+      Cache.get(lastCredential, choice).pipe(
+        Effect.map(
+          Option.filter(({ account }) => account !== undefined && account === error.account),
+        ),
+      );
     const credential = yield* credentials.get(locator.host, repository).pipe(
       Effect.asSome,
       Effect.catchTags({
-        GitHubCliTimeoutError: () => Cache.get(lastCredential, choice),
-        GitHubCliFailedError: () => Cache.get(lastCredential, choice),
+        GitHubCliTimeoutError: lastFor,
+        GitHubCliFailedError: lastFor,
       }),
       Effect.orElseSucceed(() => Option.none<GitHubCredentials.GitHubCredential>()),
     );

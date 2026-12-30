@@ -80,9 +80,11 @@ export interface SourceControlDriverInstance {
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
    * account Settings chose for the repository there. Empty when nothing was chosen.
+   * `gitUnavailable` says Git just failed to answer there, so waiting for it again is no use.
    */
   readonly agentEnvironment?: (
     cwd: string,
+    options?: { readonly gitUnavailable?: boolean },
   ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
 }
 

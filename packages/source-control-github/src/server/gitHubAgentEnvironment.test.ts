@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
@@ -5,8 +6,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as GitHubAgentEnvironment from "./gitHubAgentEnvironment.ts";
@@ -119,7 +122,6 @@ describe("GitHubAgentEnvironment", () => {
 
   it.effect("keeps the chosen login when a later git remote read times out", () => {
     let gitTimesOut = false;
-    let credentialError: GitHubCredentials.GitHubCredentialUnavailableError | undefined;
     return Effect.gen(function* () {
       const environmentFor = yield* GitHubAgentEnvironment.make;
       const before = yield* environmentFor("/repo");
@@ -127,19 +129,6 @@ describe("GitHubAgentEnvironment", () => {
       gitTimesOut = true;
       const during = yield* environmentFor("/repo");
       expect(during.GH_TOKEN?.label).toBe("github.com/work");
-
-      const timeout = new GitHubCredentials.GitHubCliTimeoutError({
-        host: "github.com",
-        timeoutMs: 10_000,
-        cause: undefined,
-      });
-      credentialError = timeout;
-      expect((yield* environmentFor("/repo")).GH_TOKEN?.label).toBe("github.com/work");
-      // gh answering that the login is gone ends it, also for a later lookup that times out.
-      credentialError = new GitHubCredentials.GitHubNotSignedInError({ host: "github.com" });
-      expect(yield* environmentFor("/repo")).toEqual({});
-      credentialError = timeout;
-      expect(yield* environmentFor("/repo")).toEqual({});
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -173,20 +162,109 @@ describe("GitHubAgentEnvironment", () => {
             GitHubCredentials.GitHubCredentials,
             GitHubCredentials.GitHubCredentials.of({
               get: (host) =>
-                credentialError !== undefined
-                  ? Effect.fail(credentialError)
-                  : Effect.succeed({
-                      host,
-                      fingerprint: "fp",
-                      token: Redacted.make("work-token"),
-                      source: "gh",
-                      account: "work",
-                    }),
+                Effect.succeed({
+                  host,
+                  fingerprint: "fp",
+                  token: Redacted.make("work-token"),
+                  source: "gh",
+                  account: "work",
+                }),
               saved: () => Effect.succeedNone,
               fingerprint: () => Effect.succeed("fp"),
               invalidate: () => Effect.void,
             }),
           ),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+  });
+
+  it.effect("repeats only the answers a stalled lookup leaves open", () => {
+    let origin = "acme";
+    let gitRuns = 0;
+    const stalled = new Set<string>();
+    const signedOut = new Set<string>();
+    return Effect.gen(function* () {
+      const environmentFor = yield* GitHubAgentEnvironment.make;
+      const login = (options?: { readonly gitUnavailable?: boolean }) =>
+        environmentFor("/repo", options).pipe(Effect.map(({ GH_TOKEN }) => GH_TOKEN?.label));
+      const tokenExpires = TestClock.adjust("6 minutes");
+      expect(yield* login()).toBe("github.com/work");
+
+      // The server saw Git stall already, so Git is not waited for again.
+      const runsBefore = gitRuns;
+      expect(yield* login({ gitUnavailable: true })).toBe("github.com/work");
+      expect(gitRuns).toBe(runsBefore);
+
+      // A changed remote list counts even when the marks could not be read, and is remembered.
+      origin = "personal";
+      stalled.add("git config");
+      expect(yield* login()).toBe("github.com/home");
+      stalled.add("git remote");
+      expect(yield* login()).toBe("github.com/home");
+      stalled.clear();
+      origin = "acme";
+      expect(yield* login()).toBe("github.com/work");
+
+      yield* tokenExpires;
+      stalled.add("gh work");
+      expect(yield* login()).toBe("github.com/work");
+
+      // gh says work is signed out; the host's own login stalling must not bring it back.
+      yield* tokenExpires;
+      stalled.clear();
+      signedOut.add("work");
+      stalled.add("gh home");
+      expect(yield* login()).toBeUndefined();
+      yield* tokenExpires;
+      stalled.add("gh work");
+      expect(yield* login()).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        GitHubCredentials.layer.pipe(
+          Layer.provideMerge(
+            TestSourceControlHost.layer({
+              settings: applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+                sourceControlHosts: {
+                  github: {
+                    hosts: {
+                      "github.com": { enabled: true, account: "home", owners: { acme: "work" } },
+                    },
+                  },
+                },
+              }),
+              process: {
+                run: (run) => {
+                  const account = run.args.at(-1) ?? "";
+                  if (run.command === "git") gitRuns++;
+                  if (stalled.has(`${run.command} ${run.command === "gh" ? account : run.args[0]}`))
+                    return Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: run.operation,
+                        command: run.command,
+                        cwd: run.cwd,
+                        timeoutMs: 5_000,
+                      }),
+                    );
+                  if (run.command === "gh")
+                    return Effect.succeed(
+                      TestSourceControlHost.processOutput(
+                        signedOut.has(account) ? "" : `${account}-token`,
+                      ),
+                    );
+                  return Effect.succeed(
+                    TestSourceControlHost.processOutput(
+                      run.args[0] === "remote"
+                        ? `origin\thttps://github.com/${origin}/web.git (fetch)\n`
+                        : "",
+                    ),
+                  );
+                },
+              },
+            }),
+          ),
+          Layer.provide([NodeCrypto.layer, FileSystem.layerNoop({})]),
         ),
       ),
       Effect.provideService(HostProcess.Environment, {}),

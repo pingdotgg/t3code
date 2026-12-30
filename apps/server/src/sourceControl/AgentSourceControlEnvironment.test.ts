@@ -14,6 +14,7 @@ const github = SourceControlProviderKind.make("github");
 // regression: #69097 a slow Git must not read as the checkout losing its GitHub login
 it.effect("keeps asking the checkout's forge while Git does not answer", () => {
   let gitAnswers = true;
+  const gitUnavailable: Array<boolean | undefined> = [];
   const environment = { GH_TOKEN: Redacted.make("work-token") };
   return Effect.gen(function* () {
     const { forCheckout } = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
@@ -21,6 +22,7 @@ it.effect("keeps asking the checkout's forge while Git does not answer", () => {
     gitAnswers = false;
     expect(yield* forCheckout("/repo")).toBe(environment);
     expect(yield* forCheckout("/never-read")).toEqual({});
+    expect(gitUnavailable).toEqual([false, true]);
   }).pipe(
     Effect.provide(
       AgentSourceControlEnvironment.layer.pipe(
@@ -46,7 +48,11 @@ it.effect("keeps asking the checkout's forge while Git does not answer", () => {
             BuiltInDrivers.fromInstances([
               {
                 sourceControl: { kind: github },
-                agentEnvironment: () => Effect.succeed(environment),
+                agentEnvironment: (_cwd: string, options?: { readonly gitUnavailable?: boolean }) =>
+                  Effect.sync(() => {
+                    gitUnavailable.push(options?.gitUnavailable);
+                    return environment;
+                  }),
               } as unknown as SourceControlDriverInstance,
             ]),
           ),
