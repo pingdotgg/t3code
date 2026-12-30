@@ -368,7 +368,10 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
+  const readT3Sessions = sql<{
+    readonly sessionId: string | null;
+    readonly driver: string | null;
+  }>`
     SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
@@ -382,17 +385,30 @@ export const make = Effect.gen(function* () {
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
     -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver
-    FROM orchestration_v2_projection_run_attempts AS attempt
+    -- Both expressions match orchestration_v2_projection_run_attempts_native_thread_idx.
+    SELECT attempt.session_id, provider_thread.driver
+    FROM (
+      SELECT DISTINCT
+        CASE
+          WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadId')
+        END AS session_id,
+        provider_thread_id
+      FROM orchestration_v2_projection_run_attempts
+      WHERE CASE
+        WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadId') IS NOT NULL
+        ELSE 1
+      END
+    ) AS attempt
     LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
       ON provider_thread.provider_thread_id = attempt.provider_thread_id
-    WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
   `.pipe(
     readOnly,
-    Effect.map((rows) => {
+    Effect.flatMap((rows) => {
       const t3Sessions = new Set<string>();
       const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
       for (const { sessionId, driver } of rows) {
+        // The rest would add up to a T3 Code share that looks complete but is too low.
+        if (sessionId === null) return Effect.fail("A run attempt has a malformed payload");
         t3Sessions.add(sessionId);
         const reader = driver === null ? undefined : readersByDriver.get(driver);
         const recordedId = reader?.sessionIdOf?.(sessionId);
@@ -401,7 +417,7 @@ export const make = Effect.gen(function* () {
         if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
         else ids.add(recordedId);
       }
-      return { t3Sessions, t3ProviderSessions };
+      return Effect.succeed({ t3Sessions, t3ProviderSessions });
     }),
     Effect.catchCause((cause) =>
       Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(Effect.as({})),
