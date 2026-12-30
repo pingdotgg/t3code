@@ -80,6 +80,8 @@ Settings → Labs, under Bots, holds the switch and the endpoint:
 
   Then set the Kev URL to `http://127.0.0.1:8009`. The model name defaults to `kev-latest`.
 
+The user's own agent threads, Tandem's included, can ask the decision engine too, through the T3 MCP tool `decision_engine_decide` (`apps/server/src/bots/DecisionEngine.ts`). It always goes through TruSphere, signed with the same binding and labeled `X-Kev-Bot: hub-agent`, so it ignores the Kev URL and the gate switch. Bot threads can't use it. It returns the answers with `requestMs`, the round trip to TruSphere. TruSphere passes OpenRouter's reply on unchanged, and that reply carries no model time.
+
 ## Slack through TruSphere's inbox
 
 TruSphere can adopt a team bot's Slack app and receive its events over HTTP (TruSphere `apps/api/src/services/bots/slack/FEATURE.md`). With `botsSlackTruSphereInbox` on (off by default; no Settings switch yet, so set it in `settings.json` or with a settings patch) and a `trusphereBotId` in the bot's Slack config (set with `trucode bot-connect slack`, because The Hub has no other way to learn the hosted bot's id), `apps/server/src/slack/SlackBots.ts` checks `GET /api/v1/bots/:id/slack/receiver` at every 2-minute sync and drains `POST /api/v1/bots/:id/slack/inbox/drain` every 5 seconds while the receiver is `trusphere_http`. Drained events take the Socket Mode path, deduped by `event_id`.

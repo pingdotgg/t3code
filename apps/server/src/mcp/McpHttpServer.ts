@@ -29,6 +29,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -65,6 +66,8 @@ import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as DecisionEngine from "../bots/DecisionEngine.ts";
+import * as Kev from "../bots/Kev.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
@@ -205,6 +208,8 @@ import * as BotFleetHandlers from "./toolkits/botFleet/handlers.ts";
 import { BotFleetToolkit } from "./toolkits/botFleet/tools.ts";
 import * as ServerExtensionHost from "../extensions/ServerExtensionHost.ts";
 import { extensionHandlers, extensionToolkit } from "./toolkits/extension/tools.ts";
+import * as DecisionEngineHandlers from "./toolkits/decisionEngine/handlers.ts";
+import { DecisionEngineToolkit } from "./toolkits/decisionEngine/tools.ts";
 import * as MessagingHandlers from "./toolkits/messaging/handlers.ts";
 import { MessagingToolkit } from "./toolkits/messaging/tools.ts";
 import * as PersonalSlackHandlers from "./toolkits/personalSlack/handlers.ts";
@@ -2044,6 +2049,19 @@ const layerBotConfigureToolkit = toolkitRegistration(
 /** The Hub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
+/** TruSphere's decision engine, signed with this server's binding, for the owner's threads. */
+const layerDecisionEngineToolkit = toolkitRegistration(
+  DecisionEngineToolkit,
+  DecisionEngineHandlers.layer,
+).pipe(
+  Layer.provide(
+    DecisionEngine.layer.pipe(
+      Layer.provide(Kev.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+      Layer.provide(KevBinding.layerLive),
+    ),
+  ),
+);
+
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -2208,6 +2226,7 @@ export const layerTools = Layer.mergeAll(
   layerBotFleetToolkit,
   layerBotConfigureToolkit,
   layerMessagingToolkit,
+  layerDecisionEngineToolkit,
   layerDesktopToolkit,
   layerExtensionToolkit,
 );

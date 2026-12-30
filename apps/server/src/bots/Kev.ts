@@ -14,16 +14,30 @@ const KEV_TIMEOUT = Duration.seconds(10);
 
 const Probability = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
+/** The decision model's own confidence in an answer, when it gives one. */
+const Confidence = Schema.optionalKey(Probability);
+
 const KevAnswer = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("noul"), noul: Probability }),
-  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Finite }),
-  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("noul"), noul: Probability, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("score"), score: Schema.Finite, confidence: Confidence }),
+  Schema.Struct({ type: Schema.Literal("choice"), choice: Schema.String, confidence: Confidence }),
+  /** The decision model declined this one question; the others still count. */
+  Schema.Struct({ type: Schema.Literal("refusal") }),
 ]);
+export type KevAnswer = typeof KevAnswer.Type;
 
 const KevResponse = Schema.Struct({
   answers: Schema.Record(Schema.String, KevAnswer),
+  /** OpenRouter's Decisions API, which TruSphere passes on unchanged, adds these. */
+  truncated: Schema.optionalKey(Schema.Boolean),
+  usage: Schema.optionalKey(
+    Schema.Struct({
+      input_tokens: Schema.optionalKey(Schema.Finite),
+      cost: Schema.optionalKey(Schema.Finite),
+    }),
+  ),
 });
-type KevResponse = typeof KevResponse.Type;
+export type KevResponse = typeof KevResponse.Type;
 
 const decodeResponse = Schema.decodeUnknownEffect(KevResponse);
 
