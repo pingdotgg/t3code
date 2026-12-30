@@ -535,6 +535,10 @@ export const messageHitsQuery = (
         ELSE ${substringMissWithGlob}
       END`
     : substringMissWithGlob;
+  // Reading message.text extracts and normalizes the message each time; this only reads the row.
+  const storedText = sql.literal(
+    "CAST(COALESCE(messages.search_text, messages.payload_json) AS BLOB)",
+  );
   // Keep threads first so a project scope cannot turn the few-hit thread ID lookups
   // into a walk of the project's threads, even when the ID list is empty.
   const visibleThreads = sql`
@@ -690,16 +694,15 @@ export const messageHitsQuery = (
         shortGreekGlobs === undefined
           ? sql``
           : sql`
-            -- Modern Greek letters start with these UTF-8 bytes. The stored columns are checked
-            -- because every read of message.text extracts and normalizes the message again.
-            AND (
-              instr(CAST(COALESCE(messages.search_text, messages.payload_json) AS BLOB), x'ce') > 0
-              OR instr(CAST(COALESCE(messages.search_text, messages.payload_json) AS BLOB), x'cf') > 0
-            )
+            -- Modern Greek letters start with these UTF-8 bytes.
+            AND (instr(${storedText}, x'ce') > 0 OR instr(${storedText}, x'cf') > 0)
             AND NOT EXISTS (
               SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
                 json_each(${shortGreekGlobs}) AS word
               WHERE message.text NOT GLOB word.value
+                -- GLOB stops at a NUL, which JSON escapes, so the matcher reads those messages.
+                AND instr(${storedText}, x'00') = 0
+                AND instr(${storedText}, CAST('\\u0000' AS BLOB)) = 0
             )
           `
       }
