@@ -249,6 +249,8 @@ const DetailOverride = Schema.Struct({
   title: Schema.String,
   /** apps/web's withObservedMergeability: a detail read's newer merge verdict. */
   observed: Schema.optional(ObservedMergeability),
+  /** The detail read saw a required check that has yet to report. */
+  unreportedCheck: Schema.optional(Schema.Boolean),
 });
 
 export const PullRequestsModel = Schema.Struct({
@@ -358,6 +360,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
     isDraft: Schema.Boolean,
     title: Schema.String,
     observed: Schema.optional(ObservedMergeability),
+    unreportedCheck: Schema.optional(Schema.Boolean),
   },
   RequestedLaunchThreadFromDetail: {
     project: ScopedProjectRef,
@@ -981,6 +984,10 @@ export function overridePatch(overrides: PullRequestsModel["overrides"]) {
       ...(observed !== undefined && acceptsObservedMergeability(entry, observed)
         ? { mergeability: observed.mergeability }
         : {}),
+      // apps/web: the host's rollup passes while a required check has yet to report.
+      ...(override.unreportedCheck === true && entry.checksState === "passing"
+        ? { checksState: "pending" as const }
+        : {}),
     };
   };
 }
@@ -1484,7 +1491,10 @@ export const PullRequestsView = Html.component({
         const views = $.model.savedViews.filter((view) => view.id !== selected.id);
         return $.evolve({ savedViews: views, activeViewId: "" }).run(persistViews(views));
       },
-      ChangedPullRequestDetail: ($, { reference, state, isDraft, title, observed }) =>
+      ChangedPullRequestDetail: (
+        $,
+        { reference, state, isDraft, title, observed, unreportedCheck },
+      ) =>
         $.evolve({
           overrides: (overrides) => ({
             ...overrides,
@@ -1493,6 +1503,7 @@ export const PullRequestsView = Html.component({
               isDraft,
               title,
               ...(observed === undefined ? {} : { observed }),
+              ...(unreportedCheck === undefined ? {} : { unreportedCheck }),
             },
           }),
         }),
@@ -2855,6 +2866,9 @@ export const PullRequestsView = Html.component({
                                   ...(event.observed === undefined
                                     ? {}
                                     : { observed: event.observed }),
+                                  ...(event.unreportedCheck === undefined
+                                    ? {}
+                                    : { unreportedCheck: event.unreportedCheck }),
                                 });
                         }
                       },

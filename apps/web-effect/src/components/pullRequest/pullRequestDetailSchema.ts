@@ -348,6 +348,8 @@ export const PullRequestDetailPanelEvents = UiSchema.TaggedEnum({
     isDraft: Schema.Boolean,
     title: Schema.String,
     observed: Schema.optional(ObservedMergeability),
+    /** An open pull request's required check has yet to report, which the host's rollup leaves out. */
+    unreportedCheck: Schema.optional(Schema.Boolean),
   },
 });
 export type PullRequestDetailPanelEvents = typeof PullRequestDetailPanelEvents.Type;
