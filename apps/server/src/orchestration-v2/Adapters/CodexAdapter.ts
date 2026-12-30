@@ -6985,9 +6985,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   const commands = (yield* Ref.get(runningCommandItemsByTurn)).get(
                     context.nativeTurnId,
                   );
-                  if (commands !== undefined) {
-                    context.closedCommandItemIds = new Set(commands.keys());
-                  }
+                  const cancelled = (yield* Ref.get(unknownOutcomeCommandItemsByTurn)).get(
+                    context.nativeTurnId,
+                  );
+                  context.closedCommandItemIds = new Set([
+                    ...(context.closedCommandItemIds ?? []),
+                    ...(commands?.keys() ?? []),
+                    ...(cancelled ?? []),
+                  ]);
                   yield* terminalizeRunningCommandItems(
                     context,
                     context.nativeTurnId,
@@ -6995,6 +7000,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     completedAt,
                   );
                   yield* Ref.update(runningCommandItemsByTurn, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(context.nativeTurnId);
+                    return updated;
+                  });
+                  yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) => {
                     const updated = new Map(current);
                     updated.delete(context.nativeTurnId);
                     return updated;
