@@ -20,6 +20,7 @@ import {
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -39,11 +40,16 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeModelsForVersion,
+} from "./ClaudeModelCatalog.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -1008,6 +1014,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  const [badgedModel, plainModel] = resolveClaudeModelsForVersion(
+    BUNDLED_CLAUDE_MODEL_CATALOG,
+    "0.0.0",
+  );
+
   const makeClaudeResetRegistry = (usageAccess: "allowed" | undefined) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1015,6 +1026,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fixtures = yield* makeTildeProviderFixtures();
       const marker = path.join(fixtures.claudeHomePath, "redeemed");
       let usageReads = 0;
+      let badgeReads = 0;
       yield* fs.writeFileString(
         path.join(fixtures.claudeHomePath, ".credentials.json"),
         '{"claudeAiOauth":{"accessToken":"fake-token"}}',
@@ -1035,6 +1047,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
                   next_grant_id: "grant_a",
                   grants: [{ id: "grant_a", resets_left: 1, usable_now: true }],
                 },
+              }),
+            );
+          }
+          if (request.url.endsWith("/api/claude_cli/bootstrap")) {
+            badgeReads += 1;
+            expect(UrlParams.toString(request.urlParams)).toBe("entrypoint=cli&program_badges=1");
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                program_badge_models: [
+                  { id: plainModel!.slug, section: "main" },
+                  {
+                    // Anthropic can report a dated ID for a model the catalog lists without one.
+                    id: `${badgedModel!.slug}-20260101`,
+                    program_badge: { message: "CVP: Defense Access", variant: "neutral" },
+                  },
+                ],
               }),
             );
           }
@@ -1061,21 +1090,34 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      return {
+        registry,
+        mutator,
+        instanceId,
+        entry,
+        usageReads: () => usageReads,
+        badgeReads: () => badgeReads,
+      };
     });
 
   it.live.skipIf(windowsHost)(
-    "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
+    "reads Claude's sign-in for its organization, reset credits and program badges only once usage access is allowed",
     () =>
       Effect.gen(function* () {
-        const { registry, mutator, instanceId, entry, usageReads } =
+        const { registry, mutator, instanceId, entry, usageReads, badgeReads } =
           yield* makeClaudeResetRegistry(undefined);
+        const badges = (provider: ServerProvider) =>
+          provider.models.flatMap(({ slug, programBadge }) =>
+            programBadge ? [[slug, programBadge]] : [],
+          );
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;
         expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
         expect(before.usageLimits?.resetCredits).toBeUndefined();
         expect(before.auth.workspaceId).toBeUndefined();
+        expect(badges(before)).toEqual([]);
         expect(usageReads()).toBe(0);
+        expect(badgeReads()).toBe(0);
 
         // The limits-only refresh waits for usage access too.
         yield* instance!.snapshot.refreshUsage!();
@@ -1090,8 +1132,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(after.auth.workspaceId).toBe("fake-org");
+        expect(badges(after)).toEqual([[badgedModel!.slug, "CVP: Defense Access"]]);
 
-        // A token is another account, so the saved login's resets are not its own.
+        // A token is another account, so the saved login's resets and badges are not its own.
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { homePath } = entry.config as ClaudeSettings;
@@ -1103,6 +1146,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const withToken = yield* instance!.snapshot.refresh;
         expect(withToken.usageLimits?.windows).not.toHaveLength(0);
         expect(withToken.usageLimits?.resetCredits).toBeUndefined();
+        expect(badges(withToken)).toEqual([]);
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 

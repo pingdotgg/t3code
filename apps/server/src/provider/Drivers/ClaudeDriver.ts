@@ -39,6 +39,7 @@ import {
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
+import { readClaudeProgramBadges } from "../claudeProgramBadges.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -461,13 +462,23 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               stateDir,
               catalog,
               scopedLimitNames,
-              // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
+              // Reset credits and program badges need Claude's sign-in token, which T3 reads only with
+              // usage access.
               (version) =>
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
                     allowed
                       ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
                       : Effect.undefined,
+                  ),
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ),
+              (version) =>
+                usageAccess.pipe(
+                  Effect.flatMap((allowed) =>
+                    allowed ? readClaudeProgramBadges(configDir, version) : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(FileSystem.FileSystem, fileSystem),

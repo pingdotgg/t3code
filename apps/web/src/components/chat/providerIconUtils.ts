@@ -11,6 +11,7 @@ export type ModelEsque = {
   badge?: "new" | undefined;
   isLegacy?: boolean | undefined;
   notice?: string | undefined;
+  programBadge?: string | undefined;
   isUnavailable?: boolean | undefined;
 };
 

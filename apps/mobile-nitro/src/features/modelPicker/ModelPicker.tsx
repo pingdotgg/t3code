@@ -459,6 +459,29 @@ function ModelRowView(props: MainRowMap["model"]) {
                 </View>
               ) : null}
             </View>
+            {props.option.programBadge ? (
+              <View
+                layout={{
+                  alignSelf: "flex-start",
+                  maxWidth: "100%",
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                }}
+                style={{
+                  background: themeColorWithAlpha(
+                    theme.foreground,
+                    theme.appearance === "dark" ? 0.09 : 0.07,
+                  ),
+                  cornerRadius: 6,
+                }}
+              >
+                <Text fontSize={11} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+                  {props.option.programBadge}
+                </Text>
+              </View>
+            ) : null}
             {props.option.notice ? (
               <Text fontSize={13} color={theme.muted}>
                 {props.option.notice}
@@ -988,6 +1011,7 @@ function ModelPickerContent() {
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.option.notice === right.data.option.notice &&
+            left.data.option.programBadge === right.data.option.programBadge &&
             left.data.selected === right.data.selected &&
             left.data.favorite === right.data.favorite &&
             left.data.showProvider === right.data.showProvider &&

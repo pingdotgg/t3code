@@ -114,6 +114,8 @@ export const ServerProviderModel = Schema.Struct({
   isLegacy: Schema.optional(Schema.Boolean),
   /** What the provider wants users to know before they pick this model, in plain text. */
   notice: Schema.optional(TrimmedNonEmptyString),
+  /** Special access the signed-in account has on this model, in the provider's own words. */
+  programBadge: Schema.optional(TrimmedNonEmptyString),
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),

@@ -83,6 +83,7 @@ import {
   resolveClaudeUpdateRequiredModels,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
+import { applyClaudeProgramBadges, type ClaudeProgramBadges } from "./claudeProgramBadges.ts";
 
 const DEFAULT_CLAUDE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -833,6 +834,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveProgramBadges?: (version: string) => Effect.Effect<ClaudeProgramBadges | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1068,19 +1070,25 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
           response: capabilities.usage,
           checkedAt: usageCheckedAt,
         }).limits;
-  const resetCredits =
-    resolveResetCredits &&
-    capabilities.subscriptionType &&
-    !usesOauthToken(capabilities) &&
-    !usageLimits.unavailable &&
-    parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
-      : undefined;
+  const hasSavedLogin = Boolean(capabilities.subscriptionType) && !usesOauthToken(capabilities);
+  // An API key, cloud backend or custom endpoint does not run on the signed-in account's access.
+  const runsOnSavedLogin = hasSavedLogin && authMetadata?.type === capabilities.subscriptionType;
+  const [resetCredits, programBadges] = yield* Effect.all(
+    [
+      resolveResetCredits && hasSavedLogin && !usageLimits.unavailable && parsedVersion
+        ? resolveResetCredits(parsedVersion)
+        : Effect.undefined,
+      resolveProgramBadges && runsOnSavedLogin && parsedVersion
+        ? resolveProgramBadges(parsedVersion)
+        : Effect.undefined,
+    ],
+    { concurrency: "unbounded" },
+  );
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
     enabled: claudeSettings.enabled,
     checkedAt,
-    models,
+    models: applyClaudeProgramBadges(modelCatalog, models, programBadges),
     updateRequiredModels,
     slashCommands: dedupedSlashCommands,
     skills,
