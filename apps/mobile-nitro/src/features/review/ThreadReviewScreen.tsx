@@ -437,7 +437,16 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       scrollToChangedFile(file.id);
     });
   };
-  const filesRevision = `${sectionKey}:${data.files.length}:${viewed.size}:${selectedFileId ?? ""}`;
+  const filesRevision = useMemo(
+    () =>
+      JSON.stringify([
+        sectionKey,
+        data.files.map((file) => [file.id, file.path, file.additions, file.deletions]),
+        [...viewed].toSorted(),
+        selectedFileId,
+      ]),
+    [sectionKey, data.files, viewed, selectedFileId],
+  );
   const inspectorConfig: SplitInspectorConfig | null =
     !canUseInspector || data.files.length === 0
       ? null
