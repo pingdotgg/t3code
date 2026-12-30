@@ -1937,6 +1937,15 @@ export const layerWithOptions = (
           { discard: true },
         );
 
+      /** Kept across detach retries until a detached thread's lost-work events commit. */
+      const pendingDetachedLostWork = new Map<
+        string,
+        {
+          readonly released: ReadonlyArray<ReleasedProviderThread>;
+          readonly releasedAt: DateTime.Utc;
+        }
+      >();
+
       const writeReleaseRecords = (input: {
         readonly entry: LiveSessionEntry;
         readonly reason: ProviderSessionReleaseReason;
@@ -4717,6 +4726,23 @@ export const layerWithOptions = (
                 );
               }
             }
+            const attachmentKey = threadAttachmentKey(input);
+            const flushPendingDetachedLostWork = threadAttachment.withLock(
+              attachmentKey,
+              Effect.gen(function* () {
+                const pending = pendingDetachedLostWork.get(attachmentKey);
+                if (pending === undefined) return false;
+                yield* writeReleasedBackgroundWorkEvents(
+                  pending.released,
+                  pending.releasedAt,
+                  false,
+                );
+                if (pendingDetachedLostWork.get(attachmentKey) === pending) {
+                  pendingDetachedLostWork.delete(attachmentKey);
+                }
+                return true;
+              }),
+            );
             const lostWork =
               input.noteLostWork === true && currentEntry !== undefined
                 ? yield* readReleasedProviderThreads({
@@ -4729,7 +4755,7 @@ export const layerWithOptions = (
             // Keep the source attached until it confirms release so a retry can still find it.
             if (handoff?.nativeThreadRef != null) {
               yield* threadAttachment.withLock(
-                threadAttachmentKey(input),
+                attachmentKey,
                 Effect.gen(function* () {
                   const entry = (yield* Ref.get(sessions)).get(key);
                   if (!entry?.supportsMultipleProviderThreads) return;
@@ -4745,14 +4771,35 @@ export const layerWithOptions = (
             // Detaching ends the gateway routes this attachment's credential holds, even when a
             // shared provider keeps it. A detach of an attachment already gone touches nothing, so
             // a replacement keeps its route. It runs with the removal, uninterruptibly, because a
-            // retry finds no attachment left to revoke.
+            // retry finds no attachment left to revoke (or to record lost work for).
             const revokeDetached = (
-              result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
+              result: Option.Option<{
+                readonly entry: LiveSessionEntry;
+                readonly mcpCredentialId: string | undefined;
+              }>,
             ) => {
               const credential = Option.getOrUndefined(result)?.mcpCredentialId;
-              return Option.isSome(mcpGateway) && credential !== undefined
-                ? mcpGateway.value.revokeCredential(credential)
-                : Effect.void;
+              const recordLostWork =
+                Option.isSome(result) &&
+                lostWork.length > 0 &&
+                (result.value.entry.supportsMultipleProviderThreads ||
+                  result.value.entry.attachedThreadIds.size > 0)
+                  ? DateTime.now.pipe(
+                      Effect.map((releasedAt) => {
+                        const existing = pendingDetachedLostWork.get(attachmentKey);
+                        pendingDetachedLostWork.set(attachmentKey, {
+                          released:
+                            existing === undefined ? lostWork : [...existing.released, ...lostWork],
+                          releasedAt,
+                        });
+                      }),
+                    )
+                  : Effect.void;
+              const revokeCredential =
+                Option.isSome(mcpGateway) && credential !== undefined
+                  ? mcpGateway.value.revokeCredential(credential)
+                  : Effect.void;
+              return recordLostWork.pipe(Effect.andThen(revokeCredential));
             };
             const detachResult = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
@@ -4828,6 +4875,9 @@ export const layerWithOptions = (
               yield* clearMcpSession(input.threadId);
             }
             if (Option.isNone(detachResult)) {
+              if (yield* flushPendingDetachedLostWork) {
+                yield* scheduleIdleRelease(input.providerSessionId);
+              }
               return;
             }
             const detached = detachResult.value.entry;
@@ -4855,7 +4905,7 @@ export const layerWithOptions = (
                 keepWithPendingWork: handoff !== undefined,
               });
             }
-            yield* writeReleasedBackgroundWorkEvents(lostWork, yield* DateTime.now, false);
+            yield* flushPendingDetachedLostWork;
             yield* scheduleIdleRelease(input.providerSessionId);
           },
           (effect, input) =>
