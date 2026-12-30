@@ -111,7 +111,7 @@ const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
 
 const TandemListeningTool = Tool.make("tandem_listening", {
   description:
-    "Turn the Tandem pill's microphone off, or back on. Only when the user asks. The pill always shows when it listens.",
+    "Turn the Tandem pill's microphone off, back on, or let Tandem sleep until the user calls it back. Only when the user asks. The pill always shows when it listens.",
   parameters: TandemListeningInput,
   success: TandemListeningResult,
   failure,

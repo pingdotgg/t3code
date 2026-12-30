@@ -14145,7 +14145,7 @@
   "ad13a8f20140850b": "Wait for finished sentences",
   "d3930e19b8c98a57": "Tandem starts on your words while you speak. Sends wait until you finish.",
   "d9a547c4e148b335": "Real-time voice (experimental)",
-  "74d867e0126eb279": "Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. The voice options above for listening don't apply while this is on.",
+  "148905852e9f9bea": "Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. Press Control twice to start or stop listening, or tap Control and then hold it to talk. The voice options above for listening don't apply while this is on.",
   "d208e26eed7882a4": "Live session (experimental)",
   "90790e33b6972f46": "Tandem keeps a task list that survives across conversations and hears when the threads it dispatched finish. Pill replies stay under 100 characters, and longer answers open in a scrollable reader card.",
   "6420fb7b212e9164": "Task ledger & reader card (experimental)",

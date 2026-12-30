@@ -758,7 +758,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
       guard sessionVoice != oldValue else { return }
       if sessionVoice {
         present(anchorAgain: !panel.isVisible)
-      } else if panel.isVisible {
+        reportListening()
+        return
+      }
+      letGoOfControl()
+      // Asleep, nobody was meant to hear what is said next.
+      if listening && sessionMood.sleeping { stopListening() }
+      if panel.isVisible {
         layout()
         if !composing && !listening && !working { fadeOut(after: 0) }
       }
@@ -766,13 +772,30 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
   /// What only the server knows about the session: whether it sleeps, and whether an approval waits.
   var sessionMood = (sleeping: false, asking: false) {
-    didSet { if sessionMood != oldValue, panel.isVisible { layout() } }
+    didSet {
+      guard sessionMood != oldValue else { return }
+      if panel.isVisible { layout() }
+      guard sessionMood.sleeping != oldValue.sleeping, listening else { return }
+      frameStreamer.setListening(!asleep)
+      resetHeard()
+      // What was said while it slept must not reach the session with the first words after it.
+      if !asleep { openMicrophone() }
+      reportListening()
+    }
   }
+  /// The microphone is open, but the session takes no words.
+  private var asleep: Bool { sessionVoice && listening && sessionMood.sleeping }
+  /// Push-to-talk: `armed` keeps what is said during the second that tells a hold from a press.
+  private enum Talk { case none, armed, holding }
+  private var talk = Talk.none
+  /// Control was let go, and the last words are still on their way.
+  private var closing = false
+  private var microphoneTurn = 0
   private let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
   private var sessionState: SessionPillState {
     SessionPillState(
-      listening: listening, sleeping: listening && sessionMood.sleeping, working: working,
+      listening: listening, sleeping: asleep, working: working,
       asking: sessionMood.asking, failed: failed && !listening, toGoogle: liveListening, status: status)
   }
 
@@ -796,7 +819,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private let listener = Listener()
   private(set) var listening = false {
-    didSet { frameStreamer.setListening(listening) }
+    didSet {
+      frameStreamer.setListening(listening && !asleep)
+      if listening != oldValue { reportListening() }
+    }
   }
   /// Frames a second configured for the click finder's listening stream (0 when off or unset).
   var streamFps = 0 {
@@ -1322,7 +1348,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     stop.style = session == nil ? .danger : .inverse
     mic.symbol = session?.mic == .crossed ? "mic.slash.fill" : "mic.fill"
     mic.style = session.map { $0.mic == .open } ?? listening ? .accent : .quiet
-    mic.toolTip = listening ? "Stop voice listening" : "Start voice listening"
+    mic.toolTip = asleep ? "Wake Tandem" : listening ? "Stop voice listening" : "Start voice listening"
     send.toolTip = working ? "Stop current step and steer (↩)" : "Send (↩, ⇧↩ newline)"
     background.rim = failed ? .error : session != nil ? (session!.asking ? .asking : .outlined) : listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain
 
@@ -1627,7 +1653,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
 
   func toggleListening() {
-    if listening {
+    if asleep {
+      sessionMood.sleeping = false
+    } else if listening {
       stopListening()
     } else if voiceProvider != "apple" {
       startLiveListening()
@@ -1639,11 +1667,22 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func startListening() {
     // The microphone would hear a reply being read aloud.
     hush()
-    listening = true
+    talk = .none
+    resetHeard()
+    showListening()
+    openMicrophone()
+  }
+
+  private func resetHeard() {
     realtimeActive = realtimeVoice
     endpointer = VoiceEndpointer(careful: carefulVoice)
     realtimeEndpointer = RealtimeVoiceEndpointer()
+    sentTranscript = ""
     heardText = ""
+  }
+
+  private func showListening() {
+    listening = true
     VoiceSounds.shared.playStart()
     blossom.setState(voice: true, thinking: working, speech: 0)
     present(anchorAgain: !panel.isVisible)
@@ -1651,6 +1690,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     endpointTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
       self?.endpoint()
     }
+  }
+
+  private func openMicrophone() {
+    microphoneTurn += 1
+    let turn = microphoneTurn
     listener.start(
       fast: realtimeActive || endpointer.careful,
       onLevel: { [weak self] level in
@@ -1663,15 +1707,27 @@ final class Launcher: NSObject, NSTextViewDelegate {
             self.endpointer.level(Double(level), at: now)
             if Double(level) >= VoiceEndpointer.speakingLevel { self.stillTalking() }
           }
+          guard self.talk != .armed else { return }
           self.meter.level(level)
           self.sessionHears(Double(level), at: now)
           self.blossom.setState(voice: true, thinking: self.working, speech: Float(level))
         }
       },
-      onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
+      onText: { [weak self] text, final in
+        DispatchQueue.main.async {
+          // Words still queued from before it was reopened.
+          guard let self, self.microphoneTurn == turn else { return }
+          self.heard(text, final: final)
+        }
+      },
       onFailure: { [weak self] message in
         DispatchQueue.main.async {
+          let armed = self?.talk == .armed
+          self?.talk = .none
+          if armed { return }
+          self?.closing = false
           self?.listening = false
+          self?.sessionMood.sleeping = false
           self?.endpointTimer?.invalidate()
           self?.endpointTimer = nil
           self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
@@ -1683,7 +1739,56 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func sessionHears(_ level: Double, at now: TimeInterval) {
     let hears = hearingGate.hears(level, at: now)
-    sessionMark.hearing = hears && listening && !sessionMood.sleeping
+    sessionMark.hearing = hears && listening && !asleep
+  }
+
+  // MARK: Control-key gestures (live session)
+
+  func controlKey(_ action: ControlKeyGesture.Action) {
+    switch action {
+    case .pressed:
+      guard !listening, !hiddenForMissionControl else { return }
+      hush()
+      resetHeard()
+      talk = .armed
+      openMicrophone()
+    case .abandoned:
+      letGoOfControl()
+    case .doublePress:
+      letGoOfControl()
+      if listening || !hiddenForMissionControl { toggleListening() }
+    case .hold:
+      if asleep { return toggleListening() }
+      guard !listening, !hiddenForMissionControl else { return }
+      // Not armed when the microphone failed; starting over shows why.
+      if talk == .armed { showListening() } else { startListening() }
+      talk = .holding
+    case .holdEnded:
+      letGoOfControl()
+    }
+  }
+
+  private func letGoOfControl() {
+    let was = talk
+    talk = .none
+    switch was {
+    case .none: break
+    case .armed: listener.stop()
+    case .holding:
+      // Told to sleep during the hold, it stays asleep.
+      if asleep { return }
+      closing = true
+      listener.finish { [weak self] in
+        guard let self, self.closing else { return }
+        self.stopListening()
+      }
+    }
+  }
+
+  /// Tells the server what the session's microphone does, whoever changed it.
+  private func reportListening() {
+    guard sessionVoice else { return }
+    reply(["event": "listening", "state": asleep ? "sleeping" : listening ? "listening" : "off"])
   }
 
   // MARK: Listening through a live voice provider
@@ -1789,7 +1894,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
     {
     case .none: break
-    case .refuse: return nil
+    case .refuse:
+      sessionMood.sleeping = false
+      return nil
     case .start:
       toggleListening()
       guard panel.isVisible else {
@@ -1810,6 +1917,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
       if status == "Connecting" { status = "" }
     }
     listening = false
+    talk = .none
+    closing = false
+    sessionMood.sleeping = false
     endpointTimer?.invalidate()
     endpointTimer = nil
     VoiceSounds.shared.playEnd()
@@ -1830,7 +1940,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func heard(_ text: String, final: Bool) {
-    guard listening else { return }
+    guard listening || talk == .armed, !asleep else { return }
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       realtimeEndpointer.heard(text, final: final, at: now)
@@ -1846,6 +1956,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func endpoint() {
+    if asleep { return }
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       resendUnacked(at: now)
@@ -2035,6 +2146,9 @@ final class SummonGesture {
 }
 
 let summonGesture = SummonGesture()
+
+let controlKeyWatcher = ControlKeyWatcher(
+  enabled: { launcher.sessionVoice }, perform: { launcher.controlKey($0) })
 
 /// Global Carbon hotkeys: Option+Space to summon Tandem, plus Cmd+Shift+. and Ctrl+Opt+Esc to stop.
 final class GlobalHotkeys {
@@ -2346,6 +2460,24 @@ final class Listener {
         : nil
     }
     Task { try? await activeAnalyzer.finalize(through: through) }
+  }
+
+  /// Closes the microphone, then calls `done` on the main thread once every word it heard is out.
+  func finish(_ done: @escaping () -> Void) {
+    let ending: SpeechAnalyzer? = audioQueue.sync {
+      let analyzer = analyzer
+      self.analyzer = nil
+      teardownOnAudioQueue()
+      return analyzer
+    }
+    let running = task
+    Task {
+      if let ending {
+        try? await ending.finalizeAndFinishThroughEndOfInput()
+        await running?.value
+      }
+      DispatchQueue.main.async(execute: done)
+    }
   }
 
   func stop() {

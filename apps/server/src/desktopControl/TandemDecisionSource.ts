@@ -23,6 +23,8 @@ export interface Answer {
 export type SourceEvent =
   /** It has read this situation; its next decision rests on it. */
   | { readonly kind: "asked"; readonly heard: TandemHeard }
+  /** Heard while Tandem slept: the user wants it back. Only a source that hears the audio can tell. */
+  | { readonly kind: "wake" }
   /** It cannot decide now, so speech goes to the Tandem thread. */
   | { readonly kind: "failed"; readonly reason: string };
 

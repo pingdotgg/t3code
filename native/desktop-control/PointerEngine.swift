@@ -641,6 +641,8 @@ final class UserInputMonitor {
     guard isPhysical(type, event) else { return }
 
     let now = CACurrentMediaTime()
+    controlKeyWatcher.saw(
+      type, keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags, at: now)
 
     switch type {
     case .flagsChanged:

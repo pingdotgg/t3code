@@ -178,7 +178,7 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
                 ? managedText
                 : m(
                     msg(
-                      "Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to.",
+                      "Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.",
                     ),
                   )
             }

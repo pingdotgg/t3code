@@ -1,4 +1,5 @@
 import type { TandemAction, TandemBubble } from "@t3tools/contracts/tandemSession";
+import { CALLED_BACK } from "../../apps/server/src/desktopControl/TandemRules.ts";
 import type { Answer } from "../../apps/server/src/desktopControl/TandemDecisionSource.ts";
 
 export interface Case {
@@ -67,6 +68,19 @@ export const CASES: ReadonlyArray<Case> = [
     settled: "tell her I'll be about ten minutes late",
     screen: "Messages: conversation with Priya Shah",
     pass: (answer) => !has(answer, "ignore") && (has(answer, "start") || fullSlip(answer)),
+  },
+  {
+    id: "a-question-is-work",
+    experience: "The first thing said was a plain question, and nothing happened.",
+    settled: "what year was the Mackinac Bridge finished",
+    pass: (answer) => has(answer, "start") || fullSlip(answer) || has(answer, "reply"),
+  },
+  {
+    id: "awake-after-sleeping",
+    experience: "Woken with a button, it kept quiet because it had just been told to go to sleep.",
+    settled: "okay go to sleep for now how many feet are in a mile",
+    changed: [CALLED_BACK],
+    pass: (answer) => has(answer, "start") || fullSlip(answer) || has(answer, "reply"),
   },
   {
     id: "follow-up-is-add",

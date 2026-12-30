@@ -632,9 +632,12 @@ func handle(_ line: String) async {
     }
     answer([:])
   case "session-pill":
-    let sleeping = request["sleeping"] as? Bool ?? false
-    let asking = request["asking"] as? Bool ?? false
-    onMain { launcher.sessionMood = (sleeping, asking) }
+    onMain {
+      let mood = launcher.sessionMood
+      launcher.sessionMood = (
+        request["sleeping"] as? Bool ?? mood.sleeping, request["asking"] as? Bool ?? mood.asking
+      )
+    }
     answer([:])
   case "live-session":
     guard let grant = request["grant"] as? [String: Any], let config = LiveVoiceSessionConfig(grant) else {

@@ -210,10 +210,19 @@ export const TandemSpeakReplyResult = Schema.Struct({
 });
 export type TandemSpeakReplyResult = typeof TandemSpeakReplyResult.Type;
 
-export const TandemListeningInput = Schema.Struct({ on: Schema.Boolean });
+export const TandemListeningInput = Schema.Struct({
+  on: Schema.Boolean,
+  sleeping: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "With on: rest until the user calls Tandem back. Needs the live session, which Settings > Tandem turns on.",
+  }),
+});
 export type TandemListeningInput = typeof TandemListeningInput.Type;
 
-export const TandemListeningResult = Schema.Struct({ listening: Schema.Boolean });
+export const TandemListeningResult = Schema.Struct({
+  listening: Schema.Boolean,
+  sleeping: Schema.optionalKey(Schema.Boolean),
+});
 export type TandemListeningResult = typeof TandemListeningResult.Type;
 
 export const TandemUseThreadInput = Schema.Struct({

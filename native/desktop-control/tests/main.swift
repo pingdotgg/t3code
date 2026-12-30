@@ -633,6 +633,58 @@ do {
   }
 }
 do {
+  enum Input { case down, up, key, scroll, shift }
+  /// Plays input at the given seconds through the watcher, and ticks it at every tenth in between.
+  func gestures(_ inputs: [(Double, Input)], until end: Double, on: Bool = true) -> [ControlKeyGesture.Action] {
+    var seen: [ControlKeyGesture.Action] = []
+    let watcher = ControlKeyWatcher(enabled: { on }, perform: { seen.append($0) })
+    var left = inputs[...]
+    for tenth in 0...Int(end * 10) {
+      let now = Double(tenth) / 10
+      watcher.tick(at: now)
+      while let (at, input) = left.first, at <= now + 0.001 {
+        left.removeFirst()
+        switch input {
+        case .down: watcher.saw(.flagsChanged, keyCode: 59, flags: .maskControl, at: at)
+        case .up: watcher.saw(.flagsChanged, keyCode: 59, flags: [], at: at)
+        case .shift: watcher.saw(.flagsChanged, keyCode: 56, flags: [.maskControl, .maskShift], at: at)
+        case .key: watcher.saw(.keyDown, keyCode: 8, flags: .maskControl, at: at)
+        case .scroll: watcher.saw(.scrollWheel, keyCode: 0, flags: .maskControl, at: at)
+        }
+      }
+    }
+    return seen
+  }
+  func check(_ name: String, _ passed: Bool) {
+    if passed {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)")
+    }
+  }
+  let tap: [(Double, Input)] = [(0.1, .down), (0.2, .up)]
+  check(
+    "a tap, then Control held for a second, talks until it is let go",
+    gestures(tap + [(0.4, .down), (3, .up)], until: 4) == [.pressed, .hold, .holdEnded])
+  check(
+    "a double press is not a hold, and one press, a slow second one or a long first one is neither",
+    gestures(tap + [(0.4, .down), (0.5, .up)], until: 3) == [.pressed, .doublePress]
+      && gestures(tap, until: 3) == [] && gestures([(0.1, .down), (3, .up)], until: 4) == []
+      && gestures(tap + [(1, .down), (1.1, .up)], until: 3) == []
+      && gestures(tap + [(0.4, .down), (1.2, .up)], until: 3) == [.pressed, .abandoned])
+  check(
+    "another key, a modifier or a scroll ends the gesture, before the second and after it",
+    gestures(tap + [(0.4, .down), (0.6, .key), (3, .up)], until: 4) == [.pressed, .abandoned]
+      && gestures(tap + [(0.4, .down), (2, .scroll), (3, .up)], until: 4) == [.pressed, .hold, .holdEnded]
+      && gestures([(0.1, .down), (0.2, .shift), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == []
+      && gestures([(0.1, .down), (0.2, .key), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == [])
+  check(
+    "with the live session off, Control does nothing",
+    gestures(tap + [(0.4, .down), (3, .up)], until: 4, on: false) == []
+      && gestures(tap + [(0.4, .down), (0.5, .up)], until: 3, on: false) == [])
+}
+do {
   let room = CGRect(x: 0, y: 25, width: 1000, height: 700)
   let card = CGSize(width: 200, height: 60)
   func check(_ name: String, _ passed: Bool) {
