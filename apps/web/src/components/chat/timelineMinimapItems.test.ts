@@ -88,6 +88,20 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.userText).toBe("Ask model:codex/o1 Details model:codex/o1");
     expect(preview?.assistantText).toMatch(/^Ask o1 first\. Then model:codex\/o1 a+$/);
 
+    // A definition past the cut makes the bracketed text a link's label, which the message leaves as written.
+    const labelled = resolveTimelineMinimapPreview(
+      {
+        id: "turn-3",
+        rowIndex: 2,
+        userText: null,
+        assistantText: `Use model:codex/o1. See [model:codex/o1][docs] and [the *new* model:codex/o1].\n\nThen model:codex/o1 again.\n\n${"a".repeat(1_550)}\n\n[docs]: https://example.org`,
+      },
+      catalog,
+    );
+    expect(labelled?.assistantText).toMatch(
+      /^Use o1\. See \[model:codex\/o1\]\[docs\] and \[the new model:codex\/o1\]\. Then o1 again\. a+$/,
+    );
+
     const whole = resolveTimelineMinimapPreview(
       { id: "turn-2", rowIndex: 1, userText: cutAfterO1, assistantText: null },
       catalog,

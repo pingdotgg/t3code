@@ -26,6 +26,8 @@ interface ModelChips {
   knowsModel?: KnowsModel;
   /** The last block of a cut text. Text past the cut can still lengthen its last word, or make it a heading, code or a link. */
   readonly unfinished: Nodes | undefined;
+  /** A `[` came earlier in this block of a cut text. A definition past the cut can make what follows it a link's label. */
+  bracketed?: boolean;
 }
 
 // The elements whose text ChatMarkdown turns into chips, outside code and links.
@@ -183,8 +185,16 @@ function inlineChildrenText(
 function markdownNodeText(node: Nodes, chips?: ModelChips, chipped = false): string {
   if (node.type === "text") {
     if (!chips || !chipped) return node.value;
-    return composerModelMentionsToPlainText(node.value, (_source, { instanceId, model }) =>
-      (chips.knowsModel ??= chips.catalog())(instanceId, model) ? model : undefined,
+    const { value } = node;
+    const cut = chips.unfinished !== undefined;
+    const bracketed = chips.bracketed;
+    if (cut) chips.bracketed ||= value.includes("[");
+    return composerModelMentionsToPlainText(value, (_source, { instanceId, model, start }) =>
+      !bracketed &&
+      !(cut && value.lastIndexOf("[", start) !== -1) &&
+      (chips.knowsModel ??= chips.catalog())(instanceId, model)
+        ? model
+        : undefined,
     );
   }
   if (node.type === "element" && node.tagName === "br") return " ";
@@ -221,6 +231,7 @@ function markdownNodeText(node: Nodes, chips?: ModelChips, chipped = false): str
     node.type === "element" &&
     (CHIP_PARENTS.has(node.tagName) ||
       (chipped && node.tagName !== "code" && node.tagName !== "a"));
+  if (inside && node.type === "element" && CHIP_PARENTS.has(node.tagName)) inside.bracketed = false;
   const text =
     node.type === "element" && INLINE_PARENTS.has(node.tagName)
       ? inlineChildrenText(node.children, inside, chipsText)
