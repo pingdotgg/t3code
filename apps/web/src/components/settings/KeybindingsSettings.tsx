@@ -519,6 +519,11 @@ function WhenExpressionNodeEditor({
     if (nextNode) onChange(nextNode);
   };
 
+  const operatorLabels: Record<BooleanOperator, string> = {
+    and: gt({ context: "logical operator in a when clause" })`and`,
+    or: gt({ context: "logical operator in a when clause" })`or`,
+  };
+
   return (
     <div
       className={cn(
@@ -527,17 +532,17 @@ function WhenExpressionNodeEditor({
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={operator} onValueChange={(value) => setOperator(value as BooleanOperator)}>
+        <Select
+          value={operator}
+          items={operatorLabels}
+          onValueChange={(value) => setOperator(value as BooleanOperator)}
+        >
           <SelectTrigger size="compact" className="w-24">
             <SelectValue />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false} matchTriggerWidth={false}>
-            <SelectItem value="and">
-              {gt({ context: "logical operator in a when clause" })`and`}
-            </SelectItem>
-            <SelectItem value="or">
-              {gt({ context: "logical operator in a when clause" })`or`}
-            </SelectItem>
+            <SelectItem value="and">{operatorLabels.and}</SelectItem>
+            <SelectItem value="or">{operatorLabels.or}</SelectItem>
           </SelectContent>
         </Select>
         <Button type="button" variant="outline" size="compact" onClick={addCondition}>
