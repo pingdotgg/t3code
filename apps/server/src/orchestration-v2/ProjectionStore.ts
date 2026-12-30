@@ -7697,6 +7697,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    const damagedHistoryLogged = new Set<string>();
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7709,6 +7710,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
           readonly refusals: number;
+          readonly damaged_history: number;
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
@@ -7720,6 +7722,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
+            -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
+            (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs damaged
+                WHERE damaged.thread_id = t.thread_id AND NOT json_valid(damaged.payload_json)
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items damaged
+                WHERE damaged.thread_id = t.thread_id AND damaged.type = 'error'
+                  AND NOT json_valid(damaged.payload_json)
+              )
+            ) AS damaged_history,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -7841,6 +7854,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         const candidates: Array<LimitRecoveryRow> = [];
         for (const row of rows) {
+          if (!options.activeLimitsOnly && row.damaged_history === 1) {
+            if (!damagedHistoryLogged.has(row.thread_id)) {
+              damagedHistoryLogged.add(row.thread_id);
+              yield* Effect.logWarning("Skipped usage-limit recovery for damaged thread history", {
+                threadId: row.thread_id,
+              });
+            }
+            continue;
+          }
           // One undecodable thread must not hide the others' limits, or stop the server from starting.
           const decoded = yield* Effect.all([
             decodeThreadRow(row),
@@ -13990,7 +14012,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR (
                   r.status IN ('queued', 'cancelled')
                   AND EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs presented
+                    SELECT 1 FROM ${readableRuns} presented
                     WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
                       AND ${unseenPermissionDenial("presented")}
                   )
