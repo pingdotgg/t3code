@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -464,24 +466,30 @@ describe("CLIProxyAPI built-in management API", () => {
         const first = yield* api.readAccounts(config);
         expect(first.accounts[0]?.usageLimits.unavailable).toEqual({
           reason: "probeFailed",
-          message: "The provider refused the hub request (HTTP 429).",
+          message:
+            "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
         });
         expect(first.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(25);
         expect(first.accounts[2]?.usageLimits.windows[0]?.usedPercent).toBe(15);
         expect(callsFor("ca")).toBe(1);
         expect(callsFor("cb")).toBe(1);
 
+        // A partial or stale listing that omits claude-a must not discard its live cooldown.
+        const savedFirst = hubAccounts.shift()!;
+        yield* api.readAccounts(config);
+        hubAccounts.unshift(savedFirst);
+
         // Within the 180s Retry-After window, claude-a is skipped while healthy siblings still poll.
         yield* TestClock.adjust("2 minutes");
         const duringCooldown = yield* api.readAccounts(config);
         expect(duringCooldown.accounts[0]?.usageLimits.unavailable?.reason).toBe("probeFailed");
         expect(callsFor("ca")).toBe(1);
-        expect(callsFor("cb")).toBe(2);
+        expect(callsFor("cb")).toBe(3);
         expect(
           test.requests.filter(
             (request) => request.body?.auth_index === "cc" && request.body.url?.endsWith("/usage"),
           ),
-        ).toHaveLength(2);
+        ).toHaveLength(3);
 
         // Once Retry-After elapses, claude-a retries; a 2nd consecutive 429 without Retry-After backs off 20m.
         // Meanwhile claude-b hits a 429 with an invalid non-HTTP date Retry-After and falls back to 10m.
@@ -494,12 +502,12 @@ describe("CLIProxyAPI built-in management API", () => {
         yield* TestClock.adjust("1 minute");
         yield* api.readAccounts(config);
         expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(3);
+        expect(callsFor("cb")).toBe(4);
 
         yield* TestClock.adjust("9 minutes");
         yield* api.readAccounts(config);
         expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(3);
+        expect(callsFor("cb")).toBe(4);
 
         // At +10m claude-b retries and recovers; claude-a is still in its 20m streak-2 cooldown.
         claudeBResponse = {
@@ -509,7 +517,7 @@ describe("CLIProxyAPI built-in management API", () => {
         yield* TestClock.adjust("1 minute");
         const bRecovered = yield* api.readAccounts(config);
         expect(callsFor("ca")).toBe(2);
-        expect(callsFor("cb")).toBe(4);
+        expect(callsFor("cb")).toBe(5);
         expect(bRecovered.accounts[1]?.usageLimits.windows[0]?.usedPercent).toBe(30);
 
         // At +20m claude-a retries; rotating auth_index (re-login) also bypasses an active cooldown immediately.

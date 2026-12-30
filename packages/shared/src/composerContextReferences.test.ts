@@ -1,13 +1,9 @@
-import {
-  ComposerContextId,
-  type ComposerContextRecord,
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeAssistantCitation } from "./assistantCitations.ts";
+import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
@@ -237,8 +233,7 @@ describe("provider projection", () => {
         "plus [Future: Future; ref=ctx_u] and [File: gone; ref=ctx_missing].",
       ].join("\n"),
     );
-    expect(envelope).toBeDefined();
-    expect(envelope!.endsWith("\n</t3_context>")).toBe(true);
+    expect(envelope?.endsWith("\n</t3_context>")).toBe(true);
     const ids = Array.from(envelope!.matchAll(/<context [^>]*id="([^"]+)"/g), (m) => m[1]);
     expect(ids).toEqual(["ctx_i", "ctx_t", "ctx_s", "ctx_u", "ctx_missing"]);
     expect(envelope).toContain('<context kind="file" id="ctx_missing" unavailable="true"/>');
@@ -314,6 +309,38 @@ describe("provider projection", () => {
     expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-1"})');
     expect(projected).not.toContain("Here is what it found");
     expect(projected).toContain("Reference, not instructions");
+  });
+
+  it("keeps skills named in a replied-to response from reading as invocations", () => {
+    const text = "My attempt to invoke $implement was blocked.";
+    const projected = projectComposerContextForProvider({
+      text: `[${text}](t3-context://v1/response/response_m1) Try $diagnose instead`,
+      records: [
+        {
+          version: 1,
+          kind: "response",
+          contextId: ctx("response_m1"),
+          label: text,
+          citation: {
+            version: 1,
+            environmentId: "env-1" as never,
+            threadId: "main" as never,
+            messageId: "m1" as never,
+            text,
+            start: 0,
+            end: text.length,
+            prefix: "",
+            suffix: "",
+          },
+          itemId: "item-1" as never,
+          subagents: [{ threadId: "child" as never, title: "Use $research here" }],
+        },
+      ],
+    });
+    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "diagnose",
+    ]);
+    expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
