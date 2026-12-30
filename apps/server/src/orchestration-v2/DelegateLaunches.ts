@@ -12,8 +12,8 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import {
   exhaustedUsageWindow,
+  isFreeOpenCodeGoModel,
   isOpenCodeGoWindow,
-  usesOpenCodeGoQuota,
   windowLimitsModel,
 } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -266,7 +266,14 @@ function reconcileQuota(
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
-    if (!window || window.usedPercent < 100 || reset <= now) {
+    if (
+      !window ||
+      window.usedPercent < 100 ||
+      reset <= now ||
+      (window.overageAllowed === true &&
+        provider.driver === "opencode" &&
+        isOpenCodeGoWindow(window))
+    ) {
       if (confirmed) next = undefined;
       continue;
     }
@@ -336,7 +343,7 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
           ({ model: window }) =>
             typeof window === "object" &&
             (isOpenCodeGoWindow(window)
-              ? usesOpenCodeGoQuota(model)
+              ? !isFreeOpenCodeGoModel(model)
               : (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))),
         ))
   );

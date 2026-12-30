@@ -61,8 +61,8 @@ const FREE_OPENCODE_GO_MODELS = new Set([
   "opencode-go/subq-savant-1.4-free",
 ]);
 
-export function usesOpenCodeGoQuota(model: string) {
-  return model.startsWith("opencode-go/") && !FREE_OPENCODE_GO_MODELS.has(model);
+export function isFreeOpenCodeGoModel(model: string) {
+  return FREE_OPENCODE_GO_MODELS.has(model);
 }
 
 export function isOpenCodeGoWindow(
@@ -167,10 +167,12 @@ export function exhaustedUsageWindow(
         );
       });
     }
-    case "opencode": {
-      const usesGoQuota = usesOpenCodeGoQuota(model);
-      return exhausted.find((window) => !isOpenCodeGoWindow(window) || usesGoQuota);
-    }
+    case "opencode":
+      if (!model.startsWith("opencode-go/"))
+        return exhausted.find((window) => !window.id.startsWith("go_"));
+      return isFreeOpenCodeGoModel(model)
+        ? exhausted.find((window) => !isOpenCodeGoWindow(window))
+        : exhausted[0];
     default:
       return exhausted[0];
   }

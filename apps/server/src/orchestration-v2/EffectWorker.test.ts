@@ -151,6 +151,13 @@ it.effect("a Go hold admits free delegates only after their own budget refills",
               { ...spent, id: "go_monthly", resetsAt: iso(20_000) },
               {
                 ...spent,
+                id: "go_weekly",
+                kind: "weekly",
+                resetsAt: iso(30_000),
+                overageAllowed: true,
+              },
+              {
+                ...spent,
                 id: "budget_model",
                 modelIds: [free],
                 resetsAt: iso(10_000),
@@ -211,8 +218,8 @@ it.effect("a Go hold admits free delegates only after their own budget refills",
     yield* TestClock.adjust(5_000);
     assert.deepEqual(started, [free]);
     yield* TestClock.adjust(10_000);
-    yield* Fiber.join(batch);
     assert.deepEqual(started, [free, paid]);
+    yield* Fiber.join(batch);
   }).pipe(Effect.provide(layer));
 });
 
