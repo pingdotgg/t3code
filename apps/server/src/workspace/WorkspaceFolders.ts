@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
@@ -550,16 +551,31 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  const foundPaths = new Set(discovered.map((folder) => folder.path));
-  const added = trackedFolders
-    .filter(
-      (folder) =>
-        folder.discovered === false || (!folder.discovered && !foundPaths.has(folder.path)),
-    )
-    .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  const chosen = new Set(added.map((folder) => folder.path));
-  const found = discovered.filter((folder) => !chosen.has(folder.path));
-  return [...found.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  // Both lists already use resolved paths. Trimming would merge distinct folder names.
+  const key = ({ path }: ProjectTrackedFolder) =>
+    isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+  const added = new Map<string, ProjectTrackedFolder>();
+  const chosen = new Set<string>();
+  for (const folder of trackedFolders) {
+    if (folder.discovered === true) continue;
+    const id = key(folder);
+    if (!added.has(id) && added.size < PROJECT_TRACKED_FOLDERS_MAX) added.set(id, folder);
+    if (folder.discovered === false && added.has(id)) chosen.add(id);
+  }
+
+  // An added folder keeps its place; a match past the limit still marks an unmarked one as found.
+  const found: ProjectTrackedFolder[] = [];
+  let available = PROJECT_TRACKED_FOLDERS_MAX - added.size;
+  for (const folder of discovered) {
+    const id = key(folder);
+    if (chosen.has(id)) continue;
+    if (!added.delete(id)) {
+      if (available === 0) continue;
+      available--;
+    }
+    found.push(folder);
+  }
+  return [...found, ...added.values()];
 };
 
 /**

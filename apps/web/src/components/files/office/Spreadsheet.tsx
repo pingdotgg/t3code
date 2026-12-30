@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
@@ -273,6 +275,7 @@ function SpreadsheetGrid(props: {
     selectedRef,
     scroller,
   } = props;
+  const view = useOwnerWindow();
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -356,7 +359,7 @@ function SpreadsheetGrid(props: {
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = readPixelRatio(view);
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
@@ -835,7 +838,7 @@ function SpreadsheetGrid(props: {
     root.addEventListener("lostpointercapture", cancel);
     root.addEventListener("pointerleave", leave);
     const unobserve = observeResize(root, schedule);
-    window.addEventListener("resize", schedule);
+    const unobserveRatio = observePixelRatio(view, schedule);
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
@@ -848,7 +851,7 @@ function SpreadsheetGrid(props: {
       revealController?.abort();
       cancelAnimationFrame(raf);
       unobserve();
-      window.removeEventListener("resize", schedule);
+      unobserveRatio();
       painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);
@@ -859,7 +862,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
+  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller, view]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div

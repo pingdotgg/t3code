@@ -2,7 +2,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import {
-  expandGithubEmojiAliases,
+  expandGithubEmojiAliasesInMarkdown,
   makePullRequestMediaKindAtom,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -239,7 +239,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={14} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -338,7 +338,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const expanded = useMemo(() => expandGithubEmojiAliasesInMarkdown(props.text), [props.text]);
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],
