@@ -7185,7 +7185,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "turn_item.updated" as const,
             driver,
             turnItem,
-            ...(sessionScoped ? { sessionScoped } : {}),
+            ...(sessionScoped ? { sessionScoped, storeLater: true } : {}),
           });
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
           const rawInputRecord = unknownRecord(toolCall.data.rawInput);
@@ -7399,6 +7399,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (turnItem.status === "running" || turnItem.status === "pending")
           ) {
             if (
+              !sessionScoped &&
               context.liveCommandRows.has(toolCall.toolCallId) &&
               (previous?.data.rawOutput !== toolCall.data.rawOutput ||
                 previous?.data.content !== toolCall.data.content)
@@ -8783,7 +8784,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         : appendToolOutputText(previous, text);
                 if (text === undefined || namesPaths) {
                   yield* emitTool(owner, next, undefined, undefined, owner !== context);
-                } else if (owner.liveCommandRows.has(next.toolCallId)) {
+                } else if (!owner.finalized && owner.liveCommandRows.has(next.toolCallId)) {
                   // Unlike terminal chunks, content chunks have no upstream buffer limit.
                   // Leave space between trims to avoid copying the tail on every append.
                   yield* streamCommandOutput(

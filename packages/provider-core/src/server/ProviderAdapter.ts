@@ -223,6 +223,8 @@ export const ProviderAdapterEvent = Schema.Union([
     retryModel: Schema.optional(Schema.String),
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    /** Each update repeats the whole item, so only the newest of a few seconds is stored. */
+    storeLater: Schema.optional(Schema.Boolean),
   }),
   /** A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped unread. */
   Schema.Struct({
