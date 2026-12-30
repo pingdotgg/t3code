@@ -78,7 +78,7 @@ const SETTINGS_ROW_TARGET: Readonly<
 
 /** The top-level Settings sidebar row that owns `routeName`, or `null` when none does. */
 export function selectedSettingsRowTarget(routeName: string | null): SettingsPageTarget | null {
-  if (routeName === null || !isSettingsRoute(routeName) || routeName === "Settings") return null;
+  if (routeName === null) return null;
   if (Object.hasOwn(SETTINGS_ROW_TARGET, routeName)) {
     return SETTINGS_ROW_TARGET[routeName as keyof typeof SETTINGS_ROW_TARGET] ?? null;
   }

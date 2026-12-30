@@ -1,5 +1,10 @@
 import type { SelectedSplitDetail } from "../../navigation/rootNavigation.ts";
-import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
+import type {
+  DetailRoutes,
+  ServerSettingsPage,
+  SettingsRoutes,
+  UsageRoutes,
+} from "../../routes.ts";
 
 const SERVER_SETTINGS_PAGES: ReadonlySet<string> = new Set<ServerSettingsPage>([
   "threads",
@@ -8,11 +13,7 @@ const SERVER_SETTINGS_PAGES: ReadonlySet<string> = new Set<ServerSettingsPage>([
   "maintenance",
 ]);
 
-/**
- * Every `SettingsRoutes` screen (except `ServerSettings`, which selects by `params.page`) mapped
- * to its owning sidebar row id, or `null` when it has no sidebar row. Typing against
- * `SettingsRoutes` ensures newly added Settings screens cannot silently drop sidebar selection.
- */
+/** `ServerSettings` is left out because its `page` param names the row. */
 const SETTINGS_ROUTE_ROW_ID: Readonly<
   Record<Exclude<keyof SettingsRoutes, "ServerSettings">, string | null>
 > = {
@@ -34,6 +35,7 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   General: "general",
   Language: "general",
   Appearance: "appearance",
+  ThemeEditor: "appearance",
   ThreadRows: "thread-rows",
   NavigationTabs: "navigation-tabs",
   Chat: "chat",
@@ -99,7 +101,9 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
 };
 
 /** Non-Settings routes opened inside `SettingsTab` when their primary tab is in overflow. */
-const OVERFLOW_DETAIL_ROW_ID: Readonly<Record<string, string>> = {
+const OVERFLOW_DETAIL_ROW_ID: Readonly<
+  Partial<Record<keyof DetailRoutes | keyof UsageRoutes, string>>
+> = {
   Thread: "overflow-threads",
   NewChat: "overflow-threads",
   ThreadReview: "overflow-threads",
@@ -125,7 +129,7 @@ export function selectedSettingsRowId(detail: SelectedSplitDetail | null): strin
     return SETTINGS_ROUTE_ROW_ID[detail.name as keyof typeof SETTINGS_ROUTE_ROW_ID];
   }
   if (Object.hasOwn(OVERFLOW_DETAIL_ROW_ID, detail.name)) {
-    return OVERFLOW_DETAIL_ROW_ID[detail.name]!;
+    return OVERFLOW_DETAIL_ROW_ID[detail.name as keyof typeof OVERFLOW_DETAIL_ROW_ID] ?? null;
   }
   return null;
 }

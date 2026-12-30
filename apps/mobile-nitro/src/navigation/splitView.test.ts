@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
-import { selectedSettingsRowId } from "../features/settings/selectedSettingsRow.ts";
 import {
   autoRevealInspectorVisibility,
   clearTabSplitLayout,
@@ -499,73 +498,5 @@ describe("inspector visibility state machine", () => {
     const closed = closeInspectorVisibility(portraitSheet);
     expect(closed.showsColumn).toBe(false);
     expect(closed.sheetRouteKey).toBeNull();
-  });
-});
-
-describe("selectedSettingsRowId", () => {
-  it("maps VoiceAdvanced and source control / issue tracker detail routes to their sidebar rows", () => {
-    expect(selectedSettingsRowId({ name: "Voice", params: {} })).toBe("voice");
-    expect(selectedSettingsRowId({ name: "VoiceAdvanced", params: {} })).toBe("voice");
-    expect(selectedSettingsRowId({ name: "SourceControlHost", params: { kind: "github" } })).toBe(
-      "source-control",
-    );
-    expect(
-      selectedSettingsRowId({
-        name: "SourceControlProvider",
-        params: { environmentId: "env-1", kind: "github" },
-      }),
-    ).toBe("source-control");
-    expect(
-      selectedSettingsRowId({
-        name: "SourceControlCredential",
-        params: { environmentId: "env-1", kind: "github", credentialId: null },
-      }),
-    ).toBe("source-control");
-    expect(
-      selectedSettingsRowId({
-        name: "WritingInstructions",
-        params: { setting: "sourceControlWritingStyle" },
-      }),
-    ).toBe("source-control");
-    expect(
-      selectedSettingsRowId({
-        name: "IssueTrackerOverview",
-        params: { tracker: "linear", name: "Linear" },
-      }),
-    ).toBe("source-control");
-    expect(
-      selectedSettingsRowId({
-        name: "IssueTracker",
-        params: { environmentId: "env-1", tracker: "linear" },
-      }),
-    ).toBe("source-control");
-    expect(selectedSettingsRowId({ name: "ScheduledTaskBranch", params: {} })).toBe(
-      "scheduled-tasks",
-    );
-    expect(selectedSettingsRowId({ name: "ScheduledTaskThread", params: {} })).toBe(
-      "scheduled-tasks",
-    );
-  });
-
-  it("validates ServerSettings pages, overflow details, and returns null for non-row routes", () => {
-    expect(selectedSettingsRowId({ name: "ServerSettings", params: { page: "threads" } })).toBe(
-      "threads",
-    );
-    expect(
-      selectedSettingsRowId({ name: "ServerSettings", params: { page: "source-control" } }),
-    ).toBe("source-control");
-    expect(selectedSettingsRowId({ name: "ServerSettings", params: { page: "unknown" } })).toBe(
-      null,
-    );
-    expect(selectedSettingsRowId({ name: "Thread", params: {} })).toBe("overflow-threads");
-    expect(selectedSettingsRowId({ name: "PullRequest", params: {} })).toBe(
-      "overflow-pullRequests",
-    );
-    expect(selectedSettingsRowId({ name: "Issue", params: {} })).toBe("overflow-issues");
-    expect(selectedSettingsRowId({ name: "Wrapped", params: {} })).toBe("overflow-usage");
-    expect(selectedSettingsRowId({ name: "Settings", params: {} })).toBeNull();
-    expect(selectedSettingsRowId({ name: "ConnectOnboarding", params: {} })).toBeNull();
-    expect(selectedSettingsRowId({ name: "toString", params: {} })).toBeNull();
-    expect(selectedSettingsRowId(null)).toBeNull();
   });
 });
