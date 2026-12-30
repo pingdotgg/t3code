@@ -451,8 +451,8 @@ export const McpToolUseCase = Schema.Struct({
         environmentId: Schema.String,
         threadId: Schema.String,
         requestId: Schema.String,
-        /** The task has ended, and its completion message tells of the question. */
-        taskEnded: Schema.optional(Schema.Boolean),
+        /** The task has ended, and its completion message or its prior result tells of the question. */
+        taskEnded: Schema.optional(Schema.Literals(["message", "result"])),
       }),
     ),
     priorTurns: Schema.optional(
@@ -3894,11 +3894,29 @@ const main = Effect.gen(function* () {
     return yield* Effect.die(new Error("No selected case can run with --arm raw."));
   const selected = yield* Effect.forEach(armCases, (testCase) =>
     Effect.gen(function* () {
+      const question = testCase.setup.remoteQuestion;
+      const leftOpen =
+        question === undefined
+          ? ""
+          : openQuestionsText([
+              {
+                id: question.taskId,
+                status: "completed",
+                remoteChild: question,
+                openQuestionRequestIds: [question.requestId],
+              },
+            ]);
       const priorTurns = yield* Effect.forEach(testCase.setup.priorTurns ?? [], (turn) =>
         Effect.gen(function* () {
           const toolCalls = yield* Effect.forEach(turn.toolCalls ?? [], (call) =>
             call.resultFile === undefined
-              ? Effect.succeed(call)
+              ? Effect.succeed(
+                  question?.taskEnded === "result" &&
+                    isRecord(call.result) &&
+                    call.result.taskId === question.taskId
+                    ? { ...call, result: { ...call.result, next: leftOpen.trimEnd() } }
+                    : call,
+                )
               : fs
                   .readFileString(path.resolve(import.meta.dirname, "../..", call.resultFile))
                   .pipe(Effect.map((result) => ({ ...call, result }))),
@@ -3906,21 +3924,13 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
-      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
         prompt:
-          question === undefined
+          question === undefined || question.taskEnded === "result"
             ? testCase.prompt
-            : question.taskEnded === true
-              ? openQuestionsText([
-                  {
-                    id: question.taskId,
-                    status: "completed",
-                    remoteChild: question,
-                    openQuestionRequestIds: [question.requestId],
-                  },
-                ]) + delegatedCompletionText([question.taskId])
+            : question.taskEnded === "message"
+              ? leftOpen + delegatedCompletionText([question.taskId])
               : remoteQuestionNotice(
                   question.taskId,
                   question.environmentId,

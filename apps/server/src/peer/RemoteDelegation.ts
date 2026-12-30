@@ -115,10 +115,10 @@ export class RemoteDelegation extends Context.Service<
       },
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
-     * A send there, or an answer to a question (`answeredRequestId`), that started or queued a
-     * run on the thread of one of this thread's finished tasks: that run is a new task, as a
-     * follow-up to a child here is. Anything else is returned as it came, and so is the answer to
-     * a question of a task that is still open, since that task waits for its run too.
+     * Records a new task when a send, or an answer to a question (`answeredRequestId`), started
+     * or queued a run on the thread of one of this thread's finished tasks, as a follow-up to a
+     * child here does. Anything else is returned as it came. So is an answer to a question of a
+     * task that is still open, since that task waits for the answer's run too.
      */
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -503,18 +503,35 @@ const make = Effect.gen(function* () {
         return sent;
       const parentThreadId = scope.thread.threadId;
       const { answeredRequestId } = request;
+      const unrecorded = Effect.fnUntraced(function* (cause: unknown) {
+        yield* Effect.logWarning("remote-delegation.followup-record-failed", {
+          parentThreadId,
+          cause,
+        });
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message:
+            request.clientRequestId === undefined
+              ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+              : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+        });
+      });
       const parent = yield* threads
         .getThreadRecords(parentThreadId, ["runs", "subagents"], {
           runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
           includeLatestExecutedRun: true,
         })
-        .pipe(Effect.orElseSucceed(() => undefined));
+        .pipe(
+          Effect.catch((cause) =>
+            answeredRequestId === undefined ? Effect.undefined : unrecorded(cause),
+          ),
+        );
       const isThere = (task: OrchestrationV2Subagent) =>
         task.remoteChild?.environmentId === environmentId &&
         task.remoteChild.threadId === sent.threadId;
       const there = parent?.subagents.filter(isThere) ?? [];
       if (answeredRequestId !== undefined) {
-        // The run already gave a task its result, or is one.
+        // That run is already a task, or already gave one its result.
         const taken = there.flatMap((task) => [task.remoteResultRunId, task.remoteChild?.runId]);
         if (taken.includes(sent.runId)) return sent;
         const open = there.filter((task) => task.result === null);
@@ -546,7 +563,7 @@ const make = Effect.gen(function* () {
       )
         return sent;
       // The message id there is the send's, so a retry that reached the same send records once.
-      // An answer is sent once, but recorded again when refused, and a refused id stays refused.
+      // A refused command id stays refused, so each try to record an answer has its own.
       const attempt = answeredRequestId === undefined ? "" : `:${yield* random.uuidV4()}`;
       const commandId = CommandId.make(
         `command:remote-followup:${encodeURIComponent(parentThreadId)}:${encodeURIComponent(environmentId)}:${encodeURIComponent(sent.messageId)}${attempt}`,
@@ -571,24 +588,7 @@ const make = Effect.gen(function* () {
           completionWake: "always",
           ...(sent.delivery === "queued" ? { queued: true } : {}),
         })
-        .pipe(
-          Effect.tapError((cause) =>
-            Effect.logWarning("remote-delegation.followup-record-failed", {
-              parentThreadId,
-              cause,
-            }),
-          ),
-          Effect.mapError(
-            () =>
-              new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message:
-                  request.clientRequestId === undefined
-                    ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-                    : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-              }),
-          ),
-        );
+        .pipe(Effect.catch(unrecorded));
       const taskEvent = recorded.storedEvents.find(
         (stored) => stored.event.type === "subagent.updated",
       );
@@ -999,27 +999,27 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** Answers sent while their task was open here, each with what makes its run a task. */
+  /** Answers sent while their task was still open here. `record` makes a task of the answer's run. */
   const lateAnswers: Array<{
     readonly taskId: NodeId;
     readonly answeredRequestId: RuntimeRequestId;
     readonly record: Effect.Effect<unknown, OrchestratorMcpFailure>;
   }> = [];
 
-  /** Makes a task of each answered question that this one, ended here now, left open. */
+  /** Once a task has ended here, records the runs that late answers to its open questions started. */
   const recordAnswers = Effect.fnUntraced(function* (parentThreadId: ThreadId, taskId: NodeId) {
     for (const answer of lateAnswers.filter((late) => late.taskId === taskId)) {
       lateAnswers.splice(lateAnswers.indexOf(answer), 1);
       yield* readTask(parentThreadId, taskId).pipe(
         Effect.flatMap(({ thread, task }) =>
           (thread.archivedAt ?? thread.deletedAt) === null &&
-          // A Stop since the task ended reaches that run too, sent already or still owed.
+          // A Stop since the task ended also stops the answer's run, so that is not recorded.
           task?.remoteChild?.stopCount === undefined &&
           task?.openQuestionRequestIds?.includes(answer.answeredRequestId) === true
             ? answer.record
             : Effect.void,
         ),
-        // Enough for an owner run that moved. A longer refusal would keep the follower from a stop.
+        // Enough when the parent's run just changed. Retrying longer would hold up a Stop.
         Effect.retry({ schedule: followRetry, times: 2 }),
         Effect.ignoreCause({ log: true }),
       );

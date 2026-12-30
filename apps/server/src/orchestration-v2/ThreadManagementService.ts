@@ -1883,8 +1883,8 @@ const make = Effect.gen(function* () {
       const delegated =
         work === undefined ? undefined : yield* delegatedWorkResult(current.run, work);
       if (input.questionCursor !== undefined && !current.held) {
-        // A question answered since the read that gave the result goes with it as still open, or
-        // the run its answer started would be nobody's.
+        // A question answered after the result was read still counts as open. Otherwise no task
+        // would follow the run its answer started.
         const requests =
           current.run.status === "queued"
             ? []

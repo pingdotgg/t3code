@@ -178,7 +178,7 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
-  it.effect("an idle parent is woken once, by the result that names the open card", () => {
+  it.effect("[#69020] an idle parent is woken once, by the result that names the open card", () => {
     const parent = Thread.ref("idle-card-parent");
     return story(
       Story.runningTurn(parent, "delegate a build"),

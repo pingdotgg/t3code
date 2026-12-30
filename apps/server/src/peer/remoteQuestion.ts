@@ -8,7 +8,6 @@ export function remoteQuestionMessagePrefix(taskId: string) {
   return `message:${remoteQuestionPrefix(taskId)}`;
 }
 
-/** How to answer a question, whichever message tells of it. */
 const answerIt = (environmentId: string, threadId: string, requestId: string) =>
   `Use t3_pending_request with ${JSON.stringify({ environmentId, threadId, requestId })} for both actions. Read it with action read. If still pending, answer with action respond when the answer follows from the task or the user's instructions. Otherwise ask the user first.`;
 
@@ -21,7 +20,7 @@ export function remoteQuestionNotice(
   return `Delegated task ${taskId} has an open question. ${answerIt(environmentId, threadId, requestId)}`;
 }
 
-/** Opens a completion message with the questions its linked tasks left open. */
+/** Names the questions linked tasks left open, for completion messages and task results. */
 export function openQuestionsText(
   tasks: ReadonlyArray<{
     readonly id: string;
@@ -45,7 +44,7 @@ export function openQuestionsText(
     .join("");
 }
 
-/** That opening, for the short form that replaces the rest. No result a child wrote can reach it. */
+/** That opening, kept when a short form replaces the message. A child's result cannot fake it. */
 export function openQuestionsOpening(text: string) {
   return /^(?:Delegated task \(….{4}\) left a question open\. .*\n\n)+/.exec(text)?.[0] ?? "";
 }

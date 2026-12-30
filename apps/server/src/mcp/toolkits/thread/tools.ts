@@ -179,7 +179,7 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
     Schema.Struct({
       ...OrchestrationV2DispatchCommandResult.fields,
-      /** For a linked caller: the run its answer started or queued. Absent when a working run took it. */
+      /** For a linked caller: the run the answer started or queued, unless a running turn took it. */
       started: Schema.optional(
         Schema.Struct({
           runId: RunId,
@@ -187,7 +187,7 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
           message: Schema.String,
         }),
       ),
-      /** The task here that run is, when it runs in a linked environment. */
+      /** The follow-up task recorded here for that run. */
       taskId: Schema.optional(NodeId),
     }),
   ]),

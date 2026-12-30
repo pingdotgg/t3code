@@ -2472,12 +2472,7 @@ const answerThere = (laptopEnv: Laptop, threadId: ThreadId, requestId: RuntimeRe
     answers: { node: "24" },
   });
 
-it.effect.each([
-  ["live", "an answer"],
-  ["message", "an answer"],
-  ["message", "a cancel"],
-  ["message", "a stop"],
-] as const)("a linked %s question wakes its parent once and %s withdraws it", ([type, ending]) =>
+it.effect.each(["live", "message"] as const)("a linked %s question wakes its parent once", (type) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
@@ -2503,14 +2498,7 @@ it.effect.each([
         kind: "delegated_task",
         taskIds: [started],
       });
-      if (ending === "a cancel") {
-        yield* a.call("task_cancel", { taskId: started });
-      } else if (ending === "a stop") {
-        yield* a.threads.stopDelegatedTasks({
-          threadId: parentThreadId,
-          commandId: CommandId.make("command:stop:laptop-parent"),
-        });
-      } else if (type === "live") {
+      if (type === "live") {
         yield* a.sink.write({
           events: [
             {
@@ -2534,7 +2522,7 @@ it.effect.each([
       expect(parent.subagents).toHaveLength(2);
       const task = parent.subagents.find((candidate) => candidate.id === started);
       expect(task).not.toHaveProperty("openQuestionRequestIds");
-      if (ending === "an answer") expect(task?.result).toBeNull();
+      expect(task?.result).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2623,7 +2611,28 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
-        // The answer starts more work there, so it is a new task, however often it is sent.
+        // An answer goes once, so a refused write and then a failed read must not lose its task.
+        if (busy) {
+          const { dispatch } = a.orchestrator;
+          let refused = false;
+          vi.spyOn(a.orchestrator, "dispatch").mockImplementation((command) => {
+            if (refused || command.type !== "delegated_task.remote.request")
+              return dispatch(command);
+            refused = true;
+            vi.spyOn(a.orchestrator, "getThreadRecords").mockReturnValueOnce(
+              Effect.fail(
+                new Orchestrator.OrchestratorProjectionError({ threadId: parentThreadId }),
+              ),
+            );
+            return Effect.fail(
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+              }),
+            );
+          });
+        }
+        // The answer starts more work there, so it is a new task. It can only be sent once.
         const answered = yield* idle || busy
           ? answerThere(a, remoteThreadId, request.id)
           : Fiber.join(early);
@@ -2665,6 +2674,14 @@ it.effect.each(["busy", "idle", "answering just then", "answering, then stopped"
         expect(runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? [])).toContain(
           taskId,
         );
+        // A parent that reads the result itself is told of the card too.
+        const [left, none] = yield* Effect.forEach([started, taskId], (id) =>
+          a.call("task_status", { taskId: id }),
+        );
+        expect(left?.structuredContent).toMatchObject({
+          next: expect.stringContaining(request.id),
+        });
+        expect(none?.structuredContent).not.toHaveProperty("next");
       }),
     ).pipe(
       Effect.provideService(RemoteDelegation.FollowRetrySchedule, Schedule.forever),

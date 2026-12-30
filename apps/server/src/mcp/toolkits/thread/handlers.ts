@@ -399,7 +399,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
       ),
     ),
-    // As with a send, only this side can make the work the answer started there a task.
+    // The answer started its run on the other machine. Only this side can record it as a task.
     ({ threadId, requestId }, environmentId, answered) =>
       Effect.gen(function* () {
         if (
@@ -412,7 +412,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const { runId, status, message } = answered.started;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
-        const { taskId } = yield* remote.followUp(
+        const record = remote.followUp(
           scope,
           environmentId,
           { message, answeredRequestId: requestId },
@@ -424,6 +424,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             delivery: status === "queued" ? "queued" : "started",
           },
         );
+        // An answer cannot be sent again, so retry in case the parent's run ended just now.
+        const { taskId } = yield* Effect.retry(record, { times: 2 });
         return { sequence: answered.sequence, ...(taskId === undefined ? {} : { taskId }) };
       }),
   ),
