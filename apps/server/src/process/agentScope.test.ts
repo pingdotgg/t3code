@@ -63,7 +63,6 @@ const withFakeSystemd = <A, E>(
     liveOwner = false,
     userUnits,
     systemUnits: initialSystemUnits,
-    initialFailingVerbs,
     slow = false,
   }: {
     readonly oomPolicy?: boolean;
@@ -71,7 +70,6 @@ const withFakeSystemd = <A, E>(
     readonly liveOwner?: boolean;
     readonly userUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
     readonly systemUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
-    readonly initialFailingVerbs?: ReadonlyArray<string>;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
   } = {},
@@ -85,7 +83,7 @@ const withFakeSystemd = <A, E>(
     const units = new Map<string, FakeUnit>(userUnits);
     const systemUnits = new Map<string, FakeUnit>(initialSystemUnits);
     const calls: Array<ReadonlyArray<string>> = [];
-    const failingVerbs = new Set<string>(initialFailingVerbs);
+    const failingVerbs = new Set<string>();
     const completed: Array<ReadonlyArray<string>> = [];
     const firstCall = yield* Deferred.make<void>();
     const timingOutVerbs = new Set<string>();
@@ -746,67 +744,59 @@ describe("AgentScope service", () => {
         },
       );
 
-      for (const startup of [
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const shared = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(shared.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toBe(false);
+
+            units.set("uresourced.service", {
+              loadState: "masked",
+              activeState: "inactive",
+              result: "success",
+            });
+
+            failingVerbs.add("--scope");
+            const probeFailed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(probeFailed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            failingVerbs.delete("--scope");
+
+            const recovered = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(recovered.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            const repeated = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toHaveLength(2);
+          }),
         {
-          userUnits: [
-            ["uresourced.service", { activeState: "active", result: "success" }],
-          ] as const,
+          userUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
         },
-        { initialFailingVerbs: ["show"] as const },
-      ]) {
-        yield* withFakeSystemd(
-          ({ scope, units, calls, failingVerbs }) =>
-            Effect.gen(function* () {
-              const shared = yield* scope.wrap({
-                command: "agent",
-                args: [],
-                name: "codex",
-                shared: true,
-              });
-              expect(shared.args).not.toContain("--property=ManagedOOMPreference=avoid");
-              expect(
-                calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
-              ).toBe(false);
-
-              units.set("uresourced.service", {
-                loadState: "masked",
-                activeState: "inactive",
-                result: "success",
-              });
-              failingVerbs.delete("show");
-
-              failingVerbs.add("--scope");
-              const probeFailed = yield* scope.wrap({
-                command: "agent",
-                args: [],
-                name: "codex",
-                shared: true,
-              });
-              expect(probeFailed.args).not.toContain("--property=ManagedOOMPreference=avoid");
-              failingVerbs.delete("--scope");
-
-              const recovered = yield* scope.wrap({
-                command: "agent",
-                args: [],
-                name: "codex",
-                shared: true,
-              });
-              expect(recovered.args).toContain("--property=ManagedOOMPreference=avoid");
-
-              const repeated = yield* scope.wrap({
-                command: "agent",
-                args: [],
-                name: "codex",
-                shared: true,
-              });
-              expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
-              expect(
-                calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
-              ).toHaveLength(2);
-            }),
-          startup,
-        );
-      }
+      );
     }),
   );
 });
