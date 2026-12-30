@@ -751,8 +751,14 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
         assert.deepEqual(yield* end(6), Option.some("ready"));
       }
       cleanHead = null;
-      canStage = true;
       yield* end(7);
+      assert.strictEqual(yield* read, 1);
+      // Cleaned up between turns, it is read again at the end of the next one.
+      cleanHead = "committed";
+      yield* start(7);
+      cleanHead = null;
+      canStage = true;
+      yield* end(8);
       assert.strictEqual(yield* read, 1);
     }).pipe(Effect.provide(layerTest));
   }),
