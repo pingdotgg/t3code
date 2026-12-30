@@ -3349,15 +3349,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
-  const {
-    suggestion: promptSuggestion,
-    runId: promptSuggestionRunId,
-    dismiss: dismissPromptSuggestion,
-  } = usePromptSuggestion(environmentId, activeThread, activeThreadRuns);
+  const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
+    environmentId,
+    activeThread,
+    activeThreadRuns,
+  );
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
-  const offeredPromptSuggestion =
+  const offer =
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -3369,6 +3369,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !showProviderUnavailable
       ? promptSuggestion
       : null;
+  const offeredPromptSuggestion = offer?.text ?? null;
 
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
@@ -5476,7 +5477,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? gt`Enable a provider in Settings to send a message`
                               : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
-                    offerId={offeredPromptSuggestion !== null ? promptSuggestionRunId : null}
+                    offerId={offer?.runId ?? null}
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
                         // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.

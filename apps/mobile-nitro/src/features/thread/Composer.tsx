@@ -231,6 +231,7 @@ const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
+const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
 type Selection = { readonly start: number; readonly end: number };
 
@@ -1658,16 +1659,16 @@ export const Composer = memo(function Composer(props: {
     props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
       ? (props.run?.promptSuggestion ?? null)
       : null;
-  const suggestionRunId = promptSuggestion?.runId ?? null;
+  const offerId = promptSuggestion?.runId ?? null;
   const offeredPromptSuggestion = draft === "" ? (promptSuggestion?.text ?? null) : null;
   const [suggestionSize, setSuggestionSize] = useState<{
     runId: RunId;
     height: number;
     expanded: boolean;
   } | null>(null);
-  const editorWidth = useRef(0);
+  const measuredRowWidth = useRef(0);
   // Native won't report the same draft size again when the suggestion goes away.
-  const suggestion = suggestionSize?.runId === suggestionRunId ? suggestionSize : null;
+  const suggestion = suggestionSize?.runId === offerId ? suggestionSize : null;
   const expandedForSuggestion = suggestion?.expanded === true;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
@@ -1681,7 +1682,7 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     const handle = editor.current;
     const row = pillRow.current;
-    if (offeredPromptSuggestion === null || suggestionRunId === null) return;
+    if (offeredPromptSuggestion === null || offerId === null) return;
     if (handle === null || row === null) return;
     if (textSize.inlineWidth === 0) return;
     const inline = handle.measurePlaceholder(
@@ -1698,14 +1699,8 @@ export const Composer = memo(function Composer(props: {
           suggestionHint,
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
-    setSuggestionSize((size) =>
-      size?.runId === suggestionRunId &&
-      size.height === measured.height &&
-      size.expanded === !fitsInline
-        ? size
-        : { runId: suggestionRunId, height: measured.height, expanded: !fitsInline },
-    );
-  }, [offeredPromptSuggestion, suggestionRunId, suggestionHint, textSize.inlineWidth]);
+    setSuggestionSize({ runId: offerId, height: measured.height, expanded: !fitsInline });
+  }, [offeredPromptSuggestion, offerId, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -2149,7 +2144,7 @@ export const Composer = memo(function Composer(props: {
                 fontSize={FONT_SIZE}
                 font={uiFonts.regular}
                 lineHeight={LINE_HEIGHT}
-                contentInsetVertical={TEXT_INSET}
+                contentInsetVertical={Platform.OS === "android" && !expanded ? 0 : TEXT_INSET}
                 editable={editable}
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
@@ -2231,30 +2226,31 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  // A rotation or resize rewraps the offer: follow it while it shows, and drop the
-                  // old height from under a draft.
-                  if (Math.abs(viewWidth - editorWidth.current) > 1) {
-                    setSuggestionSize((size) =>
-                      draftRef.current === "" && size?.runId === suggestionRunId
-                        ? { ...size, height }
-                        : null,
-                    );
+                  // The editor changes width when it expands. Only a resize of the whole row
+                  // invalidates both the suggestion and the saved inline width.
+                  const rowWidth = pillRow.current?.getFrame().width ?? 0;
+                  const resized = Math.abs(measuredRowWidth.current - rowWidth) > 1;
+                  if (resized) {
+                    measuredRowWidth.current = rowWidth;
+                    setSuggestionSize(null);
                   }
-                  editorWidth.current = viewWidth;
                   setTextSize((size) =>
                     nextComposerTextSize(
-                      size,
+                      { ...size, expanded, inlineWidth: resized ? 0 : size.inlineWidth },
                       { width, height, viewWidth },
                       draftRef.current || (offeredPromptSuggestion ?? ""),
                       {
                         lineHeight: LINE_HEIGHT,
                         minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                        expandedForSuggestion,
                       },
                     ),
                   );
                 }}
-                layout={EDITOR_FILL_LAYOUT}
+                layout={
+                  Platform.OS === "android" && expanded && !editorScrolls
+                    ? ANDROID_EXPANDED_LAYOUT
+                    : EDITOR_FILL_LAYOUT
+                }
               />
             </View>
             {expanded ? null : (

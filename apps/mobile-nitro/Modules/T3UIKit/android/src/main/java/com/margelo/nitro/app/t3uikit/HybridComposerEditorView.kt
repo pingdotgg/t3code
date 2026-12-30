@@ -132,15 +132,9 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      applyVerticalInset()
+      // Nitro applies the actual padding from the layout. Center only the compact row.
+      editor.gravity = (if (value > 0) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
     }
-
-  // A draft past the height limit scrolls through the editor's full height.
-  private fun applyVerticalInset() {
-    val inset = if (scrollEnabled) 0.0 else contentInsetVertical
-    // Rounded down, so the text always fits between the insets.
-    editor.verticalInset = (inset * editor.resources.displayMetrics.density).toInt()
-  }
 
   override var editable: Boolean = true
     set(value) {
@@ -154,7 +148,6 @@ private constructor(
       if (field == value) return
       field = value
       editor.isVerticalScrollBarEnabled = value
-      applyVerticalInset()
     }
 
   override var enterBehavior: String = "newline"
@@ -613,38 +606,6 @@ class ComposerEditText(context: Context) : EditText(context) {
       )
     }
     applying = prevApplying
-  }
-
-  /** Space above and below text that has more than one row; one row is centered instead. */
-  var verticalInset = 0
-    set(value) {
-      field = value
-      placeText(height)
-    }
-  private var appliedInset = 0
-
-  // One row sits level with the row's buttons, and a placeholder that wraps in it needs its full
-  // height. In a taller editor text starts at the top, as on iOS.
-  private fun placeText(height: Int) {
-    val oneRow = height - 2 * verticalInset < lineHeight * 1.5
-    appliedInset = if (oneRow) 0 else verticalInset
-    gravity = (if (oneRow) Gravity.CENTER_VERTICAL else Gravity.TOP) or Gravity.START
-    setPadding(paddingLeft, appliedInset, paddingRight, appliedInset)
-  }
-
-  // The renderer resets a text view's padding from its layout style before every layout.
-  override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
-    if (left == paddingLeft && right == paddingRight && paddingTop == appliedInset && paddingBottom == appliedInset) {
-      return
-    }
-    super.setPadding(left, appliedInset, right, appliedInset)
-  }
-
-  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-    if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
-      placeText(MeasureSpec.getSize(heightMeasureSpec))
-    }
-    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {

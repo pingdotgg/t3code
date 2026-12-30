@@ -11,11 +11,7 @@ export function nextComposerTextSize(
   size: ComposerTextSize,
   measured: { readonly width: number; readonly height: number; readonly viewWidth: number },
   draft: string,
-  metrics: {
-    readonly lineHeight: number;
-    readonly minMeasurableWidth: number;
-    readonly expandedForSuggestion?: boolean;
-  },
+  metrics: { readonly lineHeight: number; readonly minMeasurableWidth: number },
 ): ComposerTextSize {
   const { width, height, viewWidth } = measured;
   // A slot too narrow for a word wraps whatever is typed (it is unlaid-out, or squeezed by the
@@ -26,8 +22,7 @@ export function nextComposerTextSize(
   // A draft that fits the inline slot again collapses; measuring against that slot keeps the
   // wider row from bouncing it back and forth. A line break can expand the draft before the slot
   // was ever measured: then one line collapses, and the slot's own measure decides from there.
-  const measuredExpanded = size.expanded || metrics.expandedForSuggestion;
-  const next = measuredExpanded
+  const next = size.expanded
     ? {
         height,
         expanded:
