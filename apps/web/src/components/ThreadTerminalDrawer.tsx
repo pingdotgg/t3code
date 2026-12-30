@@ -476,6 +476,10 @@ function terminalContextMenuItems(
   ];
 }
 
+// Free the preserved frame slightly after the CSS transition ends, in case a closing panel
+// outlives its slide; the component normally unmounts and disposes it first.
+const CANVAS_RELEASE_TRANSITION_BUFFER_MS = 50;
+
 const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
 
 /**
@@ -520,6 +524,8 @@ interface TerminalViewportProps {
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
   visible: boolean;
+  /** How long a closing transition keeps the last painted frame before releasing the canvas. */
+  hideTransitionDurationMs?: number;
   keybindings: ResolvedKeybindingsConfig;
 }
 
@@ -555,6 +561,7 @@ function TerminalSessionViewport({
   onAddTerminalContext,
   autoFocus = false,
   visible,
+  hideTransitionDurationMs = 0,
   keybindings,
 }: TerminalViewportProps) {
   const m = useMessages();
@@ -562,6 +569,7 @@ function TerminalSessionViewport({
   const containerRef = useRef<HTMLDivElement>(null);
   const autoFocusedRef = useRef(false);
   const terminalRef = useRef<GhosttyTerminalSurface | null>(null);
+  const releaseCanvasTimerRef = useRef<number | null>(null);
   const visibleRef = useRef(visible);
   const environmentId = threadRef.environmentId;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -772,10 +780,37 @@ function TerminalSessionViewport({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes visibility into the terminal surface before paint and consumes focus requests made while hidden
   useLayoutEffect(() => {
     visibleRef.current = visible;
-    terminalRef.current?.setVisible(visible);
+    const terminal = terminalRef.current;
+    if (releaseCanvasTimerRef.current !== null) {
+      window.clearTimeout(releaseCanvasTimerRef.current);
+      releaseCanvasTimerRef.current = null;
+    }
+    if (terminal) {
+      if (visible) {
+        terminal.setVisible(true);
+      } else {
+        // A closing panel keeps its last painted frame through the collapse; a hidden thread
+        // (display:none) or an unanimated close releases the canvas backing immediately.
+        terminal.setVisible(false, { preserveCanvas: hideTransitionDurationMs > 0 });
+        if (hideTransitionDurationMs > 0) {
+          releaseCanvasTimerRef.current = window.setTimeout(() => {
+            releaseCanvasTimerRef.current = null;
+            terminal.releaseCanvasBacking();
+          }, hideTransitionDurationMs + CANVAS_RELEASE_TRANSITION_BUFFER_MS);
+        } else {
+          terminal.releaseCanvasBacking();
+        }
+      }
+    }
     // A request made while this viewport was hidden could not focus it.
     if (visible) consumePendingTerminalFocus(threadRef, terminalId);
-  }, [terminalId, threadRef, visible]);
+    return () => {
+      if (releaseCanvasTimerRef.current !== null) {
+        window.clearTimeout(releaseCanvasTimerRef.current);
+        releaseCanvasTimerRef.current = null;
+      }
+    };
+  }, [hideTransitionDurationMs, terminalId, threadRef, visible]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies font family and size changes to the live Ghostty terminal surface
   useEffect(() => {
@@ -1488,6 +1523,8 @@ interface ThreadTerminalDrawerProps {
   worktreePath?: string | null;
   runtimeEnv?: Record<string, string>;
   visible?: boolean;
+  /** How long a closing transition keeps the last painted frame before releasing the canvas. */
+  hideTransitionDurationMs?: number;
   height: number;
   /** Space the chat column keeps for the composer overlay; only read in drawer mode. */
   composerHeight?: number;
@@ -1580,6 +1617,7 @@ function TerminalSplitPanes({
   threadId,
   onAddTerminalContext,
   visible,
+  hideTransitionDurationMs,
   keybindings,
 }: {
   terminalIds: readonly string[];
@@ -1594,6 +1632,7 @@ function TerminalSplitPanes({
   threadId: ThreadId;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
   visible: boolean;
+  hideTransitionDurationMs: number;
   keybindings: ResolvedKeybindingsConfig;
 }) {
   const gt = useGT();
@@ -1644,6 +1683,7 @@ function TerminalSplitPanes({
                 onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
                 onAddTerminalContext={onAddTerminalContext}
                 visible={visible}
+                hideTransitionDurationMs={hideTransitionDurationMs}
                 keybindings={keybindings}
               />
             </div>
@@ -1765,6 +1805,7 @@ export default function ThreadTerminalDrawer({
   worktreePath,
   runtimeEnv,
   visible = true,
+  hideTransitionDurationMs = 0,
   height,
   composerHeight = 0,
   terminalIds,
@@ -2224,6 +2265,7 @@ export default function ThreadTerminalDrawer({
               threadId={threadId}
               onAddTerminalContext={onAddTerminalContext}
               visible={visible}
+              hideTransitionDurationMs={hideTransitionDurationMs}
               keybindings={keybindings}
             />
           </div>

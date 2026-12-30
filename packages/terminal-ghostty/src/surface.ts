@@ -664,6 +664,14 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly host?: Partial<GhosttyHost>;
 }
 
+/**
+ * `core.snapshot()` reuses its row array and replaces dirty entries in place, so the committed
+ * frame keeps its own array. Row and cell objects are never mutated after creation.
+ */
+function committedSnapshot(snapshot: GhosttySnapshot): GhosttySnapshot {
+  return { ...snapshot, rowData: [...snapshot.rowData] };
+}
+
 export class GhosttyTerminalSurface {
   readonly canvas: HTMLCanvasElement;
   readonly input: HTMLTextAreaElement;
@@ -956,6 +964,10 @@ export class GhosttyTerminalSurface {
         options,
         stopObservingI18n,
       );
+      // The core starts at the grid measured here, so the first fit must not resize it:
+      // a resize ends synchronized output, which a surface shown later must still honor.
+      surface.cols = grid.cols;
+      surface.rows = grid.rows;
       surface.fit();
       return surface;
     } catch (error) {
@@ -964,7 +976,12 @@ export class GhosttyTerminalSurface {
     }
   }
 
-  setVisible(visible: boolean): void {
+  /**
+   * Hides the surface immediately (cancelling renders and input), releasing the canvas backing
+   * store unless `preserveCanvas` keeps the last painted frame for a close transition. Call
+   * `releaseCanvasBacking()` once that transition ends.
+   */
+  setVisible(visible: boolean, options?: { readonly preserveCanvas?: boolean }): void {
     if (this.disposed || this.visible === visible) return;
     this.visible = visible;
     this.cursorOn = true;
@@ -978,7 +995,7 @@ export class GhosttyTerminalSurface {
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
-      this.releaseCanvasBacking();
+      if (!options?.preserveCanvas) this.releaseCanvasBacking();
       return;
     }
     this.fit();
@@ -986,9 +1003,11 @@ export class GhosttyTerminalSurface {
 
   /**
    * A 2D canvas backing store is allocated in device pixels and stays resident until the canvas
-   * is resized, so hidden terminals release it and reconfigure on the next fit.
+   * is resized, so hidden terminals release it and reconfigure on the next fit. A visible
+   * surface keeps its backing store.
    */
-  private releaseCanvasBacking(): void {
+  releaseCanvasBacking(): void {
+    if (this.disposed || this.visible) return;
     this.canvas.width = 0;
     this.canvas.height = 0;
     this.canvasConfigured = false;
@@ -1344,10 +1363,11 @@ export class GhosttyTerminalSurface {
     const point = this.core.screenPointToViewport(0, match.row);
     if (point === null) return;
     // Columns come from the cells, as wide characters take two columns for one character.
-    // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
-    // The full render requested below repaints every row this read marked clean.
-    this.snapshot = this.core.snapshot();
-    const row = this.snapshot.rowData[point.y];
+    // Read them directly: a render can defer during synchronized output and leave the committed
+    // snapshot stale. Keep the read temporary so a still-open synchronized group cannot alter
+    // the committed frame; the full render requested below repaints every row it marks clean.
+    const snapshot = this.core.snapshot();
+    const row = snapshot.rowData[point.y];
     if (!row) return;
     const lengths: number[] = [];
     const offsets = findThreadSearchOccurrences(terminalRowText(row, false), query, lengths);
@@ -2585,18 +2605,18 @@ export class GhosttyTerminalSurface {
       this.cancelRender();
       return;
     }
-    if (this.deferSynchronizedRender()) return;
-    const canvasConfiguration = this.pendingCanvasConfiguration;
-    if (canvasConfiguration !== null) {
-      this.pendingCanvasConfiguration = null;
-      this.canvas.width = canvasConfiguration.width;
-      this.canvas.height = canvasConfiguration.height;
-      this.context.setTransform(canvasConfiguration.ratio, 0, 0, canvasConfiguration.ratio, 0, 0);
-      this.canvasConfigured = true;
-      this.canvasDevicePixelRatio = canvasConfiguration.ratio;
+    if (this.deferSynchronizedRender()) {
+      // A backing-store change cannot wait for the synchronized group to end, or the canvas
+      // would stay blank. Repaint only the last committed frame; the gate stays closed.
+      if (this.pendingCanvasConfiguration !== null && this.snapshot !== null) {
+        this.applyPendingCanvasConfiguration();
+        this.repaintCommittedFrame(mountHeight);
+      }
+      return;
     }
+    const canvasConfiguration = this.applyPendingCanvasConfiguration();
     const previousBackground = this.snapshot?.background;
-    this.snapshot = this.core.snapshot();
+    this.snapshot = committedSnapshot(this.core.snapshot());
     // Only a full render repaints the padding around the rows in the new default background.
     if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
       this.forceFullRender = true;
@@ -2651,6 +2671,56 @@ export class GhosttyTerminalSurface {
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();
+  }
+
+  private applyPendingCanvasConfiguration(): {
+    readonly width: number;
+    readonly height: number;
+    readonly ratio: number;
+  } | null {
+    const configuration = this.pendingCanvasConfiguration;
+    if (configuration === null) return null;
+    this.pendingCanvasConfiguration = null;
+    this.canvas.width = configuration.width;
+    this.canvas.height = configuration.height;
+    this.context.setTransform(configuration.ratio, 0, 0, configuration.ratio, 0, 0);
+    this.canvasConfigured = true;
+    this.canvasDevicePixelRatio = configuration.ratio;
+    return configuration;
+  }
+
+  /** Paints the last committed snapshot, without reading rows from an open synchronized group. */
+  private repaintCommittedFrame(mountHeight: number): void {
+    const snapshot = this.snapshot;
+    if (!snapshot) return;
+    const scrollState = this.readScrollbarState();
+    const anchorBottom = scrollState !== null && scrollState.total > scrollState.len;
+    this.originY = terminalContentOriginY(
+      mountHeight,
+      CONTENT_PADDING,
+      snapshot.rows,
+      this.metrics.height,
+      anchorBottom,
+    );
+    renderGhosttySnapshot({
+      context: this.context,
+      snapshot,
+      metrics: this.metrics,
+      fontSize: this.fontSize,
+      fontFamily: this.fontFamily,
+      padding: CONTENT_PADDING,
+      originY: this.originY,
+      forceFull: true,
+      cursorOn: this.cursorOn,
+      previousCursorY: this.renderedCursorY,
+      focused: this.focused,
+      hoveredLinkRange: this.hoveredLink?.range ?? null,
+      ...(this.theme.selectionBackground !== undefined
+        ? { selectionBackground: this.theme.selectionBackground }
+        : {}),
+    });
+    this.renderedCursorY =
+      this.cursorOn && snapshot.cursorVisible && snapshot.cursorY >= 0 ? snapshot.cursorY : null;
   }
 
   private scheduleCursorBlink(): void {
