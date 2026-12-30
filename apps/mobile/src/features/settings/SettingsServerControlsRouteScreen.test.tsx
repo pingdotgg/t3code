@@ -152,6 +152,7 @@ vi.mock("./WorktreeSettings", () => ({
     mocks.worktree.texts = props.texts;
     return props.children;
   },
+  FastCheckoutNotice: () => null,
   WorktreeCleanupSection: () => null,
   WorktreeLocationRow: () => null,
 }));

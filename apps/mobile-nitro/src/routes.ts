@@ -405,7 +405,11 @@ export type SettingsRoutes = {
   AddProviderSecret: { readonly settingId: string };
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
-  ServerSettings: { readonly page: ServerSettingsPage };
+  ServerSettings: {
+    readonly page: ServerSettingsPage;
+    /** The setting a search opened the page for, so the page can say where it is while hidden. */
+    readonly searchedSetting?: "fastWorktreeCheckout";
+  };
   Diffs: undefined;
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };

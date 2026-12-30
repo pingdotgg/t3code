@@ -62,6 +62,7 @@ import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import {
   BRANCH_NAMING_CHOICES,
   BranchNamesSection,
+  FastCheckoutNotice,
   WorktreeCleanupSection,
   WorktreeLocationRow,
 } from "./WorktreeSettings";
@@ -803,7 +804,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onChange={(on) => void write({ fastWorktreeCheckout: on })}
                     />
                   </SettingsSection>
-                ) : null}
+                ) : (
+                  <FastCheckoutNotice />
+                )}
                 <SettingsSection
                   separated
                   footer={

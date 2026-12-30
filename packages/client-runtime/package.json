@@ -71,6 +71,7 @@
     "./version-control": "./src/versionControl.ts",
     "./version-control-icons": "./src/versionControlIcons.ts",
     "./settings-save-queue": "./src/settingsSaveQueue.ts",
+    "./setting-support": "./src/settingSupport.ts",
     "./setting-switch": "./src/settingSwitch.ts",
     "./scoped-settings": "./src/scopedSettings.ts",
     "./source-control-writing": "./src/sourceControlWriting.ts",

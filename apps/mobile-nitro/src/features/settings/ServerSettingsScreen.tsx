@@ -93,6 +93,7 @@ import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
 import {
   BRANCH_NAMING_CHOICES,
   BranchNamesSection,
+  FastCheckoutNotice,
   WorktreeCleanupSection,
   WorktreeLocationRow,
 } from "./WorktreeSettings.tsx";
@@ -309,7 +310,7 @@ function AutoSettleDaysField(props: {
 }
 
 export function ServerSettingsScreen() {
-  const { page } = useRoute().params as SettingsRoutes["ServerSettings"];
+  const { page, searchedSetting } = useRoute().params as SettingsRoutes["ServerSettings"];
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
@@ -1068,6 +1069,8 @@ export function ServerSettingsScreen() {
                   title={m(msg("Fast worktree checkout"))}
                 />
               </GroupedSection>
+            ) : searchedSetting === "fastWorktreeCheckout" ? (
+              <FastCheckoutNotice />
             ) : null}
             <BranchNamesSection
               mode={uniform("branchNamingMode")}

@@ -7,6 +7,13 @@ import {
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import {
+  searchNamesSetting,
+  settingScopeNotice,
+  settingSupport,
+  settingSupportNotice,
+} from "@t3tools/client-runtime/setting-support";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type {
   BranchNamingMode,
   ServerSettingsPatch,
@@ -15,15 +22,76 @@ import type {
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
+import { View } from "react-native";
 
+import { AppText as Text } from "../../components/ui/AppText";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
+import { useWorkspaceTabsSelector } from "../layout/workspace/WorkspaceTabsContext";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { FAST_CHECKOUT_SEARCH_TERMS } from "./settings-search";
 import type { WorktreeTexts } from "./useWorktreeTexts";
+
+/** In place of the hidden switch, for someone whose settings search was for it. */
+export function FastCheckoutNotice() {
+  const gt = useGT();
+  const m = useMessages();
+  const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
+  const { availableTargets, selectedTargets, selectOnly, selectProject } =
+    useSettingsEnvironmentFilter();
+  if (
+    !searchNamesSetting(
+      query,
+      gt`Worktrees`,
+      FAST_CHECKOUT_SEARCH_TERMS.map((term) => m(term)),
+    )
+  )
+    return null;
+  const { eligibleEnvironmentIds, isTargetAvailable } = settingSupport(
+    availableTargets,
+    selectedTargets,
+    "fastWorktreeCheckout",
+  );
+  const title = gt`Fast worktree checkout`;
+  return (
+    <View className="gap-3">
+      <Text className="px-4 text-sm text-foreground-muted">
+        {m(
+          isTargetAvailable
+            ? settingScopeNotice(title)
+            : settingSupportNotice(title, eligibleEnvironmentIds.length),
+        )}
+      </Text>
+      {eligibleEnvironmentIds.length > 0 ? (
+        <SettingsSection>
+          {availableTargets
+            .filter(({ environmentId }) => eligibleEnvironmentIds.includes(environmentId))
+            .map((entry) => (
+              <ListRow
+                key={entry.environmentId}
+                icon={
+                  ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)]
+                }
+                label={entry.label}
+                description={entry.displayUrl ?? undefined}
+                onPress={() => {
+                  selectProject(null);
+                  selectOnly(entry.environmentId);
+                }}
+              />
+            ))}
+        </SettingsSection>
+      ) : null}
+    </View>
+  );
+}
 
 /** The folder new worktrees go in, as a row. */
 export function WorktreeLocationRow(props: {

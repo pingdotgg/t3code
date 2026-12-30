@@ -7,6 +7,11 @@ import {
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import {
+  settingScopeNotice,
+  settingSupport,
+  settingSupportNotice,
+} from "@t3tools/client-runtime/setting-support";
 import type {
   BranchNamingMode,
   ServerSettingsPatch,
@@ -15,13 +20,64 @@ import type {
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type Msg, msg } from "gt-i18n";
 import type { ReactNode } from "react";
+import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { ChoiceMenuRow, FieldRow, ScopedToggleRow, StatusRow } from "./controls.tsx";
+import { ChoiceMenuRow, FieldRow, Note, ScopedToggleRow, StatusRow } from "./controls.tsx";
+import {
+  selectOnlySettingsEnvironment,
+  selectSettingsProject,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 import type { WorktreeTexts } from "./useWorktreeTexts.ts";
+
+/** In place of the hidden switch, for someone whose settings search was for it. */
+export function FastCheckoutNotice() {
+  const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
+  const { availableTargets, selectedTargets } = useSettingsScopeFilter();
+  const { eligibleEnvironmentIds, isTargetAvailable } = settingSupport(
+    availableTargets,
+    selectedTargets,
+    "fastWorktreeCheckout",
+  );
+  const title = m(msg("Fast worktree checkout"));
+  return (
+    <View layout={{ gap: 8 }}>
+      <View layout={{ paddingLeft: 12, paddingRight: 12 }}>
+        <Note>
+          {m(
+            isTargetAvailable
+              ? settingScopeNotice(title)
+              : settingSupportNotice(title, eligibleEnvironmentIds.length),
+          )}
+        </Note>
+      </View>
+      {eligibleEnvironmentIds.length > 0 ? (
+        <GroupedSection>
+          {availableTargets
+            .filter(({ environmentId }) => eligibleEnvironmentIds.includes(environmentId))
+            .map((entry) => (
+              <GroupedRow
+                key={entry.environmentId}
+                icon={symbolOf(entry.environmentId)}
+                title={entry.label}
+                chevron
+                onPress={() => {
+                  selectSettingsProject(null);
+                  selectOnlySettingsEnvironment(entry.environmentId);
+                }}
+              />
+            ))}
+        </GroupedSection>
+      ) : null}
+    </View>
+  );
+}
 
 /** The folder new worktrees go in, as a row. */
 export function WorktreeLocationRow(props: {

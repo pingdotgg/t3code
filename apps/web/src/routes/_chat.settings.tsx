@@ -13,6 +13,11 @@ import {
   SettingsScopeProvider,
   useSettingsScope,
 } from "../components/settings/SettingsScopeContext";
+import {
+  settingScopeNotice,
+  settingSupport,
+  settingSupportNotice,
+} from "@t3tools/client-runtime/setting-support";
 import { useEnvironments } from "../state/environments";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
@@ -52,7 +57,6 @@ function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void })
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { scope, connectedEnvironments, configPending } = useSettingsScope();
   const { environments } = useEnvironments();
-  const gt = useGT();
   const m = useMessages();
   // A pending navigation's hash targets the page still loading, not the one on screen.
   const hash = useLocation({
@@ -61,21 +65,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const searchTarget = getSettingsSearchTargetScope(hash);
   const requiredCapability = searchTarget?.requiredCapability;
   const capabilityAvailability = requiredCapability
-    ? {
-        eligibleEnvironmentIds: environments
-          .filter(
-            (environment) =>
-              environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities[requiredCapability] === true,
-          )
-          .map((environment) => environment.environmentId),
-        isTargetAvailable:
-          connectedEnvironments.length > 0 &&
-          connectedEnvironments.every(
-            (environment) =>
-              environment.serverConfig?.environment.capabilities[requiredCapability] === true,
-          ),
-      }
+    ? settingSupport(environments, connectedEnvironments, requiredCapability)
     : null;
   const targetAvailability =
     capabilityAvailability ??
@@ -95,9 +85,12 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         targetId={hash}
         eligibleEnvironmentIds={targetAvailability.eligibleEnvironmentIds}
       >
-        {targetAvailability.eligibleEnvironmentIds.length > 0
-          ? gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`
-          : gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Connect or update an environment to continue.`}
+        {m(
+          settingSupportNotice(
+            m(searchTarget.title),
+            targetAvailability.eligibleEnvironmentIds.length,
+          ),
+        )}
       </SettingsScopeNotice>
     );
   }
@@ -120,7 +113,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
           ? { eligibleEnvironmentIds: targetAvailability.eligibleEnvironmentIds }
           : {})}
       >
-        {gt`${{ title: m(searchTarget.title) }} is not available for the selected target. Choose its owning scope to continue.`}
+        {m(settingScopeNotice(m(searchTarget.title)))}
       </SettingsScopeNotice>
     );
   }

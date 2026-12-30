@@ -19,6 +19,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
+import type { SettingCapability } from "@t3tools/client-runtime/setting-support";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -2128,9 +2129,7 @@ export function movedSettingsPath(pathname: string, hash: string): SettingsPath 
   return to === pathname ? null : to;
 }
 
-function requiredSettingCapability(
-  item: SettingsSearchItem,
-): "agentFeedback" | "deleteOldToolCalls" | "fastWorktreeCheckout" | null {
+function requiredSettingCapability(item: SettingsSearchItem): SettingCapability | null {
   if (item.agentFeedbackOnly) return "agentFeedback";
   if (item.deleteOldToolCallsOnly) return "deleteOldToolCalls";
   if (item.fastWorktreeCheckoutOnly) return "fastWorktreeCheckout";

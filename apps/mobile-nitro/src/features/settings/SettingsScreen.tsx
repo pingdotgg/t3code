@@ -1,3 +1,4 @@
+import { searchNamesSetting } from "@t3tools/client-runtime/setting-support";
 import { useAtomValue } from "@effect/atom-react";
 import {
   hiddenSettingsVisible,
@@ -55,7 +56,7 @@ interface SettingsListRow {
   /** Greyed out and inert, like apps/mobile's server pages while no environment is connected. */
   readonly disabled?: boolean;
   /** Unset for a page that needs native work the trial does not have yet. */
-  readonly open?: (navigation: Navigation, role: SplitRole | null) => void;
+  readonly open?: (navigation: Navigation, role: SplitRole | null, query: string) => void;
 }
 
 interface SettingsListSection {
@@ -606,7 +607,15 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`start from remote`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
           ],
-          open: serverPage("worktrees"),
+          open: (navigation, role, query) =>
+            openPage("ServerSettings", {
+              page: "worktrees",
+              ...(searchNamesSetting(query, m(msg("Worktrees")), [
+                m(msg({ context: "settings search keyword" })`fast worktree checkout`),
+              ])
+                ? { searchedSetting: "fastWorktreeCheckout" as const }
+                : {}),
+            })(navigation, role),
         },
         {
           id: "diffs",
@@ -817,7 +826,7 @@ export function SettingsScreen() {
                     {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
                     {...(row.detail === undefined ? {} : { detail: row.detail })}
                     chevron
-                    {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
+                    {...(disabled ? {} : { onPress: () => open(navigation, splitRole, query) })}
                   />
                 );
               })}
