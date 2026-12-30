@@ -25,7 +25,12 @@ const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] a
 // Provider error text stays in cause, outside detail.
 type Outcome =
   | { readonly _tag: "text"; readonly text: string }
-  | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
+  | {
+      readonly _tag: "failed";
+      readonly detail: string;
+      readonly usageLimit?: boolean;
+      readonly cause?: unknown;
+    };
 
 const USAGE_LIMIT =
   "Your usage limit with the model provider was reached. Switch models or try again later.";
@@ -136,6 +141,15 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
           return Deferred.succeed(outcome, {
             _tag: "failed",
             detail: failedExecutionDetail(event.data.error),
+            usageLimit:
+              [
+                "provider.free-limit",
+                "provider.go-active",
+                "provider.go-limit",
+                "provider.chatgpt-limit",
+                "provider.chatgpt-workspace-limit",
+              ].includes(event.data.error.type) ||
+              (event.data.error.type === "provider.quota" && event.data.error.status !== 402),
             cause: event.data.error,
           });
         case "session.execution.interrupted":
@@ -217,6 +231,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* new TextGenerationError({
       operation: input.operation,
       detail: result.detail,
+      ...(result.usageLimit ? { usageLimit: true } : {}),
       ...(result.cause === undefined ? {} : { cause: result.cause }),
     });
   }

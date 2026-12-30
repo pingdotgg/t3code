@@ -1,4 +1,6 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -14,7 +16,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
-import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -49,20 +50,6 @@ type TextGenerationOp =
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
 
-// A CLI can echo the entire prompt before its final diagnostic. A bare 429 can be temporary.
-function quotaRefusal(detail: string) {
-  const output = detail.trimEnd();
-  const last = output.slice(output.lastIndexOf("\n") + 1).trimStart();
-  if (last !== output && !/^ERROR:/i.test(last)) return false;
-  const message = last.replace(/^(?:(?:Codex|Claude) CLI command failed: )?(?:ERROR: )?/i, "");
-  return (
-    classifyCodexManagedError(message)?.usageLimit === true ||
-    /^(?:you(?:['’]ve| have) hit your usage limit|(?:usage limit|quota) (?:exceeded|exhausted|reached)|(?:Grok Build|Muse Code) usage limit reached)\b/i.test(
-      message,
-    )
-  );
-}
-
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
   operation: TextGenerationOp,
@@ -96,6 +83,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
+    responseTimeout?: Duration.Input,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -197,18 +185,22 @@ export const make = Effect.gen(function* () {
     }
     const result = yield* Effect.result(run(selection));
     if (result._tag === "Success") return result.success;
-    if (!quotaRefusal(result.failure.detail)) return yield* result.failure;
+    if (!result.failure.usageLimit) return yield* result.failure;
     const other = yield* fallback(selection, false);
-    // Keep the original refusal terminal so the title worker never repeats the pair.
-    const retry = other ? yield* Effect.result(run(other)) : undefined;
-    if (retry?._tag === "Success") return retry.success;
-    return yield* new TextGenerationError({
-      operation,
-      detail: other
-        ? "The text generation provider reached its usage limit and the fallback failed."
-        : "The text generation provider reached its usage limit.",
-      cause: retry?.failure ?? result.failure,
-    });
+    if (!other) return yield* result.failure;
+    // Only the extra attempt has a wall-clock cap. The primary may exclude cold startup.
+    const backup = run(other);
+    if (responseTimeout !== undefined) {
+      const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - now;
+      const remaining = Duration.toMillis(Duration.fromInputUnsafe(responseTimeout)) - elapsed;
+      if (remaining <= 0) return yield* result.failure;
+      return yield* backup.pipe(
+        Effect.timeout(remaining),
+        Effect.catch(() => Effect.fail(result.failure)),
+      );
+    }
+    // Retain the original reset guidance and never repeat the pair on a transient backup failure.
+    return yield* backup.pipe(Effect.catch(() => Effect.fail(result.failure)));
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
@@ -227,19 +219,27 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
-    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
-      // Admission and both providers share the original naming deadline.
-      return generate(
-        "generateBranchName",
-        input.modelSelection,
-        input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
-      ).pipe(
+    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
+      // The provider starts its own limit only once the installation gate lets the call in, so the
+      // wait for a provider update needs one too.
+      const admitted = yield* Deferred.make<void>();
+      const admissionTimeout = Deferred.await(admitted).pipe(
         TextGenerationOperations.timeoutResponse({
           operation: "generateBranchName",
           responseTimeout: input.responseTimeout,
         }),
+        Effect.andThen(Effect.never),
       );
+      return yield* generate(
+        "generateBranchName",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+          ),
+        input.responseTimeout,
+      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(
@@ -260,21 +260,22 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
-    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
-      return generate(
+    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
+      const linked = yield* Effect.cached(
+        ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+          Effect.provideService(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            sourceControl,
+          ),
+        ),
+      );
+      return yield* generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
         (textGeneration, modelSelection) =>
           Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
+            const linkedContext = input.linkedContext ?? (yield* linked);
             return yield* textGeneration.generateThreadTitle({
               ...input,
               linkedContext,

@@ -129,6 +129,11 @@ function claudeErrorResult(stdout: string): string | undefined {
     .findLast((result) => result.length > 0);
 }
 
+const CLAUDE_USAGE_LIMIT =
+  /^(?:you[’']ve hit your (?:(?:5-hour|session|weekly|usage) )?limit|you[’']re out of extra usage|Claude AI usage limit reached)(?: · resets .+)?\.?$/i;
+const CLAUDE_POOL_COOLDOWN =
+  /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down\b/;
+
 export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(function* (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
@@ -441,9 +446,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         const detail =
           claudeErrorResult(stdoutDetail) ??
           (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
+        const diagnostic = detail.slice(detail.lastIndexOf("\n") + 1);
         return Effect.fail(
           new TextGenerationError({
             operation,
+            usageLimit:
+              CLAUDE_USAGE_LIMIT.test(diagnostic) || CLAUDE_POOL_COOLDOWN.test(diagnostic),
             detail:
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`

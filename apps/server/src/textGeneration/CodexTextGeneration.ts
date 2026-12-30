@@ -15,6 +15,7 @@ import type { CodexSettings } from "@t3tools/contracts/settings";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
+import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -36,6 +37,19 @@ import {
 } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+
+// Codex echoes the prompt before the terminal diagnostic. Only the latter describes the failure.
+function codexUsageLimit(detail: string) {
+  const last = detail.slice(detail.lastIndexOf("\n") + 1);
+  if (last !== detail && !last.startsWith("ERROR: ")) return false;
+  const message = last.replace(/^ERROR: /, "").replace(/^unexpected status 429 [^{}]*: (?=\{)/, "");
+  return (
+    classifyCodexManagedError(message)?.usageLimit === true ||
+    /^(?:you(?:['’]ve| have) hit your usage limit|(?:usage limit|quota) (?:exceeded|exhausted|reached))\b/i.test(
+      message,
+    )
+  );
+}
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
@@ -430,6 +444,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
+          usageLimit: codexUsageLimit(detail),
           detail:
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`

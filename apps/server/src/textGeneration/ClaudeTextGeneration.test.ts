@@ -379,12 +379,19 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-  it.effect("reports the stdout error over a stderr notice when the Claude CLI fails", () => {
-    const apiError = "API Error: 400 Model blocked by guardrail: 4 endpoints excluded";
+  it.effect.each([
+    ["API Error: 400 Model blocked by guardrail: 4 endpoints excluded", false],
+    ["You've hit your session limit · resets 11:10am (Australia/Sydney)", true],
+    ["You're out of extra usage", true],
+  ] as const)("reports the Claude result over a stderr notice: %s", (apiError, usageLimit) => {
     const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
     return withFakeClaudeEnv(
       {
-        output: JSON.stringify({ is_error: true, api_error_status: 400, result: apiError }),
+        output: JSON.stringify({
+          is_error: true,
+          api_error_status: usageLimit ? 429 : 400,
+          result: apiError,
+        }),
         stderr: wrapperNotice,
         exitCode: 1,
       },
@@ -402,6 +409,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           );
 
           expect(error.detail).toBe(`Claude CLI command failed: ${apiError}`);
+          expect(error.usageLimit).toBe(usageLimit);
         }),
     );
   });

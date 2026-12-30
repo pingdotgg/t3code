@@ -33,6 +33,7 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
 
 interface FakeCodexInput {
   output: string;
+  failure?: string;
   lifecyclePort?: number;
   requireArg?: string;
   forbidArg?: string;
@@ -55,6 +56,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     output: input.output,
+    failure: input.failure,
   });
   return Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -104,6 +106,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",
         "}",
+        "if (check.failure) fail(check.failure, 1);",
         "// Like Codex: a later mcp_servers={...} override replaces servers earlier -c flags defined.",
         "const servers = new Map();",
         "for (let index = 0; index < args.length; index += 1) {",
@@ -241,6 +244,31 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
+  );
+
+  it.effect.each([
+    ["ERROR: You’ve hit your usage limit. Try again later.", true],
+    [
+      'ERROR: unexpected status 429 Too Many Requests: {"error":{"code":"subscription_sharing_usage_limit_exceeded"}}',
+      true,
+    ],
+    [
+      "user\nQuota exceeded\nERROR: exceeded retry limit, last status: 429 Too Many Requests",
+      false,
+    ],
+  ] as const)("classifies the final Codex diagnostic: %s", (failure, expected) =>
+    withFakeCodexEnv({ output: "", failure }, (textGeneration) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Name this thread",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+        );
+        expect(error.usageLimit).toBe(expected);
+      }),
+    ),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>

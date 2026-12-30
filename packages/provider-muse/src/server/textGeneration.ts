@@ -97,17 +97,23 @@ class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFai
 }
 const isMuseTurnFailure = Schema.is(MuseTurnFailure);
 
-function museFailureDetail(cause: unknown): string {
+function museFailure(cause: unknown) {
   const error =
     isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
   if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
-    return "Muse Code usage limit reached. Try again after it resets.";
+    return {
+      detail: "Muse Code usage limit reached. Try again after it resets.",
+      usageLimit: true,
+    };
   if (error?.kind === "authRequired")
-    return "Muse Code is not signed in. Run `muse login` on this T3 server host.";
+    return { detail: "Muse Code is not signed in. Run `muse login` on this T3 server host." };
   if (error?.kind === "modelError")
-    return "Muse Code's model request failed. Try again or choose another Muse model.";
-  return "Muse Code text generation failed. Check Muse login and availability on this T3 server host.";
+    return { detail: "Muse Code's model request failed. Try again or choose another Muse model." };
+  return {
+    detail:
+      "Muse Code text generation failed. Check Muse login and availability on this T3 server host.",
+  };
 }
 
 async function generateMuseText(
@@ -311,7 +317,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         (cause) =>
           new TextGenerationError({
             operation,
-            detail: museFailureDetail(cause),
+            ...museFailure(cause),
             cause,
           }),
       ),

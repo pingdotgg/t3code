@@ -110,8 +110,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
   "sharing limit",
-  "bare 429",
-  "prompt mentions quota",
+  "ambiguous throttle",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -130,14 +129,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const refusal =
-      primaryState === "sharing limit"
-        ? "Codex CLI command failed: subscription_sharing_usage_limit_exceeded"
-        : primaryState === "bare 429"
-          ? "Codex CLI command failed: HTTP 429 Too Many Requests"
-          : primaryState === "prompt mentions quota"
-            ? "Codex CLI command failed: user\nQuota exceeded\nERROR: service unavailable"
-            : undefined;
+    const refusal = primaryState === "sharing limit" || primaryState === "ambiguous throttle";
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -195,7 +187,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         textGeneration: makeRecordingTextGeneration(
           calls,
           instanceId === primary && refusal
-            ? new TextGenerationError({ operation: "generateThreadTitle", detail: refusal })
+            ? new TextGenerationError({
+                operation: "generateThreadTitle",
+                detail: "Usage limit reached.",
+                usageLimit: primaryState === "sharing limit",
+              })
             : JSON.stringify({ title: "Generated title" }),
         ),
       };
@@ -404,7 +400,21 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
         skills: [],
       }),
       orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
-      textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ branch: "named" })),
+      textGeneration: TextGenerationOperations.fromRunner(
+        "ColdStart",
+        (request) =>
+          Effect.gen(function* () {
+            calls.push(request.modelSelection);
+            yield* Effect.sleep("15 seconds");
+            return yield* Effect.sleep("10 seconds").pipe(
+              TextGenerationOperations.timeoutResponse(request),
+              Effect.andThen(
+                TextGenerationOperations.decodeJsonReply(request, "Test", '{"branch":"named"}'),
+              ),
+            );
+          }),
+        { timesResponse: true },
+      ),
     } satisfies ProviderInstance;
     const gate = ProviderInstallationGate.make({
       isInstalling: () => Effect.succeed(false),
@@ -450,6 +460,8 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
     expect(calls).toEqual([]);
 
     yield* Fiber.interrupt(update);
-    expect((yield* generate).branch).toContain("named");
+    const cold = yield* generate.pipe(Effect.forkChild);
+    yield* TestClock.adjust("25 seconds");
+    expect((yield* Fiber.join(cold)).branch).toContain("named");
   }),
 );
