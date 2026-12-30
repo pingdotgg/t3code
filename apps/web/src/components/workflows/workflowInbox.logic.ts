@@ -231,7 +231,12 @@ export function workflowInboxLinks(
   return { inApp, external };
 }
 
-const acceptsPress = createWorkflowPressGuard();
+let acceptsPress = createWorkflowPressGuard();
+
+/** A row picked by hand ends the double click: the next click is meant for what that row shows. */
+export function forgetWorkflowAnswerClick() {
+  acceptsPress = createWorkflowPressGuard();
+}
 
 /**
  * False for the second click of a double click whose first already answered another question.

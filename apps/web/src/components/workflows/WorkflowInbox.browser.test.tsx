@@ -328,6 +328,47 @@ describe("WorkflowInbox", () => {
     },
   );
 
+  it("a click on a row moved to by hand answers it, however soon after the last answer", async () => {
+    setup();
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
+      questions: [question("a", 1), question("b", 2)],
+    };
+    // The first answer stays pending, so nothing moves on by itself.
+    const reply = Promise.withResolvers<void>();
+    state.reply = reply.promise;
+    await using screen = await render(
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />,
+    );
+    const bug = screen.getByRole("button", { name: /Bug/ });
+    await bug.click();
+    await userEvent.keyboard("j");
+    await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
+    // The same place as the first click: Bug stands where it stood for the row before.
+    await bug.click();
+    expect(state.commands.map((command) => (command as { runId: string }).runId)).toEqual([
+      "a",
+      "b",
+    ]);
+    reply.resolve();
+  });
+
   it("moves with J on a non-Latin layout unless a shortcut is configured on the key", async () => {
     setup();
     await using _ = await desktop();

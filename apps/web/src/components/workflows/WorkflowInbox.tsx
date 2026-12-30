@@ -77,6 +77,7 @@ import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./Wor
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
   acceptsWorkflowAnswerClick,
+  forgetWorkflowAnswerClick,
   workflowInboxLinks,
   workflowInboxNext,
   workflowInboxPrimaryLink,
@@ -634,7 +635,10 @@ export function WorkflowInbox({
 
   const pick = (key: string | null) => {
     const row = queue.find((candidate) => candidate.key === key) ?? null;
-    if (row?.key !== current?.key) keepFocusInQueue(row);
+    if (row?.key !== current?.key) {
+      keepFocusInQueue(row);
+      forgetWorkflowAnswerClick();
+    }
     follow(row);
     setPicked(row);
     setNamed(null);
