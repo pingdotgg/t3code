@@ -33,6 +33,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { ServerConfig } from "@t3tools/contracts/server";
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
@@ -76,6 +78,7 @@ const descriptor = {
     worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
     threadStop: true,
+    threadPromptSuggestions: true,
   },
 };
 const auth = {
@@ -494,6 +497,15 @@ const handlers: Record<string, RpcHandler> = {
       const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
       pendingDispatches.push({ command, reply });
       return Deferred.await(reply);
+    }),
+  [WS_METHODS.serverUpdateSettings]: ({ patch }: { patch: ServerSettingsPatch }) =>
+    Effect.sync(() => {
+      const settings = applyServerSettingsPatch(baseServerConfig.settings, patch);
+      baseServerConfig = { ...baseServerConfig, settings };
+      for (const subscriber of configSubscribers) {
+        Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+      }
+      return settings;
     }),
   [WS_METHODS.subscribeTerminalMetadata]: (_input, environmentId) =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {

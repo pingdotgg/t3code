@@ -1,9 +1,10 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
+  threadPromptSuggestionsEnabled,
   SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
@@ -32,6 +33,27 @@ import {
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+
+it("applies thread suggestion changes independently and preserves opt-outs across global changes", () => {
+  const a = ThreadId.make("a");
+  const b = ThreadId.make("b");
+  const change = (settings: ServerSettings, threadId: ThreadId, enabled: boolean) =>
+    applyServerSettingsPatch(
+      settings,
+      decodeServerSettingsPatch({ setThreadPromptSuggestions: { threadId, enabled } }),
+    );
+  const one = change(DEFAULT_SERVER_SETTINGS, a, false);
+  expect(threadPromptSuggestionsEnabled(one, a)).toBe(false);
+  expect(threadPromptSuggestionsEnabled(one, b)).toBe(true);
+  const both = change(change(one, a, false), b, false);
+  expect(both.promptSuggestionDisabledThreadIds).toEqual([a, b]);
+  const off = applyServerSettingsPatch(both, { promptSuggestionsEnabled: false });
+  const restored = change(off, a, true);
+  expect(threadPromptSuggestionsEnabled(restored, a)).toBe(false);
+  const on = applyServerSettingsPatch(restored, { promptSuggestionsEnabled: true });
+  expect(threadPromptSuggestionsEnabled(on, a)).toBe(true);
+  expect(threadPromptSuggestionsEnabled(on, b)).toBe(false);
+});
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 

@@ -424,7 +424,7 @@ export function setProjectMcpServer(
   };
 }
 
-function setMembership(names: readonly string[], name: string, include: boolean) {
+function setMembership<T extends string>(names: readonly T[], name: T, include: boolean) {
   if (names.includes(name) === include) return names;
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
@@ -459,6 +459,7 @@ export function applyServerSettingsPatch(
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
+    setThreadPromptSuggestions,
     setMcpServerEager,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -577,6 +578,13 @@ export function applyServerSettingsPatch(
           setAgentMcpServerOff.off,
         )
       : next.disabledAgentMcpServers,
+    promptSuggestionDisabledThreadIds: setThreadPromptSuggestions
+      ? setMembership(
+          next.promptSuggestionDisabledThreadIds,
+          setThreadPromptSuggestions.threadId,
+          !setThreadPromptSuggestions.enabled,
+        )
+      : next.promptSuggestionDisabledThreadIds,
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,

@@ -1103,6 +1103,36 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   ).toEqual([terminalRecord]);
 });
 
+it("turns prompt suggestions off and back on from the thread menu", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("suggestions", 1);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId: thread.runs[0]!.id, text: "Run the checks" }).pipe(
+      Stream.concat(Stream.never),
+    ),
+  );
+  await page.viewport(1280, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const hint = page.getByRole("button", { name: "Use suggested prompt" });
+  const menu = page.getByRole("button", { name: `Thread actions for ${thread.title}` });
+  const toggle = page.getByRole("menuitemradio", { name: "Suggest next prompt" });
+  await expect.element(hint).toBeVisible();
+  await menu.click();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect.element(hint).not.toBeInTheDocument();
+  await menu.click();
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect.element(hint).toBeVisible();
+});
+
 it("accepts a suggested prompt when clicking the Tab hint", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {

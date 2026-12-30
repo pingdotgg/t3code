@@ -1,4 +1,7 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { threadPromptSuggestionsEnabled } from "@t3tools/contracts/settings";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
   OrchestrationV2RunStatus,
@@ -183,6 +186,15 @@ export function nextThreadAnnouncement(
     memory: { ...memory, turnRunId: null, settledRunId: next.runId },
     announcement: outcome,
   };
+}
+
+/** Hide the thread switch on older servers and while the global switch is off. */
+export function promptSuggestionMenuState(config: ServerConfig | undefined, threadId: ThreadId) {
+  return config?.environment.capabilities.threadPromptSuggestions &&
+    config.settings.promptSuggestionsEnabled &&
+    !isManagedSettingPath(config.managedPolicy, "promptSuggestionDisabledThreadIds")
+    ? threadPromptSuggestionsEnabled(config.settings, threadId)
+    : null;
 }
 
 /**

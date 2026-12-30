@@ -1,3 +1,7 @@
+import { promptSuggestionMenuState } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -108,6 +112,10 @@ export function useThreadActionMenu(input: {
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
   const m = useMessages();
+  const updateSettings = useAtomCommand(
+    serverEnvironment.updateSettings,
+    "thread prompt suggestions",
+  );
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -156,6 +164,14 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const promptSuggestions = appAtomRegistry.get(
+      serverEnvironment.updateSettings.permissionAtom(thread.environmentId),
+    )
+      ? promptSuggestionMenuState(
+          appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId),
+          thread.id,
+        )
+      : null;
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
@@ -181,6 +197,7 @@ export function useThreadActionMenu(input: {
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
+        promptSuggestions,
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -314,6 +331,18 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "prompt-suggestions":
+          if (promptSuggestions !== null) {
+            await updateSettings({
+              environmentId: thread.environmentId,
+              input: {
+                patch: {
+                  setThreadPromptSuggestions: { threadId: thread.id, enabled: !promptSuggestions },
+                },
+              },
+            });
+          }
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>

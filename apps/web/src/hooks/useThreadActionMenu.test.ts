@@ -53,6 +53,23 @@ vi.mock("../threadPopoutActions", () => ({ popOutThread: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   useRouter: () => ({ navigate: async () => recordEffect("project-settings") }),
 }));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: { get: (atom: unknown) => atom },
+}));
+vi.mock("../state/server", () => ({
+  environmentServerConfigsAtom: new Map([
+    [
+      "secondary",
+      {
+        environment: { capabilities: { threadPromptSuggestions: true } },
+        settings: { promptSuggestionsEnabled: true, promptSuggestionDisabledThreadIds: [] },
+      },
+    ],
+  ]),
+  serverEnvironment: {
+    updateSettings: { permissionAtom: (id: string) => state.granted.has(id) },
+  },
+}));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
@@ -192,6 +209,16 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
+  it("checks settings access on the thread's own server", () => {
+    const toggle = () =>
+      createMenu()
+        .readMenu()
+        ?.items.find((item) => item.id === "prompt-suggestions");
+    expect(toggle()).toBeUndefined();
+    state.granted.add("secondary");
+    expect(toggle()?.checked).toBe(true);
+  });
+
   it.each(["delete"] as const)("%s rechecks after the menu closes", async (action) => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();

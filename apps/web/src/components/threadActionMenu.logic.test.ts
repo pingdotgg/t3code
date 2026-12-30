@@ -32,6 +32,16 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("shows the thread suggestion choice in both states and hides it when unavailable", () => {
+    const toggle = (promptSuggestions: boolean | null) =>
+      buildThreadActionMenuItems({ ...baseState, promptSuggestions }).find(
+        (item) => item.id === "prompt-suggestions",
+      );
+    expect(toggle(null)).toBeUndefined();
+    expect(toggle(true)?.checked).toBe(true);
+    expect(toggle(false)?.checked).toBe(false);
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {

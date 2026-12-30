@@ -1,3 +1,4 @@
+import { threadPromptSuggestionsEnabled } from "@t3tools/contracts/settings";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -519,7 +520,9 @@ export function useThreadComposerState(input: {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const latestRun = selectedThread?.latestRun ?? null;
   const promptSuggestionQuery = useEnvironmentQuery(
-    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+    selectedThread &&
+      latestRun !== null &&
+      threadPromptSuggestionsEnabled(serverConfig?.settings, selectedThread.id)
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },

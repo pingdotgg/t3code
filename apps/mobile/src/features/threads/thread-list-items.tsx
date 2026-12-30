@@ -1,3 +1,5 @@
+import { promptSuggestionMenuState } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import {
   threadGroupRowLayout,
   type ThreadGroupDestination,
@@ -1882,6 +1884,32 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [gt, props.pinningSupported, thread.pinnedAt],
   );
+  const updateSettings = useAtomCommand(
+    serverEnvironment.updateSettings,
+    "thread prompt suggestions",
+  );
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(thread.environmentId),
+  );
+  const promptSuggestions = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canUpdateSettings
+      ? promptSuggestionMenuState(configs.get(thread.environmentId), thread.id)
+      : null,
+  );
+  const suggestionItems = useMemo<MenuAction[]>(
+    () =>
+      promptSuggestions === null
+        ? []
+        : [
+            {
+              id: promptSuggestions ? "prompt-suggestions:disable" : "prompt-suggestions:enable",
+              title: gt`Suggest next prompt`,
+              image: "text.bubble",
+              state: promptSuggestions ? "on" : "off",
+            },
+          ],
+    [gt, promptSuggestions],
+  );
   const autoSettleMenuItems = useMemo<MenuAction[]>(
     () =>
       props.autoSettleOptOutSupported
@@ -2042,7 +2070,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...suggestionItems,
+      ...autoSettleMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2118,6 +2151,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       m,
     );
   }, [
+    suggestionItems,
     autoSettleMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
@@ -2160,6 +2194,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      if (
+        nativeEvent.event === "prompt-suggestions:enable" ||
+        nativeEvent.event === "prompt-suggestions:disable"
+      ) {
+        void updateSettings({
+          environmentId: thread.environmentId,
+          input: {
+            patch: {
+              setThreadPromptSuggestions: {
+                threadId: thread.id,
+                enabled: nativeEvent.event === "prompt-suggestions:enable",
+              },
+            },
+          },
+        });
+      }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -2253,6 +2303,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handlePin,
       handleSettle,
       handleSnooze,
+      updateSettings,
       handleSetAutoSettle,
       handleUnpin,
       handleUnsettle,

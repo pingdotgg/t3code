@@ -1,3 +1,4 @@
+import { threadPromptSuggestionsEnabled } from "@t3tools/contracts/settings";
 import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { useSyncExternalStore } from "react";
@@ -37,10 +38,11 @@ export function usePromptSuggestion(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ) {
   // Older servers decode the missing setting as false, so true also proves the method exists.
-  const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
+  const settings = useServerConfigs().get(environmentId)?.settings;
+  const allowed = thread && threadPromptSuggestionsEnabled(settings, thread.id);
   const { data } = useEnvironmentQuery(
     // A local draft has no run, and so no suggestion, until its first send.
-    enabled && thread?.latestRun
+    allowed && thread.latestRun
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId,
           input: { threadId: thread.id },
@@ -48,7 +50,7 @@ export function usePromptSuggestion(
       : null,
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
-  const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
+  const offered = allowed ? offeredPromptSuggestion(data, thread.latestRun, runs) : null;
   return {
     suggestion:
       offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered : null,

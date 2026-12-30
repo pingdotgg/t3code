@@ -16,6 +16,7 @@ export type ThreadActionMenuId =
   | "unpin"
   | "settle"
   | "unsettle"
+  | "prompt-suggestions"
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
@@ -119,6 +120,7 @@ export interface ThreadActionMenuState {
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
+  readonly promptSuggestions?: boolean | null;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
@@ -656,6 +658,15 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Turn into project")),
             icon: "folder-plus",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.promptSuggestions != null
+      ? [
+          {
+            id: "prompt-suggestions" as const,
+            label: resolve(msg("Suggest next prompt")),
+            checked: state.promptSuggestions,
           },
         ]
       : []),

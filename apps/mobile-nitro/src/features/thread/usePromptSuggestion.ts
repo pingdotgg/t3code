@@ -1,3 +1,4 @@
+import { threadPromptSuggestionsEnabled } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { offeredPromptSuggestion } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -26,7 +27,11 @@ export function usePromptSuggestion(
   const enabled = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) =>
-      presentations.get(environmentId)?.serverConfig?.settings.promptSuggestionsEnabled === true,
+      shell !== null &&
+      threadPromptSuggestionsEnabled(
+        presentations.get(environmentId)?.serverConfig?.settings,
+        shell.id,
+      ),
   );
   const result = useAtomValue(
     enabled && shell?.latestRun

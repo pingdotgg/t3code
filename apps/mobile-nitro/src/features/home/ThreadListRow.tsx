@@ -1,3 +1,5 @@
+import { promptSuggestionMenuState } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -1376,6 +1378,20 @@ function ThreadListRowView(props: ThreadRowData) {
       case "unpin":
         void Actions.unpinThread(thread);
         return;
+      case "prompt-suggestions:enable":
+      case "prompt-suggestions:disable":
+        void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+          environmentId: thread.environmentId,
+          input: {
+            patch: {
+              setThreadPromptSuggestions: {
+                threadId: thread.id,
+                enabled: id === "prompt-suggestions:enable",
+              },
+            },
+          },
+        });
+        return;
       case "auto-settle:enabled":
         void Actions.setThreadAutoSettle(thread, true);
         return;
@@ -1512,6 +1528,11 @@ function ThreadListRowView(props: ThreadRowData) {
       snoozeEntries,
       canMoveUp: item.canMoveUp,
       canMoveDown: item.canMoveDown,
+      promptSuggestions: appAtomRegistry.get(
+        serverEnvironment.updateSettings.permissionAtom(thread.environmentId),
+      )
+        ? promptSuggestionMenuState(config, thread.id)
+        : null,
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
       canMoveWorkspace,
       canContinueElsewhere,
@@ -1989,6 +2010,7 @@ function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>
 
 /** apps/mobile's row menu, nested the way it nests it on iOS. */
 function threadRowMenu(input: {
+  readonly promptSuggestions: boolean | null;
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListVariant;
   readonly snoozed: boolean;
@@ -2191,7 +2213,20 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const suggestions: RowMenuAction[] =
+    input.promptSuggestions === null
+      ? []
+      : [
+          {
+            id: input.promptSuggestions
+              ? "prompt-suggestions:disable"
+              : "prompt-suggestions:enable",
+            title: m(msg("Suggest next prompt")),
+            image: "text.bubble",
+            on: input.promptSuggestions,
+          },
+        ];
+  const trailingWithArchive = [...copy, ...suggestions, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   const settle: RowMenuAction = {
