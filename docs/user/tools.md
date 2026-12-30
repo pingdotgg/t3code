@@ -1,6 +1,8 @@
 # MCP servers and skills
 
-In **Settings → Tools** select the environment or project and add a server. Mark credentials **Secret**. **Found in your agents → Add** copies configuration without changing the original. Supply keys and sign in again on each host. To connect another app to T3 Code see [Outside agents](./outside-agents.md).
+In **Settings → Tools**, select the environment and **All projects**. Choose **Add server** for a new configuration or **Found in your agents → Add** to copy an existing one. Both apply to the whole environment. For [one project](#per-project), ask an agent to add the server there.
+
+Mark credentials **Secret**. Supply keys and sign in again on each host. To connect another app to T3 Code see [Outside agents](./outside-agents.md).
 
 Command servers normally start on demand. Enable **Start with every session** for file watchers or ports. Codex picks up changes on the next message after background work finishes. For stale tools or startup failures run **Restart agent session** in the command palette.
 
@@ -39,9 +41,7 @@ can still use it.
 
 ## Per project
 
-Ask an agent to add a server for one project only, or to switch one off there. Select the project
-in **Settings → Tools** to see the servers it adds, edit or remove one, or sign in to or out of it. In the
-file, `projectSettingsOverrides`, keyed by project id, changes these for one project:
+Select a project in **Settings → Tools** to edit, remove or sign in to its existing servers. To add a server manually, use the project ID under `projectSettingsOverrides` in `settings.json`.
 
 ```json
 {
