@@ -270,6 +270,8 @@ type Rows = {
 const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
+  pinned: "threadListPinnedShelfExpanded",
+  active: "threadListActiveShelfExpanded",
   working: "threadListWorkingShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
@@ -975,6 +977,8 @@ function ChatsContent() {
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
+    threadListPinnedShelfExpanded: pinnedShelfExpanded,
+    threadListActiveShelfExpanded: activeShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
     threadListToggledGroups,
@@ -1015,8 +1019,6 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
-  const [pinnedShelfExpanded, setPinnedShelfExpanded] = useState(true);
-  const [activeShelfExpanded, setActiveShelfExpanded] = useState(true);
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -1379,14 +1381,6 @@ function ChatsContent() {
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
-    if (kind === "pinned") {
-      setPinnedShelfExpanded((current) => !current);
-      return;
-    }
-    if (kind === "active") {
-      setActiveShelfExpanded((current) => !current);
-      return;
-    }
     const key = SHELF_PREFERENCE[kind];
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
@@ -1684,7 +1678,10 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      // The free space separates the main list from the status shelves, not Pinned or Active from it.
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && row.data.kind !== "pinned" && row.data.kind !== "active",
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }

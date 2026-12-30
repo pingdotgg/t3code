@@ -334,6 +334,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    pinnedShelfExpanded,
+    activeShelfExpanded,
+    togglePinnedShelf,
+    toggleActiveShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
@@ -392,10 +396,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
-  const [pinnedShelfExpanded, setPinnedShelfExpanded] = useState(true);
-  const [activeShelfExpanded, setActiveShelfExpanded] = useState(true);
-  const togglePinnedShelf = () => setPinnedShelfExpanded((current) => !current);
-  const toggleActiveShelf = () => setActiveShelfExpanded((current) => !current);
   const {
     layout: threadListLayout,
     items: threadListItems,

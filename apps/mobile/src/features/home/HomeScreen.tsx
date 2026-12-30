@@ -490,6 +490,10 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    pinnedShelfExpanded,
+    activeShelfExpanded,
+    togglePinnedShelf,
+    toggleActiveShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
@@ -549,10 +553,6 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
-  const [pinnedShelfExpanded, setPinnedShelfExpanded] = useState(true);
-  const [activeShelfExpanded, setActiveShelfExpanded] = useState(true);
-  const togglePinnedShelf = () => setPinnedShelfExpanded((current) => !current);
-  const toggleActiveShelf = () => setActiveShelfExpanded((current) => !current);
   const {
     layout: threadListLayout,
     items: threadListItems,

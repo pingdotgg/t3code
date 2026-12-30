@@ -767,7 +767,20 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
-    orderedThreadKeys: orderedThreads.map(threadShellKey),
+    // A collapsed panel draws only the open thread, so shortcuts and jump hints skip the rest.
+    orderedThreadKeys: [
+      ...(pinnedThreads.length > 0 && !pinnedPanelExpanded
+        ? routeThreadOnly(pinnedThreads, routeRowThreadKey)
+        : pinnedThreads),
+      ...(projectFolders === null
+        ? pinnedThreads.length > 0 && !threadsPanelExpanded
+          ? routeThreadOnly(activeThreads, routeRowThreadKey)
+          : activeThreads
+        : projectFolders.flatMap((folder) => folder.threads)),
+      ...visibleWorkingThreads,
+      ...visibleSnoozedThreads,
+      ...renderedSettledThreads,
+    ].map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
@@ -2623,7 +2636,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             section,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            // A collapsed panel keeps its open thread's group heading, but only that thread's row.
+            ...((outline.collapsed || collapsed) && key !== routeRowThreadKey
+              ? { hidden: true }
+              : {}),
           },
         ];
       });
