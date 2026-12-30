@@ -2072,6 +2072,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? Array.from(result.stdout.matchAll(/^  Push +URL: (.+)$/gm), (match) => match[1]!)
       : result.stdout.trimEnd().split(/\r?\n/);
     if (direct && urls.length !== 1) return yield* lookupFailed();
+    // Git hands this command's configuration on to the pushes it starts in submodules.
+    const pushesSubmodules = executeRaw({
+      operation: "GitVcsDriver.remoteCredentials",
+      cwd,
+      args: [
+        ...args.slice(0, offset),
+        "config",
+        "--get-regexp",
+        "^(push\\.recursesubmodules|submodule\\.recurse)$",
+      ],
+      allowNonZeroExit: true,
+      ...(input.env === undefined ? {} : { env: input.env }),
+    }).pipe(
+      Effect.map(({ stdout }) =>
+        stdout
+          .split(/\r?\n/)
+          .some((line) => line !== "" && !/ (?:no|false|off|0|check)$/i.test(line)),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
     const credentials = [];
     const targets = new Set(urls);
     for (const url of targets) {
@@ -2082,11 +2102,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (!command) continue;
       // GitHub redirects a renamed repository, and Git then asks for a login at the new path,
-      // which must not be answered by another account. Several push URLs can need several logins,
-      // so their redirects are refused instead.
-      if (push && targets.size === 1)
-        credentials.push({ url: new URL(url).origin, helper: command, push });
-      credentials.push({ url, helper: command, push, refuseRedirect: push && targets.size > 1 });
+      // which must not be answered by another account. Several push URLs or submodules can need
+      // several logins, so there the redirect is refused instead.
+      const sharesHost = push && targets.size === 1 && !(yield* pushesSubmodules);
+      if (sharesHost) credentials.push({ url: new URL(url).origin, helper: command, push });
+      credentials.push({ url, helper: command, push, refuseRedirect: push && !sharesHost });
     }
     return credentials;
   });

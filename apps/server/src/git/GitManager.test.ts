@@ -5575,11 +5575,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     yield* initRepo(cwd);
     const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
     const authenticatedPushes: string[] = [];
+    const submoduleLogins: string[] = [];
     // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
     const server = NodeHttp.createServer((request, response) => {
       const path = request.url ?? "";
       if (path.startsWith("/renamed/")) {
         response.writeHead(301, { Location: path.replace("/renamed/", "/fork/") }).end();
+        return;
+      }
+      const authorization = request.headers.authorization;
+      if (path.startsWith("/dep/") && authorization !== undefined) {
+        submoduleLogins.push(atob(authorization.slice("Basic ".length)).split(":")[0]!);
+        response.writeHead(403).end();
         return;
       }
       const push = path.startsWith("/fork/web.git/");
@@ -5622,7 +5629,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     const helper = (login: string) => `!f() { echo username=${login}; echo password=secret; }; f`;
     yield* runGit(cwd, ["config", "credential.helper", ""]);
     yield* runGit(cwd, ["config", "--add", "credential.helper", helper("personal")]);
-    return { cwd, url, helper, head, authenticatedPushes };
+    return { cwd, url, helper, head, authenticatedPushes, submoduleLogins };
   });
 
   it.effect(
@@ -5715,6 +5722,44 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(cwd, ["remote", "set-url", "--add", "--push", "origin", other]);
       yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
       expect(authenticatedPushes).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not lend a repository's login to the submodules its push includes", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, authenticatedPushes, submoduleLogins } =
+        yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const source = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(source);
+      yield* runGit(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", source, "dep"]);
+      const dep = NodePath.join(cwd, "dep");
+      yield* runGit(dep, ["remote", "set-url", "origin", url.replace("/acme/web", "/dep/dep")]);
+      yield* runGit(dep, ["config", "credential.helper", helper("personal")]);
+      yield* runGit(dep, ["config", "user.email", "test@example.com"]);
+      yield* runGit(dep, ["config", "user.name", "Test"]);
+      yield* runGit(dep, ["commit", "--allow-empty", "-m", "Change"]);
+      yield* runGit(cwd, ["add", "."]);
+      yield* runGit(cwd, ["commit", "-m", "Add submodule"]);
+      yield* runGit(cwd, ["config", "push.recurseSubmodules", "on-demand"]);
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) =>
+          Effect.succeed(target.includes("/dep/") ? null : helper("publisher")),
+        ),
+      );
+      const pushUrl = url.replace("/acme/", "/fork/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", pushUrl]);
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(new Set(submoduleLogins)).toEqual(new Set(["personal"]));
+
+      // Without the login on the whole host, a renamed parent's redirect has to be refused.
+      yield* runGit(cwd, ["reset", "--hard", "HEAD~1"]);
+      yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
+      const renamed = url.replace("/acme/", "/renamed/");
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", renamed]);
+      const before = authenticatedPushes.length;
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(authenticatedPushes).toHaveLength(before);
     }),
   );
 
