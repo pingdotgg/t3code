@@ -438,9 +438,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         if (exitCode === 0) return Effect.succeed(stdout);
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail =
-          claudeErrorResult(stdoutDetail) ??
-          (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
+        const errorResult = claudeErrorResult(stdoutDetail);
+        const detail = errorResult ?? (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
         return Effect.fail(
           new TextGenerationError({
             operation,
@@ -448,6 +447,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`
                 : `Claude CLI command failed with code ${exitCode}.`,
+            // Only the CLI's own notice of a spent plan window. An API error, such as a gateway
+            // cooling its credentials down, starts differently and may pass on the next attempt.
+            ...(errorResult !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(errorResult)
+              ? { usageLimited: true }
+              : {}),
           }),
         );
       }),

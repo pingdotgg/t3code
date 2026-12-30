@@ -4,6 +4,7 @@ import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -16,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -425,5 +427,161 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
 
     yield* Fiber.interrupt(update);
     expect((yield* generate).branch).toContain("named");
+  }),
+);
+
+it.effect("a naming model whose allowance is spent hands the name to the thread's model once", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("codex");
+    const calls: ModelSelection[] = [];
+    const answers = (instanceId: ProviderInstanceId, snapshot: Partial<ServerProvider> = {}) =>
+      ({
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot({
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: null,
+          checkedAt: "1970-01-01T00:00:00Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+          ...snapshot,
+        }),
+        orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          JSON.stringify({ title: "Named", branch: "named" }),
+        ),
+      }) satisfies ProviderInstance;
+    const work = answers(ProviderInstanceId.make("work"));
+    const signedOut = answers(ProviderInstanceId.make("signedOut"), {
+      auth: { status: "unauthenticated" },
+    });
+    const stalled = {
+      ...answers(ProviderInstanceId.make("stalled")),
+      textGeneration: TextGenerationOperations.fromRunner("Stalled", (request) =>
+        Effect.sync(() => calls.push(request.modelSelection)).pipe(Effect.andThen(Effect.never)),
+      ),
+    } satisfies ProviderInstance;
+    const spentId = ProviderInstanceId.make("spent");
+    const spent = {
+      ...answers(spentId),
+      textGeneration: TextGenerationOperations.fromRunner("Spent", (request) =>
+        Effect.sync(() => calls.push(request.modelSelection)).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new TextGenerationError({
+                operation: request.operation,
+                detail: "You've hit your limit · resets 3pm",
+                usageLimited: true,
+              }),
+            ),
+          ),
+        ),
+      ),
+    } satisfies ProviderInstance;
+    const generator = ProviderInstanceId.make("generator");
+    let generatorError: object = {};
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry([work, signedOut, stalled, spent]),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      Response.json({ error: generatorError }, { status: 429 }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(
+          Layer.provideMerge(
+            ServerSettings.layerTest({
+              providerInstances: Object.fromEntries(
+                [work, signedOut, stalled, spent].map((instance) => [
+                  instance.instanceId,
+                  { driver },
+                ]),
+              ),
+              textGenerators: {
+                [generator]: {
+                  kind: "openaiCompatible",
+                  baseUrl: "https://generator.test/v1",
+                  apiKey: "test-key",
+                  enabled: true,
+                },
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const title = (primary: ProviderInstanceId, thread: ProviderInstance) =>
+      service.generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        modelSelection: { instanceId: primary, model: "naming-model" },
+        usageLimitFallback: { instanceId: thread.instanceId, model: "thread-model" },
+      });
+    const called = () => calls.splice(0).map((selection) => selection.instanceId);
+
+    // A dedicated generator's spent allowance reaches the thread's model, with that model's slug.
+    generatorError = {
+      type: "usage_limit_reached",
+      message: "The usage limit has been reached",
+      resets_in_seconds: 222,
+    };
+    expect((yield* title(generator, work)).title).toBe("Named");
+    expect(calls.splice(0)).toEqual([{ instanceId: work.instanceId, model: "thread-model" }]);
+
+    // A throttle is not a spent allowance, so the message goes to no other provider.
+    generatorError = { type: "rate_limit_exceeded", message: "Slow down" };
+    expect((yield* Effect.flip(title(generator, work))).usageLimited).toBeUndefined();
+    expect(called()).toEqual([]);
+
+    expect((yield* title(spentId, work)).title).toBe("Named");
+    expect(called()).toEqual([spentId, work.instanceId]);
+
+    // The same instance is not asked twice, and one that cannot answer is not asked at all.
+    // Either way the user reads the refusal, which says when the limit resets.
+    for (const thread of [spent, signedOut]) {
+      expect((yield* Effect.flip(title(spentId, thread))).detail).toBe(
+        "You've hit your limit · resets 3pm",
+      );
+      expect(called()).toEqual([spentId]);
+    }
+
+    // The first turn waits for a branch name, so the second model gets what is left of the limit.
+    const branch = yield* service
+      .generateBranchName({
+        cwd: "/tmp",
+        message: "hello",
+        modelSelection: { instanceId: spentId, model: "naming-model" },
+        usageLimitFallback: { instanceId: stalled.instanceId, model: "thread-model" },
+        responseTimeout: "20 seconds",
+      })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("20 seconds");
+    expect((yield* Fiber.join(branch)).detail).toBe("You've hit your limit · resets 3pm");
+    expect(called()).toEqual([spentId, stalled.instanceId]);
   }),
 );

@@ -405,4 +405,32 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         }),
     );
   });
+
+  it.effect.each([
+    ["You've hit your session limit · resets 3pm (UTC)", true],
+    // A gateway cooling its credentials down answers the next attempt, so it stays retryable.
+    [
+      "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (retry after 1s) (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.)",
+      undefined,
+    ],
+  ] as const)("tells a spent plan window from a throttle: %s", ([result, usageLimited]) =>
+    withFakeClaudeEnv(
+      { output: JSON.stringify({ is_error: true, result }), exitCode: 1 },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            }),
+          );
+
+          expect(error.usageLimited).toBe(usageLimited);
+        }),
+    ),
+  );
 });

@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -6,9 +7,17 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -67,6 +76,29 @@ const resolveInstance = (
     ),
   );
 
+const canGenerate = (
+  settings: ServerSettingsValue,
+  projectId: ProjectId | null | undefined,
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+) =>
+  provider?.enabled === true &&
+  resolveProjectProviderInstanceEnabled(settings, projectId ?? null, provider.instanceId) &&
+  provider.installed &&
+  provider.auth.status !== "unauthenticated" &&
+  provider.status !== "error" &&
+  isProviderAvailable(provider) &&
+  isProviderTextGenerationCapable(provider) &&
+  provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !== false &&
+  !exhaustedUsageWindow(provider, now, model);
+
+interface UsageLimitFallback {
+  readonly selection: ModelSelection | undefined;
+  /** The fallback must answer within this long of the request starting. */
+  readonly within?: Duration.Input | undefined;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -74,7 +106,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  const generate = Effect.fn("TextGeneration.generate")(function* <A>(
+  const dispatch = Effect.fn("TextGeneration.dispatch")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
     projectId: ProjectId | null | undefined,
@@ -134,17 +166,8 @@ export const make = Effect.gen(function* () {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              canGenerate(settings, projectId, provider, model, now) &&
+              (operation !== "generateReviewGuide" || investigates(instanceId))
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
@@ -170,6 +193,55 @@ export const make = Effect.gen(function* () {
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
         Effect.flatMap((service) => invoke(service, selection)),
+      ),
+    );
+  });
+  // Preflight cannot see an allowance that ran out since the last usage check, or one a provider
+  // never reports. All of this runs only after such a refusal, so an answered request pays nothing.
+  const generate = Effect.fn("TextGeneration.generate")(function* <A>(
+    operation: TextGenerationOp,
+    selection: ModelSelection,
+    projectId: ProjectId | null | undefined,
+    invoke: (
+      service: ProviderTextGeneration,
+      modelSelection: ModelSelection,
+    ) => Effect.Effect<A, TextGenerationError>,
+    usageLimitFallback?: UsageLimitFallback,
+  ) {
+    const fallback = usageLimitFallback?.selection;
+    if (fallback === undefined) return yield* dispatch(operation, selection, projectId, invoke);
+    const startedAt = yield* Clock.currentTimeMillis;
+    let refusedInstanceId = selection.instanceId;
+    return yield* dispatch(operation, selection, projectId, (service, modelSelection) => {
+      refusedInstanceId = modelSelection.instanceId;
+      return invoke(service, modelSelection);
+    }).pipe(
+      Effect.catchIf(
+        (error) => error.usageLimited === true,
+        // Every way the fallback can fail reports the refusal, whose reset guidance the user needs.
+        (refusal) =>
+          Effect.gen(function* () {
+            if (fallback.instanceId === refusedInstanceId) return yield* refusal;
+            const instance = yield* registry.getInstance(fallback.instanceId);
+            if (instance === undefined) return yield* refusal;
+            const settings = yield* serverSettings.getSettings;
+            const provider = yield* instance.snapshot.getSnapshot;
+            const now = yield* Clock.currentTimeMillis;
+            if (!canGenerate(settings, projectId, provider, fallback.model, now)) {
+              return yield* refusal;
+            }
+            const attempt = installationGate.execute(
+              fallback.instanceId,
+              invoke(instance.textGeneration, fallback),
+            );
+            if (usageLimitFallback?.within === undefined) return yield* attempt;
+            const remaining =
+              Duration.toMillis(Duration.fromInputUnsafe(usageLimitFallback.within)) -
+              (now - startedAt);
+            return yield* attempt.pipe(
+              Effect.timeoutOrElse({ duration: remaining, orElse: () => Effect.fail(refusal) }),
+            );
+          }).pipe(Effect.mapError(() => refusal)),
       ),
     );
   });
@@ -209,6 +281,8 @@ export const make = Effect.gen(function* () {
           Deferred.succeed(admitted, undefined).pipe(
             Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
           ),
+        // The first turn waits for this name, so the fallback gets only what is left of the limit.
+        { selection: input.usageLimitFallback, within: input.responseTimeout },
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -230,27 +304,30 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
-    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
-      return generate(
+    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
+      // Cached so a fallback after a usage limit does not fetch the links again.
+      const resolveLinks = yield* Effect.cached(
+        ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+          Effect.provideService(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            sourceControl,
+          ),
+        ),
+      );
+      return yield* generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
         (textGeneration, modelSelection) =>
           Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
+            const linkedContext = input.linkedContext ?? (yield* resolveLinks);
             return yield* textGeneration.generateThreadTitle({
               ...input,
               linkedContext,
               modelSelection,
             });
           }),
+        { selection: input.usageLimitFallback },
       );
     }),
   });

@@ -14,6 +14,10 @@ Open **Settings → Providers → Text generators → Add generator** (**Add tex
 
 Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. On mobile, **Test** and **Models** are on the generator's own page; pull the list down to refresh it. Disabling or removing a generator falls back to the environment's default text generation model.
 
+## When the model's usage limit is reached
+
+If the text generation model's provider reports that its usage limit is spent, T3 Code asks the thread's own model for that thread's title or branch name instead, once. This needs the thread to run on a different provider that is ready and enabled for the project. A temporary rate limit doesn't switch providers.
+
 ## Limitations
 
 - **Review guides** always require a coding agent (Codex or Claude), not a text generator—choose one under **Settings → Source control & issues → Review guide model**.

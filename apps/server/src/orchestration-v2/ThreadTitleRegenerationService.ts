@@ -62,7 +62,10 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  !(
+    isTextGenerationError(error) &&
+    (error.usageLimited === true || PROVIDER_REFUSAL.test(error.detail))
+  );
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -262,6 +265,7 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
+        usageLimitFallback: projection.thread.modelSelection,
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

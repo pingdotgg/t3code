@@ -434,6 +434,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`
               : `Codex CLI command failed with code ${exitCode}.`,
+          // Codex words a spent plan allowance this way; a throttle reads differently.
+          ...(/\byou['’]ve hit your usage limit\b/i.test(detail) ? { usageLimited: true } : {}),
         });
       }
     });

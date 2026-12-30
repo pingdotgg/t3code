@@ -435,6 +435,8 @@ export class TextGenerationError extends Schema.TaggedError<TextGenerationError>
   {
     operation: Schema.String,
     detail: Schema.String,
+    /** The provider said its allowance is spent. A throttle or a bare HTTP 429 does not count. */
+    usageLimited: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

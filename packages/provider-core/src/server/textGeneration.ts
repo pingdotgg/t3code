@@ -54,6 +54,8 @@ export interface BranchNameGenerationInput {
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
+  /** The thread's own model, tried once when `modelSelection`'s provider says its allowance is spent. */
+  usageLimitFallback?: ModelSelection | undefined;
   /** Limits the model's answer, and separately any wait for a provider update. Startup is not counted. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
 }
@@ -75,6 +77,8 @@ export interface ThreadTitleGenerationInput {
   instructions?: string | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
+  /** The thread's own model, tried once when `modelSelection`'s provider says its allowance is spent. */
+  usageLimitFallback?: ModelSelection | undefined;
 }
 
 export interface ThreadTitleGenerationResult {

@@ -25,7 +25,24 @@ const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] a
 // Provider error text stays in cause, outside detail.
 type Outcome =
   | { readonly _tag: "text"; readonly text: string }
-  | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
+  | {
+      readonly _tag: "failed";
+      readonly detail: string;
+      readonly usageLimited?: boolean;
+      readonly cause?: unknown;
+    };
+
+// OpenCode's own error types for a spent allowance; `provider.rate-limit` is its throttle.
+const SPENT_ALLOWANCE = new Set([
+  "provider.free-limit",
+  "provider.go-active",
+  "provider.go-limit",
+  "provider.chatgpt-workspace-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+  "provider.chatgpt-limit",
+  "provider.quota",
+]);
 
 const USAGE_LIMIT =
   "Your usage limit with the model provider was reached. Switch models or try again later.";
@@ -136,6 +153,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
           return Deferred.succeed(outcome, {
             _tag: "failed",
             detail: failedExecutionDetail(event.data.error),
+            usageLimited: SPENT_ALLOWANCE.has(event.data.error.type),
             cause: event.data.error,
           });
         case "session.execution.interrupted":
@@ -217,6 +235,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* new TextGenerationError({
       operation: input.operation,
       detail: result.detail,
+      ...(result.usageLimited ? { usageLimited: true } : {}),
       ...(result.cause === undefined ? {} : { cause: result.cause }),
     });
   }

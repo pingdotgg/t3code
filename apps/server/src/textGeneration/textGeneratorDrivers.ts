@@ -1,5 +1,6 @@
 import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -17,7 +18,12 @@ export interface TextGeneratorConnection {
 /** Why a model API call failed, worded for the person who configured it. */
 export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorRequestError>()(
   "TextGeneratorRequestError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.String,
+    /** The API said the allowance is spent, which a bare HTTP 429 does not say. */
+    usageLimited: Schema.optional(Schema.Boolean),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {}
 
 export interface TextGeneratorDriver {
@@ -42,9 +48,15 @@ const MAX_MODEL_PAGES = 10;
 const MAX_ERROR_DETAIL_LENGTH = 300;
 
 const ApiErrorBody = Schema.Struct({
-  error: Schema.Struct({ message: Schema.String }),
+  error: Schema.Struct({
+    message: Schema.String,
+    type: Schema.optional(Schema.NullOr(Schema.String)),
+    code: Schema.optional(Schema.Unknown),
+  }),
 });
 const decodeApiErrorBody = Schema.decodeUnknownOption(ApiErrorBody);
+// Error types and codes that name a spent allowance; a throttle uses others, such as rate_limit_exceeded.
+const SPENT_ALLOWANCE = new Set(["usage_limit_reached", "insufficient_quota"]);
 
 const describeStatus = (label: string, status: number, message: string | undefined) => {
   const reason =
@@ -94,11 +106,13 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
   );
   const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   if (response.status < 200 || response.status >= 300) {
-    const message = decodeApiErrorBody(body).pipe((option) =>
-      option._tag === "Some" ? option.value.error.message : undefined,
-    );
+    const error = Option.getOrUndefined(decodeApiErrorBody(body))?.error;
+    const usageLimited =
+      SPENT_ALLOWANCE.has(error?.type ?? "") ||
+      (typeof error?.code === "string" && SPENT_ALLOWANCE.has(error.code));
     return yield* new TextGeneratorRequestError({
-      detail: describeStatus(label, response.status, message),
+      detail: describeStatus(label, response.status, error?.message),
+      ...(usageLimited ? { usageLimited } : {}),
     });
   }
   return yield* Schema.decodeUnknownEffect(schema)(body).pipe(

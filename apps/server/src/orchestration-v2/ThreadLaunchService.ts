@@ -164,6 +164,7 @@ type PreparationInput = Pick<
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
+  | "modelSelection"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -802,6 +803,7 @@ const make = Effect.gen(function* () {
             attachments: message.attachments,
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
+            usageLimitFallback: input.modelSelection,
             projectId: input.projectId,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
@@ -2056,6 +2058,7 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
+        modelSelection: thread.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),

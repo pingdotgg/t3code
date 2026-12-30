@@ -41,6 +41,8 @@ interface FakeCodexInput {
   requireInstructions?: string;
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
+  /** Exits 1 with this on stderr, as Codex does when the API refuses the request. */
+  refusal?: string;
   cliProbeVersion?: string | null | undefined;
 }
 
@@ -53,6 +55,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireInstructions: input.requireInstructions ?? null,
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
+    refusal: input.refusal ?? null,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     output: input.output,
   });
@@ -137,6 +140,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "if (check.forbidArg !== null && originalArgs.includes(` ${check.forbidArg} `)) {",
         '  fail("forbidden arg: " + check.forbidArg, 9);',
         "}",
+        "if (check.refusal !== null) fail(check.refusal, 1);",
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
         "",
       ].join("\n"),
@@ -300,6 +304,24 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Remove default shapes");
           }),
       ),
+  );
+
+  it.effect.each([
+    ["ERROR: You've hit your usage limit. Try again at 3:00 PM.", true],
+    ["ERROR: exceeded retry limit, last status: 429 Too Many Requests", undefined],
+  ] as const)("tells a spent allowance from a throttle: %s", ([refusal, usageLimited]) =>
+    withFakeCodexEnv({ output: "", refusal }, (textGeneration) =>
+      Effect.gen(function* () {
+        const error = yield* textGeneration
+          .generateBranchName({
+            cwd: process.cwd(),
+            message: "Remove default shapes from characters",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          })
+          .pipe(Effect.flip);
+        expect(error.usageLimited).toBe(usageLimited);
+      }),
+    ),
   );
 
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
