@@ -136,6 +136,7 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
+  const popupRef = useRef<HTMLDivElement>(null);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
@@ -696,7 +697,16 @@ export function AddEnvironmentDialog({
           </>
         }
       />
-      <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+      <DialogPopup
+        ref={popupRef}
+        className="max-h-[80dvh] sm:max-w-3xl"
+        // The setup guide link comes first in the DOM; Enter on open must not leave the app.
+        initialFocus={(openType) =>
+          openType === "touch"
+            ? popupRef.current
+            : (popupRef.current?.querySelector<HTMLElement>('button[aria-pressed="true"]') ?? true)
+        }
+      >
         <DialogHeader>
           <DialogTitle>
             {routeTarget
