@@ -21,8 +21,8 @@ export type SelectionRelease = { x: number; y: number };
 
 /**
  * Places a selection toolbar below the selection, else above it, lined up with `anchorLeft`. It
- * covers the selection's bottom edge only without room on either side. It stays clear of
- * `release`, which can be past the selected text, so a click there hits no action.
+ * covers the selection's bottom edge only without room on either side. Where there is room it
+ * stays clear of `release`, which can be past the selected text, so a click there hits no action.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
@@ -38,27 +38,28 @@ export function resolveSelectionToolbarPosition(
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
   const x = Math.max(minLeft, Math.min(anchorLeft, maxLeft));
-  const clearRelease = (top: number, side: "above" | "below") => {
-    if (
-      !release ||
-      release.x <= x - SELECTION_TOOLBAR_GAP ||
-      release.x >= x + size.width + SELECTION_TOOLBAR_GAP ||
-      release.y <= top - SELECTION_TOOLBAR_GAP ||
-      release.y >= top + size.height + SELECTION_TOOLBAR_GAP
-    )
-      return top;
-    return side === "below"
-      ? release.y + SELECTION_TOOLBAR_GAP
-      : release.y - SELECTION_TOOLBAR_GAP - size.height;
-  };
-  const below = clearRelease(Math.max(selection.bottom + SELECTION_TOOLBAR_GAP, minTop), "below");
-  const above = clearRelease(
-    Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop),
-    "above",
-  );
-  const overlapping = clearRelease(maxTop, "above");
-  const fallback = overlapping >= minTop ? overlapping : Math.max(minTop, maxTop);
-  return { x, y: below <= maxTop ? below : above >= minTop ? above : fallback };
+  const below = Math.max(selection.bottom + SELECTION_TOOLBAR_GAP, minTop);
+  const above = Math.min(selection.top - SELECTION_TOOLBAR_GAP - size.height, maxTop);
+  const y = below <= maxTop ? below : above >= minTop ? above : Math.max(minTop, maxTop);
+  if (
+    !release ||
+    release.x <= x - SELECTION_TOOLBAR_GAP ||
+    release.x >= x + size.width + SELECTION_TOOLBAR_GAP ||
+    release.y <= y - SELECTION_TOOLBAR_GAP ||
+    release.y >= y + size.height + SELECTION_TOOLBAR_GAP
+  )
+    return { x, y };
+  const clearY = [
+    Math.max(below, release.y + SELECTION_TOOLBAR_GAP),
+    Math.min(above, release.y - SELECTION_TOOLBAR_GAP - size.height),
+  ].find((top) => top >= minTop && top <= maxTop);
+  if (clearY !== undefined) return { x, y: clearY };
+  // Beside the release point, so the toolbar covers no more of the selection than it already did.
+  const clearX = [
+    release.x + SELECTION_TOOLBAR_GAP,
+    release.x - SELECTION_TOOLBAR_GAP - size.width,
+  ].find((left) => left >= minLeft && left <= maxLeft);
+  return { x: clearX ?? x, y };
 }
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };

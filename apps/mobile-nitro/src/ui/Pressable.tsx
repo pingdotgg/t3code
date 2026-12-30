@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
+import { type ReactNode, type Ref, useLayoutEffect, useMemo, useRef } from "react";
 import { Platform } from "nitro-ui-core";
 import {
   GestureRecognizerState,
@@ -7,6 +7,7 @@ import {
   Text,
   View,
   type ViewProps,
+  type ViewRef,
 } from "nitro-ui-renderer";
 
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
@@ -29,6 +30,7 @@ interface PressHandlers {
 
 export function Pressable(
   props: Omit<ViewProps, "gestureRecognizers"> & {
+    readonly ref?: Ref<ViewRef>;
     readonly onPress: () => void;
     readonly onPressStart?: () => void;
     readonly onPressCancel?: () => void;
