@@ -2990,6 +2990,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
     // objects the repository does not hold yet.
+    let keepPrivateObjects = false;
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
@@ -3058,31 +3059,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-        if (hook !== null && (yield* hookStarts(hook))) {
+        const hookState = (hook: string) =>
+          fileSystem.lstat(hook).pipe(
+            Effect.map(({ ino, mode, mtime }) =>
+              [Option.getOrNull(ino), mode, Option.getOrNull(mtime)?.getTime()].join(),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+        const hookBefore = hook === null ? null : yield* hookState(hook);
+        if (hook !== null && hookBefore !== null && (yield* hookStarts(hook))) {
           yield* executeGit(
             "GitVcsDriver.fetchRemoteForStatus",
             fetchCwd,
             ["-c", `core.hooksPath=${path.dirname(hook)}`, ...fetchArgs("--quiet")],
             options(privateObjects),
           ).pipe(
-            // Keeps what a failed fetch finished downloading, so the next poll need not again.
-            Effect.ensuring(
-              adoptPrivateObjects(privateObjects, objectsPath).pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not adopt a background Git fetch's objects", cause),
-                ),
-              ),
-            ),
-            // A fetch may have moved some refs before returning an error.
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit)
-                ? invalidateRefs
-                : fileSystem.exists(refsMoved).pipe(
-                    // Without its hook Git moves refs and leaves no mark.
-                    Effect.zipWith(fileSystem.exists(hook), (moved, kept) => moved || !kept),
-                    Effect.orElseSucceed(() => true),
-                    Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
-                  ),
+            Effect.onExit(
+              Effect.fnUntraced(function* (exit) {
+                // If the hook changed meanwhile, Git may have moved refs without running it.
+                const hookSkipped = (yield* hookState(hook)) !== hookBefore;
+                const refsMayHaveMoved =
+                  hookSkipped ||
+                  // A fetch may have moved some refs before returning an error.
+                  Exit.isFailure(exit) ||
+                  (yield* fileSystem.exists(refsMoved).pipe(Effect.orElseSucceed(() => true)));
+                // Keeps what a failed fetch finished downloading, so the next poll need not again.
+                yield* adoptPrivateObjects(privateObjects, objectsPath).pipe(
+                  Effect.tapCause((cause) => {
+                    // Moved refs may need these objects, and nothing else holds them.
+                    keepPrivateObjects = hookSkipped;
+                    return Effect.logWarning(
+                      "Could not adopt a background Git fetch's objects",
+                      { privateObjects, kept: hookSkipped },
+                      cause,
+                    );
+                  }),
+                  (adopt) => (hookSkipped ? adopt : Effect.ignoreCause(adopt)),
+                  Effect.ensuring(refsMayHaveMoved ? invalidateRefs : Effect.void),
+                );
+              }),
             ),
           );
           return sshEnv;
@@ -3112,16 +3127,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return sshEnv;
       }),
       (privateObjects) =>
-        fileSystem
-          .remove(privateObjects, { recursive: true, force: true })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning(
-                "Could not remove a background Git fetch's object directory",
-                cause,
-              ),
-            ),
+        fileSystem.remove(privateObjects, { recursive: true, force: true }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not remove a background Git fetch's object directory", cause),
           ),
+          Effect.when(Effect.sync(() => !keepPrivateObjects)),
+        ),
     ).pipe(
       // A background poll must not start the repository's hooks (e.g. reference-transaction).
       Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
