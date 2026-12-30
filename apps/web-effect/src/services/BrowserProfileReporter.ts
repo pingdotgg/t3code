@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as Environments from "./Environments.ts";
-import { SettingsCoreApi } from "./SettingsCoreApi.ts";
+import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 
 export interface ProfileReport {
   readonly profiles: ClientSettings["browserProfiles"];
@@ -110,7 +110,7 @@ export const layer = Layer.effectDiscard(
     const environments = yield* Environments.Environments;
     const sessions = yield* EnvironmentSessions.EnvironmentSessions;
     const servers = yield* EnvironmentServers.EnvironmentServers;
-    const settings = yield* SettingsCoreApi;
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
 
     // 0 while the environment has no server browser, no session, or no preview access.
     const sessionGenerationOf = (environmentId: EnvironmentId) =>

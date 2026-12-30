@@ -13,9 +13,9 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { DesktopBridgeRef } from "../lib/desktop.ts";
-import { ClientErrors } from "./ClientErrors.ts";
+import * as ClientErrors from "./ClientErrors.ts";
 import * as Environments from "./Environments.ts";
-import { TelemetryFleet } from "./TelemetryFleet.ts";
+import * as TelemetryFleet from "./TelemetryFleet.ts";
 
 /**
  * apps/web's client error reporting: each uncaught error goes to the primary host as its class
@@ -23,10 +23,10 @@ import { TelemetryFleet } from "./TelemetryFleet.ts";
  */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const errors = yield* ClientErrors;
+    const errors = yield* ClientErrors.ClientErrors;
     const environments = yield* Environments.Environments;
     const servers = yield* EnvironmentServers.EnvironmentServers;
-    const fleet = yield* TelemetryFleet;
+    const fleet = yield* TelemetryFleet.TelemetryFleet;
     const runtime = (yield* DesktopBridgeRef) === undefined ? "web" : "desktop";
 
     // Read as each error arrives; nothing is sent until both have loaded.

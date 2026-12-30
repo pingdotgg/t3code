@@ -24,7 +24,7 @@ import * as Stream from "effect/Stream";
 
 import { readStoredText, writeStoredText } from "../lib/storage.ts";
 import * as Environments from "./Environments.ts";
-import { SettingsCoreApi, unreadableStoredClientSettings } from "./SettingsCoreApi.ts";
+import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 
 /** What the telemetry row shows: this device, its own computer's lock, and every host. */
 export interface TelemetryFleetState {
@@ -80,7 +80,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const environments = yield* Environments.Environments;
     const servers = yield* EnvironmentServers.EnvironmentServers;
-    const settings = yield* SettingsCoreApi;
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     const registry = AtomRegistry.make();
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
@@ -130,7 +130,7 @@ export const layer = Layer.effect(
         runPromise(
           Effect.gen(function* () {
             // apps/web saves nothing over settings it cannot read.
-            if (unreadableStoredClientSettings()) return false;
+            if (SettingsCoreApi.unreadableStoredClientSettings()) return false;
             yield* settings.updateClientSettings({
               telemetryTier: tier,
               telemetryTierUpdatedAt: updatedAt,
@@ -150,7 +150,7 @@ export const layer = Layer.effect(
         Effect.sync(() =>
           registry.set(
             localAtom,
-            unreadableStoredClientSettings()
+            SettingsCoreApi.unreadableStoredClientSettings()
               ? null
               : { tier: client.telemetryTier, updatedAt: client.telemetryTierUpdatedAt },
           ),
