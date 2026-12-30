@@ -174,6 +174,18 @@ function claudeSettingsPaths(
   ];
 }
 
+// A message to Claude waits for discovery, and each read waits for a turn of the event loop. Reads run
+// side by side; precedence comes from applying their results in order.
+const DISCOVERY_CONCURRENCY = 16;
+// Shared by every discovery, since many threads can start at once and a read that finds no free file
+// descriptor would hide a skill.
+const openFiles = Semaphore.makeUnsafe(64);
+
+const readDiscoveryFile = Effect.fnUntraced(function* (filePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* openFiles.withPermits(1)(fileSystem.readFileString(filePath));
+});
+
 // Untraced: skill discovery resolves every distinct plugin project path, too often for spans.
 const findRepositoryRoot = Effect.fnUntraced(function* (
   cwd: string,
@@ -201,18 +213,18 @@ const findPluginRepositoryRoot = Effect.fnUntraced(function* (cwd: string) {
   const path = yield* Path.Path;
   const root = yield* findRepositoryRoot(cwd);
   if (root === undefined) return undefined;
-  const gitFile = yield* fileSystem
-    .readFileString(path.join(root, ".git"))
-    .pipe(Effect.orElseSucceed(() => ""));
+  const gitFile = yield* readDiscoveryFile(path.join(root, ".git")).pipe(
+    Effect.orElseSucceed(() => ""),
+  );
   const gitFileTarget = parseGitfileTarget(gitFile);
   if (gitFileTarget === undefined) return root;
   const gitDirectory = path.resolve(root, gitFileTarget);
-  const commonFile = yield* fileSystem
-    .readFileString(path.join(gitDirectory, "commondir"))
-    .pipe(Effect.orElseSucceed(() => ""));
-  const worktreeFile = yield* fileSystem
-    .readFileString(path.join(gitDirectory, "gitdir"))
-    .pipe(Effect.orElseSucceed(() => ""));
+  const commonFile = yield* readDiscoveryFile(path.join(gitDirectory, "commondir")).pipe(
+    Effect.orElseSucceed(() => ""),
+  );
+  const worktreeFile = yield* readDiscoveryFile(path.join(gitDirectory, "gitdir")).pipe(
+    Effect.orElseSucceed(() => ""),
+  );
   if (!commonFile.trim() || !worktreeFile.trim()) return root;
   const commonDirectory = path.resolve(gitDirectory, commonFile.trim());
   const backlinkPath = yield* fileSystem
@@ -290,18 +302,6 @@ function parseSkillOverride(value: typeof SkillOverrideValue.Type): SkillOverrid
       return { enabled: true, userInvocationOnly: false };
   }
 }
-
-// A message to Claude waits for discovery, and each read waits for a turn of the event loop. Reads run
-// side by side; precedence comes from applying their results in order.
-const DISCOVERY_CONCURRENCY = 16;
-// Shared by every discovery, since many threads can start at once and a read that finds no free file
-// descriptor would hide a skill.
-const openFiles = Semaphore.makeUnsafe(64);
-
-const readDiscoveryFile = Effect.fnUntraced(function* (filePath: string) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  return yield* openFiles.withPermits(1)(fileSystem.readFileString(filePath));
-});
 
 const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   configDirPath: string,
@@ -701,12 +701,10 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   const pluginsPath = pluginDirectory
     ? path.resolve(cwd ?? ".", expandHomePath(pluginDirectory, home))
     : path.join(configDirPath, "plugins");
-  const installed = yield* fileSystem
-    .readFileString(path.join(pluginsPath, "installed_plugins.json"))
-    .pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(InstalledPlugins)),
-      Effect.orElseSucceed(() => undefined),
-    );
+  const installed = yield* readDiscoveryFile(path.join(pluginsPath, "installed_plugins.json")).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(InstalledPlugins)),
+    Effect.orElseSucceed(() => undefined),
+  );
   const roots: Array<ClaudeSkillRoot> = [];
   // An enabled inline plugin replaces installed and synced plugins of the same name.
   const claimedPluginNames = new Set(inlinePluginNames);
@@ -722,12 +720,12 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   >();
   const repositoryRoot =
     workspace === undefined ? undefined : yield* findPluginRepositoryRoot(workspace);
-  const knownMarketplaces = yield* fileSystem
-    .readFileString(path.join(pluginsPath, "known_marketplaces.json"))
-    .pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(KnownMarketplaces)),
-      Effect.orElseSucceed((): Record<string, unknown> => ({})),
-    );
+  const knownMarketplaces = yield* readDiscoveryFile(
+    path.join(pluginsPath, "known_marketplaces.json"),
+  ).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(KnownMarketplaces)),
+    Effect.orElseSucceed((): Record<string, unknown> => ({})),
+  );
   const readMarketplace = Effect.fnUntraced(function* (marketplace: string) {
     const known = Option.getOrUndefined(decodeKnownMarketplace(knownMarketplaces[marketplace]));
     const manifest =
@@ -866,7 +864,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     .exists(path.join(syncedPath, `.bucket-${syncedBucket}`))
     .pipe(Effect.orElseSucceed(() => false));
   if (!hasBucketMarker) return roots;
-  const synced = yield* fileSystem.readFileString(path.join(bucketPath, "manifest.json")).pipe(
+  const synced = yield* readDiscoveryFile(path.join(bucketPath, "manifest.json")).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(SyncedPlugins)),
     Effect.orElseSucceed(() => undefined),
   );
