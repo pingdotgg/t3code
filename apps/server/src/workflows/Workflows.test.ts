@@ -1551,9 +1551,8 @@ it.effect("a retired run past its timeout stops no schedule, and ends once it is
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
         const { runId } = yield* workflows.start("approval", {}, { idempotencyKey: "a1" });
+        // Stopped at once, so the engine has not noted that the run is suspended.
         yield* workflows.waitFor(runId, status("waiting"));
-        // Long enough for the engine to note that the run is suspended.
-        yield* TestClock.adjust("1 minute");
         return runId;
       }),
       [hourly, approval] as never,
@@ -1562,7 +1561,7 @@ it.effect("a retired run past its timeout stops no schedule, and ends once it is
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        // The engine waits a while for a workflow to register before it gives up on its runs.
+        // The engine waits a minute for a workflow to register before it gives up on its runs.
         yield* TestClock.adjust("5 minutes");
         yield* workflows.sweep;
         yield* TestClock.adjust("61 minutes");

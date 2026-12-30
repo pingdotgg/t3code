@@ -6,14 +6,19 @@ import * as EntityAddress from "effect/cluster/EntityAddress";
 import * as EntityId from "effect/cluster/EntityId";
 import * as EntityType from "effect/cluster/EntityType";
 import * as MessageStorage from "effect/cluster/MessageStorage";
+import * as RunnerHealth from "effect/cluster/RunnerHealth";
+import * as Runners from "effect/cluster/Runners";
+import * as RunnerStorage from "effect/cluster/RunnerStorage";
 import * as Sharding from "effect/cluster/Sharding";
-import * as SingleRunner from "effect/cluster/SingleRunner";
+import * as ShardingConfig from "effect/cluster/ShardingConfig";
+import * as SqlMessageStorage from "effect/cluster/SqlMessageStorage";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -1774,6 +1779,34 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
 });
 
+// What a run cut off by a stop still has to do is read again at the next start. While its version
+// is missing, the engine would answer that with a failure that outlasts the version's return, so
+// that answer is not saved: the run goes on once an engine has its version again.
+const layerMessages = Layer.effect(
+  MessageStorage.MessageStorage,
+  Effect.map(MessageStorage.MessageStorage, (storage) =>
+    MessageStorage.MessageStorage.of({
+      ...storage,
+      saveReply: (reply) =>
+        reply.reply._tag === "WithExit" &&
+        Exit.isFailure(reply.reply.exit) &&
+        /^Entity type '.*' not registered$/.test(text(Cause.squash(reply.reply.exit.cause)))
+          ? Effect.void
+          : storage.saveReply(reply),
+    }),
+  ),
+).pipe(Layer.provide(SqlMessageStorage.layer));
+
+// `SingleRunner.layer` with the message storage above. Shard locks stay in memory: the server
+// ownership lock already keeps other processes off this database, and a slow SQL lock refresh
+// would otherwise interrupt every running step.
+const layerRunner = Sharding.layer.pipe(
+  Layer.provideMerge(Runners.layerNoop),
+  Layer.provideMerge(layerMessages),
+  Layer.provide([RunnerStorage.layerMemory, RunnerHealth.layerNoop]),
+  Layer.provide(ShardingConfig.layerFromEnv()),
+);
+
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
  * Only one process may run this layer against a database. `before` is given when a definitions
@@ -1800,10 +1833,8 @@ export const layer = (
       registered.length === 0
         ? WorkflowEngine.layerMemory
         : ClusterWorkflowEngine.layer.pipe(
-            // Merged so the sweep can prune ended runs' journals from the same storage. Shard locks
-            // stay in memory: the server ownership lock already keeps other processes off this
-            // database, and a slow SQL lock refresh would otherwise interrupt every running step.
-            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "memory" })),
+            // Merged so the sweep can prune ended runs' journals from the same storage.
+            Layer.provideMerge(layerRunner),
           ),
     ),
     Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),
