@@ -4,7 +4,7 @@ T3 Code uses an LLM for lightweight background text tasks: thread titles, branch
 
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 
-If a coding agent reports that it has run out of usage while naming a thread or branch, T3 Code can send the naming request to the model you selected for that thread. This only happens if its provider is different, enabled for the project and able to generate text. This can include the message, attachments and linked context. The fallback model for new chats is a separate setting. If you select a dedicated text generator API, a failed request stays with that API.
+If the naming agent runs out of usage, T3 Code can try the model chosen for the first message once to name the new thread or branch. It must be on a different provider enabled for the project. The backup receives the message text without attachments, linked issue details or conversation history. Regenerating a title and using a dedicated text generator API skip this backup. The fallback model for new chats is a separate setting.
 
 ## Add a text generator
 

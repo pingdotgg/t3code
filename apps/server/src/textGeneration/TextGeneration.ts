@@ -89,8 +89,12 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
+      isBackup?: boolean,
     ) => Effect.Effect<A, TextGenerationError>,
-    naming?: Pick<BranchNameGenerationInput, "threadModelSelection" | "responseTimeout">,
+    naming?: Pick<
+      BranchNameGenerationInput,
+      "threadModelSelection" | "message" | "responseTimeout"
+    >,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -147,7 +151,14 @@ export const make = Effect.gen(function* () {
 
     const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
       const target = naming?.threadModelSelection;
-      if (!target || target.instanceId === selection.instanceId) return yield* failure;
+      // An explicit provider option can route a shared ACP model to another account.
+      if (
+        !target ||
+        target.instanceId === selection.instanceId ||
+        !naming?.message.trim() ||
+        target.options?.some((option) => option.id === "provider")
+      )
+        return yield* failure;
       const remaining =
         Duration.toMillis(Duration.fromInputUnsafe(naming?.responseTimeout ?? "45 seconds")) -
         (DateTime.toEpochMillis(yield* DateTime.now) - now);
@@ -162,10 +173,14 @@ export const make = Effect.gen(function* () {
         const provider = yield* instance.snapshot.getSnapshot;
         if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
           return yield* failure;
-        return yield* invoke(instance.textGeneration, {
-          instanceId: target.instanceId,
-          model: target.model,
-        }).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
+        return yield* invoke(
+          instance.textGeneration,
+          {
+            instanceId: target.instanceId,
+            model: target.model,
+          },
+          true,
+        ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
       });
       return yield* installationGate.execute(target.instanceId, backup).pipe(
         Effect.timeout(remaining),
@@ -251,9 +266,21 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) =>
+        (service, modelSelection, isBackup) =>
           Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+            Effect.andThen(
+              service.generateBranchName(
+                isBackup
+                  ? {
+                      cwd: input.cwd,
+                      message: input.message,
+                      modelSelection,
+                      naming: input.naming,
+                      responseTimeout: input.responseTimeout,
+                    }
+                  : { ...input, modelSelection },
+              ),
+            ),
           ),
         input,
       ).pipe(Effect.raceFirst(admissionTimeout));
@@ -277,22 +304,28 @@ export const make = Effect.gen(function* () {
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
     }),
-    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function* (input) {
-      const linked = yield* Effect.cached(
-        ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-          Effect.provideService(
-            SourceControlProviderRegistry.SourceControlProviderRegistry,
-            sourceControl,
-          ),
-        ),
-      );
-      return yield* generate(
+    generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
+      return generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection) =>
+        (textGeneration, modelSelection, isBackup) =>
           Effect.gen(function* () {
-            const linkedContext = input.linkedContext ?? (yield* linked);
+            // Fetched issue bodies and other threads’ history can be private to the primary.
+            if (isBackup)
+              return yield* textGeneration.generateThreadTitle({
+                cwd: input.cwd,
+                message: input.message,
+                modelSelection,
+              });
+            const linkedContext =
+              input.linkedContext ??
+              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
+                Effect.provideService(
+                  SourceControlProviderRegistry.SourceControlProviderRegistry,
+                  sourceControl,
+                ),
+              ));
             return yield* textGeneration.generateThreadTitle({
               ...input,
               linkedContext,

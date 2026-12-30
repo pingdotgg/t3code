@@ -187,10 +187,10 @@ const make = Effect.gen(function* () {
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
-        ["messages"],
+        ["messages", "runs"],
         input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId] }
-          : { messageRoles: ["user", "assistant"] },
+          ? { messageIds: [input.kind.messageId], runForMessageId: input.kind.messageId }
+          : { messageRoles: ["user", "assistant"], runIds: [] },
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
@@ -252,6 +252,8 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      // The thread may have switched providers since this message. Regeneration spans runs.
+      const [run] = projection.runs;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -262,7 +264,9 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
-        threadModelSelection: projection.thread.modelSelection,
+        ...(input.kind.type === "initial" && run?.userMessageId === input.kind.messageId
+          ? { threadModelSelection: run.modelSelection }
+          : {}),
         projectId: projection.thread.projectId,
       });
       if (result.declined) {
