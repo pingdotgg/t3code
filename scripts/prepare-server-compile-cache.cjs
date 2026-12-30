@@ -62,7 +62,12 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
       runner,
       `require(${JSON.stringify(helper)}).generatePreparedServerCache(${JSON.stringify(resources)}).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)})`,
     );
-    result = spawnSync(executable, [runner], { env, encoding: "utf8", timeout: 120000 });
+    // Match the desktop backend's V8 runtime flags so v8.cachedDataVersionTag() keeps the prepared cache valid.
+    result = spawnSync(executable, ["--no-memory-pool", runner], {
+      env,
+      encoding: "utf8",
+      timeout: 120000,
+    });
   } finally {
     fs.rmSync(state, { recursive: true, force: true });
   }
