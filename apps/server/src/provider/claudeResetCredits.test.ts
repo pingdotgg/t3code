@@ -40,6 +40,13 @@ const respond = (status: number, body: unknown) =>
   );
 
 describe("claudeResetCreditsToContract", () => {
+  it("tells an account with nothing to use from an answer it cannot read", () => {
+    const read = (block: unknown) => ClaudeResetCredits.claudeResetCreditsToContract(block, NOW);
+    expect(read({ eligible: false })).toEqual({ availableCount: 0 });
+    expect(read({ eligible: "unknown" })).toBeUndefined();
+    expect(read(undefined)).toBeUndefined();
+  });
+
   it("offers each kind of reset by its own grant", () => {
     const credits = ClaudeResetCredits.claudeResetCreditsToContract(
       {
