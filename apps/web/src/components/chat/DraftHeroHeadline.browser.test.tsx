@@ -110,6 +110,14 @@ it("opens the project picker from the header of an unsent draft and keeps its te
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(headerProject).toHaveFocus();
 
+  const composer = page.getByRole("textbox", { name: /^Message/ });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  // The open picker covers the middle of the composer.
+  await composer.click({ position: { x: composer.element().clientWidth - 8, y: 12 } });
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(composer).toHaveFocus();
+
   await headerProject.click();
   const options = page.getByRole("option");
   await expect.element(options.nth(1)).toBeVisible();
@@ -119,7 +127,34 @@ it("opens the project picker from the header of an unsent draft and keeps its te
   await userEvent.click(picked!);
 
   await expect.element(headerProject).not.toBeInTheDocument();
-  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-    "Fix the login redirect",
-  );
+  await expect.element(composer).toHaveTextContent("Fix the login redirect");
+  expect(useComposerDraftStore.getState().getDraftSession(draftId)?.projectId).toBe(PROJECT_ID);
+});
+
+it("focuses the header picker's search on a touch device only when opened from the keyboard", async () => {
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _touchOnly = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) => realMatchMedia(query === "(pointer: coarse)" ? "all" : query));
+  using _environment = installFakeEnvironment([]);
+  const draftId = DraftId.make("draft-header-project-picker-touch");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+
+  await using _app = await openApp(`/draft/${draftId}`);
+
+  const headerProject = page
+    .getByRole("navigation", { name: "Thread breadcrumb" })
+    .getByRole("button")
+    .first();
+  const search = page.getByRole("combobox", { name: "Search projects" });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  await expect.element(headerProject).toHaveFocus();
+  await headerProject.click();
+  await expect.element(search).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(search).toHaveFocus();
 });

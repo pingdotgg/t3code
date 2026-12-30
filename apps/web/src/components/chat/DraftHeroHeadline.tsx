@@ -72,7 +72,7 @@ function identityKey(value: string) {
 
 export interface DraftProjectPickerHandle {
   /** Opens the picker under `anchor`, or closes it when it is already open there. */
-  readonly toggleAt: (anchor: HTMLElement) => void;
+  readonly toggleAt: (anchor: HTMLElement, fromKeyboard: boolean) => void;
 }
 
 interface DraftHeroHeadlineProps {
@@ -329,6 +329,7 @@ function DraftHeroProjectPicker({
   const [popupMounted, setPopupMounted] = useState(false);
   // Set while the popup hangs from another button, and kept until it has closed.
   const [externalAnchor, setExternalAnchor] = useState<HTMLElement | null>(null);
+  const [openedFromKeyboard, setOpenedFromKeyboard] = useState(false);
   const hasPopupContent = pickerOpen || popupMounted;
   const [pickerQuery, setPickerQuery] = useState("");
   const baseFilter = ComboboxPrimitive.useFilter();
@@ -391,8 +392,11 @@ function DraftHeroProjectPicker({
     setPickerQuery("");
     if (!open) combobox.clearHighlight();
   };
-  const toggleAt = useStableCallback((anchor: HTMLElement) => {
-    if (!pickerOpen) setExternalAnchor(anchor);
+  const toggleAt = useStableCallback((anchor: HTMLElement, fromKeyboard: boolean) => {
+    if (!pickerOpen) {
+      setExternalAnchor(anchor);
+      setOpenedFromKeyboard(fromKeyboard);
+    }
     handleOpenChange(!pickerOpen);
   });
   useImperativeHandle(ref, () => ({ toggleAt }), [toggleAt]);
@@ -477,9 +481,23 @@ function DraftHeroProjectPicker({
         anchor={externalAnchor ?? undefined}
         // Base UI knows only its own trigger was tapped, so focusing search here would raise the keyboard.
         initialFocus={
-          externalAnchor ? () => !window.matchMedia("(pointer: coarse)").matches : undefined
+          externalAnchor
+            ? () => openedFromKeyboard || !window.matchMedia("(pointer: coarse)").matches
+            : undefined
         }
-        finalFocus={externalAnchor ? () => externalAnchor : undefined}
+        // A press that closed the picker may have focused something else, such as the composer.
+        finalFocus={
+          externalAnchor
+            ? () => {
+                const focused = document.activeElement;
+                const focusLeft =
+                  focused !== null &&
+                  focused !== document.body &&
+                  !focused.closest("[data-slot=combobox-popup]");
+                return focusLeft ? false : externalAnchor;
+              }
+            : undefined
+        }
         className="w-72 overflow-hidden"
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
