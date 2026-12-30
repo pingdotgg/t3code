@@ -96,27 +96,38 @@ it("requires login for local installs and updates until the new version is loade
 });
 
 it.each([
-  ["corrupt metadata", "metadata.json", "{broken"],
-  ["missing payload", "extension.js", undefined],
-] as const)("backs up and reinstalls a damaged extension (%s)", async (_label, file, content) => {
-  await installGnomeCaptureBundle({ bundle, dataHome });
-  const damagedFile = NodePath.join(installedPath(), file);
-  if (content === undefined) await NodeFSP.rm(damagedFile);
-  else await NodeFSP.writeFile(damagedFile, content);
-  await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
-  const { setup } = fixture({ state: 2, version: 3 });
-  expect((await setup.state()).status).toBe("update-required");
+  ["corrupt metadata", "metadata.json", "{broken", 2],
+  ["missing payload", "extension.js", undefined, 3],
+] as const)(
+  "backs up and reinstalls a damaged extension once it stops (%s)",
+  async (_label, file, content, state) => {
+    await installGnomeCaptureBundle({ bundle, dataHome });
+    const damagedFile = NodePath.join(installedPath(), file);
+    if (content === undefined) await NodeFSP.rm(damagedFile);
+    else await NodeFSP.writeFile(damagedFile, content);
+    await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
+    const running = fixture({ state: 1, version: 3 });
+    expect((await running.setup.state()).status).toBe("enabled");
+    running.setup.close();
+    const { setup } = fixture({ state, version: 3 });
+    expect((await setup.state()).status).toBe("update-required");
 
-  await setup.perform("install-extension");
+    await setup.perform("install-extension");
 
-  expect((await setup.state()).status).toBe("disabled");
-  const backups = NodePath.join(dataHome, "t3code/extension-backups");
-  const [backup] = await NodeFSP.readdir(backups);
-  expect(
-    await NodeFSP.readFile(NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "keep.txt"), "utf8"),
-  ).toBe("keep");
-  setup.close();
-});
+    expect(await NodeFSP.readFile(damagedFile)).toEqual(
+      await NodeFSP.readFile(NodePath.join(bundle, file)),
+    );
+    const backups = NodePath.join(dataHome, "t3code/extension-backups");
+    const [backup] = await NodeFSP.readdir(backups);
+    expect(
+      await NodeFSP.readFile(
+        NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "keep.txt"),
+        "utf8",
+      ),
+    ).toBe("keep");
+    setup.close();
+  },
+);
 
 it("uses a linked extension but never replaces it when damaged", async () => {
   const linked = NodePath.join(dataHome, "linked-extension");
@@ -126,7 +137,7 @@ it("uses a linked extension but never replaces it when damaged", async () => {
   const { setup } = fixture({ state: 2, version: 3 });
   expect((await setup.state()).status).toBe("disabled");
 
-  await NodeFSP.rm(NodePath.join(linked, "extension.js"));
+  await NodeFSP.writeFile(NodePath.join(linked, "metadata.json"), "{broken");
   expect((await setup.state()).status).toBe("error");
   await expect(setup.perform("install-extension")).rejects.toThrow("not a regular directory");
   expect(await NodeFSP.readlink(installedPath())).toBe(linked);
@@ -135,7 +146,7 @@ it("uses a linked extension but never replaces it when damaged", async () => {
 
 it.each([
   ["unreadable metadata, newer in GNOME", "metadata.json", "{broken", { state: 2, version: 4 }],
-  ["missing payload, newer in GNOME", "extension.js", undefined, { state: 2, version: 4 }],
+  ["missing payload, newer in GNOME", "extension.js", undefined, { state: 3, version: 4 }],
   [
     "incomplete metadata naming a newer version",
     "metadata.json",

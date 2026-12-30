@@ -65,8 +65,10 @@ async function readInstalledMetadata(target: string): Promise<InstalledMetadata>
   const raw = await NodeFSP.readFile(NodePath.join(target, "metadata.json"), "utf8").catch(
     ignoreUnresolvedPath,
   );
+  const metadata = Option.getOrUndefined(decodeMetadataOption(raw));
+  if (metadata) return { complete: true, version: metadata.version };
   return {
-    complete: Option.isSome(decodeMetadataOption(raw)),
+    complete: false,
     version: Option.getOrUndefined(decodeVersionOption(raw))?.version,
   };
 }
@@ -209,11 +211,14 @@ export class GnomeCaptureSetup {
         };
       const installedVersion = metadata.version ?? info.version?.value ?? 0;
       const outdated = installedVersion < bundled.version;
-      // Settings refreshes on every window focus, so a running, current extension skips the file checks.
+      const running = info.state?.value === 1;
+      const failed = info.state?.value === 3 || info.state?.value === 4;
+      // Settings refreshes on every window focus, so check files only on a sign of damage. A running
+      // extension stays enabled, which keeps the option to disable it.
       const installed: InstalledBundle =
-        info.state?.value === 1 && metadata.complete && !outdated
-          ? { kind: "valid", linked: false }
-          : await inspectInstalledBundle(target, metadata);
+        outdated || failed || (!running && !metadata.complete)
+          ? await inspectInstalledBundle(target, metadata)
+          : { kind: "valid", linked: false };
       if (installed.kind === "non-directory")
         return { status: "error", message: NON_DIRECTORY_MESSAGE };
       const damaged = installed.kind === "damaged";
@@ -255,12 +260,12 @@ export class GnomeCaptureSetup {
           message:
             "GNOME has disabled user extensions. Turn on Extensions in the GNOME Extensions app, then check again. T3 Code will not enable your other extensions for you.",
         };
-      if (info.state?.value === 1)
+      if (running)
         return {
           status: "enabled",
           message: "The T3 Code extension is running. Active-window snapshots are available.",
         };
-      if (info.state?.value === 3 || info.state?.value === 4)
+      if (failed)
         return {
           status: "error",
           message:
