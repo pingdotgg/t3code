@@ -7,11 +7,10 @@ import type { PreviewStreamInput } from "./serverBrowserStream.ts";
 
 const FONT = "24px Arial, sans-serif";
 const MEASURE_CACHE_MAX = 4096;
-const FOCUSABLE_WIDGET_ROLES = new Set([
-  "textbox",
-  "combobox",
-  "searchbox",
-  "spinbutton",
+const TEXT_INPUT_ROLES = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
+const DESKTOP_FOCUS_ROLES = new Set([
+  "button",
+  "link",
   "slider",
   "checkbox",
   "radio",
@@ -212,7 +211,11 @@ export function createPreviewAccessibility(
       modifiers: 0,
       clickCount: 1,
     } as const;
-    if (FOCUSABLE_WIDGET_ROLES.has(node.role)) {
+    const isCoarsePointer = doc.defaultView?.matchMedia?.("(pointer: coarse)").matches === true;
+    if (
+      TEXT_INPUT_ROLES.has(node.role) ||
+      (!isCoarsePointer && DESKTOP_FOCUS_ROLES.has(node.role))
+    ) {
       input.focus({ preventScroll: true });
     }
     send({

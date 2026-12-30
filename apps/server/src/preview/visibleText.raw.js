@@ -166,7 +166,7 @@ function visibleText(maxNodes, roles) {
   }
 
   // Geometry is local to each document until we emit the viewport coordinates.
-  function exposed(element, rect, clip, elementStyle) {
+  function exposed(element, rect, clip, elementStyle, narrow = false) {
     const left = Math.max(clip.left, rect.left);
     const top = Math.max(clip.top, rect.top);
     const right = Math.min(clip.right, rect.right);
@@ -194,10 +194,10 @@ function visibleText(maxNodes, roles) {
     }
     if (!ok) return null;
     if (clip.frames.length && !pointVisibleInFrames(hitX, midY, clip.frames)) return null;
-    // When only an edge point was uncovered, center the returned box on that point so
-    // center-based activation presses the uncovered area rather than the covering element.
-    const boxLeft = edgeHit ? hitX - Math.min(hitX - left, right - hitX) : left;
-    const boxWidth = edgeHit ? Math.min(hitX - left, right - hitX) * 2 : w;
+    // For operable controls whose center is covered, center the returned box on the uncovered
+    // edge point so center-based activation presses the control. Ordinary text keeps its full line.
+    const boxLeft = narrow && edgeHit ? hitX - Math.min(hitX - left, right - hitX) : left;
+    const boxWidth = narrow && edgeHit ? Math.min(hitX - left, right - hitX) * 2 : w;
     return [
       boxLeft * clip.scaleX + clip.x,
       top * clip.scaleY + clip.y,
@@ -638,7 +638,7 @@ function visibleText(maxNodes, roles) {
     if (isSemantic) {
       rect ??= node.getBoundingClientRect();
       if (visible(rect, clip)) {
-        const box = exposed(node, rect, clip, style);
+        const box = exposed(node, rect, clip, style, true);
         if (owner && (tag === "img" || roleAttr === "img")) return;
         if (owner) owner.nested = true;
         if (items.length >= maxNodes) {
