@@ -21,7 +21,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { runStopRequested, threadCanSteer } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -387,21 +386,7 @@ export function useThreadComposerState(input: {
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
-  const handoffSelection = isModelSelectionUnavailable(
-    serverConfig,
-    modelSelection,
-    selectedThread?.projectId ?? null,
-  )
-    ? null
-    : modelSelection;
   const providers = serverConfig?.providers;
-  const freshContext = selectedDraft.freshContext === true;
-  const selectPendingHandoff = useMemo(
-    () => (structure: ThreadStructure | null) =>
-      resolvePendingHandoff(structure, handoffSelection, providers ?? [], freshContext),
-    [handoffSelection, providers, freshContext],
-  );
-  const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -1179,7 +1164,6 @@ export function useThreadComposerState(input: {
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,
     modelSelection,
-    pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,
     interactionMode,
