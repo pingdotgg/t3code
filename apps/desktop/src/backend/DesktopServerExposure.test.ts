@@ -280,6 +280,70 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises the Ethernet address ahead of a Windows VPN tunnel listed first", () =>
+    withHarness(
+      {
+        ProtonVPN: [
+          {
+            address: "10.2.0.2",
+            family: "IPv4",
+            internal: false,
+            netmask: "255.255.255.255",
+            cidr: "10.2.0.2/32",
+          },
+        ],
+        "vEthernet (Default Switch)": [
+          {
+            address: "172.22.0.1",
+            family: "IPv4",
+            internal: false,
+            netmask: "255.255.240.0",
+            cidr: "172.22.0.1/20",
+          },
+        ],
+        Ethernet: [
+          {
+            address: "192.168.178.5",
+            family: "IPv4",
+            internal: false,
+            netmask: "255.255.255.0",
+            cidr: "192.168.178.5/24",
+          },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.178.5");
+      }),
+    ),
+  );
+
+  it.effect("advertises a /32 VPN address when it is the only LAN address", () =>
+    withHarness(
+      {
+        ProtonVPN: [
+          {
+            address: "10.2.0.2",
+            family: "IPv4",
+            internal: false,
+            netmask: "255.255.255.255",
+            cidr: "10.2.0.2/32",
+          },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "10.2.0.2");
+      }),
+    ),
+  );
+
   it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
     withHarness(
       {

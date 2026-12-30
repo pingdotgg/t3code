@@ -90,6 +90,11 @@ const isHostOnlyInterface = (name: string): boolean =>
   name === "vEthernet (WSL)" ||
   name === "vEthernet (WSL (Hyper-V firewall))";
 
+// A /32 address belongs to a point-to-point link, typically a VPN tunnel, not a shared LAN.
+const isHostRouteAddress = (
+  address: DesktopNetworkInterfaces.DesktopNetworkInterfaceInfo,
+): boolean => address.cidr?.endsWith("/32") === true || address.netmask === "255.255.255.255";
+
 const isHttpsEndpointUrl = (value: string): boolean => {
   try {
     return new URL(value).protocol === "https:";
@@ -113,13 +118,22 @@ const resolveLanAdvertisedHost = (
         (address) =>
           !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
       )
-      .map((address) => ({ name, address: address.address })),
+      .map((address) => ({
+        name,
+        address: address.address,
+        // VPN tunnels such as ProtonVPN on Windows use a /32 address that LAN peers cannot reach.
+        hostRoute: isHostRouteAddress(address),
+      })),
   );
+  const firstReachable = (matches: ReadonlyArray<(typeof lanAddresses)[number]>) =>
+    matches.find(({ hostRoute }) => !hostRoute) ?? matches[0];
   // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
   const preferred =
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
-    lanAddresses[0];
+    firstReachable(
+      lanAddresses.filter(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")),
+    ) ??
+    firstReachable(lanAddresses.filter(({ name }) => !isHostOnlyInterface(name))) ??
+    firstReachable(lanAddresses);
   return preferred?.address ?? null;
 };
 
