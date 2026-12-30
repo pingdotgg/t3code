@@ -40,6 +40,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import androidx.recyclerview.widget.RecyclerView
 import com.margelo.nitro.app.t3platform.canWriteClipboard
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1001,6 +1002,10 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     if (formulaSpan != null) {
       Selection.setSelection(view.text as Spannable, content.getSpanStart(formulaSpan), content.getSpanEnd(formulaSpan))
     }
+    // Focus can scroll the whole text run under a stationary finger, turning the hold into a drag.
+    var ancestor = parent
+    while (ancestor != null && ancestor !is RecyclerView) ancestor = ancestor.parent
+    (ancestor as? RecyclerView)?.stopScroll()
     host.touchForward = view
   }
 
