@@ -98,6 +98,37 @@ describe("appendTerminalOutput", () => {
       ).toMatch(/^a*b*c+$/u);
     }
   });
+
+  it("resets linePen when tail truncation drops the last newline so redraws keep accurate colours", () => {
+    const keptColour = feed(["\u001b[31mred\n" + "a".repeat(20), "\rOK"], 20);
+    expect(keptColour.text).toBe(`\u001b[0;31mOK${"a".repeat(18)}`);
+    expect(keptColour.linePen).toEqual({});
+    expect(spans(keptColour.text)).toEqual([
+      { text: `OK${"a".repeat(18)}`, style: { color: TERMINAL_PALETTES.dark[1] } },
+    ]);
+
+    const resetToPlain = feed(["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\u001b[2K\r\tOK"], 20);
+    expect(resetToPlain.text).toBe("        OK");
+    expect(resetToPlain.linePen).toEqual({});
+    expect(spans(resetToPlain.text)).toEqual([{ text: "        OK", style: null }]);
+
+    const nextLineAfterReset = feed(
+      ["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\nnext", "\u001b[2K\r\tOK"],
+      20,
+    );
+    expect(spans(nextLineAfterReset.text)).toEqual([
+      { text: `${"a".repeat(9)}\n        OK`, style: null },
+    ]);
+
+    for (const [chunks, expected] of [
+      [["\u001b[31mred\n" + "a".repeat(20), "\rOK"], `\u001b[0;31mOK${"a".repeat(18)}`],
+      [["\u001b[31mred\n\u001b[0m" + "a".repeat(30), "\u001b[2K\r\tOK"], "        OK"],
+    ] as const) {
+      const buffer = new TerminalOutputBuffer(20);
+      for (const chunk of chunks) buffer.append(chunk);
+      expect(buffer.read()).toMatchObject({ text: expected, linePen: {}, truncated: true });
+    }
+  });
 });
 
 describe("TerminalOutputBuffer", () => {
@@ -106,6 +137,16 @@ describe("TerminalOutputBuffer", () => {
     ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
     ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
     ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    [
+      "coloured lines truncated past the last newline before redraw",
+      (i: number) =>
+        [
+          `\u001b[31mred\n${"a".repeat(220)}`,
+          "\rOK",
+          `\u001b[0m${"b".repeat(220)}`,
+          "\u001b[2K\r\tPLAIN\n",
+        ][i % 4]!,
+    ],
     ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
   ])("keeps what appending each chunk would: %s", (_name, chunk) => {
     const buffer = new TerminalOutputBuffer(200);
