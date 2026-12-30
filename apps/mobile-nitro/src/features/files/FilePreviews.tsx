@@ -224,7 +224,6 @@ export interface UrlMediaInfo {
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 const SAVED_TOAST_MS = 2_500;
-let savedToastTimer: ReturnType<typeof setTimeout> | undefined;
 let androidShareSequence = 0;
 
 const SHARE_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
@@ -292,16 +291,13 @@ export async function saveMediaUrlToLibrary(
     );
     impactHaptic();
     if (Platform.OS === "ios") {
-      clearTimeout(savedToastTimer);
       const dismiss = showToast({
         message: resolve(msg("Saved to Photos")),
         actionTitle: "",
         onAction: () => {},
-        onDismiss: () => {
-          clearTimeout(savedToastTimer);
-        },
+        onDismiss: () => {},
       });
-      savedToastTimer = setTimeout(dismiss, SAVED_TOAST_MS);
+      setTimeout(dismiss, SAVED_TOAST_MS);
     }
     return true;
   } catch (error: unknown) {
