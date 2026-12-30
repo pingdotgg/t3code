@@ -1336,12 +1336,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["shell", "job", "fallback", "settled", "exited"] as const)(
+  it.effect.each(["shell", "job", "saved", "fallback", "settled", "exited"] as const)(
     "recovers only owned native shells using %s inventory",
     (discovery) =>
       Effect.gen(function* () {
-        const awaited = discovery === "job";
+        const awaited = discovery === "job" || discovery === "saved";
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const runId = idAllocator.derive.run({ threadId, ordinal: 7 });
         const id = "sh_recovered";
         const info = shellInfo(id, {
           status: discovery === "settled" ? "exited" : "running",
@@ -1399,13 +1400,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             external: true,
             ...(awaited
               ? {
-                  lastRunOrdinal: 7,
+                  lastRunOrdinal: discovery === "saved" ? 8 : 7,
                   pendingBackgroundTasks: [
                     {
                       taskId: id,
                       kind: "command" as const,
                       description: info.command,
                       awaited: true,
+                      ...(discovery === "saved" ? { runId } : {}),
                     },
                   ],
                 }
@@ -1455,11 +1457,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           discovery === "exited" ? "retained finished" : "retained",
         );
         assert.equal(cmds.at(-1)?.id, cmds[0]?.id);
-        assert.isTrue(
-          cmds.every(
-            (c) => c.runId === (awaited ? idAllocator.derive.run({ threadId, ordinal: 7 }) : null),
-          ),
-        );
+        assert.isTrue(cmds.every((c) => c.runId === (awaited ? runId : null)));
         const deltas = harness.eventsOf("command_output.delta").map((d) => ({
           threadId: d.threadId,
           itemId: d.itemId,
@@ -3393,6 +3391,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...shellOut("", 0),
             execOk(),
+            ...promptSeq(),
+            execOk(),
             ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
@@ -3413,12 +3413,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...(server === "dropped" ? { processExit: Effect.never } : {}),
           },
         );
-        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        const { turn, terminal } = yield* thread.turn("build");
+        assert.equal(terminal.status, "completed");
         yield* session.awaitBackgroundTasks!({
           providerThread: thread.currentProviderThread(),
           taskIds: [id],
           awaited: true,
         });
+        assert.equal((yield* thread.turn("one more note")).terminal.status, "completed");
         gate.release("server-gone");
         yield* harness.awaitEventOf(
           "turn_item.updated",
@@ -3429,9 +3431,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) =>
-              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true]),
+              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true, task.runId]),
             ),
-          server === "exited" ? [[threadId, id, true]] : [],
+          server === "exited" ? [[threadId, id, true, turn.runId]] : [],
         );
       }),
   );
