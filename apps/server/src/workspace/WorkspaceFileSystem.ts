@@ -236,11 +236,13 @@ const NO_SWAP = new Set([
   "EACCES",
   "EBUSY",
   "EDQUOT",
+  "EINVAL",
   "ENAMETOOLONG",
   "ENOSPC",
   "ENOTSUP",
   "EOPNOTSUPP",
   "EPERM",
+  "EROFS",
   "EXDEV",
 ]);
 
