@@ -3056,7 +3056,7 @@ export const make = Effect.gen(function* () {
           ...input,
           operation: "getPullRequestRestDetail",
           path: `repos/${owner}/${name}/pulls/${input.number}`,
-          decode: decodeReadOnlyPullRequestDetail,
+          decode: (raw) => decodeReadOnlyPullRequestDetail(raw, owner),
         });
       },
     ),

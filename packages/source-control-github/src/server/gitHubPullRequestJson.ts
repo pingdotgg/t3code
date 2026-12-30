@@ -44,6 +44,7 @@ import {
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
 import {
+  GitRefName,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -710,9 +711,9 @@ const decodeRestPullRequestDetail = decodeJsonResult(
     additions: NonNegativeInt,
     deletions: NonNegativeInt,
     changed_files: NonNegativeInt,
-    base: Schema.Struct({ ref: TrimmedNonEmptyString }),
+    base: Schema.Struct({ ref: GitRefName }),
     head: Schema.Struct({
-      ref: TrimmedNonEmptyString,
+      ref: GitRefName,
       sha: TrimmedNonEmptyString,
       repo: Schema.NullOr(Schema.Struct({ full_name: TrimmedNonEmptyString })),
     }),
@@ -728,10 +729,13 @@ const decodeRestPullRequestDetail = decodeJsonResult(
       }),
     ),
     requested_reviewers: Schema.Array(RestPullRequestActor),
+    requested_teams: Schema.optional(
+      Schema.Array(Schema.Struct({ slug: TrimmedNonEmptyString, name: Schema.String })),
+    ),
   }),
 );
 
-export const decodeReadOnlyPullRequestDetail = (raw: string) =>
+export const decodeReadOnlyPullRequestDetail = (raw: string, owner: string) =>
   Result.map(decodeRestPullRequestDetail(raw), (pr): ProviderChangeRequestDetail => {
     const actor = (user: typeof RestPullRequestActor.Type) =>
       toActor({ login: user.login, avatarUrl: user.avatar_url, __typename: user.type });
@@ -755,7 +759,13 @@ export const decodeReadOnlyPullRequestDetail = (raw: string) =>
       updatedAt: pr.updated_at,
       mergedAt: pr.merged_at,
       closedAt: pr.closed_at,
-      reviewers: pr.requested_reviewers.map(actor).filter((user) => user !== null),
+      reviewers: [
+        ...pr.requested_reviewers.flatMap((user) => actor(user) ?? []),
+        ...(pr.requested_teams ?? []).flatMap(
+          ({ name, slug }) =>
+            toRequestedTeam({ combinedSlug: owner + "/" + slug, teamName: name }) ?? [],
+        ),
+      ],
       reviewRequestLogins: pr.requested_reviewers.map(({ login }) => login),
       labels: toLabels(pr.labels),
       checks: [],
