@@ -4151,6 +4151,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          virtualizeDetails={
+                            outline !== undefined &&
+                            !outline.collapsed &&
+                            outline.members.length > 40
+                          }
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }

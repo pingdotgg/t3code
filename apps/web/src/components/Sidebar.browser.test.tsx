@@ -1769,6 +1769,55 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
+  it("keeps offscreen group titles navigable and retains the focused action until blur", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent =
+      appCss + ' [data-slot="scroll-area-viewport"] { max-height: 320px !important; }';
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const proj = project("active");
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      Array.from({ length: 64 }, (_, index) =>
+        makeThreadFixture({
+          environmentId: proj.environmentId,
+          projectId: proj.id,
+          id: ThreadId.make("member-" + index),
+          title: "Member " + index,
+          group: { id: "large-group", name: "Large group" },
+        }),
+      ),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const rows = screen.container.querySelectorAll<HTMLElement>(
+      '[data-testid="sidebar-row-outline"]',
+    );
+    expect(rows).toHaveLength(64);
+    const first = rows[0]!;
+    const last = rows[63]!;
+    const action = () =>
+      last.querySelector<HTMLButtonElement>('button[aria-label="Snooze thread"]');
+    expect(last.textContent).toContain("Member ");
+    expect(action()).toBeNull();
+    last.focus();
+    await expect.poll(action).not.toBeNull();
+    const focused = action()!;
+    focused.focus();
+    first.scrollIntoView();
+    await expect
+      .poll(() => first.querySelector('button[aria-label="Snooze thread"]'))
+      .not.toBeNull();
+    expect(document.activeElement).toBe(focused);
+    first.focus();
+    await expect.poll(action).toBeNull();
+  });
+
   // regression: #62559 grouped rows drew the project icon after the layout hid it
   it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
