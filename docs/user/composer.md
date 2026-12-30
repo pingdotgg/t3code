@@ -181,6 +181,14 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 - Codex picks up [MCP server changes](./tools.md#mcp-servers) from **Settings → Tools** on your next message once background work finishes. If a change to skills, plugins, or MCP servers hasn’t taken effect, run **Restart agent session** from the command palette.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
+## Shell commands
+
+Start a message with `!` to run it as a shell command in the thread's folder, such as `!git status`. The command and its output are sent as your message, so the agent answers what you saw. On web and desktop, the play button on a shell code block does the same.
+
+- A command still running after 10 seconds moves to the background. The agent gets the output so far and can check on the command or stop it.
+- Open the terminal to watch the command or answer a prompt, such as a `sudo` password.
+- In a new chat, or without permission to use the terminal, the text goes to the agent as written.
+
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.

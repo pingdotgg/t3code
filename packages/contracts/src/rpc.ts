@@ -357,6 +357,7 @@ import {
   TerminalOpenInput,
   TerminalResizeInput,
   TerminalSessionSnapshot,
+  TerminalRunInput,
   TerminalWriteInput,
 } from "./terminal.ts";
 import {
@@ -623,6 +624,7 @@ export const WS_METHODS = {
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
   terminalObserve: "terminal.observe",
+  terminalRun: "terminal.run",
   terminalWrite: "terminal.write",
   terminalResize: "terminal.resize",
   terminalClear: "terminal.clear",
@@ -2228,6 +2230,12 @@ const WsTerminalObserveRpc = Rpc.make(WS_METHODS.terminalObserve, {
   stream: true,
 });
 
+const WsTerminalRunRpc = Rpc.make(WS_METHODS.terminalRun, {
+  payload: TerminalRunInput,
+  success: Schema.String,
+  error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalWriteRpc = Rpc.make(WS_METHODS.terminalWrite, {
   payload: TerminalWriteInput,
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
@@ -3042,6 +3050,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
+  WsTerminalRunRpc,
   WsTerminalWriteRpc,
   WsTerminalResizeRpc,
   WsTerminalClearRpc,

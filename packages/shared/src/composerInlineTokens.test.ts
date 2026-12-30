@@ -5,6 +5,7 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  parseShellCommand,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -14,6 +15,19 @@ const collectComposerInlineTokens = (
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ) => collectWithoutMath(text, { findMath: markdownMathRanges, ...options });
+
+describe("parseShellCommand", () => {
+  it.each([
+    ["!ls -la", "ls -la"],
+    [" ! git status\n", "git status"],
+    ["!git add [a.ts](src/a.ts) ", "git add src/a.ts"],
+    [`!cat ${serializeComposerFileLink("my docs/it's.md")}`, `cat "my docs/it's.md"`],
+    ["!", ""],
+    ["![logo](a.png)", null],
+  ])("reads %j", (text, command) => {
+    expect(parseShellCommand(text)).toBe(command);
+  });
+});
 
 describe("collectComposerInlineTokens", () => {
   it("collects file links, mentions, and skills with source ranges", () => {

@@ -227,7 +227,7 @@ export function MarkdownCodeBlock({
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
         className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height) in-data-[user-message-collapsed=true]:static"
           : undefined,
       }}
       actions={
@@ -255,14 +255,14 @@ export function MarkdownCodeBlock({
           ) : null}
           {canRun ? (
             <SharedTooltipTrigger
-              label={gt`Run in terminal`}
+              label={gt`Run and send output`}
               render={
                 <Button
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
                   onClick={() => onRunShellCommand(command)}
-                  aria-label={gt`Run in terminal`}
+                  aria-label={gt`Run and send output`}
                 />
               }
             >

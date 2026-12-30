@@ -2,6 +2,7 @@ import { createStore } from "zustand";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { parseShellCommand } from "@t3tools/shared/composerInlineTokens";
 import { recordingFile } from "../files/voiceWaveform";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -325,7 +326,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon, TerminalIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
@@ -570,6 +571,7 @@ export interface ChatComposerProps {
   onForkLatest?: ForkLatest | undefined;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  runsShellCommands?: boolean;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -3605,7 +3607,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     holdsNoAttachedContext &&
     parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
   const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
-  const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
+  const shellCommand =
+    props.runsShellCommands === true &&
+    !isEditingQueuedMessage &&
+    pendingApprovals.length === 0 &&
+    pendingUserInputs.length === 0 &&
+    holdsNoAttachedContext &&
+    replyTo === null
+      ? parseShellCommand(prompt)
+      : null;
+  const draftBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
           id: "reply-to",
@@ -3635,13 +3646,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }),
         },
       ]
-    : [];
+    : shellCommand !== null
+      ? [
+          {
+            id: "shell-command",
+            variant: "info",
+            icon: <TerminalIcon />,
+            title: gt`Shell command`,
+            description: gt`Sending runs it in this thread's folder and shares the output with the agent.`,
+          },
+        ]
+      : [];
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...draftBannerItems]
       : [
           ...props.bannerItems,
-          ...replyBannerItems,
+          ...draftBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -5449,7 +5470,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                      shellCommand !== null && "font-mono text-info-foreground",
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -5610,6 +5634,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
+                    runsCommand={Boolean(shellCommand)}
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}

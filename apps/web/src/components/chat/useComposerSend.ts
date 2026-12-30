@@ -7,6 +7,7 @@ import {
   isForkComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import { parseShellCommand } from "@t3tools/shared/composerInlineTokens";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -285,6 +286,9 @@ interface ComposerSendInput {
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
   readonly onForkLatest: ForkLatest | undefined;
+  readonly onShellCommand:
+    | ((command: string, dispatchMode: ComposerDispatchMode) => Promise<boolean>)
+    | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -386,6 +390,7 @@ export function useComposerSend(input: ComposerSendInput) {
     keepFullHistory,
     freshSessionAvailable,
     onForkLatest,
+    onShellCommand,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -1051,6 +1056,20 @@ export function useComposerSend(input: ComposerSendInput) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
       writeToEditor("");
+      return;
+    }
+    const shellCommand =
+      composerHoldsOnlyText && pendingApprovalsRef.current.length === 0
+        ? parseShellCommand(trimmed)
+        : null;
+    if (shellCommand && onShellCommand) {
+      clearComposerDraftContent(composerDraftTarget);
+      writeToEditor("");
+      const ran = await onShellCommand(shellCommand, dispatchMode);
+      if (!ran && !useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt) {
+        setComposerDraftPrompt(composerDraftTarget, promptAtSend);
+        writeToEditor(promptAtSend);
+      }
       return;
     }
     // Read once: an arm made while this send is in flight belongs to the next message.

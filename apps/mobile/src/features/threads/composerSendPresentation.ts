@@ -14,6 +14,7 @@ export interface ComposerSendPresentation {
     | "arrow.up"
     | "tray.and.arrow.up"
     | "checkmark"
+    | "play"
     | "list.number"
     | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
@@ -30,6 +31,7 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
 export function resolveComposerSendPresentation(
   input: {
     readonly editingQueuedMessage: boolean;
+    readonly runsCommand?: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
@@ -37,10 +39,10 @@ export function resolveComposerSendPresentation(
   },
   resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
-  if (input.editingQueuedMessage) {
+  if (input.editingQueuedMessage || input.runsCommand) {
     return {
-      label: resolve(msg("Update queued message")),
-      icon: "checkmark",
+      label: resolve(input.runsCommand ? msg("Run command") : msg("Update queued message")),
+      icon: input.runsCommand ? "play" : "checkmark",
       action: null,
       alternate: null,
       offersFollowUpChoice: false,

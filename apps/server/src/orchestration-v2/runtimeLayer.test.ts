@@ -7,6 +7,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { readyThreadWorkspaceRoot } from "../project/threadWorkspaceRoot.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -5988,6 +5989,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
       assert.isNull(shell?.worktreePath);
+      assert.equal(yield* readyThreadWorkspaceRoot(threadId), destination);
+      // After a failed setup, a `!command` must not run in the project's own checkout.
+      yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+      assert.isUndefined(yield* readyThreadWorkspaceRoot(threadId));
+      yield* tracker.clearWorkspaceFailure(threadId);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);

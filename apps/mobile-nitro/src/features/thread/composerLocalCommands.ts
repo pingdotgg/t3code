@@ -23,7 +23,7 @@ import {
   sideChatHasStarted,
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
@@ -88,6 +88,7 @@ export function useComposerLocalCommands(
     : NO_SHELL;
   const pending = useAtomValue(pendingAtom);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const handlesFork =
     canOperate &&
     !editingQueuedMessage &&
@@ -149,6 +150,8 @@ export function useComposerLocalCommands(
         config?.providers ?? [],
         config?.usageLimitSources ?? [],
       ),
+    runsShellCommands:
+      hasThread && canOperateTerminal && config?.environment.capabilities.terminalRun === true,
     hasCompactableConversation: hasThread && shell?.latestUserMessageAt != null,
     codexFeedback: hasThread && provider?.driver === "codex",
     activeProviderThreadId: shell?.activeProviderThreadId ?? null,

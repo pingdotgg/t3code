@@ -64,7 +64,7 @@ import {
 } from "../../lib/reserved-regions";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
   MessageId,
@@ -203,7 +203,7 @@ import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -230,6 +230,7 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { ShellCommandNotice } from "./ShellCommandNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -1215,6 +1216,14 @@ function ThreadDetailBody(
     canRunThreadCommand &&
     props.selectedThread.latestRun != null &&
     props.serverConfig?.environment.capabilities.freshContext === true;
+  const canOperateTerminal = useEnvironmentScope(
+    props.selectedThread.environmentId,
+    AuthTerminalOperateScope,
+  );
+  const runsShellCommands =
+    canRunThreadCommand &&
+    canOperateTerminal &&
+    props.serverConfig?.environment.capabilities.terminalRun === true;
   const rowsHaveCompactableMessage = useQuietVisibleTurnItemsValue(
     rowsRef,
     selectHasCompactableMessage,
@@ -2143,6 +2152,9 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    {runsShellCommands ? (
+                      <ShellCommandNotice threadKey={selectedThreadKey} />
+                    ) : null}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
@@ -2345,6 +2357,7 @@ function ThreadDetailBody(
                           hasCompactableConversation && !props.isCompacting
                         }
                         onForkLatest={forkTarget && !forking ? forkLatest : undefined}
+                        runsShellCommands={runsShellCommands}
                         {...(freshSessionAvailable
                           ? {
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),

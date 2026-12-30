@@ -63,6 +63,7 @@ import {
   collectComposerInlineTokens,
   resolveComposerChipRange,
   type ComposerInlineToken,
+  parseShellCommand,
 } from "@t3tools/shared/composerInlineTokens";
 import {
   type ComposerTrigger,
@@ -159,6 +160,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import { terminalEnvironment } from "../../state/terminal.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -1239,9 +1241,19 @@ export const Composer = memo(function Composer(props: {
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
+  const draftShellCommand =
+    local.runsShellCommands &&
+    queuedEdit === null &&
+    !redirectsApproval &&
+    attachments.length === 0 &&
+    reviewCommentCount === 0 &&
+    composerDraftContext(draftKey, draft).length === 0
+      ? parseShellCommand(draft)
+      : null;
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      runsCommand: Boolean(draftShellCommand),
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -1369,6 +1381,27 @@ export const Composer = memo(function Composer(props: {
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
       return;
+    }
+    const shellCommand =
+      threadCommand &&
+      local.runsShellCommands &&
+      sending.length === 0 &&
+      records.length === 0 &&
+      sendingReviewCommentIds.size === 0
+        ? parseShellCommand(text)
+        : null;
+    if (shellCommand) {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        terminalEnvironment.run,
+        { environmentId, input: { threadId: props.threadRef.threadId, command: shellCommand } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        setError(atomCommandFailureMessage(result, m));
+        return;
+      }
+      text = result.value;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
@@ -2056,6 +2089,12 @@ export const Composer = memo(function Composer(props: {
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
         </Pressable>
+      ) : null}
+      {draftShellCommand !== null ? (
+        <ComposerNotice
+          icon="terminal"
+          text={m(msg("Shell command. Send runs it and shares the output with the agent."))}
+        />
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice

@@ -439,14 +439,27 @@ export function restoreTrailingTokenSpace(
 }
 
 /** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */
-export function composerFileLinksToPlainText(text: string): string {
+export function composerFileLinksToPlainText(text: string, show = fileBasename): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
   for (const token of collectMentionTokens(`${text} `)) {
     if (!token.source.startsWith("[")) continue;
-    result += text.slice(cursor, token.start) + fileBasename(token.value);
+    result += text.slice(cursor, token.start) + show(token.value);
     cursor = token.end;
   }
   return result + text.slice(cursor);
+}
+
+/** The command in `!command`, its `@`-file links as paths; empty for a bare `!`. `![` is an image. */
+export function parseShellCommand(text: string): string | null {
+  const command = /^\s*!(?!\[)([\s\S]*)$/.exec(text)?.[1];
+  return command === undefined
+    ? null
+    : composerFileLinksToPlainText(command.trim(), quoteShellPath);
+}
+
+/** Escapes for a POSIX shell. Double quotes also hold a path with spaces in PowerShell and cmd. */
+function quoteShellPath(path: string): string {
+  return /^[\w@%+=:,./-]+$/.test(path) ? path : `"${path.replace(/["$`\\]/g, "\\$&")}"`;
 }
