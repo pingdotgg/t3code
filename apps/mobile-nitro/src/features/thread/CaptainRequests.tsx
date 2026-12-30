@@ -22,12 +22,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { SecretRequestCard } from "./AgentRequestCards.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
 import { Card, PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 
 const NOOP_SELECT = () => {};
 
 function RequestBody({ request }: { readonly request: CaptainRequest }) {
-  const theme = useTheme();
   const m = useMessages();
   const { environmentId, id: threadId } = request.thread;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -71,9 +71,7 @@ function RequestBody({ request }: { readonly request: CaptainRequest }) {
     case "action":
       return (
         <Card>
-          <Text fontSize={14} lineHeight={20} color={theme.foreground} numberOfLines={0}>
-            {captainRequestText(request, m)}
-          </Text>
+          <MessageMarkdown threadRef={threadRef} text={captainRequestText(request, m)} />
         </Card>
       );
   }

@@ -6024,6 +6024,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** The threads of a captain that only wait for a pull request: nothing runs in them. */
+  const captainThreadsAwaitingPullRequests = Effect.fn(
+    "Orchestrator.captainThreadsAwaitingPullRequests",
+  )(function* (captain: OrchestrationV2AppThread) {
+    if (captain.captain == null) return [];
+    const { subagents } = yield* projectionStore.getThreadRecords(captain.id, ["subagents"], {
+      omitSettledSubagents: true,
+    });
+    const childIds = new Set(
+      subagents.flatMap((task) =>
+        task.origin === "app_owned" && isOrchestrationV2WorkActive(task.status)
+          ? (task.childThreadId ?? [])
+          : [],
+      ),
+    );
+    return yield* Effect.filter([...childIds], (childId) =>
+      projectionStore
+        .getThreadRecords(childId, ["runs", "subagents"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          omitSettledSubagents: true,
+        })
+        .pipe(
+          Effect.map(
+            ({ thread, runs, subagents }) =>
+              runs.length === 0 &&
+              !hasRunningDelegatedTasks(subagents) &&
+              awaitsPullRequest(thread.pullRequests),
+          ),
+        ),
+    );
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -6094,12 +6126,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
+    const watcher =
+      command.type === "thread.pull-request.watch" && command.watching
+        ? ((yield* captainRunning(thread)) ?? thread)
+        : null;
     if (
-      command.type === "thread.pull-request.watch" &&
-      command.watching &&
-      (thread.settledOverride === "settled" ||
-        thread.settledAt !== null ||
-        thread.archivedAt !== null)
+      watcher !== null &&
+      [watcher, thread].some(
+        ({ settledOverride, settledAt, archivedAt }) =>
+          settledOverride === "settled" || settledAt !== null || archivedAt !== null,
+      )
     ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -6252,7 +6288,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
-    if (archive && hasRunningDelegatedTasks(archive.subagents)) {
+    // Archiving a captain ends the watches of its threads, so waiting on one does not hold it.
+    const awaiting = archive
+      ? yield* captainThreadsAwaitingPullRequests(thread).pipe(mapDispatchError(command))
+      : [];
+    if (
+      archive &&
+      hasRunningDelegatedTasks(
+        archive.subagents.filter(
+          (task) => task.childThreadId === null || !awaiting.includes(task.childThreadId),
+        ),
+      )
+    ) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -13420,6 +13467,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { ...last, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
     });
+  });
+
+  /** A captain that goes away stops waiting for the threads that only wait for a pull request. */
+  const dropAwaitedPullRequests = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly threadId: ThreadId }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const captain = yield* findThread(command.threadId);
+    if (captain?.captain == null) return undefined;
+    const awaiting = yield* captainThreadsAwaitingPullRequests(captain).pipe(
+      mapDispatchError(command),
+    );
+    return yield* dropCaptainTasks(command, captain.id, awaiting, events);
   });
 
   /** The captain that runs a thread, directly or through one of its threads. */
@@ -21090,6 +21150,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           "auto-settle",
         );
+        runFieldUpdates = yield* dropAwaitedPullRequests(command, events);
         break;
       }
       case "thread.delete": {
@@ -21181,6 +21242,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const abandoned = new Map<ThreadId, ReadonlyArray<OrchestrationEffectRequestV2["type"]>>();
         const own = yield* dispatchThreadMutation(command, events, effects);
         if (own !== undefined) abandoned.set(command.threadId, own.effectTypes);
+        if (command.type === "thread.archive") {
+          runFieldUpdates = yield* dropAwaitedPullRequests(command, events);
+        }
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
         for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
@@ -21249,7 +21313,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.captain.assign":
         runFieldUpdates = yield* dispatchThreadCaptainAssign(command, cascadeIds, events);
         break;
-      case "thread.settle":
+      case "thread.settle": {
+        yield* dispatchThreadMutation(command, events, effects);
+        runFieldUpdates = yield* dropAwaitedPullRequests(command, events);
+        break;
+      }
       case "thread.unsettle":
       case "thread.snooze":
       case "thread.unsnooze":
@@ -22270,6 +22338,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : undefined;
   });
 
+  /**
+   * The threads of an archived or settled captain are out of sight, so their pull requests must not
+   * start them again. Each one ends its watches under its own lock, once the captain's has gone.
+   */
+  const endCaptainThreadWatches = Effect.fn("Orchestrator.endCaptainThreadWatches")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId"> & { readonly threadId: ThreadId },
+  ) {
+    if ((yield* findThread(command.threadId))?.captain == null) return;
+    for (const threadId of yield* liveFamilyIds(command.threadId)) {
+      const thread = yield* findThread(threadId);
+      for (const link of thread?.pullRequests ?? []) {
+        if (link.watch === undefined) continue;
+        yield* threadDispatch.withLock(
+          threadId,
+          dispatchWithReceiptEffect({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(
+              `${command.commandId}:unwatch:${threadId}:${threadPullRequestKeyOf(link)}`,
+            ),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: false,
+          }),
+        );
+      }
+    }
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -22331,7 +22429,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
     }
     if (command.type === "thread.archive" || command.type === "thread.unarchive") {
-      return yield* threadDispatch.withLock(command.threadId, dispatchCascade(command));
+      const result = yield* threadDispatch.withLock(command.threadId, dispatchCascade(command));
+      if (command.type === "thread.archive") yield* endCaptainThreadWatches(command);
+      return result;
+    }
+    if (command.type === "thread.settle" || command.type === "thread.auto-settle") {
+      const result = yield* dispatch;
+      yield* endCaptainThreadWatches(command);
+      return result;
     }
     const dispatchWithFamily = withFamilyLocks(commandThreadId(command), (familyIds) =>
       dispatchWithReceiptEffect(command, familyIds),
@@ -23379,74 +23484,83 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }),
     closeThreadIfUnchanged: Effect.fn("OrchestratorV2.closeThreadIfUnchanged")(function (input) {
-      return threadDispatch.withLock(
-        input.threadId,
-        Effect.gen(function* () {
-          const latestSequence = yield* eventSink
-            .latestSequence({ threadId: input.threadId })
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            );
-          const unsettled = yield* eventSink
-            .stream({
-              threadId: input.threadId,
-              afterSequence: input.requestedSequence,
-              throughSequence: latestSequence,
-              eventType: "thread.unsettled",
-            })
-            .pipe(
-              Stream.filter(
-                (stored) =>
-                  stored.event.type === "thread.unsettled" &&
-                  stored.event.payload.settledOverride === "active",
-              ),
-              Stream.runHead,
-              Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
-            );
-          if (Option.isSome(unsettled)) return "superseded" as const;
-          const thread = yield* projectionStore
-            .getThread(input.threadId)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-              ),
-            );
-          if (
-            threadPullRequestsOf(thread).some(
-              (link) =>
-                link.watch !== undefined &&
-                !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), input.requestedAt),
-            )
-          ) {
-            return "superseded" as const;
-          }
-          if (input.action === "settle") {
-            yield* dispatchWithReceiptEffect({
-              type: "thread.settle",
+      return threadDispatch
+        .withLock(
+          input.threadId,
+          Effect.gen(function* () {
+            const latestSequence = yield* eventSink
+              .latestSequence({ threadId: input.threadId })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+                ),
+              );
+            const unsettled = yield* eventSink
+              .stream({
+                threadId: input.threadId,
+                afterSequence: input.requestedSequence,
+                throughSequence: latestSequence,
+                eventType: "thread.unsettled",
+              })
+              .pipe(
+                Stream.filter(
+                  (stored) =>
+                    stored.event.type === "thread.unsettled" &&
+                    stored.event.payload.settledOverride === "active",
+                ),
+                Stream.runHead,
+                Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
+              );
+            if (Option.isSome(unsettled)) return "superseded" as const;
+            const thread = yield* projectionStore
+              .getThread(input.threadId)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+                ),
+              );
+            if (
+              threadPullRequestsOf(thread).some(
+                (link) =>
+                  link.watch !== undefined &&
+                  !DateTime.isLessThan(
+                    DateTime.makeUnsafe(link.watch.startedAt),
+                    input.requestedAt,
+                  ),
+              )
+            ) {
+              return "superseded" as const;
+            }
+            if (input.action === "settle") {
+              yield* dispatchWithReceiptEffect({
+                type: "thread.settle",
+                commandId: input.commandId,
+                threadId: input.threadId,
+                expectedLatestRunId: input.expectedLatestRunId,
+              });
+              return "applied" as const;
+            }
+            if (thread.archivedAt !== null) return "superseded" as const;
+            if (yield* selfArchiveIsHeld(input.threadId, input.expectedLatestRunId)) {
+              return yield* new OrchestratorDispatchError({
+                commandId: input.commandId,
+                commandType: "thread.archive",
+                cause: "The thread still has work to finish before archival.",
+              });
+            }
+            yield* dispatchCascade({
+              type: "thread.archive",
               commandId: input.commandId,
               threadId: input.threadId,
-              expectedLatestRunId: input.expectedLatestRunId,
             });
             return "applied" as const;
-          }
-          if (thread.archivedAt !== null) return "superseded" as const;
-          if (yield* selfArchiveIsHeld(input.threadId, input.expectedLatestRunId)) {
-            return yield* new OrchestratorDispatchError({
-              commandId: input.commandId,
-              commandType: "thread.archive",
-              cause: "The thread still has work to finish before archival.",
-            });
-          }
-          yield* dispatchCascade({
-            type: "thread.archive",
-            commandId: input.commandId,
-            threadId: input.threadId,
-          });
-          return "applied" as const;
-        }),
-      );
+          }),
+        )
+        .pipe(
+          Effect.tap((outcome) =>
+            outcome === "applied" ? endCaptainThreadWatches(input) : Effect.void,
+          ),
+        );
     }),
     searchThreadStream: (input) =>
       projectionStore

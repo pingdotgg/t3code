@@ -2233,6 +2233,7 @@ export const layer: Layer.Layer<
         projection.thread.captain == null
           ? null
           : yield* readCompactedAt(projectionStore, threadId, providerThread.id);
+      const briefedAt = yield* DateTime.now;
       const briefFor = (target: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">) =>
         slashCommand
           ? ""
@@ -2257,6 +2258,7 @@ export const layer: Layer.Layer<
                     ];
               }),
               compactedAt,
+              briefedAt,
             );
       const brief = briefFor(providerThread);
       const userText = brief === "" ? notedText : `${notedText}\n\n${brief}`;

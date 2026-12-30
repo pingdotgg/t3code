@@ -76,15 +76,15 @@ export function TreeRow(props: TreeRowProps) {
     </View>
   );
 
-  if (!stop) {
-    return onPress && menuActions.length > 0 ? (
+  const row =
+    onPress && menuActions.length > 0 ? (
       <TreeRowMenu title={props.title} actions={menuActions}>
         {mainRow}
       </TreeRowMenu>
     ) : (
       mainRow
     );
-  }
+  if (!stop) return row;
 
   const endOffset = TREE_PAD_X + (onPress ? TREE_DISCLOSURE_SIZE : 0);
   // Before the first layout pass, estimate from footnote (19) + gap (2) + caption1 (17);
@@ -97,7 +97,7 @@ export function TreeRow(props: TreeRowProps) {
 
   return (
     <View className="relative">
-      {mainRow}
+      {row}
       <View
         pointerEvents="box-none"
         className="absolute justify-center"

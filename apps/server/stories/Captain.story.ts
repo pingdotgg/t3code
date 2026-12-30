@@ -675,6 +675,42 @@ describe("Spec: Captains", () => {
       );
     });
 
+    for (const [name, leave] of [
+      ["archived", Thread.archive],
+      ["settled", Thread.settle],
+    ] as const) {
+      it.effect(
+        `the threads of a captain that is ${name} stop watching their pull requests`,
+        () => {
+          const worker = Thread.ref("captain-worker");
+          return story(
+            ...startCaptain,
+            Story.when(Thread.send(captain, "fix the login crash")),
+            Story.turnStarts(captain),
+            Story.when(Thread.delegate(captain, "fix it and open a PR", { as: worker })),
+            Story.turnStarts(worker),
+            Story.emit(sent("started", "On it.")),
+            Story.emit(Provider.turnCompleted(captain)),
+            Story.when(Thread.watchPr(worker, 7)),
+            Story.emit(Provider.assistantMessage(worker, "Opened #7, waiting on its checks.")),
+            Story.emit(Provider.turnCompleted(worker)),
+            Story.advance("10 seconds"),
+            Story.when(leave(captain)),
+            Story.call(Provider.unloadThread, { threadId: captain }),
+            Story.succeed(Provider.unloadThread),
+            Story.advance("10 seconds"),
+            Story.projection(worker, ({ thread }) =>
+              assert.isUndefined(thread.pullRequests?.[0]?.watch),
+            ),
+            // Nothing wakes the captain about the watch that ended.
+            Story.runs(captain, ["completed", "completed"]),
+            Story.when(Thread.watchPr(worker, 7)),
+            Story.rejected("OrchestratorDispatchError", /settled or archived/),
+          );
+        },
+      );
+    }
+
     it.effect("a captain hears what the user wrote straight to its thread", () =>
       story(
         ...startCaptain,

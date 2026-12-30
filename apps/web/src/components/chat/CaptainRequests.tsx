@@ -21,6 +21,7 @@ import {
   questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
+  displacedCustomAnswer,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -28,7 +29,11 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { use, useState, type FormEvent, type ReactNode } from "react";
 
-import { derivePendingUserInputProgress } from "~/pendingUserInput";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import {
+  carryDisplacedCustomAnswerIntoPrompt,
+  derivePendingUserInputProgress,
+} from "~/pendingUserInput";
 import {
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -156,10 +161,25 @@ function QuestionBody({
         onToggleOption={(questionId, optionValue) => {
           const question = pending.questions.find((entry) => entry.id === questionId);
           if (question === undefined) return false;
-          update(
-            questionId,
-            togglePendingUserInputOptionSelection(question, answers[questionId], optionValue),
+          const answer = togglePendingUserInputOptionSelection(
+            question,
+            answers[questionId],
+            optionValue,
           );
+          const displaced = displacedCustomAnswer(answers[questionId], answer);
+          update(questionId, answer);
+          if (displaced !== "") {
+            // The user's own words wait in the thread's composer, as in the thread itself.
+            const target = scopeThreadRef(environmentId, threadId);
+            const store = useComposerDraftStore.getState();
+            store.setPrompt(
+              target,
+              carryDisplacedCustomAnswerIntoPrompt(
+                store.getComposerDraft(target)?.prompt ?? "",
+                displaced,
+              ),
+            );
+          }
           return true;
         }}
         onAdvance={advance}

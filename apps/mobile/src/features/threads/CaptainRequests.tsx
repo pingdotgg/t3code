@@ -30,7 +30,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { ChildApproval } from "./ChildThreadApprovals";
 import { LinkRequestCard } from "./LinkRequestCard";
-import { PendingUserInputBody } from "./PendingUserInputCard";
+import { PendingUserInputBody, QuestionText } from "./PendingUserInputCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -111,9 +111,14 @@ function RequestBody(props: {
         />
       ) : (
         <View className="rounded-[20px] border border-border bg-card-alt p-4">
-          <Text className="font-sans text-sm leading-5 text-foreground">
-            {captainRequestText(request, m)}
-          </Text>
+          <QuestionText
+            markdown={captainRequestText(request, m)}
+            environmentId={environmentId}
+            threadId={threadId}
+            workspaceRoot={request.thread.worktreePath}
+            setDirection={undefined}
+            preserveSoftBreaks
+          />
         </View>
       )}
     </ScrollView>

@@ -1,6 +1,7 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -116,11 +117,21 @@ const make = Effect.gen(function* () {
       if (moves.at(-1)?.id !== event.payload.id) return;
       const captain = yield* projections.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["preparing", "starting", "running", "waiting"],
+        includeLatestExecutedRun: true,
       });
       if (captain.thread.captain == null || captain.thread.archivedAt !== null) return;
       if (captain.thread.deletedAt !== null) return;
+      const active = captain.runs.some((run) => run.completedAt === null);
+      // Stop pressed since the move holds; the captain's next message brings the news.
+      const stopped = captain.runs.some(
+        (run) =>
+          run.status === "interrupted" &&
+          run.completedAt !== null &&
+          DateTime.isGreaterThanOrEqualTo(run.completedAt, event.occurredAt),
+      );
+      if (stopped && !active) return;
       // A thread that left matters now only to a captain that may be about to use it.
-      if (captain.runs.length === 0 && !moves.some(({ captainThread }) => captainThread.taken)) {
+      if (!active && !moves.some(({ captainThread }) => captainThread.taken)) {
         return;
       }
       yield* engine.dispatch(
