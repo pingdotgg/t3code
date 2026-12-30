@@ -487,6 +487,8 @@ export interface ChatComposerHandle {
   isVoiceInputActive: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
+  /** Marks the collapsed composer's Stop pending after another control interrupted the turn. */
+  showStopPending: () => void;
   isCaretAtStart: () => boolean;
   compactContext: () => void;
   readSnapshot: () => {
@@ -4845,6 +4847,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         stop?.requestStop();
         return stop !== null;
       },
+      showStopPending: () => collapsedStopRef.current?.showPending(),
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;

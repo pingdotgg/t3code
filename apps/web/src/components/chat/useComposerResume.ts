@@ -29,6 +29,8 @@ interface ComposerResumeInput {
   readonly hasHeldQueuedRuns: boolean;
   readonly canResume: boolean;
   readonly canContinue?: boolean;
+  /** The composer then holds the edited message's model, which must not steer the resumed run. */
+  readonly isEditingQueuedRun?: boolean;
   readonly isSendBusy: boolean;
   readonly isRevertingCheckpoint: boolean;
   readonly threadDetailLoading: boolean;
@@ -63,6 +65,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     hasHeldQueuedRuns,
     canResume,
     canContinue = false,
+    isEditingQueuedRun = false,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -112,7 +115,9 @@ export function useComposerResume(input: ComposerResumeInput) {
       }
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      const modelSelection = isEditingQueuedRun
+        ? undefined
+        : composerRef.current?.getSendContext().selectedModelSelection;
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,

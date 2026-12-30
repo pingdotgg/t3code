@@ -5526,6 +5526,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           bottomInset={bottomContentInset}
           horizontalPadding={horizontalPadding}
         />
+        {props.footer}
       </View>
     );
   }

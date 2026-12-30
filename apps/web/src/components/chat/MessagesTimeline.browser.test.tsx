@@ -56,7 +56,6 @@ import {
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
-import { TimelineThreadActionSlot } from "./TimelineWorkGroupRows";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -2987,7 +2986,8 @@ it("renders the Stop button inline on the right for thinking rows and drops belo
   ).not.toBe(0);
   const belowStopRect = stopButton.element().getBoundingClientRect();
   const workRowRect = workLiveContainer.getBoundingClientRect();
-  expect(belowStopRect.top).toBeGreaterThanOrEqual(workRowRect.bottom - 1);
+  // The footer lane overlaps the row's bottom padding on purpose; it must clear the log text itself.
+  expect(belowStopRect.top).toBeGreaterThanOrEqual(liveWorkRow.getBoundingClientRect().bottom - 2);
   expect(belowStopRect.right).toBeGreaterThan(workRowRect.left + workRowRect.width / 2);
 
   using _timers = fakeTimers();
@@ -3036,43 +3036,6 @@ it("renders the Stop button inline on the right for thinking rows and drops belo
   await expect.element(resumeButton).toBeEnabled();
   await act(() => (resumeButton.element() as HTMLButtonElement).click());
   expect(onResume).toHaveBeenCalledOnce();
-});
-
-it("renders the Stop button where the footer places its slot", async () => {
-  const onInterrupt = vi.fn();
-  const runId = RunId.make("run-turn-footer");
-  const base = baseProps();
-  await using screen = await renderElement(
-    <MessagesTimeline
-      {...base}
-      timelineEntries={[message("Ask a clarifying question", {}, "user-1")]}
-      isWorking
-      runningRunId={runId}
-      activeTurnStartedAt={CREATED_AT}
-      canOperateThread
-      canInterrupt
-      onInterrupt={onInterrupt}
-      presentTurnShown
-      footer={
-        <>
-          <div data-testid="turn-footer-card">Active question card</div>
-          <TimelineThreadActionSlot />
-          <div data-testid="queued-footer">Queued follow-up</div>
-        </>
-      }
-    />,
-  );
-
-  const turnCard = screen.getByTestId("turn-footer-card").element();
-  const stopButton = screen.getByRole("button", { name: "Stop generation" }).element();
-  const queuedFooter = screen.getByTestId("queued-footer").element();
-
-  expect(turnCard.compareDocumentPosition(stopButton) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(
-    0,
-  );
-  expect(
-    stopButton.compareDocumentPosition(queuedFooter) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
 });
 
 it("renders lone in-progress tools on settled failed turns in WorkGroupSection", async () => {

@@ -293,6 +293,8 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   runAction: {
     readonly kind: "stop" | "resume" | "continue";
     readonly disabled: boolean;
+    /** Stop was sent and the run has not ended yet. */
+    readonly pending: boolean;
     readonly onPress: () => void;
   };
 };
@@ -366,7 +368,9 @@ function TimelineRunActionRow(props: Rows["runAction"]) {
   const m = useMessages();
   const isStop = props.kind === "stop";
   const label = isStop
-    ? m(msg("Stop"))
+    ? props.pending
+      ? m(msg("Stopping…"))
+      : m(msg("Stop"))
     : props.kind === "resume"
       ? m(msg("Resume"))
       : m(msg("Continue"));
@@ -384,7 +388,8 @@ function TimelineRunActionRow(props: Rows["runAction"]) {
         tone={isStop ? "danger" : "primary"}
         icon={isStop ? "stop.fill" : "play"}
         label={label}
-        disabled={props.disabled}
+        disabled={props.disabled || props.pending}
+        loading={props.pending}
         onPress={props.onPress}
       />
     </View>
@@ -559,6 +564,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
+  const [stoppingRunId, setStoppingRunId] = useState<RunId | null>(null);
   const stop = async () => {
     const runId = runControls.interruptibleRunId;
     if (runId === null) return;
@@ -576,7 +582,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
       confirmedStopRunIds.current.add(runId);
     }
-    void stopThread(threadRef, runId);
+    setStoppingRunId(runId);
+    // An agent that never answers must not leave Stop disabled for good.
+    setTimeout(() => setStoppingRunId((current) => (current === runId ? null : current)), 10_000);
+    const result = await stopThread(threadRef, runId);
+    if (result._tag === "Failure")
+      setStoppingRunId((current) => (current === runId ? null : current));
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const [resuming, setResuming] = useState(false);
@@ -1355,6 +1366,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       return {
         kind: "stop",
         disabled: !canOperate,
+        pending: stoppingRunId === runControls.interruptibleRunId,
         onPress: stableStop,
       };
     }
@@ -1362,6 +1374,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       return {
         kind: runControls.canResume ? "resume" : "continue",
         disabled: !canOperate || resuming,
+        pending: false,
         onPress: () => void stableResume(),
       };
     }
@@ -1376,6 +1389,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     runControls.interruptibleRunId,
     stableResume,
     stableStop,
+    stoppingRunId,
   ]);
   const composerAccessory = useMemo(
     () => (
@@ -1750,7 +1764,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           mergeBack: () => true,
           lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
           runAction: (left, right) =>
-            left.data.kind === right.data.kind && left.data.disabled === right.data.disabled,
+            left.data.kind === right.data.kind &&
+            left.data.disabled === right.data.disabled &&
+            left.data.pending === right.data.pending,
         },
       }),
   );

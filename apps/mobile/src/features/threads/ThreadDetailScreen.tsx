@@ -1837,18 +1837,30 @@ function ThreadDetailBody(
 
   const showTimelineActions =
     !props.draftMode && !composerSlotHidden && contentPresentationKind === "ready";
-  const timelineActionFooter = !showTimelineActions ? null : props.canStopThread ? (
+  // Stop must stay reachable when the thread's content failed to load.
+  const showUnavailableStop =
+    !props.draftMode && !composerSlotHidden && contentPresentationKind === "unavailable";
+  const stopRequested = runStop !== null;
+  const stopButton = (
     <View className="mt-2 flex-row justify-center pb-1">
       <Button
         size="compact"
         tone="danger"
         icon="stop.fill"
-        label={gt`Stop`}
-        accessibilityLabel={gt`Stop generation`}
-        disabled={!props.canOperateThread}
+        label={stopRequested ? gt`Stopping…` : gt`Stop`}
+        accessibilityLabel={stopRequested ? gt`Stopping…` : gt`Stop generation`}
+        disabled={!props.canOperateThread || stopRequested}
+        loading={stopRequested}
         onPress={props.onStopThread}
       />
     </View>
+  );
+  const timelineActionFooter = showUnavailableStop ? (
+    props.canStopThread ? (
+      stopButton
+    ) : null
+  ) : !showTimelineActions ? null : props.canStopThread ? (
+    stopButton
   ) : (props.canResumeThread || props.canContinueThread) && props.onResumeQueue !== null ? (
     <View className="mt-2 flex-row justify-center pb-1">
       <Button

@@ -1,5 +1,6 @@
 import { Text } from "nitro-ui-renderer";
 
+import { ActivityIndicator } from "./ActivityIndicator.tsx";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -28,6 +29,8 @@ export function Button(props: {
   readonly tone?: ButtonTone;
   readonly icon?: string;
   readonly disabled?: boolean;
+  /** Shows the platform spinner in place of the icon while the action is under way. */
+  readonly loading?: boolean;
   readonly fullWidth?: boolean;
   readonly compact?: boolean;
 }) {
@@ -55,7 +58,11 @@ export function Button(props: {
         ...(disabled ? { opacity: 0.5 } : {}),
       }}
     >
-      {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
+      {props.loading === true ? (
+        <ActivityIndicator layout={{ width: 18, height: 18 }} />
+      ) : props.icon ? (
+        <Icon name={props.icon} size={18} color={foreground} />
+      ) : null}
       <Text
         fontSize={16}
         fontWeight="medium"

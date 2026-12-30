@@ -109,6 +109,8 @@ export type StopPhase = "pending" | "timedOut" | "landed" | null;
 /** Lets the stop shortcut go through the same pending Stop state as a click. */
 export interface ComposerStopHandle {
   requestStop: () => void;
+  /** Shows Stop as pending without interrupting, for a stop another control already sent. */
+  showPending: () => void;
 }
 
 export function useStopPhase(input: {
@@ -155,7 +157,12 @@ export function useStopPhase(input: {
     setStopClicked(clicked);
     onInterrupt?.();
   };
-  useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
+  useImperativeHandle(stopRef, () => ({
+    requestStop: () => requestStop(false),
+    showPending: () => {
+      if (canOperateThread && stopPhase !== "pending") setStopPhase("pending");
+    },
+  }));
   return [stopPhase, setStopPhase, requestStop] as const;
 }
 

@@ -2266,6 +2266,9 @@ export default function ChatView(props: ChatViewProps) {
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
+    // The timeline and the collapsed composer each show Stop; keep both pending together.
+    timelineStopRef.current?.showPending();
+    composerRef.current?.showStopPending();
     const result = await interruptThreadTurn({
       environmentId,
       input: { threadId: activeThread.id },
@@ -3683,6 +3686,7 @@ export default function ChatView(props: ChatViewProps) {
     hasHeldQueuedRuns,
     canResume: canResume && missingWorkspace === null,
     canContinue,
+    isEditingQueuedRun: queuedRunEdit.isEditing,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,

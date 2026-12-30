@@ -529,16 +529,20 @@ export function TimelineStopGenerationButton({
       }}
       aria-label={pending ? gt`Stopping` : gt`Stop generation`}
     >
-      <svg
-        className="size-3"
-        width="12"
-        height="12"
-        viewBox="0 0 12 12"
-        fill="currentColor"
-        aria-hidden="true"
-      >
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-      </svg>
+      {pending ? (
+        <Spinner className="size-3 shrink-0" aria-hidden="true" />
+      ) : (
+        <svg
+          className="size-3"
+          width="12"
+          height="12"
+          viewBox="0 0 12 12"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <rect x="2" y="2" width="8" height="8" rx="1.5" />
+        </svg>
+      )}
       <span>{pending ? gt`Stopping` : gt`Stop`}</span>
     </Button>
   );
