@@ -50,7 +50,6 @@ import {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -573,11 +572,9 @@ export async function startNewChat(input: {
   if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
     void savePreferences({ lastModelSelection: picked });
   }
-  if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {
-    const last = readPreferences().lastThreadProject;
-    if (last?.environmentId !== environmentId || last?.projectId !== project.id) {
-      void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
-    }
+  const last = readPreferences().lastThreadProject;
+  if (last?.environmentId !== environmentId || last?.projectId !== project.id) {
+    void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
   }
   return { failure: null, queued: outcome.queued };
 }

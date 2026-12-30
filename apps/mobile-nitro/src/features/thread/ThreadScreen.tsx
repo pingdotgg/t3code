@@ -115,7 +115,6 @@ import { usePromptSuggestion } from "./usePromptSuggestion.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   readEnvironmentScope,
@@ -587,14 +586,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const project = appAtomRegistry.get(
       environmentProjects.projectAtom({ environmentId, projectId }),
     );
-    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-    if (
-      project === null ||
-      config === null ||
-      isScratchProject(project, config.scratchWorkspaceRoot)
-    ) {
-      return;
-    }
+    if (project === null) return;
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId === environmentId && last.projectId === projectId) return;
     void savePreferences({ lastThreadProject: { environmentId, projectId } });

@@ -2,7 +2,7 @@
 
 ## Start a thread
 
-Choose **New thread** and a project. On web or desktop, Shift-click to use the current project. Mobile reuses the last project unless you turn off **Settings → General → Use last project**.
+Choose **New thread** and a project. On web or desktop, Shift-click to use the current project. Mobile reuses the last project, including **No project**, unless you turn off **Settings → General → Use last project**.
 
 Threads in one checkout share files and a branch. Choose **New worktree** for isolation, or **New thread in this worktree** in the branch toolbar to share one. On web and desktop, Shift-click several models in a new Git thread to give each the same prompt in its own worktree.
 

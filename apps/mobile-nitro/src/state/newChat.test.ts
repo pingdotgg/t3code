@@ -270,6 +270,19 @@ it("starts a new project's first thread in its folder and later ones in a worktr
   saved.config = null;
 });
 
+it("remembers No project as the last project, like any other", async () => {
+  saved.config = { settings: DEFAULT_SERVER_SETTINGS, scratchWorkspaceRoot: "/projects/repo" };
+  saved.preferences = {
+    ...saved.preferences,
+    lastThreadProject: { environmentId: "env", projectId: "repo" },
+  };
+  await send();
+  expect(saved.preferences).toMatchObject({
+    lastThreadProject: { environmentId: "env", projectId: "project" },
+  });
+  saved.config = null;
+});
+
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
   const chip = pullRequestComposerContext(
