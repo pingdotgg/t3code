@@ -16,6 +16,8 @@ describe("textDirection", () => {
       "StrictMode: يعيد الـ render مرتين في التطوير",
       "rtl",
     ],
+    ["a short Arabic request around an English command", "شغّل npm run build", "rtl"],
+    ["an Arabic question that opens with an English term", "API key كيف أضيفه؟", "rtl"],
     ["English quoting one Arabic word", "translate the label مرحبا for the login screen", "ltr"],
     [
       "tied sentences use the whole-text word majority",
