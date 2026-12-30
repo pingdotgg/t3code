@@ -53,6 +53,8 @@ const makeSession = Effect.gen(function* () {
       Layer.mergeAll(
         ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         Layer.succeed(TandemBubbles.TandemBubbles, {
+          warm: Effect.void,
+          promote: () => Effect.void,
           launch: ({ goal }) =>
             Queue.offer(launched, goal).pipe(Effect.as(ThreadId.make(`thread:${goal}`))),
           send: ({ text }) => Queue.offer(sent, text).pipe(Effect.asVoid),

@@ -134,6 +134,8 @@ export const TandemAction = Schema.Union([
     bubbleId: Schema.String,
     why: Schema.optionalKey(Schema.String),
   }),
+  /** Makes the bubble a normal thread the user keeps. One way. */
+  Schema.Struct({ kind: Schema.Literal("promote"), bubbleId: Schema.String }),
   /** Shows or updates the approval bubble, for when it is unsure the user wants the step. */
   Schema.Struct({
     kind: Schema.Literal("approve"),

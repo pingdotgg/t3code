@@ -59,6 +59,7 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -76,6 +77,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
+import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -250,7 +253,9 @@ const orchestrationAdapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by lifecycle tests"),
 } as ProviderAdapter.ProviderAdapter["Service"];
+const PROVIDER_HOME = "/homes/codex";
 const providerInstance = {
+  homePaths: [PROVIDER_HOME],
   instanceId: modelSelection.instanceId,
   driverKind: driver,
   continuationIdentity: {
@@ -5808,6 +5813,96 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
       yield* send("fresh", undefined, true);
       yield* refused("fresh");
     }),
+  );
+});
+
+const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(TandemTaskLedger.layer),
+  Layer.provide(layerThreadLaunchBase),
+  Layer.provide(ManagedProjectFolders.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      ProviderRegistry.layerEmpty,
+      layerTerminalManagerTest,
+      layerCheckpointStoreTest,
+      layerGitWorkflowTest,
+      SqlitePersistence.layerMemory,
+      ServerSettings.layerTest({ defaultModelSelection: modelSelection }),
+      layerTestProviderInstanceRegistry,
+    ),
+  ),
+  Layer.provideMerge(layerProjectDeletionTest),
+);
+
+it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
+  it.effect("a bubble the user kept is no longer the session's to end", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* bubbles.warm;
+      const [spare, ...others] = yield* threads.listBubbleThreadIds();
+      assert.isDefined(spare);
+      assert.lengthOf(others, 0);
+      yield* bubbles.warm;
+      assert.deepEqual(yield* threads.listBubbleThreadIds(), [spare]);
+
+      yield* bubbles.promote(spare);
+      // The board had not heard yet when a pop ended it.
+      yield* bubbles.end(spare, "Its goal left the Tandem board.");
+      const kept = yield* threads.getThreadShell(spare);
+      assert.equal(kept?.kind, "thread");
+      assert.isNull(kept?.archivedAt);
+    }),
+  );
+
+  it.effect("only edits to someone's files make a bubble lasting work, not the agent's own", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* bubbles.warm;
+      const [threadId] = yield* threads.listBubbleThreadIds();
+      assert.isDefined(threadId);
+      const now = yield* DateTime.now;
+      const edits = [
+        `${PROVIDER_HOME}/memory/garden.md`,
+        `${yield* HostProcess.TemporaryDirectory}/draft.txt`,
+        "/code/garden/README.md",
+      ];
+      const heard = yield* bubbles.events.pipe(
+        Stream.take(edits.length + 1),
+        Stream.map(({ kind }) => kind),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* eventSink.write({
+        events: edits.map((fileName, ordinal) => ({
+          id: EventId.make(`bubble-edit-event:${ordinal}`),
+          type: "turn-item.updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`bubble-edit:${ordinal}`),
+            type: "file_change" as const,
+            fileName,
+            threadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed" as const,
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        })),
+      });
+      assert.deepEqual(yield* Fiber.join(heard), ["stepped", "stepped", "stepped", "changed-code"]);
+    }).pipe(Effect.scoped),
   );
 });
 

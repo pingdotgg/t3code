@@ -20,6 +20,7 @@ Actions:
 - steer: the words contradict what a bubble is doing, so it must stop and do something else. \`text\` is its whole goal as it is right now, in one line that stands on its own.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
 - pop: the person dropped a bubble's goal. Dropping something without naming it means what they talked about last. Finished work stays while they may still talk about it. Once they ask for something on another subject, pop it in the same answer that starts the new work. Words you ignore are not a new subject.
+- promote: the person wants to keep a bubble's work or come back to it, or it has become a long task. It turns into a normal thread in their list and carries on.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.
 - listen: the person told Tandem to stop listening (off), to rest until called (sleeping), or that they are back (listening).
 - ignore: the words are not for Tandem.
@@ -36,10 +37,10 @@ The board is the truth about what already runs. Words that already became a bubb
 /** The fallback model has no tools, so it writes its decision as text. */
 export const FALLBACK_INSTRUCTIONS = `${TANDEM_ORCHESTRATOR_RULES}
 
-Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string}}. Actions: {"kind":"start","goal","status"}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"reply","text","subjectChanged"?}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.`;
+Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string}}. Actions: {"kind":"start","goal","status"}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"promote","bubbleId"}, {"kind":"reply","text","subjectChanged"?}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.`;
 
 /** Rules for a bubble's own thread, after the Tandem rules every pill thread gets. */
-export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends a message, deletes, buys or changes access, but unless my message is marked [Finished request], stop before that step and tell me with tandem_speak_reply exactly what is ready. Report your result with tandem_speak_reply when it isn't visible on screen.]`;
+export const TANDEM_BUBBLE_RULES = `[You are one Tandem bubble: this goal is all you do. It was started while I was still talking, so more may arrive: an addition joins your goal, and a correction replaces what you were doing. Prepare anything that sends a message, deletes, buys or changes access, but unless my message is marked [Finished request], stop before that step and tell me with tandem_speak_reply exactly what is ready. Report your result with tandem_speak_reply when it isn't visible on screen. If this turns into a long task or something I will come back to, call tandem_promote to make it a normal thread.]`;
 
 const line = (bubble: TandemBubble) =>
   [

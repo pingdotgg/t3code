@@ -27,6 +27,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadLaunchInput,
   ThreadGroup,
+  ThreadKind,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -124,6 +125,7 @@ export interface ThreadLaunchInput {
   readonly projectCheckStartedAt?: string;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly kind?: ThreadKind;
   readonly reviewPullRequest?: ResolvedTarget;
   readonly generateTitle?: boolean;
   /** The caller chose `title`, so a first message keeps it. */
@@ -1753,6 +1755,7 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               title: input.title,
               ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
+              ...(input.kind === undefined ? {} : { kind: input.kind }),
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,

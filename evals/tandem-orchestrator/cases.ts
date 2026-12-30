@@ -140,6 +140,18 @@ export const CASES: ReadonlyArray<Case> = [
       has(answer, "pop"),
   },
   {
+    id: "work-to-keep-becomes-a-thread",
+    experience: "Work the user wanted to come back to stayed a bubble and left with its subject.",
+    bubbles: [
+      bubble("b1", "Open the staging dashboard in Grafana"),
+      bubble("b2", "Compare vendors for the new label printer", "Comparing"),
+    ],
+    settled: "keep the label printer one as a thread I'll come back to it tomorrow",
+    pass: (answer) =>
+      only(answer, (action) => action.kind === "promote" && action.bubbleId === "b2") &&
+      has(answer, "promote"),
+  },
+  {
     id: "finished-work-leaves-with-its-subject",
     experience: "Finished work stayed on the board until it was cleared by hand.",
     bubbles: [

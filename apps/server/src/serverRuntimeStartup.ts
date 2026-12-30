@@ -164,13 +164,15 @@ const recordStartupHeartbeat = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagement.ThreadManagementService;
 
-  const { threadCount, projectCount } = yield* Effect.all({
+  const { threadCount, bubbleCount, projectCount } = yield* Effect.all({
     projects: projects.snapshot,
     threadCount: threads.countThreads(),
+    bubbles: threads.listBubbleThreadIds(),
   }).pipe(
-    Effect.map(({ projects: projectSnapshot, threadCount }) => ({
+    Effect.map(({ projects: projectSnapshot, threadCount, bubbles }) => ({
       projectCount: projectSnapshot.projects.length,
       threadCount,
+      bubbleCount: bubbles.length,
     })),
     Effect.catch((cause) =>
       Effect.logWarning("failed to gather V2 startup counts for telemetry", {
@@ -178,6 +180,7 @@ const recordStartupHeartbeat = Effect.gen(function* () {
       }).pipe(
         Effect.as({
           threadCount: 0,
+          bubbleCount: 0,
           projectCount: 0,
         }),
       ),
@@ -186,6 +189,7 @@ const recordStartupHeartbeat = Effect.gen(function* () {
 
   yield* analytics.record("server.boot.heartbeat", {
     threadCount,
+    ...(bubbleCount === 0 ? {} : { bubbleCount }),
     projectCount,
     ...(tier === "full" ? yield* fullStartupProperties : {}),
   });

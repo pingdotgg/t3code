@@ -26,6 +26,7 @@ import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isMovedThreadId,
+  isBubbleThread,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -5519,7 +5520,10 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
-      const mode = input.mode ?? "auto";
+      // Words for a bubble are an addition: they join its work and never replace or wait for it.
+      const bubble = isBubbleThread(target.thread);
+      const mode = bubble ? "auto" : (input.mode ?? "auto");
+      const freshContext = input.freshContext === true && !bubble;
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -5556,7 +5560,7 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
+          ...(freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: fromUser ? "user" : "agent",
           creationSource: "mcp",
@@ -5600,8 +5604,8 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
-        ...(input.mode === "queue" &&
-        !input.freshContext &&
+        ...(mode === "queue" &&
+        !freshContext &&
         input.outputSchema === undefined &&
         input.threadId !== parent?.thread.id
           ? {

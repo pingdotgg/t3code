@@ -636,9 +636,21 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/**
+ * A bubble does one piece of the Tandem live session's work. Only the session's board shows it,
+ * until it is promoted to a thread, which cannot be undone.
+ */
+export const ThreadKind = Schema.Literals(["thread", "bubble"]);
+export type ThreadKind = typeof ThreadKind.Type;
+
+export const isBubbleThread = (thread: { readonly kind?: ThreadKind | undefined }): boolean =>
+  thread.kind === "bubble";
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
+  /** Absent on ordinary threads and from older servers; read as "thread". */
+  kind: Schema.optional(ThreadKind),
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
@@ -2901,6 +2913,7 @@ export type OrchestrationV2LatestVisibleMessageSummary =
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
+  kind: OrchestrationV2AppThread.fields.kind,
   projectId: ProjectId,
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
@@ -3014,6 +3027,7 @@ export const latestResultCompletedAt = (
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
+  kind: OrchestrationV2ThreadShell.fields.kind,
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),
   title: Schema.optionalKey(OrchestrationV2ThreadShell.fields.title),
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
@@ -3801,6 +3815,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Only the server sets this, for the Tandem live session's bubbles. */
+    kind: Schema.optional(ThreadKind),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4349,6 +4365,12 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  /** Makes a bubble an ordinary active thread in the Tandem group. No effect on a thread. */
+  Schema.Struct({
+    type: Schema.Literal("thread.promote"),
+    commandId: CommandId,
+    threadId: ThreadId,
+  }),
   // Only after the server verifies the personal bot owner and resolves the destination project.
   Schema.Struct({
     type: Schema.Literal("delegated_task.project.request"),
