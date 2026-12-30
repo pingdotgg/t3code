@@ -575,6 +575,11 @@ function PullRequestCodeTab({
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [appliedRefreshTokens, setAppliedRefreshTokens] = useState({
+    scopeKey,
+    refreshToken,
+    backgroundRefreshToken,
+  });
   const [folds, setFoldsState] = useState(
     () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
   );
@@ -596,6 +601,7 @@ function PullRequestCodeTab({
   ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
+    setAppliedRefreshTokens({ scopeKey, refreshToken, backgroundRefreshToken });
     setLastViewedFoldKey(null);
     setDraft(null);
     setSelectedLines(null);
@@ -616,6 +622,10 @@ function PullRequestCodeTab({
     sliceState.key === scopeKey &&
     (sliceState.revalidatingCurrent || (!headMatches && loadedSlices.length > 0));
   const pendingFirstPageRefresh = headMatches && sliceState.pendingFirstPageRefresh;
+  const pendingTokenRefresh =
+    appliedRefreshTokens.scopeKey === scopeKey &&
+    (appliedRefreshTokens.refreshToken !== refreshToken ||
+      appliedRefreshTokens.backgroundRefreshToken !== backgroundRefreshToken);
   const diffBaseInput = {
     ...reference,
     ...(commit === null ? {} : { commit }),
@@ -643,6 +653,7 @@ function PullRequestCodeTab({
   const canApplyPage =
     data !== null &&
     !pendingFirstPageRefresh &&
+    !pendingTokenRefresh &&
     (settledPage || (cursor === null && loadedSlices.length === 0 && !revalidatingCurrent));
   if (
     canApplyPage &&
@@ -746,10 +757,11 @@ function PullRequestCodeTab({
     refreshFirstDiffPage(headChanged);
     refreshFilesViewed();
     setAppliedPage(null);
+    setAppliedRefreshTokens({ scopeKey, refreshToken, backgroundRefreshToken });
     setSliceState((current) => startPullRequestDiffRevalidation(current, scopeKey, cacheHeadSha));
   }, [backgroundRefreshToken, cacheHeadSha, refreshFilesViewed, refreshToken, scopeKey]);
   const nextRevalidateCursor =
-    sliceState.key === scopeKey && sliceState.headSha === cacheHeadSha
+    !pendingTokenRefresh && sliceState.key === scopeKey && sliceState.headSha === cacheHeadSha
       ? nextPullRequestDiffRevalidationCursor(sliceState)
       : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances sequential diff page revalidation and restarts page one after a reconnect revision mismatch

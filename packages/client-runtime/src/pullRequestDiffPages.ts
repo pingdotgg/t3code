@@ -275,6 +275,7 @@ export function nextPullRequestDiffRevalidationCursor(
 export function advancePullRequestDiffRevalidation(
   state: PullRequestDiffPaginationState,
 ): PullRequestDiffPaginationState {
+  if (state.revalidatingCurrent || state.pendingFirstPageRefresh) return state;
   const nextCursor = nextPullRequestDiffRevalidationCursor(state);
   if (nextCursor === null) {
     return state.revalidatingCursors.length === 0

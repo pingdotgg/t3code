@@ -111,6 +111,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   const diff = usePullRequestDiff(
     route.params,
     sourceControlClients.get((detail.data ?? route.params.initialSummary)?.provider).changeRequest,
+    route.params.guideHeadSha,
   );
   const excerptFiles = useMemo(() => guideDiffFiles(diff.pages), [diff.pages]);
   const wanted = stop ? stopFilePaths(stop) : [];

@@ -1320,4 +1320,21 @@ it("keeps the diff and inline composer mounted when headSha and refreshToken upd
 
   await expect.element(screen.getByText("page2Sha2()", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Typing during push");
+
+  // Force-pushing back to the still-cached sha-1 with a bumped refreshToken must revalidate
+  // page 2 after page 1 settles unchanged instead of dropping revalidatingCursors.
+  await screen.rerender(renderTab("sha-1", 2));
+  await vi.waitFor(() => expect(requests).toHaveLength(5));
+  expect(requests[4]?.cursor).toBeNull();
+  expect(requests[4]?.cacheHeadSha).toBe("sha-1");
+  expect(requests).toHaveLength(5);
+
+  requests[4]!.resolve({ ...page1 });
+  await vi.waitFor(() => expect(requests).toHaveLength(6));
+  expect(requests[5]?.cursor).toBe("2");
+  expect(requests[5]?.cacheHeadSha).toBe("sha-1");
+  requests[5]!.resolve(page2Sha1);
+
+  await expect.element(screen.getByText("page2Sha1()", { exact: true })).toBeVisible();
+  await expect.element(input()).toHaveValue("Typing during push");
 });

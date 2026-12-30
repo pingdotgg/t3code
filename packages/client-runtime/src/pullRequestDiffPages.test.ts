@@ -137,6 +137,14 @@ describe("pullRequestDiffPages", () => {
     expect(state.revalidatingCurrent).toBe(true);
     expect(state.revalidatingCursors).toEqual(["2", "3"]);
     expect(nextPullRequestDiffRevalidationCursor(state)).toBeNull();
+    // Advancing while the current page or a first-page refresh is still in flight preserves queued cursors.
+    expect(advancePullRequestDiffRevalidation(state)).toBe(state);
+    const pendingRefreshState = {
+      ...state,
+      revalidatingCurrent: false,
+      pendingFirstPageRefresh: true,
+    };
+    expect(advancePullRequestDiffRevalidation(pendingRefreshState)).toBe(pendingRefreshState);
 
     state = applyPullRequestDiffPage(state, {
       key: "scope",
