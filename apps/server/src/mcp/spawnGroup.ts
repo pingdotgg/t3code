@@ -234,6 +234,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   // with the same command id so retrying this launch cannot regroup it either.
   const made = parent.group || !canCreate ? undefined : (proposal.group ??= newGroupFor(parent));
   let group = parent.group ?? made;
+  let replay = false;
   if (made !== undefined || once !== undefined) {
     // Not interruptible, so a cancelled launch still records the group that it made.
     const claim = yield* threads
@@ -260,7 +261,10 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         ),
         Effect.uninterruptible,
       );
-    if (claim === "seen") return;
+    if (claim === "seen") {
+      if (!parent.group) return;
+      replay = true;
+    }
     if (claim === "lost") {
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
@@ -271,15 +275,25 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   }
   if (group === undefined) return;
   const used = group;
+  const confirmation =
+    once === undefined ? undefined : CommandId.make(`spawn-group:confirm:${once}:${used.id}`);
+  // The parent claim is final. Only an interrupted confirmation for this same group can retry.
+  if (replay && (!confirmation || !(yield* threads.needsGroupConfirmation(parentId, confirmation))))
+    return;
+  const finish = (answered: boolean) =>
+    confirmation && (replay || !answered)
+      ? threads.recordGroupConfirmation(parentId, confirmation, answered)
+      : Effect.void;
   yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
       Effect.sync(() => {
         if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
       }),
     ),
-    Effect.catchIf(
-      (error) => !isPeerTransportFailure(error),
-      () => Effect.void,
-    ),
+    Effect.matchEffect({
+      onFailure: (error) => finish(!isPeerTransportFailure(error)),
+      onSuccess: () => finish(true),
+    }),
+    Effect.ignore,
   );
 });

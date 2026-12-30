@@ -729,21 +729,36 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(parent), remoteGroup);
       yield* setGroup(parent, null);
       const lost = PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" });
-      const unverified = yield* SpawnGroup.launchLinked(
-        agent(true),
-        threads,
-        parent,
-        EnvironmentId.make("environment:laptop"),
-        (group) =>
-          Effect.sync(() => {
-            sentGroup = group;
-            return { threadId: ThreadId.make("thread:lost-readback") };
-          }),
-        () => Effect.fail(lost),
-        () => Effect.fail(lost),
-      ).pipe(Effect.flip);
-      assert.equal(unverified, lost);
-      assert.deepEqual(yield* groupOf(parent), sentGroup);
+      const running = {
+        threadId: ThreadId.make("thread:lost-readback"),
+        runId: RunId.make("run:lost-readback"),
+      };
+      let offline = true;
+      const retryDisconnected = () =>
+        SpawnGroup.launchLinked(
+          agent(true),
+          threads,
+          parent,
+          EnvironmentId.make("environment:laptop"),
+          () => Effect.succeed(running),
+          (_, group) =>
+            Effect.suspend(() => {
+              if (offline) return Effect.fail(lost);
+              remoteGroup = group;
+              return Effect.void;
+            }),
+          () => (offline ? Effect.fail(lost) : Effect.succeed(remoteGroup)),
+        );
+      assert.deepEqual(yield* retryDisconnected(), running);
+      const waitingGroup = yield* groupOf(parent);
+      assert.isNotNull(waitingGroup);
+      assert.notEqual(waitingGroup?.id, remoteGroup?.id);
+      offline = false;
+      assert.deepEqual(yield* retryDisconnected(), running);
+      assert.deepEqual(remoteGroup, waitingGroup);
+      remoteGroup = undefined;
+      yield* retryDisconnected();
+      assert.isUndefined(remoteGroup);
       yield* setGroup(parent, null);
       const proposed = yield* Deferred.make<ThreadGroup | undefined>();
       const release = yield* Deferred.make<void>();

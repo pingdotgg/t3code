@@ -631,6 +631,15 @@ export interface ThreadManagementServiceShape {
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
   readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  readonly needsGroupConfirmation: (
+    threadId: ThreadId,
+    commandId: CommandId,
+  ) => Effect.Effect<boolean>;
+  readonly recordGroupConfirmation: (
+    threadId: ThreadId,
+    commandId: CommandId,
+    confirmed: boolean,
+  ) => Effect.Effect<void, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -840,6 +849,45 @@ const make = Effect.gen(function* () {
       Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
+
+  const needsGroupConfirmation: ThreadManagementServiceShape["needsGroupConfirmation"] = (
+    threadId,
+    commandId,
+  ) =>
+    receipts.getByCommandId(commandId).pipe(
+      Effect.map(
+        (receipt) =>
+          Option.isSome(receipt) &&
+          receipt.value.threadId === threadId &&
+          receipt.value.commandType === "linked.group.confirm" &&
+          receipt.value.status === "rejected",
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const recordGroupConfirmation = Effect.fn("ThreadManagement.recordGroupConfirmation")(function* (
+    threadId: ThreadId,
+    commandId: CommandId,
+    confirmed: boolean,
+  ) {
+    const receipt = {
+      commandId,
+      threadId,
+      commandType: "linked.group.confirm",
+      acceptedAt: yield* DateTime.now,
+      resultSequence: 0,
+    };
+    // A concurrent disconnect cannot reopen a confirmation another retry already finished.
+    if (confirmed) {
+      yield* receipts.upsert({ ...receipt, status: "accepted", error: null });
+    } else {
+      yield* receipts.insertIfAbsent({
+        ...receipt,
+        status: "rejected",
+        error: "Confirmation unavailable",
+      });
+    }
+  });
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -2986,6 +3034,8 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,
+    needsGroupConfirmation,
+    recordGroupConfirmation,
     waitForThread,
     closeAfterRun,
     closeThread,
