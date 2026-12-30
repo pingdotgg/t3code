@@ -3577,6 +3577,8 @@
   "9bd3a944bac22f40": "Fuchsiová",
   "4650289399883fd1": "Růžová",
   "24ad1d8afab5ea75": "Růžově červená",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Change requesty ve stacku", "mr": "Merge requesty ve stacku", "other": "Pull requesty ve stacku" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Change requesty", "mr": "Merge requesty", "other": "Pull requesty" }], ": ", ["count"]],
   "5887433c45d03e78": "Vlákno zkopírováno",
   "f8dd92a3549f906f": "Vlákno se nepodařilo zkopírovat",
   "86dc00963b0c0848": "Odkaz na PR zkopírován",
