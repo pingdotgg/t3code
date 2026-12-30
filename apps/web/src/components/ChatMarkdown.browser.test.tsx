@@ -2025,6 +2025,43 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   );
 });
 
+describe("ChatMarkdown numbers in right-to-left text", () => {
+  /** The characters of `typed` in the order they are painted, left to right. */
+  function paintedOrder(root: Element, typed: string) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const start = node.data.indexOf(typed);
+      if (start === -1) continue;
+      return Array.from(typed, (char, index) => {
+        const range = document.createRange();
+        range.setStart(node, start + index);
+        range.setEnd(node, start + index + 1);
+        return { char, left: range.getBoundingClientRect().left };
+      })
+        .sort((a, b) => a.left - b.left)
+        .map(({ char }) => char)
+        .join("");
+    }
+    throw new Error(`No text node holds ${typed}`);
+  }
+
+  it.each(["+966 50 123 4567", "966-50-123-4567", "-1", "2026-12-30"])(
+    "keeps %s as typed in a sentence and alone in a table cell",
+    async (typed) => {
+      setup();
+      await using screen = await renderText(
+        `القيمة ${typed} هنا\n\n| الاسم | القيمة |\n| --- | --- |\n| الرقم | ${typed} |`,
+      );
+      const painted = {
+        sentence: paintedOrder(screen.container.querySelector("p")!, typed),
+        cell: paintedOrder(screen.container.querySelector("td:last-child")!, typed),
+      };
+      expect(painted).toEqual({ sentence: typed, cell: typed });
+    },
+  );
+});
+
 describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
   it.each([
     "## Next steps",
