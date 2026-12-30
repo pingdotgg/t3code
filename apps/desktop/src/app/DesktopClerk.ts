@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
@@ -465,6 +466,6 @@ export const make = Effect.gen(function* () {
       }
     }),
   });
-});
+}).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true));
 
 export const layer = Layer.effect(DesktopClerk, make);

@@ -203,6 +203,83 @@ describe("DesktopClerk", () => {
     },
   );
 
+  it("migrates a large packaged custom-home profile without yielding under the default async scheduler", () => {
+    const appDataDirectory = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "t3-clerk-large-migrate-"),
+    );
+    try {
+      const homeDirectory = NodePath.join(appDataDirectory, "home");
+      const customBaseDir = NodePath.join(appDataDirectory, "custom-home");
+      const customStateDir = NodePath.join(customBaseDir, "userdata");
+      const defaultProfile = NodePath.join(appDataDirectory, "t3code-v2");
+      const partitionDir = NodePath.join(defaultProfile, "Partitions", "persist_preview");
+      NodeFS.mkdirSync(customStateDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(customStateDir, "desktop-settings.json"), "{}");
+      NodeFS.mkdirSync(partitionDir, { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(partitionDir, "Cache"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(partitionDir, "Cache", "ignored"), "skip");
+      const fileCount = 400;
+      for (let index = 0; index < fileCount; index++) {
+        NodeFS.writeFileSync(NodePath.join(partitionDir, `entry-${index}.dat`), `v-${index}`);
+      }
+
+      const events: string[] = [];
+      storageMock.mockReturnValue(storageAdapter);
+      createClerkBridgeMock.mockImplementation(() => {
+        events.push("createClerkBridge");
+        return { cleanup: vi.fn(), isPrimaryInstance: true };
+      });
+
+      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Asserts the async scheduler used by NodeRuntime.runMain never yields via setImmediate during a large pre-ready profile migration.
+      const fiber = Effect.runFork(
+        Effect.scoped(
+          Layer.build(
+            layerDesktopClerk(
+              false,
+              events,
+              "linux",
+              DesktopPreReadyFileSystem.layer,
+              undefined,
+              undefined,
+              customStateDir,
+              NodePathLayer.layer,
+              {
+                appDataDirectory,
+                homeDirectory,
+                baseDir: customBaseDir,
+                stateDir: customStateDir,
+                configuredT3Home: Option.some(customBaseDir),
+              },
+            ),
+          ),
+        ),
+      );
+
+      // Must finish in the same synchronous turn before the event loop can fire Electron's ready event.
+      const immediateExit = fiber.pollUnsafe();
+      assert.isDefined(immediateExit);
+      assert.isTrue(Exit.isSuccess(immediateExit));
+
+      const setPathEvent = events.find((event) => event.startsWith("setPath:userData:"));
+      assert.isDefined(setPathEvent);
+      const migratedProfile = setPathEvent.slice("setPath:userData:".length);
+      assert.notEqual(migratedProfile, defaultProfile);
+      assert.equal(events.at(-1), "createClerkBridge");
+      assert.equal(
+        NodeFS.readFileSync(
+          NodePath.join(migratedProfile, "Partitions", "persist_preview", "entry-399.dat"),
+          "utf8",
+        ),
+        "v-399",
+      );
+      assert.isFalse(
+        NodeFS.existsSync(NodePath.join(migratedProfile, "Partitions", "persist_preview", "Cache")),
+      );
+    } finally {
+      NodeFS.rmSync(appDataDirectory, { recursive: true, force: true });
+    }
+  });
+
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",
     (entry) => {

@@ -1,11 +1,13 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous sha256 keeps pre-ready userData resolution off the event loop.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous sha256 and recursive profile copy keep pre-ready userData resolution off the event loop.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 
 export const PACKAGED_DEFAULT_PROFILE_NAME = "t3code-v2";
@@ -269,29 +271,24 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
   }
 }
 
-const copyProfileSubtree: (
+const copyProfileSubtreeSync = (
   sourcePath: string,
   targetPath: string,
-) => Effect.Effect<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =
-  Effect.fn("desktop.userData.copyProfileSubtree")(function* (
-    sourcePath: string,
-    targetPath: string,
-  ) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const info = yield* fs.lstat(sourcePath);
-    if (info.type === "File") {
-      yield* fs.copyFile(sourcePath, targetPath);
-      return true;
-    }
-    if (info.type !== "Directory") return false;
-    yield* fs.makeDirectory(targetPath, { recursive: true });
-    for (const name of yield* fs.readDirectory(sourcePath)) {
-      if (MIGRATION_SKIP_NAMES.has(name)) continue;
-      yield* copyProfileSubtree(path.join(sourcePath, name), path.join(targetPath, name));
-    }
+  joinPath: (...segments: ReadonlyArray<string>) => string,
+): boolean => {
+  const info = NodeFS.lstatSync(sourcePath);
+  if (info.isFile()) {
+    NodeFS.copyFileSync(sourcePath, targetPath);
     return true;
-  });
+  }
+  if (!info.isDirectory()) return false;
+  NodeFS.mkdirSync(targetPath, { recursive: true });
+  for (const name of NodeFS.readdirSync(sourcePath)) {
+    if (MIGRATION_SKIP_NAMES.has(name)) continue;
+    copyProfileSubtreeSync(joinPath(sourcePath, name), joinPath(targetPath, name), joinPath);
+  }
+  return true;
+};
 
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
@@ -417,7 +414,19 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
             for (const entry of MIGRATED_PROFILE_ENTRIES) {
               const source = path.join(defaultPath, entry);
               if (!(yield* fs.exists(source))) continue;
-              if (yield* copyProfileSubtree(source, path.join(stagingPath, entry))) {
+              if (
+                yield* Effect.try({
+                  try: () =>
+                    copyProfileSubtreeSync(source, path.join(stagingPath, entry), path.join),
+                  catch: (cause) =>
+                    new DesktopUserDataInitializationError({
+                      operation: "write",
+                      resourcePath: source,
+                      category: "CopyFailed",
+                      cause,
+                    }),
+                })
+              ) {
                 copiedAny = true;
               }
             }
@@ -491,6 +500,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     );
     return destinationPath;
   },
+  (effect) => effect.pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true)),
 );
 
 // Keyed on Electron, not Chromium: Electron patches ship Chromium backports under the same Chrome version.
