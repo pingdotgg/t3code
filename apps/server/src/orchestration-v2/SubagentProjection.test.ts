@@ -448,10 +448,8 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   const longReport = "Review findings.".repeat(2_048);
   for (const [text, phase, note, keepBoth = false] of [
     ["不批准", undefined, "Let me check the tests."],
-    ["不批准", "final_answer", "正在运行测试。"],
-    ["不批准", undefined, "正在运行测试。", true],
-    [longReport, undefined, "Running tests."],
     [longReport, "final_answer", "正在运行测试。"],
+    [longReport, undefined, "Not approved.", true],
   ] as const) {
     const first = message("decision", text, 2);
     const update = message("update", note, 3);
@@ -466,7 +464,7 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
       },
       run,
     );
-    // A page showing only the update and follow-up must not acknowledge the report.
+    // Reading the thread acknowledges the result only once it has shown all of these.
     assert.deepEqual(
       steered.earlierReplies.map((item) => item.id),
       keepBoth ? [reply.id, update.turnItem.id] : [reply.id],

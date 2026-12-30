@@ -1040,7 +1040,8 @@ function pageIncludesTerminalTaskResult(input: {
         item.text !== null &&
         !item.textTruncated,
     );
-  // A page showing only the last reply must not suppress delivery of the earlier answers.
+  // The result holds the replies before each steer, the last reply and the stop reason, so the
+  // page shows it only when it has them all.
   const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(

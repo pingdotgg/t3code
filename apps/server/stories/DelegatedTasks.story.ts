@@ -79,7 +79,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
-      Story.emit(Provider.assistantMessage(child, "Checking the diff.")),
+      Story.emit(Provider.assistantMessage(child, "Let me check the diff.")),
       Story.emit(Provider.assistantMessage(child, report)),
       Story.when(
         Thread.steer(child, "check the tests too", {

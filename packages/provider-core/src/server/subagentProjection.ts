@@ -26,7 +26,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isShortInterimNarration, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import { isShortInterimNarration } from "@t3tools/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -377,32 +377,25 @@ function resultOfRun(
     )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const turnItem = items.findLast((item) => item.type === "assistant_message") ?? null;
-  // A brief unlabelled update must not replace a report. If all we have are
-  // short replies, their length alone cannot distinguish a decision from an update.
+  // Without a phase, nothing tells a short decision from a progress note, so keep every reply
+  // that is not recognizably narration: an extra note costs less than a lost answer.
   const earlierReplies: AssistantItem[] = [];
-  const briefReplies: AssistantItem[] = [];
-  let answer: AssistantItem | undefined;
+  let segment: AssistantItem[] = [];
   for (const item of items) {
     if (item === turnItem) break;
     if (item.type === "user_message") {
-      if (answer) {
-        earlierReplies.push(answer);
-      } else {
-        for (const reply of briefReplies) earlierReplies.push(reply);
-      }
-      answer = undefined;
-      briefReplies.length = 0;
+      const finals = segment.filter((reply) => reply.phase === "final_answer");
+      earlierReplies.push(...(finals.length > 0 ? finals : segment));
+      segment = [];
     } else if (
       item.type === "assistant_message" &&
       item.status === "completed" &&
       !item.streaming &&
-      item.delivery !== "async"
+      item.delivery !== "async" &&
+      item.phase !== "commentary" &&
+      (item.phase === "final_answer" || !isShortInterimNarration(item.text.trim()))
     ) {
-      if (item.phase === "final_answer") answer = item;
-      else if (item.phase === undefined && answer?.phase !== "final_answer") {
-        if (isSubstantiveReply(item)) answer = item;
-        else if (!answer && !isShortInterimNarration(item.text.trim())) briefReplies.push(item);
-      }
+      segment.push(item);
     }
   }
   const messages = projection.messages.filter(
@@ -432,13 +425,11 @@ function resultOfRun(
     failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
       ? (message?.text ?? turnItem.text)
       : undefined;
-  let report = message?.text ?? turnItem?.text;
-  if (earlierReplies.length > 0) {
-    const byId = new Map(messages.map((entry) => [entry.id, entry.text]));
-    report = [...earlierReplies.map((item) => byId.get(item.messageId) ?? item.text), report].join(
-      "\n\n",
-    );
-  }
+  const lastReply = message?.text ?? turnItem?.text;
+  const report =
+    earlierReplies.length > 0
+      ? [...earlierReplies.map((item) => item.text), lastReply].join("\n\n")
+      : lastReply;
   const text =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined
