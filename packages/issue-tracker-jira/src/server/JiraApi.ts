@@ -24,7 +24,7 @@ import type { AdfNode } from "./adf.ts";
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
 const ATLASSIAN_API_ORIGIN = "https://api.atlassian.com";
-const MAX_GATEWAY_ROUTES = 16;
+const MAX_ROUTES = 16;
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
@@ -117,7 +117,9 @@ const ErrorBody = Schema.fromJsonString(
 );
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
 
-const TenantInfo = Schema.Struct({ cloudId: Schema.String });
+const decodeTenantInfo = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ cloudId: Schema.String })),
+);
 
 interface JiraSite {
   readonly origin: string;
@@ -254,8 +256,8 @@ export class JiraApi extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const host = yield* IssueTrackerHost.IssueTrackerHost;
-  /** Gateway base per site and credential that has answered through it. */
-  const gatewayRoutes = new Map<string, string>();
+  /** The base each credential's requests go to. A token works on one route for life. */
+  const routes = new Map<string, string>();
 
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
@@ -285,7 +287,8 @@ export const make = Effect.gen(function* () {
         retryAt: retryAt(response.headers["retry-after"], now),
       });
     }
-    if (response.status === 401) {
+    // The gateway also answers 401 to a good token that lacks the scope an endpoint needs.
+    if (response.status === 401 && !/scope does not match/iu.test(said ?? "")) {
       return yield* fail(operation, "unauthenticated", "Jira rejected the email or API token.");
     }
     if (response.status === 404) {
@@ -301,11 +304,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  /**
-   * Scoped API tokens are refused on the site origin and only work through
-   * api.atlassian.com/ex/jira/<cloudId>. The site's tenant info is public, so no credential goes
-   * with the lookup. None when the site names no usable tenant.
-   */
+  const unreachable = (operation: string) => (cause: unknown) =>
+    fail(operation, "failed", "Jira could not be reached.", { cause });
+
+  /** None when the site names no usable tenant. The lookup is public, so no credential goes along. */
   const gatewayBase = Effect.fn("JiraApi.gatewayBase")(function* (
     operation: string,
     origin: string,
@@ -314,28 +316,51 @@ export const make = Effect.gen(function* () {
       .execute(
         HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
       )
-      .pipe(
-        Effect.mapError((cause) =>
-          fail(operation, "failed", "Jira could not be reached.", { cause }),
-        ),
-      );
+      .pipe(Effect.mapError(unreachable(operation)));
     // An outage says nothing about the token, so it must not read as a rejected one.
     if (response.status === 429 || response.status >= 500) {
       return yield* refusal(operation, response);
     }
     if (response.status < 200 || response.status >= 300) return Option.none<string>();
-    // A body that fails mid-read is a failed lookup, not a site that names no tenant.
-    const text = yield* response.text.pipe(
-      Effect.mapError((cause) =>
-        fail(operation, "failed", "Jira could not be reached.", { cause }),
-      ),
+    const text = yield* response.text.pipe(Effect.mapError(unreachable(operation)));
+    return decodeTenantInfo(text).pipe(
+      Option.filter(({ cloudId }) => /^[a-z0-9-]+$/i.test(cloudId)),
+      Option.map(({ cloudId }) => `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`),
     );
-    const tenant = Schema.decodeUnknownOption(Schema.fromJsonString(TenantInfo))(text);
-    return tenant.pipe(
-      Option.map(({ cloudId }) => cloudId.trim()),
-      Option.filter((cloudId) => /^[a-z0-9-]+$/i.test(cloudId)),
-      Option.map((cloudId) => `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`),
-    );
+  });
+
+  /**
+   * Classic API tokens work on the site, scoped ones only through Atlassian's gateway. The site
+   * answers some reads for a scoped token as it would an anonymous visitor, with 200 and an empty
+   * list, so only `myself`, which it never answers anonymously, tells the two apart.
+   */
+  const routeOf = Effect.fn("JiraApi.routeOf")(function* (operation: string, site: JiraSite) {
+    const key = `${site.origin}\n${site.email}\n${site.token}`;
+    const known = routes.get(key);
+    if (known !== undefined) return known;
+    const whoami = (base: string) =>
+      httpClient
+        .execute(
+          HttpClientRequest.get(`${base}/rest/api/3/myself`).pipe(
+            HttpClientRequest.acceptJson,
+            HttpClientRequest.basicAuth(site.email, site.token),
+          ),
+        )
+        .pipe(Effect.mapError(unreachable(operation)));
+    let base = site.origin;
+    let answer = yield* whoami(base);
+    if (answer.status === 401) {
+      const gateway = yield* gatewayBase(operation, site.origin);
+      if (Option.isSome(gateway)) {
+        base = gateway.value;
+        answer = yield* whoami(base);
+      }
+    }
+    // The route is still unknown, so nothing is sent and the next request asks again.
+    if (answer.status !== 200) return yield* refusal(operation, answer);
+    if (routes.size >= MAX_ROUTES) routes.clear();
+    routes.set(key, base);
+    return base;
   });
 
   const send = Effect.fn("JiraApi.send")(function* <S extends Schema.Top>(
@@ -354,59 +379,21 @@ export const make = Effect.gen(function* () {
       request.credential === undefined
         ? yield* storedSite(operation)
         : yield* toSite(operation, request.credential);
-    const unreachable = (cause: unknown) =>
-      fail(operation, "failed", "Jira could not be reached.", { cause });
-    const executeRequest = (baseUrl: string) => {
-      const base = HttpClientRequest.make(request.method)(`${baseUrl}${request.path}`, {
+    // The deadline covers the body too: a site can send its headers and then stall.
+    return yield* Effect.gen(function* () {
+      const route = yield* routeOf(operation, site);
+      const base = HttpClientRequest.make(request.method)(`${route}${request.path}`, {
         urlParams: Object.entries(request.query ?? {}).flatMap(([key, value]) =>
           value === undefined ? [] : [[key, String(value)] as const],
         ),
       }).pipe(HttpClientRequest.acceptJson, HttpClientRequest.basicAuth(site.email, site.token));
-      return httpClient
+      const response = yield* httpClient
         .execute(
           request.body === undefined
             ? base
             : base.pipe(HttpClientRequest.bodyJsonUnsafe(request.body)),
         )
-        .pipe(Effect.mapError(unreachable));
-    };
-    // The deadline covers the body too: a site can send its headers and then stall.
-    return yield* Effect.gen(function* () {
-      const routeKey = `${site.origin}\n${site.email}\n${site.token}`;
-      let base = gatewayRoutes.get(routeKey);
-      if (base === undefined) {
-        // The site answers some reads for a scoped token as it would an anonymous visitor, so
-        // only `myself`, which it never answers anonymously, says which route the token needs.
-        const whoami = (baseUrl: string) =>
-          httpClient
-            .execute(
-              HttpClientRequest.get(`${baseUrl}/rest/api/3/myself`).pipe(
-                HttpClientRequest.acceptJson,
-                HttpClientRequest.basicAuth(site.email, site.token),
-              ),
-            )
-            .pipe(Effect.mapError(unreachable));
-        base = site.origin;
-        const onSite = yield* whoami(site.origin);
-        if (onSite.status === 401) {
-          const gateway = yield* gatewayBase(operation, site.origin);
-          // With no route that takes the token, the site could still answer with an empty list.
-          if (Option.isNone(gateway)) return yield* refusal(operation, onSite);
-          const onGateway = yield* whoami(gateway.value);
-          // 403 is a known token without the scope for `myself`; its other scopes may still do.
-          if (onGateway.status !== 200 && onGateway.status !== 403) {
-            return yield* refusal(operation, onGateway);
-          }
-          base = gateway.value;
-        } else if (onSite.status !== 200) {
-          // The route is still unknown, so nothing is sent and the next request asks again.
-          return yield* refusal(operation, onSite);
-        }
-        if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
-        gatewayRoutes.set(routeKey, base);
-      }
-      const response = yield* executeRequest(base);
-      if (response.status === 401) gatewayRoutes.delete(routeKey);
+        .pipe(Effect.mapError(unreachable(operation)));
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
@@ -420,7 +407,9 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.scoped,
       Effect.timeout(REQUEST_TIMEOUT),
-      Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
+      Effect.mapError((error) =>
+        Cause.isTimeoutError(error) ? unreachable(operation)(error) : error,
+      ),
     );
   });
 
