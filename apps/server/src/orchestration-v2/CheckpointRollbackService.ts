@@ -124,6 +124,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly progress?: RewindProgress | undefined;
     readonly interrupted?: boolean | undefined;
     readonly setProgress?: (progress: RewindProgress) => Effect.Effect<void, EffectOutboxError>;
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -265,6 +266,7 @@ export const layer: Layer.Layer<
       readonly requestId?: CommandId;
       readonly progress?: RewindProgress | undefined;
       readonly setProgress?: (progress: RewindProgress) => Effect.Effect<void, EffectOutboxError>;
+      readonly requestedAt?: DateTime.Utc;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -658,7 +660,12 @@ export const layer: Layer.Layer<
       // A retry in the same process must not restore again what an earlier attempt finished.
       if (restoreFiles && progress !== "files-restored") {
         yield* setProgress("files");
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] });
+        yield* checkpoints.restore({
+          targets: restoreTargets,
+          scopes: [scope, ...ownTargets],
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+          ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+        });
         const stored = yield* setProgress("files-restored").pipe(
           Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 8 }),
           Effect.as(true),

@@ -7773,6 +7773,32 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69022 a workflow step repeats a refused prompt because the failure reads as a passing API error
+  it.effect("tells a safeguard refusal apart from a passing API error", () =>
+    Effect.gen(function* () {
+      const failureOf = (result: string, stopReason: "refusal" | "stop_sequence") =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Continue.");
+          yield* h.claude.emit({
+            ...F.result({ result, isError: true, terminalReason: "api_error" }),
+            stop_reason: stopReason,
+          } as SDKMessage);
+          const terminal = yield* h.awaitTerminal(1);
+          if (terminal.status !== "failed") return assert.fail(`turn ended ${terminal.status}`);
+          const { message: _, ...failure } = terminal.failure;
+          return failure;
+        });
+      const refused = yield* failureOf(
+        "API Error: Opus 5.6's safeguards flagged this message (https://www.anthropic.com/legal/aup).",
+        "refusal",
+      );
+      const passing = yield* failureOf("API Error: Connection error.", "stop_sequence");
+      assert.notDeepEqual(refused, passing);
+      assert.equal(refused.code, "refusal");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
@@ -9251,11 +9277,13 @@ describe("ClaudeAdapter rollback", () => {
   );
 
   it.effect.each([
-    { withOutput: true, expectedHeadAfterInterrupt: undefined },
-    { withOutput: false, expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
-  ])(
-    "interrupted turn after rollback (withOutput=$withOutput) updates resumeSessionAt",
-    ({ withOutput, expectedHeadAfterInterrupt }) =>
+    { progress: "none", expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
+    { progress: "stream_start", expectedHeadAfterInterrupt: undefined },
+    { progress: "assistant", expectedHeadAfterInterrupt: undefined },
+    { progress: "compact_boundary", expectedHeadAfterInterrupt: undefined },
+  ] as const)(
+    "interrupted turn after rollback (progress=$progress) updates resumeSessionAt",
+    ({ progress, expectedHeadAfterInterrupt }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const pinnedHead = "00000000-0000-4000-8000-000000025510";
@@ -9273,8 +9301,43 @@ describe("ClaudeAdapter rollback", () => {
           nativeThreadHasTurns: true,
         });
         assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
-        if (withOutput) {
-          yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
+        if (progress === "stream_start") {
+          yield* h.claude.emitAndWait(
+            F.streamDelta({
+              type: "message_start",
+              message: {
+                id: "stream-after-rollback",
+                usage: { input_tokens: 100, output_tokens: 0 },
+              },
+            }),
+          );
+          yield* h.harness.awaitEventOf(
+            "provider_turn.updated",
+            (event) => event.providerTurn.tokenUsage !== undefined,
+          );
+        } else if (progress === "assistant") {
+          yield* h.claude.emitAll([
+            F.assistantText("Noted. Running sleep."),
+            F.assistantText("Still running."),
+          ]);
+          yield* h.harness.awaitEventOf(
+            "message.updated",
+            (event) => event.message.text === "Still running.",
+          );
+        } else if (progress === "compact_boundary") {
+          yield* h.claude.emitAndWait(
+            F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
+          );
+          yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "compaction" && event.turnItem.status === "completed",
+          );
+        }
+        if (progress !== "none") {
+          const midTurnThread = h.lastProviderThread();
+          assert.isNull(midTurnThread.nativeConversationHeadRef);
+          assert.equal(midTurnThread.status, "active");
         }
         const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
         yield* h.runtime.interruptTurn({
