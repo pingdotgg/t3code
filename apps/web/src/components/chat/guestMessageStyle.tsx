@@ -4,7 +4,7 @@ import { useGT } from "gt-react";
 export function guestBubbleClassName(pending: boolean): string {
   return pending
     ? "border border-dashed border-guest/50 bg-transparent"
-    : "bg-guest-surface [--markdown-surface:var(--guest-surface)]";
+    : "bg-guest-surface [--code-block-backdrop:var(--guest-surface)]";
 }
 
 /** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */

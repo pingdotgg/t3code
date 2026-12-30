@@ -2092,18 +2092,18 @@ code {
 }
 
 /* The default dark surfaces are translucent, so lifelines would show through notes.
-   Mix the same tones into what is behind the diagram; message bubbles set --markdown-surface. */
+   Mix the same tones into what is behind the diagram; bubbles and cards set --code-block-backdrop. */
 html:not([data-theme-id]) .pele {
   @variant dark {
     --pele-surface: color-mix(
       in srgb,
       var(--color-white) 3%,
-      var(--markdown-surface, var(--background))
+      var(--code-block-backdrop, var(--background))
     );
     --pele-surface-alt: color-mix(
       in srgb,
       var(--color-white) 4%,
-      var(--markdown-surface, var(--background))
+      var(--code-block-backdrop, var(--background))
     );
   }
 }
@@ -2961,6 +2961,12 @@ html:not([data-theme-id]) .pele {
   flex: none;
   height: 1lh;
   cursor: pointer;
+}
+
+/* Otherwise Shift+Up on a first line with a checkbox selects nothing. Not while the pointer is
+   down, so a drag that ends on a checkbox still selects its line. */
+.composer-tiptap:not(:active) li[data-checked] > label {
+  user-select: none;
 }
 
 .composer-tiptap li[data-checked] > label input[type="checkbox"] {
