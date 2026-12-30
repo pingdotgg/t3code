@@ -35,6 +35,7 @@ import { useReconciledThreadPullRequests } from "../../state/pullRequestObservat
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { useThreadShellOrDetail } from "../../state/threadShellOrDetail.ts";
 import {
   environmentThreadShells,
   projectAtomOrNone,
@@ -143,7 +144,8 @@ export function ThreadPullRequestsScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const thread = useThreadShellOrDetail(threadRef, shell);
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
   const capabilities = useAtomValue(
     environmentServerConfigsAtom,
@@ -152,7 +154,7 @@ export function ThreadPullRequestsScreen() {
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const canEdit = canOperate && capabilities !== undefined;
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const canStartWatch = canWatch && shell !== null && canStartThreadPullRequestWatch(shell);
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
@@ -167,15 +169,14 @@ export function ThreadPullRequestsScreen() {
     reference: { host: string; repository: string; number: number; url: string },
     linked: boolean,
   ) => {
-    if (thread === null) return;
     const mutation = planThreadPullRequestMutation({
       capabilities,
-      threadId: thread.id,
+      threadId: threadRef.threadId,
       reference,
       linked,
     });
     if (mutation === null) return;
-    const { environmentId } = thread;
+    const { environmentId } = threadRef;
     void report(
       linked
         ? mNow(
@@ -270,16 +271,16 @@ export function ThreadPullRequestsScreen() {
     if (id === "copy") copyText(link.url);
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
-    else if (id === "watch" && thread !== null)
+    else if (id === "watch")
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
           appAtomRegistry,
           threadEnvironment.watchPullRequest,
           {
-            environmentId: thread.environmentId,
+            environmentId: threadRef.environmentId,
             input: {
-              threadId: thread.id,
+              threadId: threadRef.threadId,
               host: link.host,
               repository: link.repository,
               number: link.number,
@@ -294,7 +295,7 @@ export function ThreadPullRequestsScreen() {
   const open = (link: ThreadPullRequestLink) => {
     if (thread === null) return;
     navigation.push("PullRequest", {
-      environmentId: thread.environmentId,
+      environmentId: threadRef.environmentId,
       projectId: thread.projectId,
       fromLinkedList: true,
       host: link.host,

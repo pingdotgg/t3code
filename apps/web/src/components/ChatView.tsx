@@ -194,6 +194,7 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { UnlistedThreadContext } from "./chat/unlistedThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
@@ -212,6 +213,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { archivedThreadFailure } from "@t3tools/client-runtime/state/resume-thread";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -2541,6 +2543,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!serverThread) {
       return AsyncResult.success(undefined);
     }
+    if (serverThread.archivedAt !== null) return archivedThreadFailure();
 
     let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
     const metadataUpdate = resolveThreadMetadataUpdateForNextTurn({
@@ -5078,7 +5081,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <UnlistedThreadContext value={serverThreadShell === null ? serverThread : null}>
+        {content}
+      </UnlistedThreadContext>
     </FileMetadataThreadProvider>
   );
 }
