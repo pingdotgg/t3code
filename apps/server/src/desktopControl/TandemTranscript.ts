@@ -146,14 +146,17 @@ export const endOf = (transcript: Transcript, said: string, within: number) => {
 
 /**
  * The last half minute: words that can still change are split off, and so are those another source
- * decides on.
+ * decides on. Words before `since` are left out.
  */
 export const recentWords = (
   transcript: Transcript,
   now: number,
+  since: number,
   elsewhere: (index: number, source: string) => boolean = () => false,
 ) => {
-  const inWindow = transcript.words.filter((word) => word.at > now - WINDOW_MS);
+  const inWindow = transcript.words.filter(
+    (word, index) => word.at > now - WINDOW_MS && transcript.dropped + index >= since,
+  );
   const first = wordCount(transcript) - inWindow.length;
   const others = inWindow.filter((word, index) => elsewhere(first + index, word.source));
   const recent = inWindow.filter((word) => !others.includes(word));

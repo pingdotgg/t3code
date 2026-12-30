@@ -614,7 +614,7 @@ it.effect.each(["call", "fallback"] as const)(
       yield* TestClock.adjust("2 seconds");
       yield* say(3, "what's the weather", 100, 2);
       if (path === "call") yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
-      assert.strictEqual(yield* Queue.take(reads), "send the notes to Brian||what's the weather");
+      assert.strictEqual(yield* Queue.take(reads), "||what's the weather");
       yield* none(launched);
     }).pipe(Effect.scoped),
 );

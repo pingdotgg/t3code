@@ -38,7 +38,7 @@ import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReading from "./TandemReading.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
-import { CALLED_BACK, leftBoard, wantsApproval } from "./TandemRules.ts";
+import { CALLED_BACK, leftBoard, STOPPED, wantsApproval } from "./TandemRules.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
@@ -204,7 +204,6 @@ export const make = Effect.gen(function* () {
     const words = yield* Ref.get(transcript);
     const heard = TandemTranscript.heardOf(words, startedAt);
     const decided = yield* Ref.get(decidedTo);
-    const calledOffTo = (yield* Ref.get(stopped)).words;
     const callId = yield* call.live;
     const count = TandemTranscript.wordCount(words);
     yield* Ref.set(calledOff, false);
@@ -225,8 +224,8 @@ export const make = Effect.gen(function* () {
         ...TandemTranscript.recentWords(
           words,
           now,
+          (yield* Ref.get(stopped)).words,
           (index, source) =>
-            index < calledOffTo ||
             (index < decided && !source.startsWith("typed:")) ||
             (callId !== undefined && source.startsWith(`${callId}:`)),
         ),
@@ -537,6 +536,7 @@ export const make = Effect.gen(function* () {
       const words = TandemTranscript.recentWords(
         yield* Ref.get(transcript),
         yield* Clock.currentTimeMillis,
+        (yield* Ref.get(stopped)).words,
       );
       return Option.some({
         screen: yield* Ref.get(screenLine),
@@ -942,7 +942,7 @@ export const make = Effect.gen(function* () {
         (threadId) => bubbles.interrupt(threadId, "The user stopped Tandem."),
         { concurrency: "unbounded", discard: true },
       );
-      if (working.length > 0) yield* tell("The user stopped every bubble.");
+      yield* tell(STOPPED);
     }).pipe(lock.withPermits(1)),
     board: Effect.map(SubscriptionRef.get(state), ({ board }) => board),
     boards: SubscriptionRef.changes(state).pipe(

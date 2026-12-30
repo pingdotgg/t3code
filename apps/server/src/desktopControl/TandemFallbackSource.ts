@@ -204,7 +204,8 @@ export const make = (
           yield* Queue.offer(wake, undefined);
           if (now) yield* cutOff;
         }),
-        stop: cutOff,
+        // Cleared first, so a question that waits its turn isn't asked after Stop.
+        stop: Queue.clear(wake).pipe(Effect.andThen(cutOff)),
         events: Stream.fromPubSub(events),
       } satisfies DecisionSource;
     },

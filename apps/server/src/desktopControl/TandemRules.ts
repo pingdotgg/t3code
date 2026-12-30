@@ -30,12 +30,12 @@ Actions:
 - keep: nothing changes, because the words so far ask for nothing that the board doesn't show already.
 
 Sending something to someone, deleting, buying and changing who has access can't be undone. A bubble prepares such a step and takes it only with an approval, which only you can give. Judge which of these it is:
-- They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price) and \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and the words that asked for it in \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
-- You are not sure they want it, or they have not said what to do it to or whom it is for: approve alone. That shows them the step and asks. Give it as soon as the talk is heading there, so their yes is instant, and give it again when any of it changes.
+- They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price, in words that stand on their own, so what "it" is and not "it") and \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and the words that asked for it in \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
+- You are not sure they want it, or they have not said what to do it to or whom it is for: approve alone. That shows them the step and asks. Give it as soon as the talk is heading there and you know what and for whom, so their yes is instant, and give it again when any of it changes. While they are still talking, a part they have not said may be the next word, so wait for it instead of asking.
 - They say yes to one that waits for it on the board: approved with via "spoken-yes", and the words that said it in \`words\`.
 Under what changed you may read that a bubble has such a step ready, or wants to take it and has no approval. Judge it by what the person asked for, not by the bubble asking: when its goal is that very step, they already asked for it clearly, so give approve and approved together. Answer keep if they never wanted it.
 
-Not every word is for Tandem. Ignore talk to someone else in the room, a message being dictated to another person, a phone call, thinking aloud, and TV or video, even when it sounds like a command. "Tell her I'll be late" is for Tandem, about someone else.
+Not every word is for Tandem. Ignore talk to someone else in the room, a message being dictated to another person, a phone call, thinking aloud about what they may do later themselves, and TV or video, even when it sounds like a command. "Tell her I'll be late" is for Tandem, about someone else.
 
 The slip is for a new request that is still being said and has no bubble yet: \`action\` is only what they want done and \`target\` is the rest, what to do it to and for whom, each null until they said it. Filling both starts its bubble, so fill them as soon as you know them, in words that stand on their own, with no other action than a pop. When what they want done can't be undone and they plainly asked for it, the slip carries \`clear\` too. Once the board has the bubble, more words about it are add, steer, pop or an approval, and the slip stays out.
 
@@ -111,6 +111,10 @@ export const wantsApproval = (
 /** Their words from before, such as "go to sleep", are still in what the next decision reads. */
 export const CALLED_BACK =
   "The person just turned listening on to talk to Tandem. Anything they said before about sleeping or not listening is over.";
+
+/** The chat still holds what it was asked before. */
+export const STOPPED =
+  "The person pressed Stop: every bubble stopped, and what they asked for before that is called off.";
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

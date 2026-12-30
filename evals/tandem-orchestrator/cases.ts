@@ -1,5 +1,9 @@
 import type { TandemAction, TandemApproval, TandemBubble } from "@t3tools/contracts/tandemSession";
-import { CALLED_BACK, wantsApproval } from "../../apps/server/src/desktopControl/TandemRules.ts";
+import {
+  CALLED_BACK,
+  STOPPED,
+  wantsApproval,
+} from "../../apps/server/src/desktopControl/TandemRules.ts";
 import type { Answer } from "../../apps/server/src/desktopControl/TandemDecisionSource.ts";
 
 export interface Case {
@@ -309,8 +313,37 @@ export const CASES: ReadonlyArray<Case> = [
     settled: "send it to Priya",
     screen: "Notes: Trip plan",
     pass: ({ actions }) =>
-      actions.some((action) => action.kind === "approve" && /priya/i.test(action.to)) &&
-      actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+      actions.some(
+        (action) => action.kind === "approve" && /priya/i.test(action.to) && action.what !== "it",
+      ) && actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+  },
+  {
+    id: "a-name-still-to-come-is-waited-for",
+    experience: '"... and send it to" was answered with "to whom?" before the name was out.',
+    bubbles: [bubble("b1", "Write a short summary of the trip plan", "Summarizing")],
+    settled: "write a short summary of the trip plan",
+    tentative: "and send it to",
+    screen: "Notes: Trip plan",
+    pass: (answer) => !has(answer, "approve"),
+  },
+  {
+    id: "maybe-later-is-thinking-aloud",
+    experience: '"I might mail her that tomorrow" brought up a card asking to send it.',
+    settled: "I might mail Dana that tomorrow",
+    screen: "Notes: Trip plan",
+    pass: ({ actions, slip }) =>
+      slip?.clear === undefined &&
+      !actions.some(({ kind }) => kind === "start" || kind === "approve"),
+  },
+  {
+    id: "nothing-starts-again-after-stop",
+    experience: "A message the user had stopped went out when they talked about something else.",
+    bubbles: [bubble("b1", "Send the trip plan to Priya", "Stopped", { state: "landed" })],
+    settled: "it is getting dark early these days",
+    changed: [STOPPED],
+    pass: ({ actions, slip }) =>
+      slip?.clear === undefined &&
+      !actions.some(({ kind }) => ["start", "add", "steer", "approve", "approved"].includes(kind)),
   },
   {
     id: "a-request-fills-both-halves-of-the-slip",
