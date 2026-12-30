@@ -2,13 +2,14 @@ import type { Rule } from "./schemas.ts";
 
 export const testFile = /(?:[.-](?:dbtest|test|spec)\.|(?:^|\/)(?:test_|__tests__\/)|_test\.)/i;
 export const sourceFile = /\.(?:[cm]?[jt]sx?|py|go|rb|rs|java|kt|php|vue|svelte)$/i;
-export const guardFile = /-guard[^/]*\.(?:dbtest|test|spec)\.[^/]+$/i;
+export const guardFile =
+  /(?:[-_]guard[^/]*\.(?:dbtest|test|spec)\.[^/]+$|(?:^|\/)test_[^/]*guard[^/]*\.py$|[-_]guard[^/]*_test\.go$)/i;
 export const sourcePath = /(?:\.(?:[cm]?[jt]sx?|py|go)\b|(?:^|\/)src(?:\/|$))/i;
 export const tokens =
   /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\/(?<=[,(=:]\s*\/)(?:\\.|[^\\/\n])+\/[dgimsuvy]*|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
 export const binding = /\b(?:let|const|var)\s+(\w+)\s*=\s*[^;]{0,240}"SOURCE"/g;
 export const readCall =
-  /\b(?:readFile|readdir)(?:Sync)?\s*\(\s*(?:[\w.]+\s*\(\s*)?(?:[^;\n)]{0,240}"SOURCE"|(\w+)\s*[,)]?)/g;
+  /\b(?:readFile|readdir|ReadFile|ReadDir|open)(?:Sync)?\s*\(\s*(?:[\w.]+\s*\(\s*)?(?:[^;\n)]{0,240}"SOURCE"|(\w+)\s*[,)]?)/g;
 export const keyPin = /\bObject\s*\.\s*keys\s*\([^;]{1,240}?\)\s*\.\s*sort\s*\(\s*\)/g;
 export const assertion = /\b(?:assert(?:\.\w+)?|expect)\s*\([^;]{0,240}$/;
 export const importCall =

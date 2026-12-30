@@ -163,7 +163,7 @@ export function trace(
   );
   const patterns = [...new Set([...words, ...extra])].map((term) => ({
     term,
-    re: new RegExp("(?<!\\w)" + RegExp.escape(term) + "(?!\\w)", "i"),
+    re: new RegExp("(?<!\\w)" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\w)", "i"),
   }));
   const match = (text: string) => {
     const matchedTerms = patterns

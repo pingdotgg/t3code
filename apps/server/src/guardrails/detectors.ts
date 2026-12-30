@@ -27,7 +27,7 @@ const checks =
 const destructive =
   /\b(?:DROP\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM|dropTable|dropColumn)\b/i;
 const sends =
-  /\b(?:(?:send|deliver|dispatch|post|trigger)\w*(?:[Ee]?[Mm]ail|[Ww]ebhook)\w*|email[A-Z]\w*)\s*\(|(?:\w*(?:[Mm]ailer|[Ww]ebhook|[Ee]mail|[Ee]mails)|sgMail)(?:\s*\([^()]*\))?\s*\.\s*(?:send|post)\s*\(/;
+  /\b(?:(?:send|deliver|dispatch|post|trigger)\w*(?:[Ee]?[Mm]ail|[Ww]ebhook)\w*|email[A-Z]\w*)\s*\(|(?:\w*(?:[Mm]ailer|[Ww]ebhook|[Ee]mail|[Ee]mails)\w*|sgMail)(?:\s*\([^()]*\))?\s*\.\s*(?:send|post)\s*\(/;
 const declaration =
   /^\s*(?:import\b|export\s+(?:type|interface|(?:async\s+)?function)|(?:async\s+)?function|declare\b|type\s+|interface\s+)/;
 const comment = /^\s*(?:\/\/|\/\*|\*|#)/;
@@ -37,7 +37,8 @@ function boundaries(path: string, text: string, config: AuditConfig) {
   if (config.protectedPaths?.some((p) => under(path, p))) reasons.push("Configured protected path");
   if (
     testFile.test(path) ||
-    /\.(?:mdx?|txt)$/i.test(path) ||
+    /\.(?:mdx?|txt|json)$/i.test(path) ||
+    /(?:^|\/)(?:evals|fixtures)\/|\.fixtures\./i.test(path) ||
     !text.trim() ||
     comment.test(text) ||
     /-H\s*["']Authorization:/i.test(text)
@@ -84,7 +85,7 @@ const patterns: ReadonlyArray<
       /truncated|\bpartial(?:Roster)?|rosterPartial|hasNextPage|page(?:s|Limit|Cap)\s*[>=]|maxPages/i.test(
         t,
       ) &&
-      !/\btruncated\s*:/.test(t) &&
+      !/^\s*truncated\s*:|[{,]\s*truncated\s*:/.test(t) &&
       /(?:return|throw|refuse|status|raise|fail).{0,110}(?:503|unavailable|null\b)|ServiceUnavailable/i.test(
         c,
       ),
