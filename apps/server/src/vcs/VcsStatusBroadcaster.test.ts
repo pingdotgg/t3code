@@ -104,6 +104,7 @@ function makeTestWorkflowService(
     preparePullRequestThread: () => unimplemented("preparePullRequestThread"),
     listRefs: () => unimplemented("listRefs"),
     createWorktree: () => unimplemented("createWorktree"),
+    prepareWorktreeCheckout: () => unimplemented("prepareWorktreeCheckout"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     listLocalBranchNames: () => unimplemented("listLocalBranchNames"),
     fetchRemote: () => unimplemented("fetchRemote"),
@@ -117,6 +118,9 @@ function makeTestWorkflowService(
     resolveDefaultBranchName: () => unimplemented("resolveDefaultBranchName"),
     removeWorktree: () => unimplemented("removeWorktree"),
     pruneWorktrees: () => unimplemented("pruneWorktrees"),
+    removeKeepingHead: () => unimplemented("removeKeepingHead"),
+    findSavedWorktreeHead: () => unimplemented("findSavedWorktreeHead"),
+    forgetWorktreeHead: () => unimplemented("forgetWorktreeHead"),
     deleteLocalBranch: () => unimplemented("deleteLocalBranch"),
     createRef: () => unimplemented("createRef"),
     switchRef: () => unimplemented("switchRef"),
@@ -131,6 +135,7 @@ function makeTestGitManager(
   const unimplemented = (method: string) => Effect.die(`unexpected GitManager.${method}`);
   return GitManager.GitManager.of({
     createWorktree: () => unimplemented("createWorktree"),
+    prepareWorktreeCheckout: () => unimplemented("prepareWorktreeCheckout"),
     updateWorktreeSubmodules: () => unimplemented("updateWorktreeSubmodules"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),

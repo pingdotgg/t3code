@@ -63,7 +63,11 @@ export function ThreadHostPressureIcon(props: {
 }) {
   const theme = useTheme();
   return (
-    <Pressable onPress={() => showThreadHostPressureNote(props.note)} layout={{ padding: 2 }}>
+    <Pressable
+      onPress={() => showThreadHostPressureNote(props.note)}
+      accessibilityTitle={props.note.detail}
+      layout={{ padding: 2 }}
+    >
       <Icon
         name="exclamationmark.triangle"
         size={11}

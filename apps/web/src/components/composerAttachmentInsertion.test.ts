@@ -105,6 +105,13 @@ it.each<{
     prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
   },
   {
+    name: "the caret on the empty line below a divider",
+    content: [{ type: "horizontalRule" }, { type: "paragraph" }],
+    select: (editor: Editor) => editor.commands.setTextSelection(2),
+    chip: true,
+    prompt: `---\n${formatInlineContextReference(image)} `,
+  },
+  {
     name: "the caret at the start of bold text",
     content: [
       {

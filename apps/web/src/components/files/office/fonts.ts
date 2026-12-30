@@ -4,6 +4,7 @@ import {
   configureFontCdn,
   loadBundledFontBytes,
   resolveBundledFamilyFace,
+  resolveGlyphFallbackFace,
   resolveLastResortFace,
   resolveMetricCompatFace,
   resolveScriptFallbackFace,
@@ -21,8 +22,10 @@ export function wordFonts(): BundledFontProvider {
   return {
     resolve: (family, bold, italic) => loader(resolveMetricCompatFace(family, bold, italic)),
     resolveFamily: (family, bold, italic) => loader(resolveBundledFamilyFace(family, bold, italic)),
-    resolveScriptFallback: (script, bold, italic) =>
-      loader(resolveScriptFallbackFace(script, bold, italic)),
+    resolveScriptFallback: (script, bold, italic, family) =>
+      loader(resolveScriptFallbackFace(script, bold, italic, family)),
+    resolveGlyphFallback: (family, bold, italic) =>
+      loader(resolveGlyphFallbackFace(family, bold, italic, "word")),
     resolveLastResort: (family, bold, italic) => () =>
       loadFace(resolveLastResortFace(family, bold, italic, "word")),
   };

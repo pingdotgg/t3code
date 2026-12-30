@@ -13,8 +13,6 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitHubChangeRequestTemplate from "./gitHubChangeRequestTemplate.ts";
 
 const TEMPLATE_DIRECTORIES = [
-  ".github/PULL_REQUEST_TEMPLATE",
-  ".github/Pull_Request_Template",
   ".GITHUB/PULL_REQUEST_TEMPLATE",
   "Docs/Pull_Request_Template",
 ] as const;
