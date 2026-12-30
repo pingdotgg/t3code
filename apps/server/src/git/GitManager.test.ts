@@ -5765,9 +5765,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   ? settledHead
                   : localBranch.endsWith("-head")
                     ? localHead
-                    : localBranch === "fork"
-                      ? pullHead?.slice(0, 12)
-                      : pullHead,
+                    : pullHead,
               isCrossRepository: false,
               headRepositoryNameWithOwner: "pingdotgg/codething-mvp",
               headRepositoryOwnerLogin: "pingdotgg",
@@ -5788,12 +5786,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           mode: "worktree",
         });
         const unmountedPath = NodePath.join(yield* makeTempDir("t3code-git-manager-"), "unmounted");
-        if (localBranch === "fork") {
-          yield* runGit(repoDir, ["push", "upstream", "feature/pr-existing:refs/pull/88/head"]);
-          yield* Effect.flip(prepare);
-          expect((yield* runGit(repoDir, ["branch", "--list", "t3code-pr-88-*"])).stdout).toBe("");
-          yield* runGit(repoDir, ["push", "upstream", `+${pullHead}:refs/pull/88/head`]);
-        }
         if (localBranch === "deleted-worktree") {
           const deleted = yield* prepare;
           NodeFS.rmSync(deleted.worktreePath as string, { recursive: true });
