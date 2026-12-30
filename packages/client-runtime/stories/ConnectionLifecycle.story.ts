@@ -1513,7 +1513,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           ),
         ),
         Story.Host.setProbeBehavior(sshHost, { mode: "ok" }),
-        Connection.stepUntil(sshHost, { step: "500 millis", maxSteps: 20, connected: true }),
+        // Exactly the retry delay: more would also run out the new handshake's timeouts.
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 2 }),
         Connection.expectState(sshHost, { phase: "connected", generation: 2 }),
       );
     },

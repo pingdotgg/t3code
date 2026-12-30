@@ -218,47 +218,24 @@ type Replacement = Fiber.Fiber<
 
 interface PendingReplacement {
   readonly fiber: Replacement;
-  readonly progress: EstablishmentProgress;
+  readonly setup: EstablishmentProgress;
+  /** Latest progress, followed by the attempt that adopts the replacement. */
+  readonly progress: SubscriptionRef.SubscriptionRef<
+    Option.Option<ConnectionDriver.ConnectionDriverProgress>
+  >;
 }
 
 class EstablishmentProgress {
   synchronizedRoutes = 0;
   preparingTarget: ConnectionTarget | undefined;
   preparedTarget: ConnectionTarget | undefined;
-  private latest: ConnectionDriver.ConnectionDriverProgress | undefined;
-  private publish:
-    | ((progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>)
-    | undefined;
-  private readonly lock = Semaphore.makeUnsafe(1);
 
-  readonly record = (progress: ConnectionDriver.ConnectionDriverProgress): Effect.Effect<void> =>
-    this.lock.withPermits(1)(
-      Effect.suspend(() => {
-        this.latest = progress;
-        this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
-        this.preparedTarget = progress.stage === "preparing" ? undefined : progress.prepared.target;
-        if (progress.stage === "synchronizing") this.synchronizedRoutes += 1;
-        return this.publish === undefined ? Effect.void : this.publish(progress);
-      }),
-    );
-
-  // Holds the lock while replaying, so a newer update cannot be published first and then overwritten.
-  readonly attach = (
-    publish: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
-    onUnreported: Effect.Effect<void>,
-  ): Effect.Effect<void> =>
-    this.lock.withPermits(1)(
-      Effect.suspend(() => {
-        this.publish = publish;
-        return this.latest === undefined ? onUnreported : publish(this.latest);
-      }),
-    );
-
-  readonly detach: Effect.Effect<void> = this.lock.withPermits(1)(
+  readonly record = (progress: ConnectionDriver.ConnectionDriverProgress) =>
     Effect.sync(() => {
-      this.publish = undefined;
-    }),
-  );
+      this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
+      this.preparedTarget = progress.stage === "preparing" ? undefined : progress.prepared.target;
+      if (progress.stage === "synchronizing") this.synchronizedRoutes += 1;
+    });
 }
 
 type EstablishmentEvent =
@@ -1093,8 +1070,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // The replacement connected before the live socket answered, so the session
   // on screen stays until the next attempt publishes its successor.
   let replacementReady = false;
-  // Progress stays unpublished until an attempt adopts the replacement, so the
-  // live session remains on screen while its probe is still running.
+  // Progress is not published before adoption, so the live session stays the one on screen.
   const connectBeside = Effect.fnUntraced(function* (
     lease: ConnectedLease,
     target: ConnectionCatalogEntry,
@@ -1115,7 +1091,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   });
   const connectReplacement = Effect.fnUntraced(function* (
     lease: ConnectedLease,
-    setup: EstablishmentProgress,
+    { setup, progress }: Omit<PendingReplacement, "fiber">,
   ) {
     yield* Effect.raceAll(
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
@@ -1126,8 +1102,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
-    return yield* connectBeside(lease, plan.entry, plan.options, setup.record);
+    return yield* connectBeside(lease, plan.entry, plan.options, (next) =>
+      setup.record(next).pipe(Effect.andThen(SubscriptionRef.set(progress, Option.some(next)))),
+    );
   });
+  const makeReplacementReports = Effect.map(
+    SubscriptionRef.make(Option.none<ConnectionDriver.ConnectionDriverProgress>()),
+    (progress) => ({ setup: new EstablishmentProgress(), progress }),
+  );
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
   const closeReplacement = (running: Replacement) =>
@@ -1188,7 +1170,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const connected = exit !== undefined && Exit.isSuccess(exit);
         // A resume already replacing this session keeps its own replacement.
         if (live && connected && replacement === undefined) {
-          replacement = { fiber: dial, progress: new EstablishmentProgress() };
+          replacement = { fiber: dial, ...(yield* makeReplacementReports) };
           return yield* signal({ _tag: "BetterRouteAvailable", routeId });
         }
         yield* closeReplacement(dial);
@@ -1520,11 +1502,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           replacementDue = undefined;
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
-          const progress = new EstablishmentProgress();
-          const fiber = yield* connectReplacement(lease, progress).pipe(
+          const reports = yield* makeReplacementReports;
+          const fiber = yield* connectReplacement(lease, reports).pipe(
             Effect.forkIn(supervisorScope),
           );
-          replacement = { fiber, progress };
+          replacement = { fiber, ...reports };
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
@@ -1627,25 +1609,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     // One that already failed decides nothing, so this attempt connects afresh.
     const pendingExit = pending?.fiber.pollUnsafe();
-    const adopting =
-      pending === undefined || (pendingExit !== undefined && Exit.isFailure(pendingExit))
-        ? undefined
-        : pending;
-    const setupProgress = adopting !== undefined ? adopting.progress : new EstablishmentProgress();
+    const adopting = pendingExit !== undefined && Exit.isFailure(pendingExit) ? undefined : pending;
     if (!seamless) {
       yield* setLease(prepared, Option.none());
       if (adopting !== undefined) {
-        const defaultConnecting = Effect.flatMap(Ref.get(intent), (currentIntent) =>
-          setState(connectingState(currentIntent, nextGeneration, attempt, lastFailure)),
+        yield* setState(
+          connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure),
         );
-        yield* pendingExit === undefined
-          ? setupProgress.attach(
-              (progress) => reportProgress(attempt, nextGeneration, lastFailure, progress),
-              defaultConnecting,
-            )
-          : defaultConnecting;
       }
     }
+    const setupProgress = adopting?.setup ?? new EstablishmentProgress();
     const establishment = yield* Effect.raceAllFirst([
       Effect.exit(
         adopting !== undefined
@@ -1669,6 +1642,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           resetRetry,
         })),
       ),
+      // Ends with the race, so a late update cannot overwrite what follows it.
+      adopting !== undefined && !seamless
+        ? SubscriptionRef.changes(adopting.progress).pipe(
+            Stream.runForEach((progress) =>
+              Option.isSome(progress)
+                ? reportProgress(attempt, nextGeneration, lastFailure, progress.value)
+                : Effect.void,
+            ),
+            Effect.andThen(Effect.never),
+          )
+        : Effect.never,
       // Each route may use the full setup time before the next is tried, and
       // each route that reaches synchronizing adds its own snapshot budget, so
       // a route that fails late does not eat the next route's time.
@@ -1698,7 +1682,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           spent += (yield* Clock.monotonicTimeNanos) - resumedAt;
         }
       }),
-    ]).pipe(Effect.ensuring(setupProgress.detach));
+    ]);
 
     // A stalled SSH setup can consume the whole budget on every retry. Give
     // the other routes a turn, then restore saved order if they fail too.
