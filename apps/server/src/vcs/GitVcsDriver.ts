@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   GitCommandError,
@@ -3778,6 +3779,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     hasCheckpointRef: (input) =>
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
+      ),
+
+    listCheckpointRefs: ({ cwd, prefix }) =>
+      execute({
+        operation: "GitVcsDriver.checkpoints.listCheckpointRefs",
+        cwd,
+        args: ["for-each-ref", "--format=%(refname)", `${prefix}*`],
+      }).pipe(
+        Effect.map(({ stdout }) =>
+          stdout
+            .split("\n")
+            .filter((ref) => ref !== "")
+            .map((ref) => CheckpointRef.make(ref)),
+        ),
       ),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {

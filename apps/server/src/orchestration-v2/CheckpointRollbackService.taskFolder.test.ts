@@ -696,6 +696,50 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
       yield* thread.rewind(1, CommandId.make("command:rewind:second")).pipe(Effect.flip);
 
       assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["newer edit", "newer file"]);
+
+      // The first attempt's snapshot stays until a rewind succeeds.
+      const preRewindFiles = thread
+        .run(folders.web, "for-each-ref", "--format=%(refname)", "refs/t3")
+        .pipe(
+          Effect.map((refs) => refs.split("\n").filter((ref) => ref.includes("/pre-rewind"))),
+          Effect.flatMap(Effect.forEach((ref) => thread.run(folders.web, "show", `${ref}:a.txt`))),
+        );
+      assert.deepEqual(yield* preRewindFiles, ["2"]);
+      yield* fileSystem.remove(apiLock);
+      thread.onRollbackThread(() => Effect.void);
+      yield* thread.rewind(1, CommandId.make("command:rewind:third"));
+      assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["1", null]);
+      assert.deepEqual(yield* preRewindFiles, []);
+    }),
+  ),
+);
+
+it.live("a retried rewind puts back the files from before its first attempt", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read, fileSystem } = thread;
+      const file = path.join(folders.web, "a.txt");
+      const lockOf = (cwd: string) =>
+        thread
+          .run(cwd, "rev-parse", "--git-path", "index.lock")
+          .pipe(Effect.map((lock) => path.resolve(cwd, lock)));
+      const webLock = yield* lockOf(folders.web);
+      const apiLock = yield* lockOf(folders.api);
+      const edit = (contents: string) =>
+        Effect.all([write(file, contents), write(path.join(folders.api, "a.txt"), contents)]);
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+      const requestId = CommandId.make("command:rewind:retried");
+      thread.onRollbackThread(() => write(webLock, ""));
+      yield* thread.rewind(1, requestId).pipe(Effect.flip);
+      yield* fileSystem.remove(webLock);
+
+      // Stands in for a folder the first attempt left partly restored.
+      yield* write(file, "partly restored");
+      thread.onRollbackThread(() => write(apiLock, ""));
+      yield* thread.rewind(1, requestId).pipe(Effect.flip);
+
+      assert.equal(yield* read(file), "2");
     }),
   ),
 );

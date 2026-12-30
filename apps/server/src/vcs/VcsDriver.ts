@@ -140,6 +140,11 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
+  /** The folder's checkpoint refs whose full name starts with `prefix`. */
+  readonly listCheckpointRefs: (input: {
+    readonly cwd: string;
+    readonly prefix: string;
+  }) => Effect.Effect<ReadonlyArray<CheckpointRef>, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
