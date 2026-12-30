@@ -854,6 +854,33 @@ describe("providerMaintenanceRunner", () => {
         "Update command exited with code 1: npm error 404 Not Found - GET https://npm.jsr.io/@openai%2fcodex",
       output: "npm error code E404",
     },
+    {
+      name: "Homebrew error with the command that fixes it on the next line",
+      stdout: "",
+      stderr: [
+        "Error: You have not agreed to the Xcode license. Please resolve this by running:",
+        "  sudo xcodebuild -license accept",
+        "",
+      ].join("\n"),
+      code: 1,
+      message: /Xcode license\. Please resolve this by running:\s+sudo xcodebuild -license accept$/,
+      output: "sudo xcodebuild -license accept",
+    },
+    {
+      name: "Homebrew error on stderr with its details on stdout",
+      stdout: "==> 1 Pinned formula\nopencode 2.0.25 -> 2.0.29\n",
+      stderr: [
+        "Error: Not upgrading 1 pinned package:",
+        "",
+        "This is a Tier 3 configuration:",
+        "  https://docs.brew.sh/Support-Tiers#tier-3",
+        "",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: Error: Not upgrading 1 pinned package: opencode 2.0.25 -> 2.0.29",
+      output: "==> 1 Pinned formula",
+    },
   ] as const)(
     "records command failure output in provider update state: $name",
     ({ stdout, stderr, code, message, output }) =>
@@ -865,7 +892,11 @@ describe("providerMaintenanceRunner", () => {
         const updateState = result.providers[0]?.updateState;
 
         assert.strictEqual(updateState?.status, "failed");
-        assert.strictEqual(updateState?.message, message);
+        if (typeof message === "string") {
+          assert.strictEqual(updateState?.message, message);
+        } else {
+          assert.match(updateState?.message ?? "", message);
+        }
         assert.include(updateState?.output ?? "", output);
       }).pipe(
         Effect.provide(

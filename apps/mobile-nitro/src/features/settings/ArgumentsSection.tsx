@@ -25,7 +25,9 @@ export function ArgumentsSection(props: {
   const [addedKey, setAddedKey] = useState<string | null>(null);
   const locked = props.locked || managedReason !== undefined;
   const keyOf = (id: string) => `${revision}:${id}`;
-  const hint = m(msg("One literal argument per row, in launch order."));
+  const hint = m(
+    msg("One per row, in order. Each is passed exactly as written, so leave out quotes."),
+  );
   const edit = (id: string, text: string) => {
     const next = editArgumentRow(rows, id, text);
     if (next.focus !== null) setAddedKey(keyOf(next.focus));
