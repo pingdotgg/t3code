@@ -15533,6 +15533,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       joinedText,
       mergedAttachments.length > 0,
     );
+    const expandedLength = expandAssistantCitationsForProvider(mergedText).length;
+    if (expandedLength > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes (it has ${expandedLength.toLocaleString("en-US")}). Shorten it and try again.`,
+      });
+    }
     yield* ensureGoalCommandSupported(
       command,
       { text: mergedText, attachments: mergedAttachments },
@@ -15641,25 +15649,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
-    const remainingRuns = queuedRuns.filter((run) => run.id !== sourceRun.id);
-    for (const [index, run] of remainingRuns.entries()) {
-      const queuePosition = index + 1;
-      const nextFreshContext =
-        run.id === targetRun.id && sourceRun.freshContext === true ? true : run.freshContext;
-      if (run.queuePosition === queuePosition && run.freshContext === nextFreshContext) {
-        continue;
-      }
+    if (sourceRun.freshContext === true && targetRun.freshContext !== true) {
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
-        runId: run.id,
-        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-        providerInstanceId: run.providerInstanceId,
+        runId: targetRun.id,
+        ...(targetRun.rootNodeId === null ? {} : { nodeId: targetRun.rootNodeId }),
+        providerInstanceId: targetRun.providerInstanceId,
         occurredAt: now,
         payload: {
-          ...run,
-          queuePosition,
-          ...(nextFreshContext === true ? { freshContext: true } : {}),
+          ...targetRun,
+          freshContext: true,
         },
       });
     }

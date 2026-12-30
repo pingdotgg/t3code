@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   canMergeQueuedRuns,
+  pendingQueueOrder,
   planQueuedRunDragReorder,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -190,28 +191,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [dragState, setDragState] = useState<QueueDragState | null>(null);
-  const [optimisticOrder, setOptimisticOrder] = useState<{
-    readonly targetSignature: string;
-    readonly orderedRunIds: ReadonlyArray<RunId>;
-  } | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = useState<readonly RunId[] | null>(null);
   const [rowHeight, setRowHeight] = useState(56);
   const busyRef = useRef(false);
   const serverQueuedRuns = workflow?.queuedRuns ?? [];
-  const serverSignature = serverQueuedRuns.map(({ run }) => run.id).join("\0");
-  const activeOptimisticOrder =
-    optimisticOrder !== null &&
-    optimisticOrder.targetSignature !== serverSignature &&
-    optimisticOrder.orderedRunIds.length === serverQueuedRuns.length &&
-    serverQueuedRuns.every(({ run }) => optimisticOrder.orderedRunIds.includes(run.id))
-      ? optimisticOrder
-      : null;
-  const queuedRuns =
-    activeOptimisticOrder === null
-      ? serverQueuedRuns
-      : activeOptimisticOrder.orderedRunIds.flatMap((runId) => {
-          const entry = serverQueuedRuns.find(({ run }) => run.id === runId);
-          return entry ? [entry] : [];
-        });
+  const pending = pendingQueueOrder(serverQueuedRuns, optimisticOrder);
+  if (optimisticOrder !== null && pending === null) setOptimisticOrder(null);
+  const queuedRuns = pending ?? serverQueuedRuns;
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
@@ -322,10 +308,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (overRunId === undefined || overRunId === runId) return;
     const plan = planQueuedRunDragReorder(orderedRunIds, runId, overRunId);
     if (plan === null) return;
-    const optimisticNext = {
-      targetSignature: plan.orderedRunIds.join("\0"),
-      orderedRunIds: plan.orderedRunIds,
-    };
+    const optimisticNext = plan.orderedRunIds;
     setOptimisticOrder(optimisticNext);
     setBusyRunId(runId);
     const result = await reorder({
@@ -497,6 +480,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   index < dragState.startIndex
                 ? draggedHeight
                 : 0;
+        const previousEntry = queuedRuns[index - 1];
+        const canMoveUp =
+          previousEntry !== undefined &&
+          previousEntry.message?.delegatedCompletion === undefined &&
+          previousEntry.message?.notification === undefined;
+        const canMoveDown =
+          nextEntry !== undefined &&
+          nextEntry.message?.delegatedCompletion === undefined &&
+          nextEntry.message?.notification === undefined;
         return (
           <QueueRowContainer
             key={run.id}
@@ -508,6 +500,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           >
             {canDragRow ? (
               <QueueDragHandle
+                canMoveUp={canMoveUp}
+                canMoveDown={canMoveDown}
+                onMoveUp={() => void commitDragReorder(run.id, index - 1)}
+                onMoveDown={() => void commitDragReorder(run.id, index + 1)}
                 onStart={() => startDrag(run.id, index)}
                 onMove={(translationX, translationY) =>
                   updateDrag(run.id, index, translationX, translationY)
@@ -707,6 +703,10 @@ function QueueRowContainer(props: {
 }
 
 function QueueDragHandle(props: {
+  readonly canMoveUp: boolean;
+  readonly canMoveDown: boolean;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
   readonly onStart: () => void;
   readonly onMove: (translationX: number, translationY: number) => void;
   readonly onEnd: (translationY: number, cancelled: boolean) => void;
@@ -728,6 +728,10 @@ function QueueDragHandle(props: {
       .onUpdate((event) => onMove(event.translationX, event.translationY))
       .onFinalize((event, success) => onEnd(event.translationY, !success)),
   );
+  const accessibilityActions = [
+    ...(props.canMoveUp ? [{ name: "increment", label: gt`Move up` }] : []),
+    ...(props.canMoveDown ? [{ name: "decrement", label: gt`Move down` }] : []),
+  ];
   return (
     <GestureDetector gesture={gesture}>
       <View
@@ -735,6 +739,14 @@ function QueueDragHandle(props: {
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={gt`Reorder queued message`}
+        accessibilityActions={accessibilityActions}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "increment" && props.canMoveUp) {
+            props.onMoveUp();
+          } else if (event.nativeEvent.actionName === "decrement" && props.canMoveDown) {
+            props.onMoveDown();
+          }
+        }}
         style={{
           width: 44,
           paddingLeft: 12,

@@ -352,6 +352,27 @@ export function canMergeQueuedRuns(
   );
 }
 
+/** Stop overriding the server once it acknowledges the drag or the queue membership changes. */
+export function pendingQueueOrder<T extends { readonly run: { readonly id: RunId } }>(
+  queue: readonly T[],
+  order: readonly RunId[] | null,
+): readonly T[] | null {
+  if (
+    !order ||
+    queue.length !== order.length ||
+    queue.every(({ run }, index) => run.id === order[index])
+  )
+    return null;
+  const byId = new Map(queue.map((entry) => [entry.run.id, entry]));
+  const pending: T[] = [];
+  for (const id of order) {
+    const entry = byId.get(id);
+    if (!entry) return null;
+    pending.push(entry);
+  }
+  return pending;
+}
+
 /** Plans a drag-and-drop reorder of queued runs into a `queued-run.reorder` command and optimistic order. */
 export function planQueuedRunDragReorder(
   orderedRunIds: ReadonlyArray<RunId>,
