@@ -330,6 +330,34 @@ it.live(
         Effect.sync(() => URL.createObjectURL(new Blob([logText]))),
         (url) => Effect.sync(() => URL.revokeObjectURL(url)),
       );
+      // The worker's pages are held back, as on a busy machine where frames run between the
+      // worker's line count and its first page.
+      const held: Array<() => void> = [];
+      const RealWorker = globalThis.Worker;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          globalThis.Worker = class extends RealWorker {
+            override addEventListener(
+              type: string,
+              listener: EventListenerOrEventListenerObject,
+              options?: boolean | AddEventListenerOptions,
+            ) {
+              if (type !== "message" || typeof listener !== "function")
+                return super.addEventListener(type, listener, options);
+              super.addEventListener(
+                type,
+                (event) =>
+                  (event as MessageEvent).data?.type === "page"
+                    ? held.push(() => listener.call(this, event))
+                    : listener.call(this, event),
+                options,
+              );
+            }
+          };
+        }),
+        () => Effect.sync(() => (globalThis.Worker = RealWorker)),
+      );
+      const frame = Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
       const container = yield* Effect.acquireRelease(
         Effect.sync(() => document.body.appendChild(document.createElement("div"))),
         (container) => Effect.sync(() => container.remove()),
@@ -339,10 +367,27 @@ it.live(
         ...container.querySelectorAll('[aria-label="notes.log"] .whitespace-pre'),
       ];
       yield* Effect.promise(() =>
-        expectElement.poll(() => lines().length, { timeout: 20_000 }).toBeGreaterThanOrEqual(6),
+        expectElement.poll(() => held.length, { timeout: 20_000 }).toBeGreaterThan(0),
+      );
+      yield* frame;
+      yield* frame;
+      // As apps/web, the file shows loading, not blank numbered lines, until its first page.
+      expect(lines()).toHaveLength(0);
+      expect(container.querySelector('[aria-label="Loading file"]')).not.toBeNull();
+      for (const release of held.splice(0)) release();
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() => lines().map((line) => line.textContent), { timeout: 20_000 })
+          .toEqual(["first", "", "third", "", "", "\tsixth"]),
       );
       const selection = document.getSelection()!;
       selection.setBaseAndExtent(lines()[0]!.firstChild!, 0, lines()[5]!.firstChild!, 6);
+      expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
+      // A redraw (a scroll, another page) keeps the drawn lines, and the selection in them.
+      for (const release of held.splice(0)) release();
+      container.querySelector('[aria-label="notes.log"]')!.dispatchEvent(new Event("scroll"));
+      yield* frame;
+      yield* frame;
       expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
     }).pipe(Effect.provide(makeBrowserApp())),
 );

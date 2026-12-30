@@ -221,6 +221,12 @@ type ViewerEvent =
   | { readonly _tag: "meta"; readonly meta: TextMeta }
   | { readonly _tag: "failed"; readonly failure: PreviewFailure };
 
+interface DrawnRow {
+  readonly text: string | undefined;
+  readonly gutter: number;
+  readonly element: HTMLDivElement;
+}
+
 const LINE_HEIGHT = 20;
 // Taller spacers stop laying out, so a longer file maps its rows onto this scroll range.
 const MAX_SCROLL_HEIGHT = 8_000_000;
@@ -253,7 +259,11 @@ const MountLargeTextWorker = Mount.makeStream(
         const pages = new Map<number, ReadonlyArray<ReadonlyArray<string>>>();
         const pending = new Set<number>();
         let meta: TextMeta | null = null;
+        let announced: TextMeta | null = null;
         let frame = 0;
+        // Drawn rows by line, kept while their text and gutter are unchanged so a redraw (a scroll,
+        // a page arriving) leaves the rows, and a selection in them, in place.
+        let drawn = new Map<number, DrawnRow>();
 
         const spacer = document.createElement("div");
         spacer.className = "relative w-max min-w-full";
@@ -270,7 +280,7 @@ const MountLargeTextWorker = Mount.makeStream(
           element.textContent = text;
           return element;
         };
-        const row = (index: number, cells: ReadonlyArray<string> | undefined) => {
+        const row = (index: number, cells: ReadonlyArray<string> | undefined, gutter: number) => {
           const element = document.createElement("div");
           element.className = "flex";
           element.style.height = `${rowHeight}px`;
@@ -278,7 +288,7 @@ const MountLargeTextWorker = Mount.makeStream(
             cell(
               String(index + 1),
               "sticky left-0 shrink-0 border-r border-border bg-background px-2 text-right text-muted-foreground tabular-nums select-none",
-              rowHeaderWidth(meta?.count ?? 0),
+              gutter,
             ),
             cell(cells?.[0] ?? "", "whitespace-pre px-3 text-foreground"),
           );
@@ -297,8 +307,9 @@ const MountLargeTextWorker = Mount.makeStream(
 
         const draw = () => {
           frame = 0;
-          if (meta === null) return;
+          if (meta === null || meta !== announced) return;
           const count = meta.count;
+          const gutter = rowHeaderWidth(count);
           const total = count * rowHeight;
           const height = Math.min(total, MAX_SCROLL_HEIGHT);
           spacer.style.height = `${height}px`;
@@ -309,15 +320,36 @@ const MountLargeTextWorker = Mount.makeStream(
           const start = Math.floor(virtualTop / rowHeight);
           const end = Math.min(count, start + Math.ceil(viewport / rowHeight) + 2);
           layer.style.top = `${node.scrollTop - (virtualTop % rowHeight)}px`;
-          const rows: Array<HTMLDivElement> = [];
+          const next = new Map<number, DrawnRow>();
           for (let index = start; index < end; index += 1) {
             request(Math.floor(index / PREVIEW_PAGE_ROWS));
-            rows.push(row(index, rowAt(index)));
+            const cells = rowAt(index);
+            const text = cells?.[0];
+            const kept = drawn.get(index);
+            next.set(
+              index,
+              kept !== undefined && kept.text === text && kept.gutter === gutter
+                ? kept
+                : { text, gutter, element: row(index, cells, gutter) },
+            );
           }
-          layer.replaceChildren(...rows);
+          for (const [index, entry] of drawn) if (next.get(index) !== entry) entry.element.remove();
+          drawn = next;
+          // Kept rows stay in order, so only new ones are inserted and kept ones are never moved.
+          let at = layer.firstElementChild;
+          for (const { element } of next.values()) {
+            if (at === element) at = at.nextElementSibling;
+            else layer.insertBefore(element, at);
+          }
         };
         const schedule = () => {
           if (frame === 0) frame = requestAnimationFrame(draw);
+        };
+        // As apps/web, the loading surface stays until the worker's first page has arrived.
+        const announce = () => {
+          if (meta === null || meta === announced || (meta.count > 0 && !pages.has(0))) return;
+          announced = meta;
+          Queue.offerUnsafe(queue, { _tag: "meta", meta });
         };
 
         const copy = wholeFileCopy(node, worker, args.text, (notice) =>
@@ -329,7 +361,7 @@ const MountLargeTextWorker = Mount.makeStream(
           if (result.type === "meta") {
             const { type: _type, ...next } = result;
             meta = next;
-            Queue.offerUnsafe(queue, { _tag: "meta", meta: next });
+            announce();
             schedule();
           } else if (result.type === "page") {
             pending.delete(result.index);
@@ -339,6 +371,7 @@ const MountLargeTextWorker = Mount.makeStream(
               const evicted = [...pages.keys()].find((key) => key !== 0);
               if (evicted !== undefined) pages.delete(evicted);
             }
+            announce();
             schedule();
           } else if (result.type === "error" && result.operation !== "copy") {
             const { type: _type, operation: _operation, ...failure } = result;
