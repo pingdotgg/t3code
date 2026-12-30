@@ -644,6 +644,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           futureCommand,
           badShortcut,
           badWhen,
+          { ...futureCommand, when: false },
           { key: "mod+shift+r", command: "script.run-tests.run" },
         ]),
       );
@@ -651,11 +652,21 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         key: "mod+shift+r",
         command: "script.run-tests.run",
       });
-      assert.deepEqual(yield* persisted, [futureCommand, badShortcut, badWhen]);
+      assert.deepEqual(yield* persisted, [
+        futureCommand,
+        badShortcut,
+        badWhen,
+        { ...futureCommand, when: false },
+      ]);
 
       const withoutFuture = yield* keybindings.removeKeybindingRule(futureCommand);
-      assert.equal(withoutFuture.issues.length, 2);
-      assert.deepEqual(yield* persisted, [badShortcut, badWhen]);
+      assert.deepEqual(
+        withoutFuture.issues.map(
+          (issue) => issue.kind === "keybindings.invalid-entry" && issue.invalidField,
+        ),
+        ["key", "when", "when"],
+      );
+      assert.deepEqual(yield* persisted, [badShortcut, badWhen, { ...futureCommand, when: false }]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

@@ -278,6 +278,14 @@ function invalidEntryIssue(index: number, raw: unknown): KeybindingsInvalidEntry
   if (entry.key === undefined || entry.command === undefined) {
     return { ...issue, message: "A keybinding needs a key and a command." };
   }
+  // Before the command: `entry` leaves this `when` out, and clients must know it is incomplete.
+  if (Predicate.hasProperty(raw, "when") && entry.when === undefined) {
+    return {
+      ...issue,
+      invalidField: "when",
+      message: `Invalid "when" condition for ${entry.command}.`,
+    };
+  }
   if (!isKeybindingCommand(entry.command)) {
     return {
       ...issue,
@@ -929,15 +937,15 @@ const make = Effect.gen(function* () {
               ? target.value
               : null;
           const nextConfig = customConfig.filter(({ value, rule }) => {
-            // A rejected entry whose `when` is not a string reads like a valid rule without one,
-            // so a target only ever removes entries of its own kind.
             if (validTarget) return !rule || !isSameKeybindingRule(rule, validTarget);
             if (rule) return true;
-            const entry = rawEntryFields(value);
-            return (
-              entry.key !== input.key ||
-              entry.command !== input.command ||
-              entry.when !== input.when
+            return !(
+              Predicate.isObject(value) &&
+              Predicate.hasProperty(value, "key") &&
+              value.key === input.key &&
+              Predicate.hasProperty(value, "command") &&
+              value.command === input.command &&
+              (Predicate.hasProperty(value, "when") ? value.when : undefined) === input.when
             );
           });
           yield* writeConfigAtomically(nextConfig.map(({ value }) => value));

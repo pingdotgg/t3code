@@ -27,9 +27,11 @@ function KeybindingIssueSummary({ issue }: { issue: ServerConfigIssue }) {
           {issue.entry?.command ?? gt`Entry ${{ position: issue.index + 1 }}`}
         </span>
         {issue.entry?.key ? (
-          <Kbd className="max-w-1/2 shrink-0">
-            <span className="truncate">{issue.entry.key}</span>
-          </Kbd>
+          <span className="flex max-w-1/2 shrink-0">
+            <Kbd>
+              <span className="truncate">{issue.entry.key}</span>
+            </Kbd>
+          </span>
         ) : null}
       </span>
       <span className="block text-xs">{reason}</span>

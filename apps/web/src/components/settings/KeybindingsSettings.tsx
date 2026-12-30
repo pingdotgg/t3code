@@ -42,7 +42,10 @@ import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
-import { keybindingIssueReason } from "@t3tools/client-runtime/keybinding-issues";
+import {
+  keybindingIssueReason,
+  removableKeybindingIssueTarget,
+} from "@t3tools/client-runtime/keybinding-issues";
 import {
   omitUnsetWhenConditions,
   unsetWhenCondition,
@@ -1477,16 +1480,6 @@ function KeybindingsGroups(props: KeybindingsGroupsProps) {
   ));
 }
 
-/** The rule to send to remove a rejected entry, or null when it can only be fixed in the file. */
-function removableIssueTarget(issue: ServerConfigIssue): ServerRemoveKeybindingInput | null {
-  if (issue.kind !== "keybindings.invalid-entry") return null;
-  const { key, command, when } = issue.entry ?? {};
-  if (key === undefined || command === undefined) return null;
-  // A `when` that is not a string is left out, and without it the target names a valid shortcut.
-  if (issue.invalidField === "when" && when === undefined) return null;
-  return { key, command, ...(when === undefined ? {} : { when }) };
-}
-
 function KeybindingIssueRow({
   issue,
   isRemoving,
@@ -1499,7 +1492,7 @@ function KeybindingIssueRow({
   const gt = useGT();
   const m = useMessages();
   const entry = issue.kind === "keybindings.invalid-entry" ? issue.entry : undefined;
-  const target = removableIssueTarget(issue);
+  const target = removableKeybindingIssueTarget(issue);
   const name =
     issue.kind === "keybindings.malformed-config"
       ? "keybindings.json"
