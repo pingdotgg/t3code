@@ -23,7 +23,7 @@ vi.mock("react-native", () => ({
     <div className={className}>{children}</div>
   ),
 }));
-vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
+vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children, className }: { children: ReactNode; className?: string }) => (
