@@ -26,6 +26,8 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
+import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -218,6 +220,7 @@ export const PROVIDER_STOP_REASON_SIGNAL = "provider-stop-reason";
 /** Turn item types `subagentResultForRun` reads; load at least these for its projection. */
 export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   "assistant_message",
+  "user_message",
   "error",
   "system_notice",
   "run_interrupt_result",
@@ -347,6 +350,40 @@ export function subagentResultForRun(
   return result;
 }
 
+type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
+
+/** The last reply before each message steered into the run, unless it only narrates progress. */
+function answersBeforeSteers(
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  run: OrchestrationV2Run,
+  last: AssistantItem,
+): ReadonlyArray<AssistantItem> {
+  const answers: AssistantItem[] = [];
+  let reply: AssistantItem | undefined;
+  for (const item of turnItems
+    .filter(
+      (candidate) =>
+        candidate.runId === run.id &&
+        candidate.ordinal < last.ordinal &&
+        // A restart cuts a reply off, and an unread steer has not split the turn.
+        candidate.status === "completed",
+    )
+    .toSorted((left, right) => left.ordinal - right.ordinal)) {
+    if (item.type === "assistant_message") {
+      if (item.delivery !== "async" && item.text.trim().length > 0) reply = item;
+    } else if (item.type === "user_message") {
+      if (
+        reply !== undefined &&
+        reply.phase !== "commentary" &&
+        (isSubstantiveReply(reply) || !looksLikeInterimNarration(reply.text))
+      )
+        answers.push(reply);
+      reply = undefined;
+    }
+  }
+  return answers;
+}
+
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
@@ -354,13 +391,13 @@ function resultOfRun(
   readonly text: string;
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+  /** Earlier answers that `text` also holds. */
+  readonly earlierTurnItemIds: ReadonlyArray<OrchestrationV2TurnItem["id"]>;
 } {
   const turnItem =
     projection.turnItems
       .filter(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+        (candidate): candidate is AssistantItem =>
           candidate.runId === run.id &&
           candidate.type === "assistant_message" &&
           candidate.text.trim().length > 0,
@@ -381,6 +418,18 @@ function resultOfRun(
         DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
     )[0] ??
     null;
+  const earlier = turnItem === null ? [] : answersBeforeSteers(projection.turnItems, run, turnItem);
+  const lastReply = message?.text ?? turnItem?.text;
+  const report =
+    lastReply === undefined || earlier.length === 0
+      ? lastReply
+      : [
+          ...earlier.map(
+            (item) =>
+              `Reply before a follow-up message arrived:\n\n${messages.find((candidate) => candidate.id === item.messageId)?.text ?? item.text}`,
+          ),
+          `Last reply, after the follow-up:\n\n${lastReply}`,
+        ].join("\n\n");
   const failure =
     run.status === "failed"
       ? projection.turnItems
@@ -389,9 +438,8 @@ function resultOfRun(
       : undefined;
   const reportBeforeFailure =
     failure !== undefined && turnItem !== null && turnItem.ordinal < failure.ordinal
-      ? (message?.text ?? turnItem.text)
+      ? report
       : undefined;
-  const report = message?.text ?? turnItem?.text;
   const text =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined
@@ -417,6 +465,7 @@ function resultOfRun(
         : withExecutedModelNote(text, run.modelSelection.model, executedModel),
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,
     turnItemId: failure?.id ?? turnItem?.id ?? null,
+    earlierTurnItemIds: earlier.map((item) => item.id),
   };
 }
 

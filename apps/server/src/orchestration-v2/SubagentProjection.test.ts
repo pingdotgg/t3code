@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   delegatedTaskProgress,
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -449,7 +450,15 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
 
 it("keeps the answer a task gave before a steered message in the same run", () => {
   const { projection, run } = taskFixture();
-  const artifacts = (["assistant", "user", "assistant"] as const).map((role, index) => {
+  const conversation = [
+    ["assistant", "Let me read the docs first."],
+    ["user", "Check the tests too."],
+    ["assistant", "ORIGINAL-ANSWER"],
+    ["user", "And the follow-up?"],
+    ["assistant", "Starting on it."],
+    ["assistant", "FOLLOW-UP-ANSWER"],
+  ] as const;
+  const artifacts = conversation.map(([role, text], index) => {
     const id = `steered-${index}`;
     const { message, turnItem } = makeSubagentConversationArtifacts({
       messageId: MessageId.make(id),
@@ -460,7 +469,7 @@ it("keeps the answer a task gave before a steered message in the same run", () =
       providerTurnId: null,
       nativeItemRef: null,
       role,
-      text: ["ORIGINAL-ANSWER", "And the follow-up?", "FOLLOW-UP-ANSWER"][index]!,
+      text,
       ordinal: index + 1,
       now: childCreatedAt,
     });
@@ -470,12 +479,17 @@ it("keeps the answer a task gave before a steered message in the same run", () =
     {
       ...projection,
       messages: artifacts.map(({ message }) => message),
-      turnItems: artifacts.map(({ turnItem }) => turnItem),
+      // Callers load only these types, so the steer has to be among them.
+      turnItems: artifacts
+        .map(({ turnItem }) => turnItem)
+        .filter(({ type }) => SUBAGENT_RESULT_TURN_ITEM_TYPES.some((loaded) => loaded === type)),
     },
     run,
   );
   assert.include(text, "FOLLOW-UP-ANSWER");
   assert.include(text, "ORIGINAL-ANSWER");
+  assert.notInclude(text, "Let me read the docs first.");
+  assert.notInclude(text, "Starting on it.");
 });
 
 it("adds no model note when Antigravity reports the requested model with its thinking level", () => {

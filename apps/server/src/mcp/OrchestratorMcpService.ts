@@ -1039,7 +1039,7 @@ function pageIncludesTerminalTaskResult(input: {
         item.text !== null &&
         !item.textTruncated,
     );
-  // The result ends with the stop reason, so the page shows it only when it has both.
+  // The result holds the stop reason and answers given before a steer, so the page needs them all.
   const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(
@@ -1049,7 +1049,8 @@ function pageIncludesTerminalTaskResult(input: {
           item.type === "assistant_message" &&
           item.messageId === result.messageId),
     ) &&
-    (notice === undefined || onPage((item) => item.itemId === notice.id))
+    (notice === undefined || onPage((item) => item.itemId === notice.id)) &&
+    result.earlierTurnItemIds.every((id) => onPage((item) => item.itemId === id))
   );
 }
 
