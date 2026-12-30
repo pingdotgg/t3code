@@ -1793,19 +1793,24 @@ const make = Effect.gen(function* () {
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { thread, target, ref } = yield* locate(input);
-        const landsStack =
-          (input.stack === true || input.settleThread !== undefined) &&
-          (yield* pullRequests.mergeLandsStack(ref));
+        const landsStack = yield* pullRequests.mergeLandsStack(ref);
         const stack =
           input.stack === true && !landsStack ? yield* stackMergeScope(ref, input) : undefined;
         // Some hosts merge lower layers implicitly and remove them from the stack as they land.
         let layers: ReadonlyArray<{ readonly number: number }> = stack?.expectedStackHeads ?? [
           target,
         ];
-        if (landsStack && input.settleThread !== undefined) {
+        if (landsStack) {
+          // Without a choice, a failed read must not refuse the merge.
           const implicit = yield* pullRequests
             .stack(ref, { bypassCache: true, includeDetails: false })
-            .pipe(Effect.mapError(forgeFailure));
+            .pipe(
+              Effect.catch((error) =>
+                input.settleThread === undefined
+                  ? Effect.succeed(null)
+                  : Effect.fail(forgeFailure(error)),
+              ),
+            );
           const end = implicit?.layers.findIndex((layer) => layer.number === target.number) ?? -1;
           if (implicit && end > 0) {
             layers = [

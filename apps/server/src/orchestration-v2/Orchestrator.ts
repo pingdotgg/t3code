@@ -6890,10 +6890,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.pull-request.merge-settlement": {
           const settleOnMerge = { ...thread.settleOnMerge };
-          for (const key of command.pullRequests) {
-            const pullRequestKey = threadPullRequestKeyOf(key);
-            if (command.settleThread !== null) settleOnMerge[pullRequestKey] = command.settleThread;
-            else if (settleOnMerge[pullRequestKey]) delete settleOnMerge[pullRequestKey];
+          const keys = command.pullRequests.map(threadPullRequestKeyOf);
+          if (command.settleThread === null) {
+            const stale = keys.filter((key) => settleOnMerge[key] === true);
+            if (stale.length === 0) return thread;
+            for (const key of stale) delete settleOnMerge[key];
+          } else {
+            for (const key of keys) settleOnMerge[key] = command.settleThread;
           }
           return { ...thread, settleOnMerge, updatedAt: now };
         }
@@ -7296,7 +7299,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    if (command.type === "thread.pull-request.watch" && updatedThread === thread) return;
+    if (
+      (command.type === "thread.pull-request.watch" ||
+        command.type === "thread.pull-request.merge-settlement") &&
+      updatedThread === thread
+    )
+      return;
     const eventType = (() => {
       switch (command.type) {
         case "thread.archive":
