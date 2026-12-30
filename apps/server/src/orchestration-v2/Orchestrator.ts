@@ -1386,6 +1386,14 @@ function nextQueuedRun(
   );
 }
 
+function firstQueuedMessage(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): OrchestrationV2Run | undefined {
+  return queuedRunsInDeliveryOrder(projection).find(
+    (run) => !isAutomaticCompletionRun(projection, run),
+  );
+}
+
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
 function followsCurrentConversation(
@@ -2976,15 +2984,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // Queue positions only order messages within their lane, so a Send now made while the last run's
-  // checkpoint is captured is kept here to start ahead of older automatic deliveries.
+  // checkpoint is captured is kept here to start ahead of older automatic deliveries. It counts
+  // only while that message is the first one queued, so a later reorder or pick wins.
   const captureStarts = new Map<ThreadId, RunId>();
-  const nextRunToStart = (projection: Parameters<typeof nextQueuedRun>[0]) =>
-    projection.runs.find(
-      (run) =>
-        run.id === captureStarts.get(projection.thread.id) &&
-        run.status === "queued" &&
-        run.queueHeld !== true,
-    ) ?? nextQueuedRun(projection);
+  const nextRunToStart = (projection: Parameters<typeof nextQueuedRun>[0]) => {
+    const first = firstQueuedMessage(projection);
+    return first !== undefined &&
+      first.queueHeld !== true &&
+      first.id === captureStarts.get(projection.thread.id)
+      ? first
+      : nextQueuedRun(projection);
+  };
 
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
@@ -3290,7 +3300,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
+        captureStarts.delete(threadId);
+        return;
+      }
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -3308,7 +3321,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // Nothing is stored as active here, so the active run only awaits its checkpoint capture.
       if (projection.runs.some(isActiveRun)) {
-        if (options?.queuedRunId !== undefined) captureStarts.set(threadId, options.queuedRunId);
+        const first = firstQueuedMessage(projection);
+        // A retried older Send now is no longer first and must not replace the newer one.
+        if (first !== undefined && first.id === options?.queuedRunId) {
+          captureStarts.set(threadId, first.id);
+        }
         return;
       }
 
@@ -4312,6 +4329,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      captureStarts.delete(threadId);
     },
     (effect, threadId, options?) =>
       effect.pipe(
@@ -15245,10 +15263,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-      const alreadyFirst =
-        queuedRunsInDeliveryOrder(projection).find(
-          (run) => !isAutomaticCompletionRun(projection, run),
-        )?.id === queuedRun.id;
+      const alreadyFirst = firstQueuedMessage(projection)?.id === queuedRun.id;
       if (!stops && alreadyFirst && queuedRun.queueHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

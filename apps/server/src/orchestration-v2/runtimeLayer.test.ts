@@ -2138,12 +2138,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         ],
       });
       yield* Deferred.await(captureSeenInFlight);
-      yield* orchestrator.dispatch({
-        type: "queued-run.start",
-        commandId: CommandId.make(`${threadId}:send-now`),
-        threadId,
-        runId: selectedRun.id,
-      });
+      const olderRun = runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:older`),
+      )!;
+      // The last one retries the first, as a client does after losing the reply.
+      for (const picked of [olderRun, selectedRun, olderRun]) {
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${threadId}:send-now:${picked.id}`),
+          threadId,
+          runId: picked.id,
+        });
+      }
       const workerId = "runtime-capture-send-now-worker";
       const claimed = yield* outbox.claimNext({ workerId });
       assert.equal(Option.getOrThrow(claimed).id, captureEffectId);
