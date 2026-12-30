@@ -3,13 +3,9 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { mayContainMath } from "./markdownDisplayMath.ts";
-import { markdownMathRanges } from "./markdownMath.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
-import {
-  hasRightToLeftLetter,
-  POP_DIRECTIONAL_ISOLATE,
-  reorderedNumbers,
-} from "./textDirection.ts";
+import { mayReorderNumbers, POP_DIRECTIONAL_ISOLATE, reorderedNumbers } from "./textDirection.ts";
 
 const LEFT_TO_RIGHT_ISOLATE = "\u2066";
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -57,30 +53,28 @@ export function numberIsolates(block: RootContent, source: string): MarkdownInse
       fixed || node.type === "linkReference" || (node.type === "link" && source[start] !== "[");
     for (const child of node.children) visit(child, keep);
   };
-  if (hasRightToLeftLetter(source.slice(block.position?.start.offset, block.position?.end.offset)))
+  if (mayReorderNumbers(source.slice(block.position?.start.offset, block.position?.end.offset)))
     visit(block, false);
   return insertions;
 }
 
 /** `markdown` with its `numberIsolates`, for a client that has not parsed it yet. */
 export function markdownWithNumberIsolates(markdown: string): string {
-  // Skips the parse for text with no right-to-left letters or no digits.
-  if (!hasRightToLeftLetter(markdown) || !/\d/.test(markdown)) return markdown;
-  // remark-parse leaves one leading BOM out of its offsets.
+  // Few messages have such a number, and only they pay for the parse.
+  if (!mayReorderNumbers(markdown)) return markdown;
+  // The parsers leave one leading BOM out of their offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
-  // This parser reads a formula as text.
-  const math = mayContainMath(source) ? markdownMathRanges(source) : [];
+  const root: Root = mayContainMath(source) ? parseMarkdownWithMath(source) : parser.parse(source);
   const parts = [bom];
   let cursor = 0;
-  for (const block of (parser.parse(source) satisfies Root).children) {
+  for (const block of root.children) {
     for (const { start, content } of numberIsolates(block, source)) {
-      if (math.some((range) => start > range.start && start < range.end)) continue;
       parts.push(source.slice(cursor, start), content);
       cursor = start;
     }
   }
-  return cursor === 0 && parts.length === 1 ? markdown : parts.join("") + source.slice(cursor);
+  return parts.join("") + source.slice(cursor);
 }
 
 /** Rendered text as the message has it, for matching a selection against its source. */

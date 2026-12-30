@@ -95,6 +95,13 @@ const NUMBER_OR_LETTERS = new RegExp(
   "gu",
 );
 
+const REORDERED = new RegExp(REORDERED_NUMBER, "u");
+
+/** Whether `text` has right-to-left letters and a number `reorderedNumbers` could find. */
+export function mayReorderNumbers(text: string): boolean {
+  return RTL_LETTER.test(text) && REORDERED.test(text);
+}
+
 /**
  * The phone numbers, signed numbers and dashed dates in `text` that need a left-to-right isolate
  * to read as typed. `afterRtl` is whether the letters before `text` are right-to-left, or its

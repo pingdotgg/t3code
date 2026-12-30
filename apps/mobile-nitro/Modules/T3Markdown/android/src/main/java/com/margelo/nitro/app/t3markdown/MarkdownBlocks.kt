@@ -631,6 +631,9 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
+// The isolates markdownNumberIsolates.ts puts around a number. A selection may cut the number off.
+private val NUMBER_ISOLATE = Regex("\u2066(?=[0-9+\u2212(\\\\-]|\\z)|(?<=[0-9Z]|\\A)\u2069")
+
 /** Copies `text`. False when the clipboard did not take it. */
 internal fun copyToClipboard(context: Context, label: String, text: String): Boolean {
   val clipboard =
@@ -901,7 +904,19 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private fun beginSelection(host: MarkdownTextView, style: MarkdownStyle, x: Float, y: Float) {
     endSelection()
     if (host.parent !== this || host.width <= 0) return
-    val view = TextView(context)
+    var actionMode: ActionMode? = null
+    val view = object : TextView(context) {
+      override fun onTextContextMenuItem(id: Int): Boolean {
+        if (id != android.R.id.copy || !hasSelection()) return super.onTextContextMenuItem(id)
+        val selected = text.substring(min(selectionStart, selectionEnd), max(selectionStart, selectionEnd))
+        val copied = selected.replace(NUMBER_ISOLATE, "")
+        // The system's own copy keeps the text's styles, so only text it would get wrong is copied here.
+        if (copied == selected) return super.onTextContextMenuItem(id)
+        copyToClipboard(context, style.copyLabel, copied)
+        actionMode?.finish()
+        return true
+      }
+    }
     view.includeFontPadding = false
     view.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
     view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
@@ -934,6 +949,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     view.setText(content, TextView.BufferType.SPANNABLE)
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
       override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        actionMode = mode
         if (formulaSpan != null) {
           menu.add(Menu.NONE, Menu.NONE, (menu.findItem(android.R.id.copy)?.order ?: Menu.NONE) + 1, style.copyMarkdownLabel)
             .setOnMenuItemClickListener {
@@ -943,7 +959,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
                 val text = if (start == content.getSpanStart(formulaSpan) && end == content.getSpanEnd(formulaSpan)) {
                   formulaSpan.formula.source
                 } else {
-                  view.text.subSequence(start, end).toString()
+                  view.text.substring(start, end).replace(NUMBER_ISOLATE, "")
                 }
                 copyWithHaptic(view, style.copyMarkdownLabel, text)
               }

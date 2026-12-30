@@ -49,6 +49,12 @@ describe("userMessageMarkdown", () => {
     expect(markdown("fix the build, then run it again\n\nthanks")).toBeNull();
   });
 
+  it("renders Arabic text with a number the text node would reorder", () => {
+    const sent = "رقم الجوال +966 50 123 4567 والفرق -1 والتاريخ 2026-12-30";
+    expect(markdown(sent)).toBe(sent);
+    expect(markdown("الاجتماع الساعة 10:30")).toBeNull();
+  });
+
   it("renders links, bare URLs and file code spans as markdown", () => {
     expect(markdown("see https://example.com/a")).toBe("see https://example.com/a");
     expect(markdown("open `src/app.ts`")).toBe("open `src/app.ts`");

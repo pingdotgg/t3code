@@ -1,4 +1,10 @@
-import { LETTER, reorderedNumbers, RTL_LETTER, textDirection } from "~/textDirection";
+import {
+  LETTER,
+  mayReorderNumbers,
+  reorderedNumbers,
+  RTL_LETTER,
+  textDirection,
+} from "~/textDirection";
 
 type HastNode = {
   type?: string;
@@ -46,19 +52,24 @@ function proseText(node: HastNode, skipMath: boolean): string {
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
 
-/** Isolates inline code and the numbers bidi would reorder. Returns `reorderedNumbers`' `afterRtl`. */
-function isolateLeftToRight(node: HastNode, rtlBlock: boolean, afterRtl: boolean): boolean {
-  if (node.tagName === "pre") return rtlBlock;
+function isolateInlineCode(node: HastNode): void {
+  if (node.tagName === "pre") return;
   if (node.tagName === "code") {
     node.properties = { ...node.properties, dir: "ltr" };
-    return afterRtl;
+    return;
   }
-  if (!node.children || node.properties?.dataMarkdownMath !== undefined) return afterRtl;
+  node.children?.forEach(isolateInlineCode);
+}
+
+/** Isolates the numbers bidi would reorder. Takes and returns `reorderedNumbers`' `afterRtl`. */
+function isolateNumbers(node: HastNode, rtlBlock: boolean, afterRtl: boolean): boolean {
+  if (node.tagName === "pre") return rtlBlock;
+  if (!node.children || isLeftOut(node, true)) return afterRtl;
   const isBlock = node.tagName !== undefined && BLOCK_TAGS.has(node.tagName);
   let after = isBlock ? rtlBlock : afterRtl;
   node.children = node.children.flatMap((child) => {
     if (child.type !== "text") {
-      after = isolateLeftToRight(child, rtlBlock, after);
+      after = isolateNumbers(child, rtlBlock, after);
       return child;
     }
     const value = child.value ?? "";
@@ -92,10 +103,7 @@ function isolateLeftToRight(node: HastNode, rtlBlock: boolean, afterRtl: boolean
 export function rehypeTextDirection() {
   return (tree: HastNode) => {
     blockTextDirections(tree);
-    for (const block of tree.children ?? []) {
-      const rtl = String(block.properties?.dir).toLowerCase() === "rtl";
-      isolateLeftToRight(block, rtl, rtl);
-    }
+    isolateInlineCode(tree);
   };
 }
 
@@ -104,10 +112,17 @@ function blockTextDirections(tree: HastNode) {
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
-    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
+    if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) {
+      if (/^rtl$/i.test(authored) && mayReorderNumbers(proseText(block, true)))
+        isolateNumbers(block, true, true);
+      continue;
+    }
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
+    const prose = proseDirection(block, true);
+    const { dir, rtlText = prose.rtlText } = prose.dir ? prose : proseDirection(block, false);
     if (dir) block.properties = { ...block.properties, dir };
+    if (rtlText !== undefined && mayReorderNumbers(rtlText))
+      isolateNumbers(block, dir === "rtl", dir === "rtl");
   }
 }
 
@@ -127,7 +142,13 @@ function scriptOf(node: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined 
   return visit(node) ? "rtl" : found;
 }
 
-function directionOf(block: HastNode, skipMath: boolean): "rtl" | "ltr" | undefined {
+/** `rtlText` is the block's prose when it holds right-to-left letters. */
+function proseDirection(
+  block: HastNode,
+  skipMath: boolean,
+): { readonly dir?: "rtl" | "ltr" | undefined; readonly rtlText?: string } {
   const script = scriptOf(block, skipMath);
-  return script === "rtl" ? textDirection(proseText(block, skipMath)) : script;
+  if (script !== "rtl") return { dir: script };
+  const rtlText = proseText(block, skipMath);
+  return { dir: textDirection(rtlText), rtlText };
 }
