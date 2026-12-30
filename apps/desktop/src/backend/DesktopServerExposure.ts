@@ -13,6 +13,7 @@ import type {
   AdvertisedEndpointProvider,
 } from "@t3tools/contracts/remoteAccess";
 import {
+  disableOwnedTailscaleServe,
   isTailscaleIpv4Address,
   makeTailscaleServeTailnetStore,
   readTailscaleStatus,
@@ -302,6 +303,11 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    /**
+     * Removes the Serve route this launch published if the settings no longer want it. Run it once
+     * the backends have stopped: a running one republishes a missing route.
+     */
+    readonly disableRetiredTailscaleServe: Effect.Effect<void>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
@@ -478,6 +484,7 @@ export const make = Effect.gen(function* () {
     Effect.provideService(Path.Path, environment.path),
   );
   const stateRef = yield* Ref.make(initialRuntimeState());
+  const launchedStateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -535,6 +542,7 @@ export const make = Effect.gen(function* () {
         advertisedHostOverride: config.desktopLanHostOverride,
       });
       yield* Ref.set(stateRef, resolved.state);
+      yield* Ref.set(launchedStateRef, resolved.state);
       return toContractState(resolved.state);
     },
   );
@@ -578,6 +586,29 @@ export const make = Effect.gen(function* () {
       requiresRelaunch: change.changed || requiresBackendRelaunch(previous, resolved.state),
     };
   }, changePermit.withPermit);
+
+  // Windows force-kills the backend, so its own release of the route never runs there.
+  const disableRetiredTailscaleServe = Effect.gen(function* () {
+    const launched = yield* Ref.get(launchedStateRef);
+    const current = yield* Ref.get(stateRef);
+    const servePort = launched.tailscaleServePort;
+    if (
+      !launched.tailscaleServeEnabled ||
+      (current.tailscaleServeEnabled && current.tailscaleServePort === servePort)
+    ) {
+      return;
+    }
+    yield* disableOwnedTailscaleServe({
+      servePort,
+      target: { host: DESKTOP_LOOPBACK_HOST, port: launched.port },
+      tailnet: yield* tailnetStore.read.pipe(Effect.orElseSucceed(() => null)),
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to disable Tailscale Serve", { cause, servePort }),
+      ),
+    );
+  }).pipe(Effect.withSpan("desktop.serverExposure.disableRetiredTailscaleServe"));
 
   const setTailscaleServeEnabled = Effect.fn("desktop.serverExposure.setTailscaleServeEnabled")(
     function* (input: { readonly enabled: boolean; readonly port?: number }) {
@@ -671,6 +702,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    disableRetiredTailscaleServe,
     getAdvertisedEndpoints,
   });
 });
