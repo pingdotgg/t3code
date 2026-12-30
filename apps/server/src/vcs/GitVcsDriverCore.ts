@@ -71,7 +71,7 @@ import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
-import { decodeUtf16, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
+import { decodeUtf16, smallEditHunks, utf16ReviewDiff } from "./utf16ReviewDiff.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
@@ -5266,6 +5266,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  const gitTextHunks = Effect.fn("GitVcsDriver.gitTextHunks")(function* (
+    before: string,
+    after: string,
+    ignoreWhitespace = false,
+  ) {
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-utf16-diff-" });
+    yield* fileSystem.writeFileString(path.join(directory, "before"), before);
+    yield* fileSystem.writeFileString(path.join(directory, "after"), after);
+    const operation = "GitVcsDriver.gitTextHunks";
+    const args = [
+      // Otherwise Git drops the CRs of files on disk before it compares them.
+      "-c",
+      "core.autocrlf=false",
+      "-c",
+      "core.attributesFile=/dev/null",
+      ...REVIEW_DIFF_ARGS,
+      "--no-index",
+      "--text",
+      ...(ignoreWhitespace ? ["--ignore-all-space"] : []),
+      "--",
+      "before",
+      "after",
+    ];
+    const { exitCode, stdout } = yield* executeGit(operation, directory, args, {
+      allowNonZeroExit: true,
+      env: { GIT_ATTR_NOSYSTEM: "1" },
+    });
+    // --no-index exits 1 when the files differ.
+    if (exitCode > 1) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd: directory, args }),
+        detail: "Could not compare the decoded text.",
+        exitCode,
+      });
+    }
+    const start = stdout.indexOf("\n@@ ");
+    return start === -1 ? "" : stdout.slice(start + 1);
+  }, Effect.scoped);
+
   const convertUtf16Files = Effect.fn("GitVcsDriver.convertUtf16Files")(function* (
     cwd: string,
     parsed: ParsedReviewNumstat,
@@ -5343,7 +5382,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           before = yield* readBlob(options.base, file.previousPath ?? file.path);
         }
         if (before === null || (!before && !after)) return null;
-        return utf16ReviewDiff(file, before, after, options);
+        const hunks =
+          smallEditHunks(before, after, options.ignoreWhitespace) ??
+          (yield* gitTextHunks(before, after, options.ignoreWhitespace));
+        return utf16ReviewDiff(file, hunks, options.includePatch);
       }).pipe(Effect.orElseSucceed(() => null));
       if (converted === null) continue;
       const { patch, additions, deletions } = converted;

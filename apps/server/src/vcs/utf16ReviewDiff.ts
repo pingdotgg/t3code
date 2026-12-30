@@ -1,7 +1,7 @@
 import type { ReviewDiffFileStat } from "@t3tools/contracts/review";
 import { filePreviewEncoding } from "@t3tools/shared/filePreview";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
+import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff";
 
 export function decodeUtf16(bytes: Uint8Array) {
   const encoding = filePreviewEncoding(bytes);
@@ -20,40 +20,38 @@ function equalIgnoringGitWhitespace(left: string, right: string) {
   return left === right || left.replace(/[ \t\r\n]/g, "") === right.replace(/[ \t\r\n]/g, "");
 }
 
-export function utf16ReviewDiff(
-  file: ReviewDiffFileStat,
-  before: string,
-  after: string,
-  options: { ignoreWhitespace?: boolean; includePatch?: boolean },
-) {
+// The in-process diff blocks the server and its time grows with the square of the edits.
+const IN_PROCESS_MAX_EDITS = 100;
+
+/** Returns null when the edit is too large to diff in process; Git has to diff it instead. */
+export function smallEditHunks(before: string, after: string, ignoreWhitespace = false) {
   const patchOptions = {
     context: 3,
     timeout: 20,
-    comparator: options.ignoreWhitespace ? equalIgnoringGitWhitespace : undefined,
+    // Adding or deleting a whole file has a single path, so its time is linear.
+    maxEditLength: before && after ? IN_PROCESS_MAX_EDITS : Infinity,
+    comparator: ignoreWhitespace ? equalIgnoringGitWhitespace : undefined,
   };
-  const patch = structuredPatch(
-    file.changeType === "new"
-      ? "/dev/null"
-      : quoteGitPatchPath(`a/${file.previousPath ?? file.path}`),
-    file.changeType === "deleted" ? "/dev/null" : quoteGitPatchPath(`b/${file.path}`),
-    before,
-    after,
-    undefined,
-    undefined,
-    patchOptions,
-  );
+  const patch = structuredPatch("", "", before, after, undefined, undefined, patchOptions);
   if (!patch) return null;
+  return patch.hunks.length ? formatPatch(patch, OMIT_HEADERS) : "";
+}
+
+export function utf16ReviewDiff(file: ReviewDiffFileStat, hunks: string, includePatch = false) {
   let additions = 0;
   let deletions = 0;
-  for (const hunk of patch.hunks) {
-    for (const line of hunk.lines) {
-      if (line.startsWith("+")) additions++;
-      if (line.startsWith("-")) deletions++;
-    }
+  for (const line of hunks.split("\n")) {
+    if (line.startsWith("+")) additions++;
+    if (line.startsWith("-")) deletions++;
   }
+  const oldName =
+    file.changeType === "new"
+      ? "/dev/null"
+      : quoteGitPatchPath(`a/${file.previousPath ?? file.path}`);
+  const newName = file.changeType === "deleted" ? "/dev/null" : quoteGitPatchPath(`b/${file.path}`);
   return {
     additions,
     deletions,
-    patch: options.includePatch ? formatPatch(patch, FILE_HEADERS_ONLY) : undefined,
+    patch: includePatch ? `--- ${oldName}\n+++ ${newName}\n${hunks}` : undefined,
   };
 }
