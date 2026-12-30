@@ -34,7 +34,7 @@ import { createPageScrollController, getTimelinePageScrollKey } from "./pageScro
 
 import { findRangesIn, revealFolded, splitMathRange } from "../../lib/findRuns.ts";
 import { resolveFindMath } from "../../lib/markdown/findMath.ts";
-import { focusedSelection, isElementOfAnyWindow } from "../../lib/ownerWindow.ts";
+import { focusedSelection, isElementOfAnyWindow, observeOwnResize } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
   resolveAssistantCitationRange,
@@ -850,7 +850,7 @@ export const RevealCitation = Mount.makeStream(
           const retry = () => {
             if (reveal(href)) stop();
           };
-          resizes = new ResizeObserver(retry);
+          resizes = observeOwnResize(viewport, retry);
           observer = new MutationObserver(retry);
           if (href === "" || reveal(href)) return stop();
           observer.observe(viewport, { subtree: true, childList: true, characterData: true });
@@ -1049,7 +1049,7 @@ export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: 
       if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") {
         return null;
       }
-      const resize = new ResizeObserver(measure);
+      const resize = observeOwnResize(node, measure);
       resize.observe(node);
       const mutation = new MutationObserver(measure);
       mutation.observe(node, { childList: true, subtree: true, characterData: true });
@@ -1081,7 +1081,7 @@ export const TitleWhenCutOff = Mount.make(
         Effect.sync(() => {
           measure();
           if (typeof ResizeObserver === "undefined") return null;
-          const resize = new ResizeObserver(measure);
+          const resize = observeOwnResize(node, measure);
           resize.observe(node);
           return resize;
         }),
@@ -1112,7 +1112,7 @@ export const MarkLinesCutOff = Mount.make("MarkLinesCutOff", { args: {} }, (node
         );
       measure();
       if (typeof ResizeObserver === "undefined") return null;
-      const resize = new ResizeObserver(measure);
+      const resize = observeOwnResize(node, measure);
       resize.observe(node);
       return resize;
     }),
@@ -1981,7 +1981,7 @@ export const AnchorEndSpace = Mount.make(
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const observer = new ResizeObserver(fit);
+          const observer = observeOwnResize(list, fit);
           observer.observe(list);
           observer.observe(scroller);
           fit();
@@ -2085,7 +2085,7 @@ export const ResizeCommandOutput = Mount.make(
         node.addEventListener("dblclick", onDoubleClick);
         node.addEventListener("keydown", onKeyDown);
         const observer =
-          typeof ResizeObserver === "undefined" ? null : new ResizeObserver(describe);
+          typeof ResizeObserver === "undefined" ? null : observeOwnResize(output, describe);
         observer?.observe(output);
         describe();
         return () => {

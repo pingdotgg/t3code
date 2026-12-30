@@ -85,7 +85,10 @@ export const FitMiddleTruncateHead = Mount.makeStream(
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             scheduleFit(node);
-            const observer = new ResizeObserver(() => scheduleFit(node));
+            // A pop-out's own window reports its resizes; the main window's reports them late.
+            const observer = new (node.ownerDocument.defaultView ?? window).ResizeObserver(() =>
+              scheduleFit(node),
+            );
             observer.observe(node);
             return observer;
           }),
