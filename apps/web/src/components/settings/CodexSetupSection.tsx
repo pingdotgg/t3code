@@ -389,7 +389,16 @@ function ManagedCodexSetup({
           return;
         }
         receivingCallback.current = authorizationUrl;
-        const callbackUrl = await receive(authorizationUrl);
+        const callbackReturnUrl = buildProviderAuthReturnUrl(window.location.href, {
+          environmentId,
+          instanceId,
+        });
+        const callbackUrl = await receive(authorizationUrl, {
+          environmentId,
+          instanceId,
+          flowId,
+          ...(callbackReturnUrl ? { returnUrl: callbackReturnUrl } : {}),
+        });
         if (receivingCallback.current !== authorizationUrl) return;
         receivingCallback.current = null;
         await run("callback", () =>

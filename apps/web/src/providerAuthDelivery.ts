@@ -8,15 +8,29 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
 
-type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>>;
+type ProviderAuthDelivery = Pick<
+  NonNullable<ReturnType<typeof readCodexAuthDelivery>>,
+  "environmentId" | "instanceId" | "flowId" | "callbackUrl"
+>;
 
 /**
- * Remove the code before the router, tracing, or welcome screen sees the incoming address,
- * then hand it to its environment once that environment connects, or report that it never
- * will. Hosted web receives only the one-time code; the selected environment verifies and
- * stores tokens.
+ * Strip hash-delivered codes before routing, then complete sign-in once the target environment
+ * connects. On desktop, also receive shell-captured callbacks after a window close or reload.
  */
-export function startProviderAuthDelivery(): void {
+export function startProviderAuthDelivery(
+  deliver: (delivery: ProviderAuthDelivery) => void = deliverProviderAuthCallback,
+): void {
+  const bridge = window.desktopBridge;
+  if (bridge?.onProviderAuthCallback) {
+    bridge.onProviderAuthCallback(deliver);
+    void bridge.takePendingProviderAuthCallbacks?.().then(
+      (deliveries) => {
+        for (const delivery of deliveries) deliver(delivery);
+      },
+      () => undefined,
+    );
+  }
+
   if (!window.location.hash.startsWith("#codex-auth=")) return;
   const delivery = readCodexAuthDelivery(window.location.href);
   window.history.replaceState(
@@ -26,6 +40,10 @@ export function startProviderAuthDelivery(): void {
   );
   if (!delivery) return;
 
+  deliver(delivery);
+}
+
+function deliverProviderAuthCallback(delivery: ProviderAuthDelivery): void {
   const presentationAtom = environmentPresentations.presentationAtom(delivery.environmentId);
   const unreachableAtom = environmentUnreachableAtom(delivery.environmentId);
   const destinationAtom = Atom.make((get) => {

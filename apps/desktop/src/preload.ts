@@ -289,10 +289,28 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.PICK_PROJECT_FAVICON_CHANNEL, initialPath),
   pickThemeFiles: () => ipcRenderer.invoke(IpcChannels.PICK_THEME_FILES_CHANNEL, undefined),
   setTheme: (theme) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, theme),
-  receiveProviderAuthCallback: (url: string) =>
-    ipcRenderer.invoke(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
+  receiveProviderAuthCallback: (url, context) =>
+    ipcRenderer.invoke(
+      IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL,
+      context === undefined ? url : { authorizationUrl: url, ...context },
+    ),
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
+  onProviderAuthCallback: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, delivery: unknown) => {
+      if (typeof delivery !== "object" || delivery === null) return;
+      listener(delivery as Parameters<typeof listener>[0]);
+    };
+    ipcRenderer.on(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(
+        IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
+        wrappedListener,
+      );
+    };
+  },
+  takePendingProviderAuthCallbacks: () =>
+    ipcRenderer.invoke(IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
