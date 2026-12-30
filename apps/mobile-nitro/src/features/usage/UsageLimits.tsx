@@ -4,6 +4,7 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  bankedResetCreditCount,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -177,7 +178,7 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
 
 function CreditCount(props: { readonly account: LimitAccount }) {
   const theme = useTheme();
-  const credits = props.account.limits.resetCredits?.availableCount ?? 0;
+  const credits = bankedResetCreditCount(props.account.limits.resetCredits);
   if (!credits) return null;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

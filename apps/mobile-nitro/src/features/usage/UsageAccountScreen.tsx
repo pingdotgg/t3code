@@ -127,7 +127,7 @@ export function ResetCredits(props: {
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
               {choice.summary}
             </Text>
-            {choice.availableCount > 0 && confirming !== choice.key ? (
+            {choice.canUse && confirming !== choice.key ? (
               <PillButton
                 label={
                   busyKey === choice.key
