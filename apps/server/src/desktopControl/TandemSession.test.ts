@@ -11,6 +11,8 @@ import * as Stream from "effect/Stream";
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
+import * as TandemCallClient from "./TandemCallClient.ts";
+import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -57,6 +59,13 @@ const makeSession = (choice?: "conflict" | "addition") =>
                 }),
               ),
           }),
+          Layer.effect(TandemCallSource.TandemCall, TandemCallSource.make).pipe(
+            Layer.provide(
+              Layer.succeed(TandemCallClient.TandemCallClient, {
+                grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
+              }),
+            ),
+          ),
           Layer.succeed(DecisionEngine.DecisionEngine, {
             decide: () =>
               choice === undefined

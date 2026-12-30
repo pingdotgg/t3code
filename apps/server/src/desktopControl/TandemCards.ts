@@ -243,7 +243,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       // The helper took it down already.
       else yield* forget(card.id);
       if (bubble !== undefined) {
-        yield* session.noted(`The ${app} window ${bubble.id} (${bubble.goal}) was in closed.`);
+        yield* session.noted(
+          `The ${app} window ${bubble.id} (${bubble.goal}) was in closed.`,
+          bubble.id,
+        );
       }
       return;
     }
@@ -256,7 +259,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     if ((yield* Ref.get(cards)).has(id)) return;
     const text = `${app} crashed. Do you want me to reopen it and continue?`;
     yield* show({ id, kind: "notice", bubbleId: bubble.id, text, anchor: CURSOR });
-    yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`);
+    yield* session.noted(`${bubble.id} (${bubble.goal}): asked the user "${text}"`, bubble.id);
   });
   yield* surface.events.pipe(
     Stream.runForEach((event) => {

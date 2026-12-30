@@ -47,6 +47,8 @@ export const hear = (
     readonly text: string;
     readonly final: boolean;
     readonly at: number;
+    /** How many of its words can no longer change, from a source that says so. */
+    readonly settled?: number | undefined;
   },
 ): Heard => {
   const { words } = transcript;
@@ -65,7 +67,8 @@ export const hear = (
     kept += 1;
   }
   const changed = kept < old.length || kept < texts.length;
-  if (!changed && !input.final) {
+  const settled = input.final ? texts.length : input.settled;
+  if (!changed && settled === undefined) {
     // An update with the same words still counts towards settling them.
     if (old.every((word) => word.unchanged >= SETTLED_AFTER)) {
       return { transcript, changedFrom: null, fresh: [], correction: false };
@@ -74,7 +77,14 @@ export const hear = (
   const next = texts.map((text, index): Word => ({
     text,
     at: index < kept ? (old[index]?.at ?? input.at) : input.at,
-    unchanged: input.final ? SETTLED_AFTER : index < kept ? (old[index]?.unchanged ?? 0) + 1 : 0,
+    unchanged:
+      settled !== undefined
+        ? index < settled
+          ? SETTLED_AFTER
+          : 0
+        : index < kept
+          ? (old[index]?.unchanged ?? 0) + 1
+          : 0,
     source: input.id,
   }));
   const all = [...words.slice(0, begin), ...next, ...words.slice(finish)];
@@ -107,11 +117,25 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
   };
 };
 
-/** The last half minute: words that can still change are split off. */
-export const recentWords = (transcript: Transcript, now: number) => {
-  const recent = transcript.words.filter((word) => word.at > now - WINDOW_MS);
+/**
+ * The last half minute: words that can still change are split off, and so are those another source
+ * decides on.
+ */
+export const recentWords = (
+  transcript: Transcript,
+  now: number,
+  elsewhere: (index: number, source: string) => boolean = () => false,
+) => {
+  const inWindow = transcript.words.filter((word) => word.at > now - WINDOW_MS);
+  const first = wordCount(transcript) - inWindow.length;
+  const others = inWindow.filter((word, index) => elsewhere(first + index, word.source));
+  const recent = inWindow.filter((word) => !others.includes(word));
   const open = recent.findIndex((word) => word.unchanged < SETTLED_AFTER);
   const cut = open === -1 ? recent.length : open;
   const text = (words: ReadonlyArray<Word>) => words.map((word) => word.text).join(" ");
-  return { settled: text(recent.slice(0, cut)), tentative: text(recent.slice(cut)) };
+  return {
+    settled: text(recent.slice(0, cut)),
+    tentative: text(recent.slice(cut)),
+    ...(others.length === 0 ? {} : { elsewhere: text(others) }),
+  };
 };

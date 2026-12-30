@@ -134,7 +134,7 @@ while something moves or scrolls, and four times a second otherwise. Why it work
 | The bubble board                           | Planned as a client view and on the pill                                      | Each bubble beside its target; the overview near the cursor.                           |
 | Notices about Tandem (`helper.notice`)     | On the pill                                                                   | Near the cursor.                                                                       |
 | First acknowledgement, live transcript     | Planned on the pill                                                           | The hearing-you indicator stays on the pill; the live transcript near the cursor.      |
-| Path indicator (cluster or fallback)       | Planned on the pill                                                           | With the pill's indicators.                                                            |
+| Path indicator (cluster or fallback)       | A green dot on the pill's mark while on the call; a line on the board         | With the pill's indicators.                                                            |
 | Approval bubbles                           | New                                                                           | Beside the action; with no target, near the cursor.                                    |
 | Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                                             |
 
@@ -288,8 +288,9 @@ before the user closed it.
 Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
 starts a new recognizer, because the old one's text still holds what was said while it slept.
 
-**Waking.** The cluster call's `wake` event reaches the session as a decision source's `wake`. The
-fallback has nothing that hears it: until question 27 is answered, the pill's microphone button, a
+**Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
+the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio
+leaves the Mac. A session that falls back while asleep has nothing that hears it: until question 27 is answered, the pill's microphone button, a
 double press or a tap-then-hold wakes it.
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
@@ -405,7 +406,8 @@ migrate behind a setting, roll out to a few people, and keep a fallback that nee
   request lane), shows the live transcript and status, and draws. Transcript and actions from the
   call reach the server as helper events. It stops deciding what words mean:
   `VoiceIntent.interrupts` shrinks to an explicit stop (a standalone "stop" or the Stop button).
-  Whether the helper or the server owns the connection is open question 2.
+  The server asks TruSphere for the grant and hands it to the helper, which opens the connection and
+  passes every frame except audio between the call and the session (question 2).
 - **The call (cluster).** Streaming speech-to-text and the orchestrator model on the same box, per
   user. Emits the live transcript and actions. Never touches the screen or a thread.
 - **TruSphere.** Grants each call (the rollout list lives here), relays the one live connection, and
@@ -618,6 +620,19 @@ connection drops, the session runs the earlier design for as long as needed:
 
 Bubbles, the board and the queue do not change between paths. Which path is live is shown on the
 pill and logged.
+
+**Changing paths without losing or repeating words.** The session's transcript is the one record of
+what was heard and how far it has been acted on; neither path keeps its own.
+
+- _Onto the call:_ the fallback starts every session at once and the call takes the microphone only
+  in a pause, when the fallback has no undecided words. So the first sentence is often heard on the
+  Mac even when the cluster is free.
+- _Off the call:_ the helper keeps the audio the call had not settled and replays it into local
+  recognition. The fallback is asked only about words the call had not decided on, and sees the
+  decided ones marked as already acted on.
+- _A decision that arrives after its call has ended_ is dropped, because the fallback now owns those
+  words.
+- Typed words go to the fallback on either path: the call has no frame for them.
 
 ## Bubbles (decided: a bubble kind of thread)
 
@@ -890,8 +905,10 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
    rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
-2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
-   stays off the server's request lane; Windows has no pill yet) or the server?
+2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
+   server's request lane. The cost is Windows: its helper has neither a microphone nor a pill, so
+   The Hub's desktop app would have to capture the audio and hold the connection there. Until it
+   does, Windows never asks for a call.
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

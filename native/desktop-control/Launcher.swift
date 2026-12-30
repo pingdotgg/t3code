@@ -749,7 +749,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let send = PillButton(symbol: "arrow.up")
   private let stop = PillButton(symbol: "stop")
   private let close = PillButton(symbol: "xmark")
-  private let history = LauncherHistory()
+  let history = LauncherHistory()
 
   /// Tandem's live session listens: it gets every change of the words and decides what they mean.
   /// Its pill is one size and stays up.
@@ -761,6 +761,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
         reportListening()
         return
       }
+      call.close()
       letGoOfControl()
       // Asleep, nobody was meant to hear what is said next.
       if listening && sessionMood.sleeping { stopListening() }
@@ -779,19 +780,25 @@ final class Launcher: NSObject, NSTextViewDelegate {
       frameStreamer.setListening(!asleep)
       resetHeard()
       // What was said while it slept must not reach the session with the first words after it.
-      if !asleep { openMicrophone() }
+      if !asleep, !call.joined { openMicrophone() }
       reportListening()
     }
   }
   /// The microphone is open, but the session takes no words.
-  private var asleep: Bool { sessionVoice && listening && sessionMood.sleeping }
+  var asleep: Bool { sessionVoice && listening && sessionMood.sleeping }
   /// Push-to-talk: `armed` keeps what is said during the second that tells a hold from a press.
-  private enum Talk { case none, armed, holding }
-  private var talk = Talk.none
+  enum Talk { case none, armed, holding }
+  private(set) var talk = Talk.none
+  private(set) var pushToTalk = false
   /// Control was let go, and the last words are still on their way.
-  private var closing = false
+  private(set) var closing = false
   private var microphoneTurn = 0
-  private let sessionMark = SessionPillMark()
+  /// The orchestrator on our cluster, which hears and decides while it is there (TandemCallPill.swift).
+  let call = TandemCall()
+  var callAsked = false
+  var catchingUp: (words: Int, until: TimeInterval)?
+  private(set) var lastLoud: TimeInterval = 0
+  let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
   private var sessionState: SessionPillState {
     SessionPillState(
@@ -817,7 +824,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var status = ""
   private var working = false
 
-  private let listener = Listener()
+  let listener = Listener()
   private(set) var listening = false {
     didSet {
       frameStreamer.setListening(listening && !asleep)
@@ -836,7 +843,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
   private var sentTranscript = ""
-  private var realtimeEndpointer = RealtimeVoiceEndpointer()
+  var realtimeEndpointer = RealtimeVoiceEndpointer()
   private var unacked: [String: (payload: [String: Any], sentAt: TimeInterval, attempts: Int)] = [:]
   private var endpointTimer: Timer?
   private var toldStillTalking: TimeInterval = 0
@@ -1338,6 +1345,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       sessionMark.frame = SessionPillMark.frame(aroundDisc: blossom.frame)
       sessionMark.mark = big && state.mark == .stop ? .logo : state.mark
       sessionMark.streaming = streamingFrames
+      sessionMark.onCall = call.live && listening
       sessionMark.toolTip = streamingFrames ? "Sending screen frames to click finder" : nil
       if !listening || state.sleeping { sessionMark.hearing = false }
     }
@@ -1543,7 +1551,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     present(anchorAgain: false)
   }
 
-  private func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance) {
+  func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance, heard: [String: Any] = [:]) {
     failed = false
     hush()
     let now = ProcessInfo.processInfo.systemUptime
@@ -1561,6 +1569,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
+    event.merge(heard) { _, new in new }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
     if sessionVoice {
       // The session decides what the words mean, and shows it.
@@ -1689,7 +1698,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     // The microphone would hear a reply being read aloud.
     hush()
     talk = .none
+    pushToTalk = false
     resetHeard()
+    routeMicrophone()
     showListening()
     openMicrophone()
   }
@@ -1700,6 +1711,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     realtimeEndpointer = RealtimeVoiceEndpointer()
     sentTranscript = ""
     heardText = ""
+    catchingUp = nil
   }
 
   private func showListening() {
@@ -1716,12 +1728,17 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private func openMicrophone() {
     microphoneTurn += 1
     let turn = microphoneTurn
+    listener.divert = sessionVoice ? call.audio.hears : nil
     listener.start(
       fast: realtimeActive || endpointer.careful,
       onLevel: { [weak self] level in
         DispatchQueue.main.async {
           guard let self else { return }
           let now = ProcessInfo.processInfo.systemUptime
+          if Double(level) >= RealtimeVoiceEndpointer.speakingLevel {
+            self.lastLoud = now
+            self.callAsked = self.callAsked && self.call.audio.isHeld
+          }
           if self.realtimeActive {
             self.realtimeEndpointer.level(Double(level), at: now)
           } else {
@@ -1778,6 +1795,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       guard !listening, !hiddenForMissionControl else { return }
       hush()
       resetHeard()
+      routeMicrophone()
       talk = .armed
       openMicrophone()
     case .abandoned:
@@ -1789,7 +1807,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
       if asleep { return toggleListening() }
       guard !listening, !hiddenForMissionControl else { return }
       // Not armed when the microphone failed; starting over shows why.
-      if talk == .armed { showListening() } else { startListening() }
+      if talk == .armed {
+        pushToTalk = true
+        showListening()
+      } else {
+        startListening()
+      }
       talk = .holding
     case .holdEnded:
       letGoOfControl()
@@ -1801,11 +1824,17 @@ final class Launcher: NSObject, NSTextViewDelegate {
     talk = .none
     switch was {
     case .none: break
-    case .armed: listener.stop()
+    case .armed:
+      listener.stop()
+      call.audio.forget()
     case .holding:
       // Told to sleep during the hold, it stays asleep.
       if asleep { return }
       closing = true
+      if call.joined {
+        listener.closeMicrophone()
+        return call.letGo(pushToTalk: pushToTalk)
+      }
       listener.finish { [weak self] in
         guard let self, self.closing else { return }
         self.stopListening()
@@ -1816,6 +1845,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Tells the server what the session's microphone does, whoever changed it.
   private func reportListening() {
     guard sessionVoice else { return }
+    defer { tellCall() }
     reply(["event": "listening", "state": asleep ? "sleeping" : listening ? "listening" : "off"])
   }
 
@@ -1938,7 +1968,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     return listening
   }
 
-  private func stopListening() {
+  func stopListening() {
     if liveListening {
       liveListening = false
       live.stop(reason: "user_stopped")
@@ -1988,7 +2018,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       resendUnacked(at: now)
-      if sessionVoice { sendTranscript() }
+      if sessionVoice {
+        guard caughtUp(at: now) else { return }
+        joinInPause(at: now)
+        sendTranscript()
+      }
       if let action = realtimeEndpointer.tick(at: now) { performRealtime(action) }
       return
     }
@@ -2262,6 +2296,8 @@ final class Listener {
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
+  /// Offers every buffer to the cluster call before it is heard here. Set before `start`.
+  var divert: ((Data) -> TandemCallAudio.Taken)?
   private let stateLock = NSLock()
   private var sessionID: Int = 0
   private var fedSamples: Int64 = 0
@@ -2413,6 +2449,9 @@ final class Listener {
     }
     // Voice processing can report several channels; the first is the cleaned-up voice.
     if cancelsEcho { converter.channelMap = [0] }
+    let callConverter = divert == nil ? nil : AVAudioConverter(from: inputFormat, to: callAudioFormat)
+    if cancelsEcho { callConverter?.channelMap = [0] }
+    let divert = divert
     var talkOver = TalkOver()
     input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
       guard let self, self.isActive(session), buffer.format == converter.inputFormat else { return }
@@ -2421,30 +2460,11 @@ final class Listener {
       if let onTalkOver, talkOver.hears(loudness(of: buffer), for: seconds(of: buffer)) {
         onTalkOver()
       }
-      let ratio = format.sampleRate / inputFormat.sampleRate
-      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
-      guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
-      var fed = false
-      var error: NSError?
-      converter.convert(to: out, error: &error) { _, status in
-        if fed {
-          status.pointee = .noDataNow
-          return nil
-        }
-        fed = true
-        status.pointee = .haveData
-        return buffer
+      if let divert, let callConverter, let pcm = converted(buffer, by: callConverter).flatMap(pcmData) {
+        guard case .local(let replay) = divert(pcm) else { return }
+        self.hear(replay)
       }
-      if error == nil, out.frameLength > 0 {
-        let startSample: Int64 = self.stateLock.withLock {
-          let s = self.fedSamples
-          self.fedSamples = s + Int64(out.frameLength)
-          self.sampleRate = format.sampleRate
-          return s
-        }
-        let startTime = CMTime(value: startSample, timescale: CMTimeScale(format.sampleRate))
-        continuation.yield(AnalyzerInput(buffer: out, bufferStartTime: startTime))
-      }
+      if let out = converted(buffer, by: converter) { self.feed(out, to: continuation) }
     }
     engine.prepare()
     do { try engine.start() } catch {
@@ -2462,6 +2482,27 @@ final class Listener {
       }
     }
     self.engine = engine
+  }
+
+  private func feed(_ audio: AVAudioPCMBuffer, to continuation: AsyncStream<AnalyzerInput>.Continuation) {
+    let rate = audio.format.sampleRate
+    let startSample: Int64 = stateLock.withLock {
+      let s = fedSamples
+      fedSamples = s + Int64(audio.frameLength)
+      sampleRate = rate
+      return s
+    }
+    let startTime = CMTime(value: startSample, timescale: CMTimeScale(rate))
+    continuation.yield(AnalyzerInput(buffer: audio, bufferStartTime: startTime))
+  }
+
+  /// Hears 16 kHz audio the cluster call was sent but had not settled, before any that follows.
+  func hear(_ pcm: Data) {
+    guard !pcm.isEmpty, let format = targetFormat, let continuation,
+      let audio = pcmBuffer(pcm), let converter = AVAudioConverter(from: callAudioFormat, to: format),
+      let out = converted(audio, by: converter)
+    else { return }
+    feed(out, to: continuation)
   }
 
   private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {
@@ -2520,6 +2561,16 @@ final class Listener {
         : nil
     }
     Task { try? await activeAnalyzer.finalize(through: through) }
+  }
+
+  /// Closes only the microphone; `hear` and `finish` still work.
+  func closeMicrophone() {
+    audioQueue.sync {
+      pendingRebuild?.cancel()
+      pendingRebuild = nil
+      removeDefaultInputListener()
+      teardownEngineOnAudioQueue()
+    }
   }
 
   /// Closes the microphone, then calls `done` on the main thread once every word it heard is out.

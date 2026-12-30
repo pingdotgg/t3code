@@ -5,6 +5,7 @@ import {
   isTandemBubbleWorking,
   tandemBubbleLine,
   tandemBubblePopLabel,
+  tandemPathLabel,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
@@ -35,6 +36,7 @@ export function TandemBoardButton() {
 
 function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const connected = useEnvironmentConnected(environmentId);
   const canWrite = useAtomValue(tandemBoard.pop.permissionAtom(environmentId));
@@ -77,6 +79,9 @@ function Board({ environmentId }: { readonly environmentId: EnvironmentId }) {
               </span>
             ) : null}
           </div>
+          {data === null ? null : (
+            <p className="text-xs text-muted-foreground">{m(tandemPathLabel(data.path))}</p>
+          )}
           {error !== null ? (
             <p className="mt-2 text-xs text-destructive-foreground">{error}</p>
           ) : bubbles.length === 0 ? (

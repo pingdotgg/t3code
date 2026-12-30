@@ -820,6 +820,7 @@ do {
     !click && speech == [false, true, false, false],
     "about 120 ms of loud talk counts as talking over a reply, once, and a click does not")
 }
+checkTandemCall()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

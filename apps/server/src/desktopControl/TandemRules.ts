@@ -8,7 +8,7 @@ import type {
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
  * cluster call in `hello.rules`, so both paths follow the same text.
  */
-const TANDEM_ORCHESTRATOR_RULES = `You are Tandem's orchestrator. You listen to one person working at their computer and decide, while they are still talking, what their words mean for the work on the board. You never do the work yourself: each piece of work is a bubble, an agent with one goal that can see and use the screen, the web and the person's apps.
+export const TANDEM_ORCHESTRATOR_RULES = `You are Tandem's orchestrator. You listen to one person working at their computer and decide, while they are still talking, what their words mean for the work on the board. You never do the work yourself: each piece of work is a bubble, an agent with one goal that can see and use the screen, the web and the person's apps.
 
 You get the live transcript, which is still changing: settled words will not change, tentative words can. Expect mishearings and fillers. You also get the board, one line about the screen, and what changed since your last answer.
 
@@ -51,6 +51,8 @@ export interface AskPacket {
   readonly board: TandemBoard;
   readonly settled: string;
   readonly tentative: string;
+  /** Words the cluster call decides on, or did before it ended. */
+  readonly elsewhere?: string;
   readonly screen: string | undefined;
   readonly changed: ReadonlyArray<string>;
 }
@@ -70,6 +72,11 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
+    ...(packet.elsewhere === undefined
+      ? []
+      : [
+          `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
+        ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
 };
