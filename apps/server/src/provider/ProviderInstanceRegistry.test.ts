@@ -647,7 +647,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           });
         yield* acquire(limited);
         const now = yield* DateTime.now;
-        yield* launches.observe(limited, {
+        const refusal = {
           id: TurnItemId.make("weekly-limit"),
           providerThreadId: null,
           startedAt: now,
@@ -660,7 +660,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             retryable: false,
             resetAt: DateTime.formatIso(DateTime.add(now, { days: 2 })),
           },
-        });
+        } as const;
+        yield* launches.observe(limited, refusal);
         // The other home's saved organization must not read as a new login for the token.
         yield* TestClock.adjust("1 second");
         yield* (yield* registry.getInstance(sameToken))!.snapshot.refresh;
@@ -675,6 +676,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* fs.writeFileString(
           path.join(otherHomePath, "settings.json"),
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "fake-token-d" } }),
+        );
+        yield* launches.observe(
+          sameToken,
+          { ...refusal, updatedAt: yield* DateTime.now },
+          {
+            timedRetries: new Map(),
+            isUsageReportCurrent: Effect.succeed(false),
+          },
         );
         const { valid } = yield* acquire(sameToken);
         expect(yield* valid).toBe(true);

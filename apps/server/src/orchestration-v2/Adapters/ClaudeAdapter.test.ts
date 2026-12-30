@@ -204,6 +204,8 @@ interface ClaudeHarnessOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly routeModelCatalog?: ClaudeAdapter.ClaudeAdapterOptions["routeModelCatalog"];
   readonly onSessionInit?: ClaudeAdapter.ClaudeAdapterOptions["onSessionInit"];
+  readonly captureUsageLogin?: ClaudeAdapter.ClaudeAdapterOptions["captureUsageLogin"];
+  readonly onUsageLimits?: ClaudeAdapter.ClaudeAdapterOptions["onUsageLimits"];
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   readonly resolveSettings?: typeof ClaudeSdk.resolveSettings;
   readonly fileSystem?: FileSystem.FileSystem;
@@ -283,6 +285,8 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       ? {}
       : { routeModelCatalog: options.routeModelCatalog }),
     ...(options.onSessionInit === undefined ? {} : { onSessionInit: options.onSessionInit }),
+    ...(options.captureUsageLogin && { captureUsageLogin: options.captureUsageLogin }),
+    ...(options.onUsageLimits && { onUsageLimits: options.onUsageLimits }),
     ...(options.installationGate === undefined
       ? {}
       : { installationGate: options.installationGate }),
@@ -12355,16 +12359,40 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        let login = "token-a";
+        const usage: number[] = [];
+        const h = yield* makeClaudeHarness({
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"token-a"}}'`,
+          },
+          captureUsageLogin: (token) => Effect.succeed(Effect.sync(() => token === login)),
+          onUsageLimits: (update) =>
+            Effect.sync(() => {
+              usage.push(update.windows[0]!.usedPercent);
+            }),
+        });
         const resetsAt = 1790298600;
         yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAndWait(
+          F.rateLimit({
+            status: "allowed",
+            rateLimitType: "five_hour",
+            utilization: 0.25,
+            resetsAt,
+          }),
+        );
+        assert.deepEqual(usage, [25]);
         yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
         yield* h.awaitTerminal(1);
 
+        // A live query still reports its own limit after the instance switches accounts.
+        login = "token-b";
         yield* h.claude.emit(wakeNotification);
         yield* h.claude.emitAndWait(
           F.rateLimit({
             status: "rejected",
+            utilization: 1,
             rateLimitType: "five_hour",
             resetsAt,
             overageStatus: "rejected",
@@ -12409,6 +12437,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        assert.deepEqual(usage, [25]);
+        assert.isFalse(yield* h.runtime.isUsageReportCurrent!);
         const pause = yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>

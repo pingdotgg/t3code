@@ -391,6 +391,7 @@ export class DelegateLaunches extends Context.Service<
       item: LimitSignal,
       context?: {
         readonly timedRetries: Map<string, number>;
+        readonly isUsageReportCurrent?: Effect.Effect<boolean> | undefined;
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
           | undefined;
@@ -959,6 +960,7 @@ const make = Effect.gen(function* () {
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
+      if (context?.isUsageReportCurrent && !(yield* context.isUsageReportCurrent)) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
       const reset = modelCooldown

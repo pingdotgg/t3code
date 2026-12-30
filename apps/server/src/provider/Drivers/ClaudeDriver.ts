@@ -231,6 +231,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           {
             scopedLimitNames,
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            captureUsageLogin: (launchToken) =>
+              tokenHash(
+                launchToken === undefined ? undefined : { CLAUDE_CODE_OAUTH_TOKEN: launchToken },
+              ).pipe(
+                Effect.map((launched) =>
+                  readOauthTokenHash.pipe(Effect.map((current) => launched === current)),
+                ),
+              ),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
@@ -245,8 +253,28 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     const digest = yield* Digest.Digest;
+    // Untraced: readClaudeSettingsEnv already traces the lookup. Keep credentials out of spans.
+    const tokenHash = Effect.fnUntraced(
+      function* (launchArgEnv: unknown) {
+        const settingsEnv = yield* readClaudeSettingsEnv(
+          effectiveConfig,
+          undefined,
+          processEnv,
+          launchArgEnv,
+        );
+        const settingsToken = settingsEnv.CLAUDE_CODE_OAUTH_TOKEN;
+        const token = (
+          typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN
+        )?.trim();
+        return token
+          ? yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(token))
+          : undefined;
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     // Claude Code lets a token in its settings replace the process one, and the settings can change
-    // while the server runs. Only a login that uses a token reads them, when a launch needs its key.
+    // while the server runs. Compare the query's launch token with the current settings on a report.
     const readOauthTokenHash = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const launchArgSettings = (yield* hasMachineWideLaunchArgSettings(effectiveConfig))
@@ -257,19 +285,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             path,
           }).pipe(Effect.orElseSucceed(() => undefined))
         : undefined;
-      const settingsEnv = yield* readClaudeSettingsEnv(
-        effectiveConfig,
-        undefined,
-        processEnv,
-        launchArgSettings?.env,
-      );
-      const settingsToken = settingsEnv.CLAUDE_CODE_OAUTH_TOKEN;
-      const token = (
-        typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN
-      )?.trim();
-      return token
-        ? yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(token))
-        : undefined;
+      return yield* tokenHash(launchArgSettings?.env);
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

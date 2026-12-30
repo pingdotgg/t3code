@@ -7277,6 +7277,9 @@ export interface ClaudeAdapterOptions {
   readonly queryRunner: ClaudeAgentSdkQueryRunnerShape;
   readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly captureUsageLogin?: (
+    launchToken: string | undefined,
+  ) => Effect.Effect<Effect.Effect<boolean>>;
   /**
    * Called with the requested cwd on a process's first init message, after its synchronous
    * SessionStart hooks have run, so cwd-keyed workspace scans can be refreshed.
@@ -7861,6 +7864,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
+        // The terminal event can be ingested after the query has closed.
+        let queryLoginCurrent = Effect.succeed(true);
+        const isUsageReportCurrent = Effect.suspend(() => queryLoginCurrent);
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -14072,7 +14078,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { overageIncluded: undefined };
             const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits) {
+            if (update && adapterOptions.onUsageLimits && (yield* isUsageReportCurrent)) {
               yield* adapterOptions.onUsageLimits({
                 ...update,
                 checkedAt: DateTime.formatIso(now),
@@ -17665,6 +17671,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ),
             ),
           );
+          const launchToken = launchArgSettings?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+          const loginCurrent = adapterOptions.captureUsageLogin
+            ? yield* adapterOptions.captureUsageLogin(
+                typeof launchToken === "string" ? launchToken : undefined,
+              )
+            : undefined;
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
           const { program, querySession } = yield* (
             adapterOptions.installationGate === undefined
@@ -17683,6 +17695,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : Effect.void,
             ),
           );
+          if (loginCurrent) queryLoginCurrent = loginCurrent;
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
@@ -19635,6 +19648,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const phase = reportedStartupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
             return phase === undefined ? session : { ...session, startupPhase: phase };
           },
+          isUsageReportCurrent,
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
@@ -20610,7 +20624,12 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
     hooks: Pick<
       ClaudeAdapterOptions,
-      "scopedLimitNames" | "onUsageLimits" | "onSessionInit" | "modelCatalog" | "routeModelCatalog"
+      | "scopedLimitNames"
+      | "onUsageLimits"
+      | "captureUsageLogin"
+      | "onSessionInit"
+      | "modelCatalog"
+      | "routeModelCatalog"
     > = {},
   ) {
     const { instanceId, environment, enabled, config } = input;
