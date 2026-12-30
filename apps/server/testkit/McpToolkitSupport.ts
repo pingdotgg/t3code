@@ -1,14 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  type ExecutionEnvironmentDescriptor,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -44,6 +39,7 @@ import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
+import * as LaunchNotices from "../src/mcp/LaunchNotices.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
@@ -153,6 +149,7 @@ const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
   ProjectSetupScriptRunner.layer,
   Layer.fresh(RemoteDelegation.layer),
+  Layer.fresh(LaunchNotices.layer),
   Layer.fresh(ThreadHandoff.layer),
 ).pipe(
   Layer.provideMerge(ManagedProjectFolders.layer.pipe(Layer.provideMerge(layerWorkspaceServices))),

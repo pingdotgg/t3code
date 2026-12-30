@@ -3,7 +3,7 @@ import {
   type PullRequestCapabilities,
   type PullRequestListState,
   type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import {
   PullRequestProviderError,

@@ -3,6 +3,7 @@ import { numberedListItems } from "@t3tools/shared/markdownClipboard";
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
 import { textDirection } from "~/textDirection";
+import { readPixelRatio } from "~/lib/pixelRatio";
 
 /*
  * Paints a rendered table onto a canvas from the layout the browser has already computed: one
@@ -279,7 +280,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;
   const scale = Math.min(
-    Math.max(window.devicePixelRatio || 1, 1),
+    Math.max(readPixelRatio(table.ownerDocument.defaultView ?? window), 1),
     MAX_SCALE,
     MAX_CANVAS_SIDE / width,
     MAX_CANVAS_SIDE / height,
@@ -545,6 +546,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     if (rect.width <= 0 || rect.height <= 0) return;
     const clone = svg.cloneNode(true) as SVGSVGElement;
     inlineSvgPaint(svg, clone, style);
+    // Utility classes turn a disclosure arrow, and the copy has no stylesheet.
+    clone.style.rotate = style.rotate;
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();

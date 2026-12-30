@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   REVIEW_FILE_GROUP_LIMIT,
-  type EnvironmentId,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
-  VcsUnsupportedOperationError,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -18,7 +18,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { projectFileWriteRevision } from "./projectCommands.ts";
 import {
