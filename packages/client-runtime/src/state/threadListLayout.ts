@@ -123,11 +123,15 @@ export function resolveThreadListProviderDrivers(
 export type { ThreadListStatus };
 export type ThreadListSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
-type ListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
-const pendingActions = new Map<string, { readonly action: ListAction }>();
+export type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
+const sharedPendingActions = new Map<string, { readonly action: ThreadListAction }>();
 
 // Settle → Un-settle → Settle must all send without releasing a pending Archive.
-export function beginThreadListAction(threadKey: string, action: ListAction) {
+export function beginThreadListAction(
+  threadKey: string,
+  action: ThreadListAction,
+  pendingActions = sharedPendingActions,
+) {
   const kind = action === "unarchive" ? "archive" : action === "unsettle" ? "settle" : action;
   const key = `${kind}:${threadKey}`;
   if (pendingActions.get(key)?.action === action) return null;

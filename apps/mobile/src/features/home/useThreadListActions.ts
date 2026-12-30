@@ -7,6 +7,7 @@ import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   beginThreadListAction,
+  type ThreadListAction,
   getThreadListOrderedSection,
 } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -63,8 +64,6 @@ function environmentSupportsAutoSettleOptOut(
       .threadAutoSettleOptOut === true
   );
 }
-
-type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
   archive: msg("The thread could not be archived."),
@@ -164,6 +163,9 @@ function useThreadActionExecutor(
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
 
+  // Other controls can reverse Settle without passing through this hook.
+  const pendingTriage = useRef(new Map<string, { readonly action: ThreadListAction }>());
+
   const executeAction = async (
     action: ThreadListAction,
     thread: EnvironmentThreadShell,
@@ -175,7 +177,7 @@ function useThreadActionExecutor(
     if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    const finish = beginThreadListAction(key, action);
+    const finish = beginThreadListAction(key, action, triage ? pendingTriage.current : undefined);
     if (!finish) return false;
     return (async () => {
       selectionHaptic();
