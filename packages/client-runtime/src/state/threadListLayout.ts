@@ -207,7 +207,7 @@ export function routesAfterThreadRemoval<
   )
     return null;
   return routes.filter((route) => {
-    if (!route.name.startsWith("Thread")) return true;
+    if (!route.name.startsWith("Thread") && !route.name.startsWith("Git")) return true;
     const id = threadIdOf(route);
     if (!id) return true;
     if (id === thread.threadId) return false;

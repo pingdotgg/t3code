@@ -89,7 +89,9 @@ it("leaves the removed thread and its pages without losing independent forks", (
   };
   const file = { name: "ThreadFile", params: parent.params };
   const prs = { name: "ThreadPullRequests", params: parent.params };
-  const stack = [other, parent, child, prs, file, parent, parent];
+  const git = { name: "GitOverview", params: parent.params };
+  const pr = { name: "PullRequest", params: { environmentId, number: 42 } };
+  const stack = [other, parent, child, prs, file, git, pr, parent, parent];
   const fork = {
     parentThreadId: threadId,
     rootThreadId: threadId,
@@ -98,17 +100,17 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const keep = (action: "archive" | "delete", lineage: NonNullable<typeof active>["lineage"]) =>
     routesAfterThreadRemoval(stack, parent.params, action, () => ({ lineage }));
   const agent = { ...fork, relationshipToParent: "subagent" as const };
-  expect(keep("delete", fork)).toEqual([other, child]);
-  expect(keep("delete", agent)).toEqual([other]);
-  expect(keep("archive", agent)).toEqual([other, child]);
+  expect(keep("delete", fork)).toEqual([other, child, pr]);
+  expect(keep("delete", agent)).toEqual([other, pr]);
+  expect(keep("archive", agent)).toEqual([other, child, pr]);
   const sideChat = { ...fork, sideChat: true };
-  expect(keep("archive", sideChat)).toEqual([other]);
+  expect(keep("archive", sideChat)).toEqual([other, pr]);
   const nested = { ...agent, parentThreadId: ThreadId.make("side") };
   expect(
     routesAfterThreadRemoval(stack, parent.params, "delete", (id) => ({
       lineage: id === child.params.threadId ? nested : sideChat,
     })),
-  ).toEqual([other]);
+  ).toEqual([other, pr]);
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {
