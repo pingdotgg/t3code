@@ -10,6 +10,9 @@ fragment PullRequestNode on PullRequest {
   baseRefName
   headRefName
   headRefOid
+  mergeCommit {
+    oid
+  }
   state
   isDraft
   mergedAt

@@ -78,6 +78,7 @@ const node = (number: number, headRefName: string, owner = "acme") => ({
   baseRefName: "main",
   headRefName,
   headRefOid: "f".repeat(40),
+  mergeCommit: null,
   state: "OPEN",
   isDraft: false,
   mergedAt: null,
