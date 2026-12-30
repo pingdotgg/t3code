@@ -1435,6 +1435,15 @@ export const make = Effect.gen(function* () {
       timeoutMs: 5_000,
     });
     const url = result.stdout.trim();
+    // Repository keys omit ports. Two HTTP servers can have the same paths and rename history.
+    // An SSH port, by contrast, identifies the transport rather than the web server.
+    const remoteUrl = URL.parse(url);
+    if (
+      (remoteUrl?.protocol === "https:" || remoteUrl?.protocol === "http:") &&
+      remoteUrl.port !== URL.parse(pullRequest.url)?.port
+    ) {
+      return false;
+    }
     const key = pullRequestRepositoryKey(pullRequest.url);
     const provider = sourceControlDefinitions.recognizeRemote(url);
     if (key && provider) {

@@ -5573,9 +5573,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect.each([true, false])(
-    "keeps a PR worktree separate from a branch tracking another repository (cross-repository: %s)",
-    (isCrossRepository) =>
+  it.effect.each(["fork", "parent", "other-port"] as const)(
+    "keeps a PR worktree separate from a branch tracking another repository (%s)",
+    (scenario) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -5594,6 +5594,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const privateHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         yield* runGit(repoDir, ["checkout", "main"]);
 
+        const isCrossRepository = scenario === "fork";
+        if (scenario === "other-port") {
+          yield* runGit(repoDir, ["config", "protocol.https.allow", "never"]);
+          yield* runGit(repoDir, [
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com:3000/octocat/old.git",
+          ]);
+        }
         const { manager } = yield* makeManager({
           providerScenario: {
             pullRequest: {
@@ -5610,6 +5620,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               headRepositoryOwnerLogin: "octocat",
             },
             repositoryCloneUrls: {
+              "octocat/old": {
+                url: "https://github.com/octocat/codething-mvp",
+                sshUrl: "git@github.com:octocat/codething-mvp.git",
+              },
               "octocat/codething-mvp": {
                 url: forkDir,
                 sshUrl: forkDir,
