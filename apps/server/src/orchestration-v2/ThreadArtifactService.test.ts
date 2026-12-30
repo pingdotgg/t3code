@@ -94,10 +94,10 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
     Effect.map(ProjectionStore.ProjectionStoreV2, (real) =>
       ProjectionStore.ProjectionStoreV2.of({
         ...real,
-        getArtifactToolItems: (threadId) =>
+        visitArtifactToolItems: (threadId, visit) =>
           Effect.suspend(() => {
             historyReads.push(threadId);
-            return real.getArtifactToolItems(threadId);
+            return real.visitArtifactToolItems(threadId, visit);
           }),
       }),
     ),

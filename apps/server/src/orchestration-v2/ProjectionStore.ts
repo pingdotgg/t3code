@@ -1127,12 +1127,10 @@ export interface ProjectionStoreV2Shape {
    * Finished Claude artifact tool calls of a thread and its subagents, oldest first and without the
    * page bodies they sent. Reads no payload when none of them finished any tool call.
    */
-  readonly getArtifactToolItems: (
+  readonly visitArtifactToolItems: (
     threadId: ThreadId,
-  ) => Effect.Effect<
-    ReadonlyArray<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
-    ProjectionStoreV2Error
-  >;
+    visit: (item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>) => void,
+  ) => Effect.Effect<void, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -8746,6 +8744,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       keys: ReadonlyArray<K>,
       visit: (key: K, payload: string | undefined) => Effect.Effect<void, E>,
       isDone: () => boolean = () => false,
+      payload = sql`payload_json`,
     ) {
       for (let start = 0; start < keys.length && !isDone();) {
         const ids: number[] = [];
@@ -8764,7 +8763,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ids.length === 0
             ? []
             : yield* sql<PayloadRow & { readonly rowid: number }>`
-                  SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items
+                  SELECT rowid, ${payload} AS payload_json FROM orchestration_v2_projection_turn_items
                   WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(ids)}))
                 `;
         const payloads = new Map(rows.map((row) => [row.rowid, row.payload_json]));
@@ -14285,10 +14284,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
-    const getArtifactToolItems: ProjectionStoreV2Shape["getArtifactToolItems"] = Effect.fn(
-      "ProjectionStore.getArtifactToolItems",
+    const visitArtifactToolItems: ProjectionStoreV2Shape["visitArtifactToolItems"] = Effect.fn(
+      "ProjectionStore.visitArtifactToolItems",
     )(
-      function* (threadId) {
+      function* (threadId, visit) {
         const threads = yield* sql<{ readonly thread_id: string }>`
           WITH RECURSIVE subagent(thread_id, parent_thread_id) AS MATERIALIZED (
             SELECT t.thread_id, json_extract(t.payload_json, '$.lineage.parentThreadId')
@@ -14314,9 +14313,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND item.type = 'dynamic_tool' AND item.status = 'completed'
           )
         `;
-        if (threads.length === 0) return [];
-        const rows = yield* sql<PayloadRow>`
-          SELECT json_remove(item.payload_json, '$.input.content', '$.input.edits') AS payload_json
+        if (threads.length === 0) return;
+        const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+          SELECT item.rowid AS rowid, octet_length(item.payload_json) AS bytes
           FROM json_each(${encodeIdList(threads.map((row) => row.thread_id))}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
@@ -14328,11 +14327,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY COALESCE(json_extract(item.payload_json, '$.completedAt'), item.updated_at),
             item.ordinal, item.turn_item_id
         `;
-        const items = yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
-        return items.filter((item) => item.type === "dynamic_tool");
+        yield* visitPayloadPages(
+          keys,
+          (_key, payload) =>
+            payload === undefined
+              ? Effect.void
+              : Effect.map(decodeTurnItemPayload(payload), (item) => {
+                  if (item.type === "dynamic_tool") visit(item);
+                }),
+          undefined,
+          sql`json_remove(payload_json, '$.input.content', '$.input.edits')`,
+        );
       },
       (effect, threadId) =>
-        Effect.mapError(effect, (cause) => new ProjectionStoreReadError({ threadId, cause })),
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
@@ -15602,7 +15610,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
-      getArtifactToolItems: readOnReader(getArtifactToolItems),
+      visitArtifactToolItems: readOnReader(visitArtifactToolItems),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),

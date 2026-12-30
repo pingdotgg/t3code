@@ -1593,6 +1593,7 @@ function ThreadRouteContent(
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
+  const closeInspectorSheet = use(InspectorSheetContext);
   const activityItems: AppBarMenuItem[] = [];
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
@@ -1607,7 +1608,11 @@ function ThreadRouteContent(
       id: "thread-artifacts",
       title: m(msg("Artifacts")),
       icon: "doc.text",
-      onPress: () => navigation.navigate("ThreadArtifacts", selectedThreadDetailRef),
+      onPress: () => {
+        const open = () => navigation.navigate("ThreadArtifacts", selectedThreadDetailRef);
+        if (closeInspectorSheet) closeInspectorSheet(open);
+        else open();
+      },
     });
   }
   if (canShowSideChats) {

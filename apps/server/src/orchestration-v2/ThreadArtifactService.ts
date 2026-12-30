@@ -53,28 +53,25 @@ const artifactOf = (
   return { url, artifactId, title, publishedAt: at, updatedAt: at };
 };
 
-function replayArtifacts(
-  items: ReadonlyArray<DynamicToolItem>,
-  removed = new Map<string, string>(),
-) {
+function artifactReplay(removed: ReadonlyMap<string, string>) {
   const deleted = new Map<string, string>();
   const byUrl = new Map<string, ThreadArtifact>();
-  for (const item of items) {
+  const visit = (item: DynamicToolItem) => {
     const at = DateTime.formatIso(item.completedAt ?? item.updatedAt);
     const change = claudeArtifactChange(item);
-    if (change === null || (removed.get(change.artifactId) ?? "") >= at) continue;
+    if (change === null || (removed.get(change.artifactId) ?? "") >= at) return;
     if (change.kind === "deleted") {
       deleted.set(change.artifactId, at);
       for (const { url, artifactId } of byUrl.values()) {
         if (artifactId === change.artifactId) byUrl.delete(url);
       }
-      continue;
+      return;
     }
     const artifact = artifactOf(item, change);
     const publishedAt = byUrl.get(change.url)?.publishedAt ?? artifact.publishedAt;
     byUrl.set(change.url, { ...artifact, publishedAt });
-  }
-  return { artifacts: [...byUrl.values()], deletedThrough: Object.fromEntries(deleted) };
+  };
+  return { visit, byUrl, deleted };
 }
 
 const logFailure =
@@ -114,25 +111,35 @@ const make = Effect.gen(function* () {
 
   // A fork can copy its parent's scan marker before the last publish has been recorded.
   // Replay only tool calls completed by each fork boundary, never the parent's current list.
-  const sourceItems = Effect.fn("ThreadArtifactService.sourceItems")(function* (
+  const visitHistory = Effect.fn("ThreadArtifactService.visitHistory")(function* (
     thread: OrchestrationV2AppThread,
-  ): Effect.fn.Return<ReadonlyArray<DynamicToolItem>, ThreadArtifactError> {
+    visit: (item: DynamicToolItem) => void,
+    through = Infinity,
+  ): Effect.fn.Return<boolean, ThreadArtifactError> {
     const { parentThreadId, relationshipToParent } = thread.lineage;
+    let found = false;
     if (
-      relationshipToParent !== "fork" ||
-      parentThreadId === null ||
-      emptyHistory.has(parentThreadId)
-    )
-      return [];
-    const parent = yield* projections.findThread(parentThreadId);
-    if (parent === null) return [];
-    const inherited = yield* sourceItems(parent);
-    const items = yield* historyReads.withPermit(projections.getArtifactToolItems(parentThreadId));
-    if (!items.length && !inherited.length) emptyHistory.add(parentThreadId);
-    const forkedAt = DateTime.toEpochMillis(thread.createdAt);
-    return [...inherited, ...items].filter(
-      (item) => DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) <= forkedAt,
+      relationshipToParent === "fork" &&
+      parentThreadId !== null &&
+      !emptyHistory.has(parentThreadId)
+    ) {
+      const parent = yield* projections.findThread(parentThreadId);
+      if (parent !== null) {
+        found = yield* visitHistory(
+          parent,
+          visit,
+          Math.min(through, DateTime.toEpochMillis(thread.createdAt)),
+        );
+      }
+    }
+    yield* historyReads.withPermit(
+      projections.visitArtifactToolItems(thread.id, (item) => {
+        found = true;
+        if (DateTime.toEpochMillis(item.completedAt ?? item.updatedAt) <= through) visit(item);
+      }),
     );
+    if (!found) emptyHistory.add(thread.id);
+    return found;
   });
 
   const scannedArtifacts = Effect.fn("ThreadArtifactService.scannedArtifacts")(function* (
@@ -142,14 +149,10 @@ const make = Effect.gen(function* () {
     const marker = thread.artifactsScannedAt;
     if (marker !== undefined && reconciled.has(thread.id)) return thread.artifacts ?? [];
     if (marker === undefined && trustMemory && emptyHistory.has(thread.id)) return [];
-    const inherited = yield* sourceItems(thread);
-    const items = yield* historyReads.withPermit(projections.getArtifactToolItems(thread.id));
-    if (!items.length && !inherited.length) emptyHistory.add(thread.id);
-    const removals = new Map(Object.entries(thread.artifactRemovals ?? {}));
-    const { artifacts, deletedThrough } = replayArtifacts(
-      inherited.length ? [...inherited, ...items] : items,
-      removals,
-    );
+    const replay = artifactReplay(new Map(Object.entries(thread.artifactRemovals ?? {})));
+    yield* visitHistory(thread, replay.visit);
+    const artifacts = [...replay.byUrl.values()];
+    const deletedThrough = Object.fromEntries(replay.deleted);
     if (thread.deletedAt !== null) return artifacts;
     const current = new Map(thread.artifacts?.map((row) => [row.url, row]));
     const missing = artifacts.filter((row) => {
