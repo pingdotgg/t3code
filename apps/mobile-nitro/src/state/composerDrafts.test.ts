@@ -125,13 +125,17 @@ const {
 it("moves saved drafts' files out of the cache, and tries again after a failed copy", async () => {
   // Written by a build that left them in the cache, one of them in a draft this build cannot read.
   await waitForComposerDraftsLoaded();
-  await vi.waitFor(() =>
-    expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
-      "composer-attachments/new.txt",
-      "composer-attachments/old.txt",
-      "composer-attachments/unread.txt",
-    ]),
-  );
+  // One copy for the readable drafts and one for the draft this build cannot read.
+  await new Promise<void>((resolve) => {
+    const copied = () => keepCacheFiles.mock.calls.length >= 2 && resolve();
+    keepCacheFiles.mockImplementation(async () => void queueMicrotask(copied));
+    copied();
+  });
+  expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+    "composer-attachments/new.txt",
+    "composer-attachments/old.txt",
+    "composer-attachments/unread.txt",
+  ]);
 
   const target = {
     threadId: ThreadId.make("kept"),
