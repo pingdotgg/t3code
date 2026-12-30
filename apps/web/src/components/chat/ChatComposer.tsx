@@ -2263,7 +2263,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
-      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+      // Each returning chip names its own file, even when another file shares its name and size.
+      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+        allowDuplicates: true,
+      });
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);

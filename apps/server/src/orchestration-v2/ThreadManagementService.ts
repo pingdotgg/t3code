@@ -384,6 +384,7 @@ export class ThreadManagementProjectionLoadError extends Schema.TaggedError<Thre
   {
     projectId: ProjectId,
     threadId: ThreadId,
+    afterDispatch: Schema.optionalKey(Schema.Literal(true)),
     cause: Schema.Defect(),
   },
 ) {
@@ -1238,7 +1239,18 @@ const make = Effect.gen(function* () {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
       firstUserMessageItemForMessageId: input.messageId,
-    });
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "ThreadManagementProjectionLoadError"
+          ? new ThreadManagementProjectionLoadError({
+              projectId: input.projectId,
+              threadId: input.threadId,
+              afterDispatch: true,
+              cause: error,
+            })
+          : error,
+      ),
+    );
     const message = projection.messages.find((candidate) => candidate.id === input.messageId);
     const run =
       message?.runId === null || message?.runId === undefined
@@ -2691,7 +2703,9 @@ const make = Effect.gen(function* () {
         needsUserAction,
       })
       .pipe(
-        Effect.timeout("15 seconds"),
+        Effect.timeout(
+          (input.awaited ? runtime.value.backgroundWaitTimeoutMs : undefined) ?? 15_000,
+        ),
         Effect.mapError(
           (cause) =>
             new ThreadManagementBackgroundWaitError({
