@@ -4,6 +4,7 @@ import {
   problemReportFailureMessage,
   problemReportRowState,
   problemReportSentMessage,
+  takesTandemReports,
 } from "@t3tools/client-runtime/problem-reports";
 import {
   isAtomCommandInterrupted,
@@ -126,7 +127,7 @@ export function TandemReportSection({
   );
   const [reporting, setReporting] = useState(false);
   const row = problemReportRowState(
-    serverConfig.environment.capabilities.problemReports,
+    takesTandemReports(serverConfig),
     serverConfig.settings.problemReportsEnabled,
   );
   if (row === "hidden") return null;

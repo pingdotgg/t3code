@@ -21,6 +21,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as KevBinding from "../bots/KevBinding.ts";
@@ -154,13 +156,25 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         ),
   });
 
+  // Read from the settings once: a file that turns malformed later reads as the defaults, which
+  // would end the snooze. Only `setSnoozed` changes it.
+  let snoozedUntil: string | null | undefined;
   const readSnoozed = Effect.gen(function* () {
-    const { tandemTelemetrySnoozedUntil } = yield* settings.getSettings;
-    const now = yield* Clock.currentTimeMillis;
-    return tandemTelemetrySnoozeEnd(tandemTelemetrySnoozedUntil, now) !== null;
+    if (snoozedUntil === undefined) {
+      snoozedUntil = (yield* settings.getSettings).tandemTelemetrySnoozedUntil;
+    }
+    return tandemTelemetrySnoozeEnd(snoozedUntil, yield* Clock.currentTimeMillis) !== null;
   });
-  // Settings that cannot be read may hold a snooze.
-  const snoozed = readSnoozed.pipe(Effect.orElseSucceed(() => true));
+  // Settings that cannot be read may hold a snooze. With Tandem off nothing is sent, because the
+  // notice and the snooze are in its settings.
+  const paused = Effect.gen(function* () {
+    return (yield* readSnoozed) || !(yield* settings.getSettings).enableDesktopControl;
+  }).pipe(Effect.orElseSucceed(() => true));
+
+  // Queueing can wait for the disk (the install id), and a click must not wait for it.
+  const scope = yield* Scope.Scope;
+  const queueing = yield* Semaphore.make(1);
+  const queued = queueing.withPermit(Effect.void);
 
   let timeline: ReadonlyArray<{ readonly at: number; readonly line: string }> = [];
   const recent = (now: number) => timeline.filter(({ at }) => now - at < TIMELINE_MS);
@@ -174,21 +188,23 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         ...recent(now),
         { at: now, line: timelineLine(now, event, projected.properties) },
       ];
-      if (yield* snoozed) return;
-      yield* analytics.record(event, properties);
+      yield* paused.pipe(
+        Effect.flatMap((quiet) => (quiet ? Effect.void : analytics.record(event, properties))),
+        queueing.withPermit,
+        Effect.forkIn(scope, { startImmediately: true }),
+      );
     },
     Effect.catchCause((cause) => Effect.logDebug("a Tandem event was not recorded", { cause })),
   );
 
   // `tandem.started` goes once per server start, when collection is first allowed: TruSphere's
-  // answer, turning Tandem on and the end of a snooze can all come well after the start. With Tandem
-  // off nothing is sent, because the notice and the snooze are in its settings.
+  // answer, turning Tandem on and the end of a snooze can all come well after the start.
   let started = false;
   const announceStart = Effect.gen(function* () {
     if (started || sendingTelemetryTier(yield* analytics.status) === "off") return;
-    if (yield* snoozed) return;
+    if (yield* paused) return;
     const current = yield* settings.getSettings;
-    if (!current.enableDesktopControl || started) return;
+    if (started) return;
     started = true;
     yield* record("tandem.started", {
       enabled: current.enableDesktopControl,
@@ -201,6 +217,8 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
   const ask = Effect.gen(function* () {
     const bound = yield* binding.account;
     if (!Equal.equals(bound, account)) {
+      // The next person's report must not carry what the last one did.
+      if (Option.isSome(account)) timeline = [];
       account = bound;
       enabled = false;
       // Drops what the last person's session queued.
@@ -232,18 +250,22 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
     Effect.forkScoped,
   );
 
+  // One at a time, or two clients that snooze together would each set an end.
+  const setting = yield* Semaphore.make(1);
   const setSnoozed = Effect.fn("TandemTelemetry.setSnoozed")(function* (snooze: boolean) {
     if (snooze === (yield* readSnoozed)) return;
+    // What happened before the snooze still counts.
+    yield* queued;
     const now = yield* Clock.currentTimeMillis;
-    yield* settings.updateSettings({
-      tandemTelemetrySnoozedUntil: snooze
-        ? DateTime.formatIso(DateTime.makeUnsafe(now + TANDEM_TELEMETRY_SNOOZE_MS))
-        : null,
-    });
+    const until = snooze
+      ? DateTime.formatIso(DateTime.makeUnsafe(now + TANDEM_TELEMETRY_SNOOZE_MS))
+      : null;
+    yield* settings.updateSettings({ tandemTelemetrySnoozedUntil: until });
+    snoozedUntil = until;
     // Past the snooze it announces, so the silence that follows is not read as a fault.
-    if (snooze) yield* analytics.record("tandem.snoozed", {});
+    if (snooze) yield* queueing.withPermit(analytics.record("tandem.snoozed", {}));
     else yield* announceStart;
-  });
+  }, setting.withPermit);
 
   return TandemTelemetry.of({
     record,
@@ -252,7 +274,7 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         .map(({ line }) => line)
         .join("\n"),
     ),
-    flush: analytics.flush,
+    flush: Effect.andThen(queued, analytics.flush),
     collecting: Effect.map(analytics.status, isCollecting),
     collectingChanges: analytics.statusChanges.pipe(Stream.map(isCollecting), Stream.changes),
     setSnoozed,

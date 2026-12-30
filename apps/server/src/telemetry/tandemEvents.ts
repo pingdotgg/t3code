@@ -3,15 +3,7 @@
 // value from a closed list, an id The Hub made or a catalog model name: no field takes free text,
 // so there is nowhere to put a word. Design: docs/internals/27_tandem-telemetry.md.
 
-import {
-  bool,
-  type Check,
-  count,
-  matches,
-  model,
-  oneOf,
-  type ProjectedEvent,
-} from "./eventProjection.ts";
+import { bool, type Check, count, matches, oneOf, type ProjectedEvent } from "./eventProjection.ts";
 
 const session = matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 /** The board's own id. */
@@ -22,6 +14,11 @@ const reasonOf = (...values: ReadonlyArray<string>): Check => {
   const listed = oneOf(...values);
   return (value) => (typeof value === "string" ? (listed(value) ?? "other") : undefined);
 };
+
+// Stricter than other events: a custom or namespaced name can name a private deployment.
+const publicModel = matches(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
+const model: Check = (value) =>
+  value === undefined ? undefined : (publicModel(value) ?? "custom:unknown");
 
 const path = oneOf("call", "fallback", "thread");
 const action = oneOf("send", "delete", "buy", "change-access");

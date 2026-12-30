@@ -1,5 +1,5 @@
 import { clickFinderStatusLabel } from "@t3tools/client-runtime/contract-labels";
-import { PROBLEM_REPORT_COPY } from "@t3tools/client-runtime/problem-reports";
+import { PROBLEM_REPORT_COPY, takesTandemReports } from "@t3tools/client-runtime/problem-reports";
 import {
   drawsTandemInApp,
   hasTandemPill,
@@ -81,9 +81,7 @@ export function TandemSettingsPanel() {
     .filter(isTandemEnabled);
   const pill = configs.some(hasTandemPill);
   const inApp = configs.some(drawsTandemInApp);
-  const reports = configs.some(
-    (config) => config?.environment.capabilities.problemReports === true,
-  );
+  const reports = configs.some(takesTandemReports);
   const collects = configs.some((config) => config?.observability.tandemTelemetry === true);
   return (
     <SettingsPageContainer>
@@ -137,9 +135,7 @@ function ReportRow() {
   const { connectedEnvironments } = useSettingsScope();
   const m = useMessages();
   const machines = connectedEnvironments.filter(
-    ({ serverConfig }) =>
-      isTandemEnabled(serverConfig) &&
-      serverConfig?.environment.capabilities.problemReports === true,
+    ({ serverConfig }) => isTandemEnabled(serverConfig) && takesTandemReports(serverConfig),
   );
   return (
     <SettingsRow
@@ -148,18 +144,35 @@ function ReportRow() {
       control={
         <div className="flex flex-wrap justify-end gap-2">
           {machines.map(({ environmentId, label }) => (
-            <Button
+            <ReportButton
               key={environmentId}
-              size="sm"
-              variant="outline"
-              onClick={() => openTandemReportDialog(environmentId)}
-            >
-              {machines.length === 1 ? m(PROBLEM_REPORT_COPY.reportTitle) : label}
-            </Button>
+              environmentId={environmentId}
+              label={machines.length === 1 ? m(PROBLEM_REPORT_COPY.reportTitle) : label}
+            />
           ))}
         </div>
       }
     />
+  );
+}
+
+function ReportButton({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const allowed = useAtomValue(serverEnvironment.submitProblemReport.permissionAtom(environmentId));
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={!allowed}
+      onClick={() => openTandemReportDialog(environmentId)}
+    >
+      {label}
+    </Button>
   );
 }
 

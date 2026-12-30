@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   PROBLEM_REPORT_COPY,
   problemReportRowState,
+  takesTandemReports,
 } from "@t3tools/client-runtime/problem-reports";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -43,7 +44,7 @@ export function TandemReportSection(props: {
     serverEnvironment.submitProblemReport.permissionAtom(environmentId),
   );
   const row = problemReportRowState(
-    config.environment.capabilities.problemReports,
+    takesTandemReports(config),
     config.settings.problemReportsEnabled,
   );
   if (row === "hidden") return null;

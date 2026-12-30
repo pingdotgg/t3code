@@ -1,4 +1,5 @@
 import type { ProblemReportSubmitResult } from "@t3tools/contracts/problemReports";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -17,6 +18,16 @@ export const PROBLEM_REPORT_COPY = {
   send: msg("Send"),
   openItem: msg("Open in TruSphere"),
 };
+
+/**
+ * Whether a server adds Tandem's timeline to a report. Older servers take reports without it; the
+ * ones that have it always say whether they collect.
+ */
+export const takesTandemReports = (
+  config: Pick<ServerConfig, "environment" | "observability"> | null | undefined,
+): boolean =>
+  config?.environment.capabilities.problemReports === true &&
+  config.observability.tandemTelemetry !== undefined;
 
 /** "hidden" on servers too old to take reports. */
 export function problemReportRowState(

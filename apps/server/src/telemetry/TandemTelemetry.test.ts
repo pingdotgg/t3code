@@ -235,6 +235,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("TandemTelemetry"
 
         yield* telemetry.record("tandem.stop", { how: "button" });
         yield* bind("person-b");
+        assert.equal(yield* telemetry.timeline, "");
         yield* telemetry.record("tandem.stop", { how: "shortcut" });
         yield* telemetry.flush;
         assert.deepEqual(
@@ -305,20 +306,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("TandemTelemetry"
     ),
   );
 
-  it.effect("announces itself only once Tandem is on", () =>
+  it.effect("sends nothing while Tandem is off, and announces itself once it is on", () =>
     run(
       ({ telemetry, batches, updateSettings }) =>
         Effect.gen(function* () {
-          // Recording waits for the install id, which an announcement would have waited for too.
           yield* telemetry.record("tandem.stop", { how: "escape" });
           yield* telemetry.flush;
-          assert.deepEqual(names(batches), ["tandem.stop"]);
+          assert.deepEqual(batches, []);
           yield* updateSettings({ enableDesktopControl: true });
           yield* TestClock.adjust("1 millis");
           yield* telemetry.flush;
-          assert.deepEqual(names(batches), ["tandem.stop", "tandem.started"]);
+          assert.deepEqual(names(batches), ["tandem.started"]);
         }),
       { settings: { enableDesktopControl: false } },
+    ),
+  );
+
+  it.effect("keeps a catalog model's name and no other", () =>
+    run(({ telemetry }) =>
+      Effect.gen(function* () {
+        for (const model of ["gpt-6-sol", "custom:Alex", "private/deployment"]) {
+          yield* telemetry.record("tandem.decision", { model });
+        }
+        const timeline = yield* telemetry.timeline;
+        assert.include(timeline, "gpt-6-sol");
+        assert.notInclude(timeline, "Alex");
+        assert.notInclude(timeline, "private");
+      }),
+    ),
+  );
+
+  it.effect("two clients that snooze together set one end and send one marker", () =>
+    run(({ telemetry, batches }) =>
+      Effect.gen(function* () {
+        yield* Effect.all([telemetry.setSnoozed(true), telemetry.setSnoozed(true)], {
+          concurrency: "unbounded",
+        });
+        yield* telemetry.flush;
+        assert.deepEqual(names(batches), ["tandem.started", "tandem.snoozed"]);
+      }),
+    ),
+  );
+
+  it.effect("a snooze outlives settings that are lost while the server runs", () =>
+    run(({ telemetry, batches, updateSettings }) =>
+      Effect.gen(function* () {
+        yield* telemetry.setSnoozed(true);
+        // What a malformed file reads as.
+        yield* updateSettings({ tandemTelemetrySnoozedUntil: null });
+        yield* telemetry.record("tandem.stop", { how: "escape" });
+        yield* telemetry.flush;
+        assert.deepEqual(names(batches), ["tandem.started", "tandem.snoozed"]);
+      }),
     ),
   );
 

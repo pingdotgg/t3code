@@ -62,7 +62,7 @@ export const oneOf = (...values: ReadonlyArray<string>): Check => {
   return (value) => (typeof value === "string" && allowed.has(value) ? value : undefined);
 };
 // A model outside the catalog shape could name a private deployment, so it is replaced.
-export const model: Check = (value) =>
+const model: Check = (value) =>
   value === undefined
     ? undefined
     : typeof value === "string" && SAFE_MODEL.test(value)

@@ -19,7 +19,7 @@ pill, helper, session board ──▶ TandemTelemetry ──▶ allowlist ──
 ## Boundaries
 
 - **`TandemTelemetry` (Hub server)** is the only module Tandem code calls. Recording never fails,
-  never waits for the network and never changes what Tandem does.
+  never waits for the network or the disk and never changes what Tandem does.
 - **The allowlist** (`tandemEvents.ts`) lists each event's fields. It uses the same projection as
   `eventProjection.ts`, with a stricter rule: a string is a fixed category, an id The Hub made, a
   version or a catalog model name. No field takes free text, so there is nowhere to put a word.
@@ -51,9 +51,10 @@ Braden's decision (2026-12-30): this runs on work accounts, so nobody can turn i
   each would be a permanent way around the snooze. A company's managed policy and CI still stop it.
 - Settings says what is collected, that `DO_NOT_TRACK` is ignored and that a snooze lasts 24 hours.
   Nothing is sent while Tandem is off, because that notice and the snooze are in Tandem's settings.
+- What happened before a snooze may still go out after it. Nothing that happens during it does.
 - A snooze sends `tandem.snoozed` with no fields, so the quiet is not read as a fault.
 - A report is the person's own act, so it works during a snooze. The timeline is kept in memory
-  throughout and leaves only inside a report.
+  throughout, leaves only inside a report and is cleared when someone else signs in.
 
 ## Events
 
