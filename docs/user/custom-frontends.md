@@ -20,6 +20,8 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 ## Switch back or recover
 
-If a saved folder is missing or resolves to a different path at startup, the app silently opens the bundled frontend. Check **View** for the saved path and **Saved frontend unavailable**. Verify the folder, then reselect it under **View → Use Custom Frontend…** and choose **Trust and Use**.
+At startup, T3 Code silently opens the bundled frontend if the saved server is offline. Starting the server later won't switch the app back. T3 Code also falls back if a saved folder is missing or resolves to a different path.
+
+Check **View** for the saved URL or path and **Saved frontend unavailable**. Start the server or verify the folder, then reselect it under **View → Use Custom Frontend…** and choose **Trust and Use**. For the same server, you can also restart T3 Code once it's online.
 
 **View → Restore Bundled Frontend** clears your saved choice even if the custom page is blank or stuck.
