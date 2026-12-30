@@ -475,22 +475,23 @@ index 7e6d475be0e8489ce0c23d3cedb8742e7b2b9357..1c98e26ab70c2496a92c5a01fd9da075
  
    double weight = topFont_->absoluteFontWeight;
 diff --git a/apple/Utils/RNSVGRenderUtils.mm b/apple/Utils/RNSVGRenderUtils.mm
-index 21347a6af7aaad73b33829771ba3b3115278dda4..3269287fdf354a73239af787187937b7c2be8915 100644
+index 21347a6af7aaad73b33829771ba3b3115278dda4..ef59f17e9bde4aebaf3eba186ca06b66ad0fa276 100644
 --- a/apple/Utils/RNSVGRenderUtils.mm
 +++ b/apple/Utils/RNSVGRenderUtils.mm
-@@ -39,6 +39,12 @@
+@@ -39,7 +39,12 @@
  #if TARGET_OS_OSX // [macOS
    RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, 1.0);
  #else // macOS]
-+  // UIGraphicsBeginImageContextWithOptions throws when it cannot allocate the bitmap: an empty size, or over 1 GB
-+  CGFloat pixelWidth = ceil(rect.size.width * scale);
-+  CGFloat pixelHeight = ceil(rect.size.height * scale);
-+  if (!(pixelWidth > 0 && pixelHeight > 0 && pixelWidth * pixelHeight <= (1 << 28))) {
+-  RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
++  // UIKit throws for a size it cannot allocate (empty or too large) and documents no limits to check first
++  @try {
++    RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
++  } @catch (NSException *exception) {
 +    return NULL;
 +  }
-   RNSVGUIGraphicsBeginImageContextWithOptions(rect.size, NO, scale);
  #endif // [macOS]
    CGContextRef cgContext = UIGraphicsGetCurrentContext();
+   CGContextConcatCTM(cgContext, CGAffineTransformInvert(CGContextGetCTM(cgContext)));
 diff --git a/lib/commonjs/elements/Svg.js b/lib/commonjs/elements/Svg.js
 index 6fa971878af4cba2d925e5c2d8f567eff0049895..717b5d18821b4d24443e2cdabbefefaae074ab14 100644
 --- a/lib/commonjs/elements/Svg.js
