@@ -4889,6 +4889,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           composerDraftClearedKeys.add(threadKey);
+          // What comes next is this tab's own, even when it reads the same as the loaded draft.
+          delete composerDraftsAtLoad[threadKey];
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
@@ -5043,7 +5045,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
-const composerDraftsAtLoad = composerDraftStore.getState().draftsByThreadKey;
+const composerDraftsAtLoad = { ...composerDraftStore.getState().draftsByThreadKey };
 
 export const useComposerDraftStore = composerDraftStore;
 

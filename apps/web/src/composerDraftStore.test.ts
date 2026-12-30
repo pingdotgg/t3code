@@ -865,6 +865,22 @@ describe("composerDraftStore context persistence", () => {
       }
     });
 
+    it("keeps a follow-up that repeats the loaded draft this tab sent", async () => {
+      const draftId = DraftId.make("two-tab-draft");
+      const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("two-tab-project"));
+      const { editor: sender } = await openTabs((store) => {
+        store.setProjectDraftThreadId(projectRef, draftId, { threadId: threadRef.threadId });
+        store.setPrompt(draftId, "continue");
+      });
+      sender.clearComposerContent(draftId);
+      await vi.advanceTimersByTimeAsync(300);
+      sender.setPrompt(draftId, "continue");
+      sender.markDraftThreadPromoting(draftId, threadRef);
+      sender.finalizePromotedDraftThread(draftId);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.prompt).toBe("continue");
+    });
+
     // regression: #65246 every pause in typing wrote the pictures of all unsent drafts again
     it("moves pictures out of an older save once, then writes only text", async () => {
       const key = scopedThreadKey(threadRef);
