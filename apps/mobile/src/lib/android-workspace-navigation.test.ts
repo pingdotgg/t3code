@@ -29,7 +29,6 @@ const options = {
     "Home",
     "Thread",
     "ThreadFiles",
-    "ThreadReviewComment",
     "ThreadTerminal",
     "GitOverview",
     "PullRequest",
@@ -137,22 +136,15 @@ describe("Android workspace navigation", () => {
     back();
     expect(state.routes).toEqual(parent.routes);
 
-    // A removed thread takes its Files page along, and nothing that opened since.
+    // A removed thread takes its Files page along, and stays when another page is in front of it.
     state = apply(
       apply(parent, StackActions.push("Thread", child)),
       StackActions.push("ThreadFiles", child),
     );
+    leaveRemovedThread(navigation, thread.params);
+    expect(names(state)).toEqual(["Home", "Thread", "Thread", "ThreadFiles"]);
     leaveRemovedThread(navigation, child);
     expect(state.routes).toEqual(parent.routes);
-    leaveRemovedThread(navigation, child);
-    expect(state.routes).toEqual(parent.routes);
-    const comment = apply(parent, StackActions.push("ThreadReviewComment", thread.params));
-    state = apply(comment, StackActions.push("ThreadFiles", thread.params));
-    leaveRemovedThread(navigation, thread.params);
-    expect(state.routes).toEqual(comment.routes);
-    leaveRemovedThread(navigation, thread.params);
-    expect(state.routes).toEqual(comment.routes);
-    back();
     leaveRemovedThread(navigation, thread.params);
     expect(names(state)).toEqual(["Home"]);
   });

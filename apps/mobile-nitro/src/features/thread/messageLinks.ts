@@ -80,15 +80,8 @@ interface StackRoute {
   readonly params?: object | undefined;
 }
 
-/** The screens that show a thread itself; its other screens, such as a review comment, can hold unsent text. */
-const THREAD_PAGES = ["Thread", "ThreadFiles", "ThreadFile"];
-
-function isThreadRoute(
-  route: StackRoute | undefined,
-  ref: ScopedThreadRef,
-  names: ReadonlyArray<string> = ["Thread"],
-): boolean {
-  if (!route || !names.includes(route.name)) return false;
+function isThreadRoute(route: StackRoute | undefined, ref: ScopedThreadRef): boolean {
+  if (route?.name !== "Thread") return false;
   const params = (route.params ?? {}) as Partial<ScopedThreadRef>;
   return params.environmentId === ref.environmentId && params.threadId === ref.threadId;
 }
@@ -104,17 +97,6 @@ export function threadLinkStep(
 ): "stay" | "pop" | "push" {
   if (isThreadRoute(routes[index], ref)) return "stay";
   return isThreadRoute(routes[index - 1], ref) ? "pop" : "push";
-}
-
-/** How many screens on top of a stack show the thread, which can be over itself or under its files. */
-export function threadScreensOnTop(
-  routes: ReadonlyArray<StackRoute>,
-  index: number,
-  ref: ScopedThreadRef,
-): number {
-  let count = 0;
-  while (isThreadRoute(routes[index - count], ref, THREAD_PAGES)) count += 1;
-  return count;
 }
 
 /** The ids of a link's own long-press menu items; a link without any keeps Open, Copy and Share. */

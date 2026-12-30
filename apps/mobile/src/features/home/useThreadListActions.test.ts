@@ -264,10 +264,10 @@ afterEach(() => {
 
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+    const actions = useThreadListActions();
+    const thread = makeThread({ environmentId: otherEnvironmentId });
+    if (handler === "snoozeThread") await actions[handler](thread, "2099-01-01T00:00:00.000Z");
+    else await actions[handler](thread);
 
     expect(state.requests).toEqual([]);
   });
@@ -275,7 +275,8 @@ describe("thread list operation permissions", () => {
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {
     const draft = { text: "unsent", attachments: [] };
     appAtomRegistry.set(composerDraftsAtom, { "primary:thread": draft, "primary:other": draft });
-    useThreadListActions().confirmDeleteThread(makeThread());
+    const started = vi.fn();
+    useThreadListActions().confirmDeleteThread(makeThread(), started);
     const confirm = state.dialogs[0]?.onConfirm;
     expect(confirm).toBeTypeOf("function");
     state.scopes.get(primaryEnvironmentId)!.clear();
@@ -283,6 +284,7 @@ describe("thread list operation permissions", () => {
     await confirm!();
 
     expect(state.requests).toEqual([]);
+    expect(started).not.toHaveBeenCalled();
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toContain("primary:thread");
 
     state.scopes.get(primaryEnvironmentId)!.add(AuthOrchestrationOperateScope);
@@ -291,6 +293,7 @@ describe("thread list operation permissions", () => {
     await deleted;
 
     expect(state.requests).toEqual([expect.objectContaining({ action: "delete" })]);
+    expect(started).toHaveBeenCalledOnce();
     expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["primary:other"]);
   });
 });
@@ -370,9 +373,11 @@ describe("thread action undo", () => {
   it("rejects a concurrent archive request without sending another mutation", async () => {
     const actions = useThreadListActions();
     const thread = makeThread();
-    const first = actions.archiveThread(thread);
-    expect(await actions.archiveThread(thread)).toBe(false);
+    const started = vi.fn();
+    const first = actions.archiveThread(thread, started);
+    expect(await actions.archiveThread(thread, started)).toBe(false);
     expect(await first).toBe(true);
+    expect(started).toHaveBeenCalledOnce();
     expect(state.requests.map(({ action }) => action)).toEqual(["archive"]);
     expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
   });
@@ -476,7 +481,9 @@ describe("thread archive guard", () => {
         updatedAt: "2026-09-02T00:00:00.000Z",
       },
     });
-    expect(await useThreadListActions().archiveThread(thread)).toBe(false);
+    const started = vi.fn();
+    expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
+    expect(started).not.toHaveBeenCalled();
     expect(state.requests).toEqual([]);
     expect(state.archivedRefreshes).toEqual([]);
     expect(state.alerts.at(-1)?.title).toBe("Could not archive thread");

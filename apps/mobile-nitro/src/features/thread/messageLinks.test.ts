@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
-import { messageLinkTarget, threadLinkRef, threadScreensOnTop } from "./messageLinks.ts";
+import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -97,13 +97,4 @@ describe("threadLinkRef", () => {
     expect(threadLinkRef(v1, here, known(ref(there, "thread-1")))).toEqual(ref(there, "thread-1"));
     expect(threadLinkRef(v1, here, known())).toEqual(ref(here, "thread-1"));
   });
-});
-
-it("counts a thread stacked on itself and its files, and none once another screen is on top", () => {
-  const screen = (name: string) => ({ name, params: ref(here, "a") });
-  const thread = [{ name: "Chats" }, screen("Thread"), screen("Thread")];
-  const routes = [...thread, screen("ThreadFile"), screen("ThreadReviewComment")];
-  expect(threadScreensOnTop(routes, 3, ref(here, "a"))).toBe(3);
-  expect(threadScreensOnTop(routes, 3, ref(here, "b"))).toBe(0);
-  expect(threadScreensOnTop(routes, 4, ref(here, "a"))).toBe(0);
 });

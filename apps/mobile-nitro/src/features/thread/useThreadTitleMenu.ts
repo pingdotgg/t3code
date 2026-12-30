@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  threadListMinute,
+  threadTitleSnoozes,
+  threadTitleActions,
   threadTitleDeadline,
-  threadTitleMenuState,
 } from "@t3tools/client-runtime/state/thread-list";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
+import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
-import { useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -24,122 +26,180 @@ import {
   useThreadListNow,
 } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import type { MenuEntry } from "../../ui/ContextMenu.tsx";
-import { alert, chooseOption } from "../../ui/uikit.ts";
+import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
+import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
-import {
-  rowSnoozeMenu,
-  runThreadMenuAction,
-  threadMenu,
-  triageMenu,
-} from "../home/ThreadListRow.tsx";
-import { threadScreensOnTop } from "./messageLinks.ts";
 
-/** The sheet can't show a choice as disabled, so it leaves out those and submenus with nothing else. */
-function canChoose(entry: MenuEntry): boolean {
-  return entry.children ? entry.children.some(canChoose) : entry.disabled !== true;
-}
-
-/** Actions that don't need permission to operate; the menu lists sharing only where it is allowed. */
-const READ_ONLY_ACTION_IDS = new Set(["share-guest", "copy-thread", "copy-thread-id"]);
-
-function readOnlyMenu(entries: ReadonlyArray<MenuEntry>): ReadonlyArray<MenuEntry> {
-  return entries.flatMap((entry) =>
-    entry.children ? readOnlyMenu(entry.children) : READ_ONLY_ACTION_IDS.has(entry.id) ? entry : [],
-  );
-}
-
-/** The thread's row menu under its title. The native title menu is flat, so submenus open as sheets. */
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
 ) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const splitRole = useSplitRole();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canShare = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+  const environments = useAtomValue(threadListEnvironmentsAtom);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const environments = useAtomValue(threadListEnvironmentsAtom);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || !config) return undefined;
-  const state = threadTitleMenuState(thread, now);
-  if (!state) return undefined;
+  if (!thread || denied || !config) return undefined;
+  const menu = threadTitleActions(thread, now);
+  if (!menu) return undefined;
+  const pin = {
+    id: menu.pin,
+    title:
+      menu.pin === "pinThread"
+        ? m(msg({ context: "verb, thread action" })`Pin`)
+        : m(msg({ context: "verb, thread action" })`Unpin`),
+    systemImage: menu.pin === "pinThread" ? "pin" : "pin.slash",
+  };
+  const settle = {
+    id: "settleThread",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+    systemImage: "checkmark",
+  };
+  const primary = {
+    id: menu.primary,
+    title:
+      menu.primary === "unsnoozeThread"
+        ? m(msg("Wake thread"))
+        : menu.primary === "unsettleThread"
+          ? m(msg({ context: "verb, thread action" })`Un-settle`)
+          : settle.title,
+    systemImage:
+      menu.primary === "unsnoozeThread"
+        ? "clock"
+        : menu.primary === "unsettleThread"
+          ? "arrow.uturn.backward"
+          : settle.systemImage,
+  };
+  const snooze = { id: "snooze", title: m(msg("Snooze until")), systemImage: "clock" };
   const ref = { environmentId, threadId: thread.id };
-  const presetSettings = environments.snoozePresetsByEnvironmentId.get(environmentId);
-  const readMenu = (minute: string) => {
-    const snooze =
-      state.snoozable && environments.snoozeEnvironmentIds.has(environmentId)
-        ? rowSnoozeMenu(minute, presetSettings, m)
-        : null;
-    const entries = threadMenu({
-      thread,
-      variant: state.variant,
-      snoozed: state.snoozed,
-      context: {
-        settlementSupported: environments.settlementEnvironmentIds.has(environmentId),
-        pinningSupported: environments.pinningEnvironmentIds.has(environmentId),
-        autoSettleOptOutSupported: environments.autoSettleOptOutEnvironmentIds.has(environmentId),
-        titleRegenerationSupported: environments.titleRegenerationEnvironmentIds.has(environmentId),
-      },
-      canOperate,
-      snoozeEntries: snooze && snooze.entries,
-      resolve: m,
-    }).filter(({ id }) => id !== "unsnooze" || !state.wakesFromCard);
-    return {
-      entries: denied ? readOnlyMenu(entries) : canOperate ? entries : triageMenu(entries),
-      shownPresets: snooze?.presets ?? [],
-    };
+  const leave = () => {
+    if (navigation.isFocused()) navigation.goBack();
   };
-  const snooze = async (snoozedUntil: string) => {
-    // Another client can schedule recovery while the picker is open.
-    const current = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-    const live = current && threadTitleMenuState(current, new Date().toISOString());
-    if (!current || !live || live.snoozed) {
-      alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
-      return false;
-    }
-    return Actions.snoozeThread(current, snoozedUntil);
+  const regenerating = thread.titleRegeneration != null;
+  const autoSettle = {
+    id: "auto-settle",
+    title: m(msg("Auto-settle behavior")),
+    systemImage: "timer",
   };
+  const items: ReadonlyArray<Omit<NavigationFilter, "group" | "on">> = [
+    pin,
+    ...(menu.snooze ? [snooze] : []),
+    primary,
+    ...(menu.settleSnoozed ? [settle] : []),
+    ...(canOperate
+      ? [
+          {
+            id: "rename",
+            title: m(msg({ context: "verb, thread action" })`Rename`),
+            systemImage: "square.and.pencil",
+          },
+          ...(canMarkThreadUnread(thread)
+            ? [{ id: "mark-unread", title: m(msg("Mark unread")), systemImage: "envelope.badge" }]
+            : []),
+          ...(environments.titleRegenerationEnvironmentIds.has(environmentId)
+            ? [
+                {
+                  id: "regenerate-title",
+                  title: regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
+                  systemImage: "arrow.clockwise",
+                  disabled: regenerating,
+                },
+              ]
+            : []),
+          { id: "copy-thread", title: m(msg("Copy thread")), systemImage: "text.bubble" },
+          { id: "copy-thread-id", title: m(msg("Copy thread ID")), systemImage: "doc.on.doc" },
+          ...(environments.autoSettleOptOutEnvironmentIds.has(environmentId) ? [autoSettle] : []),
+          ...(canShareWithGuest(canShare, config)
+            ? [
+                {
+                  id: "share-guest",
+                  title: m(msg("Share with guest")),
+                  systemImage: "person.badge.plus",
+                },
+              ]
+            : []),
+          {
+            id: "archive",
+            title: m(msg({ context: "verb, thread action" })`Archive`),
+            systemImage: "archivebox",
+          },
+          {
+            id: "delete",
+            title: m(msg({ context: "verb, thread action" })`Delete`),
+            systemImage: "trash",
+            destructive: true,
+          },
+        ]
+      : []),
+  ];
   return {
-    items: readMenu(threadListMinute(now)).entries.map((entry) => ({
-      id: entry.id,
-      title: entry.title,
-      group: "thread",
-      on: false,
-      ...(entry.systemImage === undefined ? {} : { systemImage: entry.systemImage }),
-      ...(entry.destructive === true ? { destructive: true } : {}),
-    })),
+    items: items.map((item) => ({ ...item, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      const { entries, shownPresets } = readMenu(threadListMinute(new Date().toISOString()));
-      let entry: MenuEntry | undefined = entries.find((candidate) => candidate.id === id);
-      while (entry?.children) {
-        const choices: ReadonlyArray<MenuEntry> = entry.children.filter(canChoose);
-        const index = await chooseOption(
-          entry.title,
-          choices.map((choice) => ({
-            title: [choice.title, choice.subtitle].filter(Boolean).join(" · "),
-            selected: choice.on === true,
-          })),
-        );
-        entry = choices[index];
+      if (id === pin.id) return void Actions[pin.id](thread);
+      if (id === primary.id) return void Actions[primary.id](thread);
+      if (id === settle.id) return void Actions.settleThread(thread);
+      switch (id) {
+        case "rename":
+          return Actions.renameThread(thread);
+        case "mark-unread":
+          return Actions.markThreadUnread(thread);
+        case "regenerate-title":
+          return void Actions.regenerateThreadTitle(thread);
+        case "copy-thread":
+          return copyText(threadChipCopyTarget(ref, thread.title, undefined, m).value);
+        case "copy-thread-id":
+          return copyText(thread.id);
+        case "share-guest":
+          return navigation.push("ThreadGuestShare", ref);
+        case "auto-settle": {
+          const never = thread.autoSettleDisabledAt != null;
+          const choice = await chooseOption(autoSettle.title, [
+            { title: m(msg("Follow settings")), selected: !never },
+            {
+              title: m(msg({ context: "never auto-settle this thread" })`Never`),
+              selected: never,
+            },
+          ]);
+          if (choice === 0 || choice === 1) void Actions.setThreadAutoSettle(thread, choice === 0);
+          return;
+        }
+        case "archive":
+          return void Actions.archiveThread(thread, leave);
+        case "delete":
+          return void Actions.confirmDeleteThread(thread, leave);
       }
-      if (!entry) return;
-      const done = await runThreadMenuAction(entry.id, {
-        thread,
-        navigation,
-        splitRole,
-        shownPresets,
-        presetSettings,
-        snooze,
-        resolve: m,
-      });
-      if (!done || (entry.id !== "archive" && entry.id !== "delete")) return;
-      const { routes, index } = navigation.getState();
-      const screens = threadScreensOnTop(routes, index, ref);
-      if (screens > 0) navigation.pop(screens);
+      if (id !== snooze.id || !menu.snooze) return;
+      const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
+      const index = await chooseOption(snooze.title, [
+        ...choices.map(({ title, subtitle }) => ({
+          title: [title, subtitle].filter(Boolean).join(" · "),
+          selected: false,
+        })),
+        { title: m(msg({ context: "custom snooze time" })`Custom…`), selected: false },
+      ]);
+      const preset = choices[index];
+      const until = index === choices.length ? await Actions.chooseCustomSnooze() : preset?.pick();
+      if (!until) {
+        if (preset)
+          alert(
+            m(msg("Could not snooze thread")),
+            m(msg("That snooze time has passed. Choose another time.")),
+          );
+        return;
+      }
+      // Another client can schedule recovery while the picker is open.
+      const current = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+      const live = current && threadTitleActions(current, new Date().toISOString());
+      if (!current || !live || live.primary === "unsnoozeThread") {
+        alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
+        return;
+      }
+      await Actions.snoozeThread(current, until);
     },
   };
 }

@@ -253,8 +253,9 @@ function useThreadActionExecutor(
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
 function confirmThreadDeletion(
   m: M,
-  executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
+  executeAction: ReturnType<typeof useThreadActionExecutor>,
   thread: EnvironmentThreadShell,
+  onStarted?: () => void,
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
   const title = m(msg("Delete thread?"));
@@ -267,14 +268,17 @@ function confirmThreadDeletion(
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      void executeAction("delete", thread, onStarted);
     },
   });
 }
 
 export function useThreadListActions(): {
-  readonly archiveThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
-  readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
+  readonly archiveThread: (
+    thread: EnvironmentThreadShell,
+    onStarted?: () => void,
+  ) => Promise<boolean>;
+  readonly confirmDeleteThread: (thread: EnvironmentThreadShell, onStarted?: () => void) => void;
   readonly settleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly snoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => Promise<boolean>;
   readonly unsnoozeThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -336,7 +340,8 @@ export function useThreadListActions(): {
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
 
-  const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
+  const archiveThread = (thread: EnvironmentThreadShell, onStarted?: () => void) =>
+    executeAction("archive", thread, onStarted);
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
     action: "Settled" | "Snoozed" | "Unpinned",
@@ -984,8 +989,8 @@ export function useThreadListActions(): {
     return moved;
   };
 
-  const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(m, executeAction, thread);
+  const confirmDeleteThread = (thread: EnvironmentThreadShell, onStarted?: () => void) =>
+    confirmThreadDeletion(m, executeAction, thread, onStarted);
 
   const settleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
     const threads = deduplicateLiveThreads(inputThreads);
@@ -1744,11 +1749,12 @@ export function useThreadListActions(): {
   // Stable, so a list that re-renders does not re-render every row these reach.
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
-    archiveThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      archiveThread(liveThread(thread)),
+    archiveThread: useStableCallback((thread: EnvironmentThreadShell, onStarted?: () => void) =>
+      archiveThread(liveThread(thread), onStarted),
     ),
-    confirmDeleteThread: useStableCallback((thread: EnvironmentThreadShell) =>
-      confirmDeleteThread(liveThread(thread)),
+    confirmDeleteThread: useStableCallback(
+      (thread: EnvironmentThreadShell, onStarted?: () => void) =>
+        confirmDeleteThread(liveThread(thread), onStarted),
     ),
     settleThread: useStableCallback((thread: EnvironmentThreadShell) =>
       settleThread(liveThread(thread)),

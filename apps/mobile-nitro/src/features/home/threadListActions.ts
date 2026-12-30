@@ -339,11 +339,11 @@ function offerBulkUndo(
   });
 }
 
-export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+export function archiveThread(thread: Thread, onStarted?: () => void) {
+  return executeAction("archive", liveThread(thread), { onStarted });
 }
 
-export async function confirmDeleteThread(thread: Thread) {
+export async function confirmDeleteThread(thread: Thread, onStarted?: () => void) {
   const live = liveThread(thread);
   if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete))) return false;
   const confirmed = await confirm({
@@ -354,7 +354,7 @@ export async function confirmDeleteThread(thread: Thread) {
     confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
-  return confirmed && executeAction("delete", live);
+  return confirmed && executeAction("delete", live, { onStarted });
 }
 
 export async function settleThread(input: Thread) {

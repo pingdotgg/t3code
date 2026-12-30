@@ -16,7 +16,6 @@ import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-w
 import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
-import { newThreadOnBranchParams } from "../../threads/thread-menu";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { readNewThreadProject } from "../../../state/new-thread-project";
 
@@ -89,7 +88,15 @@ export function WorkspaceThreadSidebar() {
         });
       }}
       onNewThreadOnBranch={(thread: EnvironmentThreadShell) =>
-        selectThreadRoute(newThreadOnBranchParams(thread))
+        selectThreadRoute({
+          draft: {
+            requestId: uuidv4(),
+            environmentId: String(thread.environmentId),
+            projectId: String(thread.projectId),
+            branch: thread.branch,
+            worktreePath: thread.worktreePath,
+          },
+        })
       }
       onOpenPendingTask={openPendingTask}
       onSelectThread={(thread) =>

@@ -57,42 +57,35 @@ export function linkedThreadStep(
   return parentThreadIsBelow(state, target) ? "pop" : "push";
 }
 
-export function returnToAndroidWorkspaceList(
+function returnToRoute(
   navigation: RootStackNavigation & { readonly goBack: () => void },
+  state: NavigationState | undefined,
+  index: number,
 ) {
-  const state = navigation.getState();
-  const index = state ? androidWorkspaceBackTarget(state) : -1;
   if (!state || index < 0) return resetAndroidWorkspace(navigation);
   if (index === state.index - 1) return navigation.goBack();
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
 }
 
-/** The routes that show a thread itself. Its other routes, such as a review comment, can hold unsent text. */
-const THREAD_PAGES = new Set(["Thread", "ThreadFiles", "ThreadFile", "ThreadInspectorFullscreen"]);
+export function returnToAndroidWorkspaceList(
+  navigation: RootStackNavigation & { readonly goBack: () => void },
+) {
+  const state = navigation.getState();
+  returnToRoute(navigation, state, state ? androidWorkspaceBackTarget(state) : -1);
+}
 
-/** Closes the pages of a thread that was archived or deleted, unless something else is on top. */
+/** Leaves a thread that is being archived or deleted, unless another page is in front of it. */
 export function leaveRemovedThread(
   navigation: RootStackNavigation & { readonly goBack: () => void },
   thread: NonNullable<ReactNavigation.RootParamList["Thread"]>,
 ) {
   const state = rootStackState(navigation);
   if (!state) return;
-  const kept = state.routes.slice(0, state.index + 1).findLastIndex((route) => {
+  const index = state.routes.slice(0, state.index + 1).findLastIndex((route) => {
     const params = route.params as ReactNavigation.RootParamList["Thread"] | undefined;
-    return (
-      !THREAD_PAGES.has(route.name) ||
-      params?.environmentId !== thread.environmentId ||
-      params?.threadId !== thread.threadId
-    );
+    return params?.environmentId !== thread.environmentId || params?.threadId !== thread.threadId;
   });
-  if (kept === state.index) return;
-  if (kept < 0) return resetAndroidWorkspace(navigation);
-  if (kept === state.index - 1) return navigation.goBack();
-  resetRootStack(navigation, () => ({
-    ...state,
-    index: kept,
-    routes: state.routes.slice(0, kept + 1),
-  }));
+  if (index < state.index) returnToRoute(navigation, state, index);
 }
 
 // Split view: Thread, PullRequest, and a Settings page picked from the list swap the detail pane
