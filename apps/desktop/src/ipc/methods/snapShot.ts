@@ -20,6 +20,7 @@ import type * as Electron from "electron";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import { m } from "../../i18n/messages.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -189,8 +190,15 @@ export const setSnapShotAnimationDestination = DesktopIpc.makeIpcMethod({
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.snapShot.setAnimationDestination")(
     function* (destination, event) {
-      const window = yield* ensureTrustedSnapShotSender(event);
+      const main = yield* ensureTrustedSnapShotSender(event);
+      const window =
+        destination.popoutName === undefined
+          ? main
+          : Option.getOrUndefined(
+              yield* (yield* DesktopWindow.DesktopWindow).threadPopout(destination.popoutName),
+            );
       if (
+        window === undefined ||
         destination.viewportFrame.width <= 0 ||
         destination.viewportFrame.height <= 0 ||
         destination.borderWidth < 0 ||
