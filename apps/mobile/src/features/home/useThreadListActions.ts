@@ -9,6 +9,7 @@ import {
   beginThreadListAction,
   type ThreadListAction,
   getThreadListOrderedSection,
+  markUnreadFailureMessage,
 } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
@@ -1795,7 +1796,7 @@ export function useThreadListActions(): {
       if (result._tag === "Failure")
         Dialog.alert(
           title,
-          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          markUnreadFailureMessage(squashAtomCommandFailure(result), m) ??
             m(msg("The thread could not be marked unread.")),
         );
     }),

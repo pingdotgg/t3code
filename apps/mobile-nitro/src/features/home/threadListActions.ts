@@ -5,6 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   beginThreadListAction,
   getThreadListOrderedSection,
+  markUnreadFailureMessage,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
@@ -717,7 +718,7 @@ export function markThreadUnread(thread: Thread) {
     if (result._tag === "Success") return;
     alert(
       m(msg("Could not mark thread unread")),
-      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+      markUnreadFailureMessage(squashAtomCommandFailure(result), m) ??
         m(msg("The thread could not be marked unread.")),
     );
   });

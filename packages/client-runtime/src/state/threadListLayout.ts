@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { scopedThreadKey } from "../environment/scoped.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
@@ -140,6 +141,10 @@ export function beginThreadListAction(
   return () => {
     if (pendingActions.get(key) === pending) pendingActions.delete(key);
   };
+}
+
+export function markUnreadFailureMessage(error: unknown, m: M) {
+  return error instanceof Error ? errorDisplayMessage(error, m) : null;
 }
 
 export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
