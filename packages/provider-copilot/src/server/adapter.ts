@@ -2902,13 +2902,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         // A shell can run before the first task list that names it has been handled.
         const running = yield* readRunning;
-        const unconfirmed = yield* Effect.filter(
+        const stopped = yield* Effect.filter(
           running,
-          (id) => stopTask(state, id).pipe(Effect.isFailure),
+          (id) => stopTask(state, id).pipe(Effect.isSuccess),
           { concurrency: "unbounded" },
         );
-        // Work that ended by itself cannot be cancelled either.
-        if (unconfirmed.length > 0 && (yield* readRunning).some((id) => unconfirmed.includes(id))) {
+        // Work that ended by itself cannot be cancelled, and an agent can start more until it stops.
+        if (running.length > 0 && (yield* readRunning).some((id) => !stopped.includes(id))) {
           return yield* protocolError(
             "GitHub Copilot did not stop its background work, so nothing was rewound. Try again.",
           );
