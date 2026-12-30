@@ -30,6 +30,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -40,7 +41,11 @@ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
   makeThread,
+  makeTurnItem,
   runEvent,
+  TEST_MODEL_SELECTION,
+  TEST_PROVIDER_DRIVER,
+  TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
@@ -168,6 +173,90 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       // A streaming item does not wake the worker; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
     }).pipe(Effect.provide(workerDeps));
+  }),
+);
+
+it.effect("a resume refused by a disabled provider sleeps until settings change", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const startAt = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:limit-recovery-disabled-provider");
+    const runId = RunId.make("run:limit-recovery-disabled-provider");
+    const resetAt = DateTime.formatIso(DateTime.add(startAt, { minutes: 1 }));
+    const instance = { driver: TEST_PROVIDER_DRIVER, enabled: false };
+    const base = McpToolkitSupport.makeMcpTestBaseLayer({
+      name: "limit-recovery-disabled-provider",
+      adapterRegistry: ProviderAdapterRegistry.layerSingle(
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: TEST_PROVIDER_INSTANCE_ID,
+          driver: TEST_PROVIDER_DRIVER,
+          model: TEST_MODEL_SELECTION.model,
+          cwd: process.cwd(),
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        }),
+      ),
+      settings: { providerInstances: { [TEST_PROVIDER_INSTANCE_ID]: instance } },
+    });
+
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const thread = makeThread(threadId, startAt, {
+        limitRecovery: { runId, resetAt, autoResume: true },
+      });
+      const run = makeRun(threadId, runId, startAt, { status: "failed", completedAt: startAt });
+      const failure = makeTurnItem(threadId, TurnItemId.make("item:limit"), startAt, {
+        type: "error",
+        runId,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          message: "Plan limit reached.",
+          code: null,
+          retryable: null,
+          resetAt,
+        },
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          threadCreatedEvent("event:limit:thread", thread, startAt),
+          runEvent("event:limit:run", "run.created", run, startAt),
+          turnItemUpdatedEvent("event:limit:error", failure, startAt),
+        ],
+      });
+
+      let sweeps = 0;
+      yield* Layer.build(
+        UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(Scheduler.layer),
+          Layer.provide(
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+              ...store,
+              getLimitRecoveryCandidates: (options) =>
+                Effect.suspend(() => {
+                  sweeps++;
+                  return store.getLimitRecoveryCandidates(options);
+                }),
+            }),
+          ),
+        ),
+      );
+      const userTexts = store
+        .getThreadRecords(threadId, ["messages"])
+        .pipe(Effect.map(({ messages }) => messages.map((message) => message.text)));
+
+      // One sweep at startup and one at the reset, then none while the instance stays disabled.
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(sweeps, 2);
+      assert.deepEqual(yield* userTexts, []);
+
+      yield* settings.updateSettings({
+        providerInstances: { [TEST_PROVIDER_INSTANCE_ID]: { ...instance, enabled: true } },
+      });
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(yield* userTexts, ["Continue where you left off."]);
+    }).pipe(Effect.provide(base));
   }),
 );
 
