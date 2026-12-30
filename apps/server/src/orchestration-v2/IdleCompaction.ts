@@ -4,10 +4,15 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import {
+  COMPACTION_SUGGESTION_MIN_TOKENS,
+  resumeCompactionAvailableAtMs,
+} from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
@@ -156,4 +161,52 @@ export function idleCompactionWindow(
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
   };
+}
+
+/**
+ * Whether a client's "When you return" compaction came from a copy of the thread that is behind:
+ * the thread is busy, or the run that ended last left a conversation that is small or still
+ * cached, so an up-to-date client would have sent the message as is. Reads only that run, which a
+ * dispatch always loads; a run without usage, such as a failed compaction, proves nothing.
+ */
+export function isStaleReturnCompaction(
+  {
+    thread,
+    runs,
+    attempts,
+    providerTurns,
+  }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts" | "providerTurns">,
+  nowMs: number,
+): boolean {
+  if (runs.some((run) => run.status === "queued" || isActiveRun(run))) return true;
+  const latestRun = runs
+    .filter((run) => run.startedAt !== null)
+    .reduce<(typeof runs)[number] | null>(
+      (latest, run) => (latest === null || runRanAfter(run, latest) ? run : latest),
+      null,
+    );
+  // A rewound run's usage describes context the conversation dropped.
+  if (latestRun === null || latestRun.status === "rolled_back") return false;
+  const attemptIds = new Set(
+    attempts.filter((attempt) => attempt.runId === latestRun.id).map((attempt) => attempt.id),
+  );
+  const usage = providerTurns
+    .filter(
+      (turn) =>
+        turn.providerThreadId === thread.activeProviderThreadId &&
+        turn.runAttemptId !== null &&
+        attemptIds.has(turn.runAttemptId),
+    )
+    .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
+    .reduce<(typeof providerTurns)[number]["tokenUsage"]>(
+      (latest, candidate) =>
+        latest === undefined || Date.parse(candidate.updatedAt) >= Date.parse(latest.updatedAt)
+          ? candidate
+          : latest,
+      undefined,
+    );
+  if (usage === undefined) return false;
+  if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
+  const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
+  return availableAt !== null && nowMs < availableAt;
 }

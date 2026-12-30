@@ -49,7 +49,10 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
+  type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotInput,
+  type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -80,7 +83,14 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
+import type {
+  CDPSession,
+  ConsoleMessage,
+  Download,
+  FileChooser,
+  Frame,
+  Page,
+} from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -198,6 +208,7 @@ const OFFER_SELECT_MENU_SCRIPT = rawAsset("preview/offerSelectMenu.raw.js");
 const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js");
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
+const DESKTOP_SETUP_TIMEOUT_MS = 15_000;
 // Status reads run in the renderer; a busy page must not hold a status past the broker's grace.
 const STATUS_READ_MS = 250;
 const VIEWER_NAVIGATION_OPTIONS = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
@@ -451,6 +462,8 @@ interface ServerTab {
   onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  /** Requests the page made before the server listened, as last read from the page. */
+  earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
@@ -652,7 +665,12 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    {
+      readonly agentId: string | null;
+      promise?: Promise<ServerTab>;
+      /** Rejects once a desktop page has kept the setup waiting too long. */
+      stalled?: Promise<never>;
+    }
   >();
 
   /** Recording starts still finding their tab, which takes a while when its page is reopening. */
@@ -1273,13 +1291,20 @@ const make = Effect.gen(function* () {
     }
   };
 
+  interface SetupDeadline {
+    readonly start: () => void;
+    readonly stalled: Promise<never>;
+    readonly abandon: boolean;
+  }
+
   const createTab = async (
     snapshot: PreviewSessionSnapshot,
     crashedUrl?: string,
+    deadline?: SetupDeadline,
   ): Promise<ServerTab> => {
     const opened: Array<() => Promise<void>> = [];
     try {
-      return await setUpTab(snapshot, opened, crashedUrl);
+      return await setUpTab(snapshot, opened, crashedUrl, deadline);
     } catch (cause) {
       // An unpublished tab is in no list, so nothing else would ever close it.
       for (const close of opened.reverse()) await close().catch(Function.constVoid);
@@ -1291,6 +1316,7 @@ const make = Effect.gen(function* () {
     snapshot: PreviewSessionSnapshot,
     opened: Array<() => Promise<void>>,
     crashedUrl: string | undefined,
+    deadline: SetupDeadline | undefined,
   ): Promise<ServerTab> => {
     const adopted = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId));
     adoptedPages.delete(tabKey(snapshot.threadId, snapshot.tabId));
@@ -1299,8 +1325,11 @@ const make = Effect.gen(function* () {
         ? await connectDesktop(snapshot)
         : null;
     if (desktop) opened.push(desktop.close);
+    if (desktop) deadline?.start();
+    const answered = <A>(step: Promise<A>) =>
+      deadline?.abandon ? Promise.race([step, deadline.stalled]) : step;
     // Attaching over CDP emulates a light scheme; a tab on System follows the desktop's.
-    if (desktop) await desktop.page.emulateMedia({ colorScheme: null });
+    if (desktop) await answered(desktop.page.emulateMedia({ colorScheme: null }));
     // Otherwise a desktop that attaches late, or has no channel to draw it, shows its own page.
     if (!desktop) {
       await runPromise(
@@ -1326,7 +1355,7 @@ const make = Effect.gen(function* () {
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
-    const cdp = await context.newCDPSession(page);
+    const cdp = await answered(context.newCDPSession(page));
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
     const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
@@ -1351,6 +1380,7 @@ const make = Effect.gen(function* () {
       onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
+      earlierRequests: [],
       actionTimeline: [],
       control,
       agentOperating: false,
@@ -1417,7 +1447,7 @@ const make = Effect.gen(function* () {
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await answered(installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop }));
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1428,7 +1458,7 @@ const make = Effect.gen(function* () {
     if (!desktop) {
       await page.setViewportSize(fixedViewportSize(tab.setting) ?? UNATTACHED_FILL_VIEWPORT);
     }
-    await applyRendering(tab, snapshot);
+    await answered(applyRendering(tab, snapshot));
     if (desktop) {
       // The desktop resizes and zooms its webview itself; viewers map input with the new size.
       const remeasure = () => {
@@ -1454,8 +1484,32 @@ const make = Effect.gen(function* () {
         if (shown) broadcastControl(tab);
         return remeasure();
       });
-      await cdp.send("Page.enable");
+      await answered(cdp.send("Page.enable"));
     }
+    const recordConsole = (message: ConsoleMessage) =>
+      pushBounded(tab.consoleEntries, {
+        level: message.type(),
+        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        timestamp: new Date(message.timestamp()).toISOString(),
+      });
+    const recordPageError = (error: Error) =>
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    // Desktop pages and popups log before the server listens. Playwright keeps those messages;
+    // listening as soon as each list arrives neither misses nor repeats one.
+    if (desktop || adopted)
+      for (const message of await answered(page.consoleMessages({ filter: "all" })))
+        recordConsole(message);
+    page.on("console", recordConsole);
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    if (desktop || adopted)
+      for (const error of await answered(page.pageErrors({ filter: "all" })))
+        recordPageError(error);
+    page.on("pageerror", recordPageError);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1581,22 +1635,6 @@ const make = Effect.gen(function* () {
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
-    });
-    page.on("console", (message) => {
-      pushBounded(tab.consoleEntries, {
-        level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-      });
-    });
-    // Playwright reports what a page throws and never catches here, not as a console message.
-    page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
-        level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-        source: "exception",
       });
     });
     page.on("dialog", (dialog) => {
@@ -2005,7 +2043,30 @@ const make = Effect.gen(function* () {
     if (pending?.promise) return pending.promise;
     const existing = tabs.get(key);
     if (existing) return Promise.resolve(existing);
-    const opening = createTab(snapshot)
+    const stalled = Promise.withResolvers<never>();
+    void stalled.promise.catch(Function.constVoid);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const opening = createTab(snapshot, undefined, {
+      start: () => {
+        const reason = "The page stopped responding while the tab was being set up.";
+        timer = setTimeout(
+          () =>
+            stalled.reject(
+              new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationTimeoutError",
+                message: reason,
+                detail: { timeoutMs: DESKTOP_SETUP_TIMEOUT_MS, reason },
+              }),
+            ),
+          DESKTOP_SETUP_TIMEOUT_MS,
+        );
+      },
+      stalled: stalled.promise,
+      // `openTab` reserves its key and closes the session on failure, so its setup must end too:
+      // Playwright never settles a session's pending commands, even once the socket closes.
+      // Any other session outlives a failed setup, so that one waits for the page to recover.
+      abandon: pending !== undefined,
+    })
       .catch((cause: unknown) => {
         runFork(
           Effect.logWarning(
@@ -2016,14 +2077,30 @@ const make = Effect.gen(function* () {
         throw cause;
       })
       .finally(() => {
+        clearTimeout(timer);
         pendingTabs.delete(key);
         closedPendingTabs.delete(key);
       });
-    pendingTabs.set(key, { agentId: snapshot.automationOwner ?? null, promise: opening });
+    pendingTabs.set(key, {
+      agentId: snapshot.automationOwner ?? null,
+      promise: opening,
+      stalled: stalled.promise,
+    });
     return opening;
   };
 
-  const findTab = Effect.fn("ServerBrowser.findTab")(function* (threadId: string, tabId: string) {
+  /** Stops waiting for a stuck desktop page, whose setup goes on for the user. */
+  const ensureTabUnlessStalled = (snapshot: PreviewSessionSnapshot) => {
+    const opening = ensureTab(snapshot);
+    const stalled = pendingTabs.get(tabKey(snapshot.threadId, snapshot.tabId))?.stalled;
+    return stalled ? Promise.race([opening, stalled]) : opening;
+  };
+
+  const findTab = Effect.fn("ServerBrowser.findTab")(function* (
+    threadId: string,
+    tabId: string,
+    ensure: (snapshot: PreviewSessionSnapshot) => Promise<ServerTab> = ensureTab,
+  ) {
     const existing = tabs.get(tabKey(threadId, tabId));
     if (existing) return existing;
     const { sessions } = yield* manager.list({ threadId: ThreadId.make(threadId) });
@@ -2032,7 +2109,7 @@ const make = Effect.gen(function* () {
     );
     if (!snapshot) return yield* new ServerBrowserTabNotFoundError({ threadId, tabId });
     return yield* Effect.tryPromise({
-      try: () => ensureTab(snapshot),
+      try: () => ensure(snapshot),
       catch: (cause) => (isTabNotFound(cause) ? cause : new ServerBrowserLaunchError({ cause })),
     });
   });
@@ -3023,10 +3100,16 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status": {
-        const tab =
+        const requested =
           request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
+            ? undefined
             : tabs.get(tabKey(request.threadId, request.tabId));
+        // An implicit tabId is the broker's remembered pick, which the user may have closed since.
+        const tab =
+          requested ??
+          (request.tabIdExplicit
+            ? undefined
+            : latestThreadTab(request.threadId, request.agentSessionId));
         // The tool icon only needs the URL. A busy renderer can hold up title and viewport reads.
         if ((input as { urlOnly?: boolean } | undefined)?.urlOnly === true) {
           tab?.control.assertOpen();
@@ -3058,9 +3141,20 @@ const make = Effect.gen(function* () {
         const found =
           reuse && request.tabId !== undefined
             ? await runPromise(
-                findTab(request.threadId, request.tabId).pipe(
+                findTab(request.threadId, request.tabId, (snapshot) =>
+                  // Only a tab the agent named or owns gets reused, so do not wait for another.
+                  request.tabIdExplicit || snapshot.automationOwner === request.agentSessionId
+                    ? ensureTabUnlessStalled(snapshot)
+                    : Promise.reject(new ServerBrowserTabNotFoundError(snapshot)),
+                ).pipe(
                   Effect.catchTags({
                     ServerBrowserTabNotFoundError: () => Effect.void,
+                    ServerBrowserLaunchError: (error) =>
+                      Effect.fail(
+                        ServerBrowserPage.isServerBrowserOperationError(error.cause)
+                          ? error.cause
+                          : error,
+                      ),
                   }),
                 ),
               )
@@ -3421,13 +3515,34 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        const snapshot = await withScreencastsPaused<
+          | PreviewAutomationSnapshot
+          | PreviewAutomationSnapshotMetadata
+          | PreviewAutomationSnapshotPixels
+        >(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : snapshotInput?.pageDetailsRequired === false
+              ? ServerBrowserPage.snapshotPixels(rendering)
+              : ServerBrowserPage.snapshot(rendering),
         );
+        let complete = snapshot;
+        // A screenshot-only snapshot has no page details to complete.
+        if ("networkEntries" in snapshot) {
+          // Any navigation the server heard start is recorded in full.
+          if ((tab.desktop || tab.openerTabId !== undefined) && tab.navigationGeneration === 0) {
+            const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
+            if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+          }
+          complete = {
+            ...snapshot,
+            networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
+              -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
+            ),
+          };
+        }
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError ? { ...complete, url: loadError.url, loadError } : complete;
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -3732,7 +3847,10 @@ const make = Effect.gen(function* () {
         }
         const command = editingCommand(key, modifiers);
         const copying =
-          !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
+          !tab.desktop &&
+          (command?.commands[0] === "copy" ||
+            command?.commands[0] === "cut" ||
+            (key === "Delete" && modifiers === 8));
 
         // Copy keys get disjoint millisecond windows so each frame's copy belongs to one key.
         if (copying)
