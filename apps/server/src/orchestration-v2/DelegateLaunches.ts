@@ -37,6 +37,7 @@ const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
 const DEFAULT_USAGE_LIMIT_COOLDOWN_MS = 5 * 60_000;
+const AUTO_RESUME_QUEUE_WAIT_MS = 60_000;
 
 export class DelegatedTurnStartTimeout extends Schema.TaggedError<DelegatedTurnStartTimeout>()(
   "DelegatedTurnStartTimeout",
@@ -181,6 +182,7 @@ interface Job {
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
   readonly provider: ServerProvider | undefined;
+  readonly quotaWaitUntil: number | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -208,6 +210,10 @@ interface QuotaHold {
 
 function quotaDeadline(hold: QuotaHold | undefined) {
   return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0);
+}
+
+function canWaitForQuota(hold: QuotaHold, waitUntil: number | undefined): boolean {
+  return waitUntil !== undefined && hold.inferred !== true && hold.reset <= waitUntil;
 }
 
 function quotaBlockFromHold(hold: QuotaHold, now: number): DelegateQuotaBlock {
@@ -460,6 +466,7 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
+      options?: { readonly waitOnQuota: boolean },
     ) => Effect.Effect<
       {
         readonly outcome: DelegateLaunchOutcome;
@@ -809,6 +816,7 @@ const make = Effect.gen(function* () {
       if (hold !== undefined && blockedUntil > now) {
         if (hold.reset > now) {
           for (const job of pending) {
+            if (canWaitForQuota(hold, job.quotaWaitUntil)) continue;
             pending.delete(job);
             yield* Deferred.succeed(job.ready, {
               kind: "quota_exhausted",
@@ -825,7 +833,7 @@ const make = Effect.gen(function* () {
       }
       for (const job of pending) {
         const modelHold = activeModelHold(account, job.model, job.provider, now);
-        if (modelHold === undefined) continue;
+        if (modelHold === undefined || canWaitForQuota(modelHold, job.quotaWaitUntil)) continue;
         pending.delete(job);
         yield* Deferred.succeed(job.ready, {
           kind: "quota_exhausted",
@@ -963,9 +971,28 @@ const make = Effect.gen(function* () {
   return DelegateLaunches.of({
     activeQuotaLimit: resolveActiveQuotaLimit,
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, options) {
         const { key, provider } = yield* accountKey(instanceId);
-        const blocked = yield* resolveActiveQuotaLimit(instanceId, model ?? null, provider);
+        const quotaWaitUntil = options?.waitOnQuota
+          ? (yield* Clock.currentTimeMillis) + AUTO_RESUME_QUEUE_WAIT_MS
+          : undefined;
+        const quotaBlock = Effect.fnUntraced(function* (key: string, snapshot?: ServerProvider) {
+          const blocked = yield* resolveActiveQuotaLimit(instanceId, model ?? null, snapshot);
+          if (blocked?.resetsAt == null || quotaWaitUntil === undefined) return blocked;
+          const account = accounts.get(launchKey(key, model));
+          if (account === undefined) return blocked;
+          const now = yield* Clock.currentTimeMillis;
+          const hold =
+            account.quota !== undefined && account.quota.reset > now
+              ? account.quota
+              : activeModelHold(account, model, snapshot, now);
+          return hold !== undefined &&
+            hold.reset === Date.parse(blocked.resetsAt) &&
+            canWaitForQuota(hold, quotaWaitUntil)
+            ? undefined
+            : blocked;
+        });
+        const blocked = yield* quotaBlock(key, provider);
         if (blocked !== undefined) {
           const outcome: DelegateLaunchOutcome = { kind: "quota_exhausted", quota: blocked };
           return {
@@ -987,6 +1014,7 @@ const make = Effect.gen(function* () {
               instanceId,
               model,
               provider,
+              quotaWaitUntil,
               account,
               attemptId,
               slot,
@@ -1021,11 +1049,7 @@ const make = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
-          const blocked = yield* resolveActiveQuotaLimit(
-            instanceId,
-            model ?? null,
-            current.provider,
-          );
+          const blocked = yield* quotaBlock(current.key, current.provider);
           if (blocked !== undefined) {
             yield* signal;
             return { kind: "quota_exhausted", quota: blocked } as const;

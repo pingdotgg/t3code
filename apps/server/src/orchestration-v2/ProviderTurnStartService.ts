@@ -35,6 +35,7 @@ import {
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -4410,6 +4411,14 @@ export const layer: Layer.Layer<
               )
             ) {
               if (input.launchSlot !== undefined) {
+                const waitOnQuota = yield* serverSettings.getSettings.pipe(
+                  Effect.map(
+                    (settings) =>
+                      resolveProjectSettings(settings, thread.projectId).settings
+                        .autoResumeLimitedThreads,
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
                 admission = yield* launches.acquire(
                   run.providerInstanceId,
                   thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -4417,6 +4426,7 @@ export const layer: Layer.Layer<
                   input.launchSlot,
                   run.modelSelection.model,
                   thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                  { waitOnQuota },
                 );
                 if (admission.outcome.kind === "quota_exhausted") {
                   yield* failQuotaBlockedStart(input.runId, admission.outcome.quota);

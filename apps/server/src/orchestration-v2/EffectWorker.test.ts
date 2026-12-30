@@ -274,7 +274,17 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       );
 
       const blocked3p = yield* launches
-        .acquire(antigravityId, threadId, RunAttemptId.make("agy-3p"), slot, "claude-opus-5-5")
+        .acquire(
+          antigravityId,
+          threadId,
+          RunAttemptId.make("agy-3p"),
+          slot,
+          "claude-opus-5-5",
+          undefined,
+          {
+            waitOnQuota: true,
+          },
+        )
         .pipe(Effect.scoped);
       assert.equal(blocked3p.outcome.kind, "quota_exhausted");
 
