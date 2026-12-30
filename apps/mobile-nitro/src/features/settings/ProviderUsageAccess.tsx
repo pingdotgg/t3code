@@ -22,7 +22,7 @@ export function ProviderUsageAccess(props: {
   return (
     <GroupedSection footer={reads}>
       <ToggleRow
-        title={m(msg("Usage access"))}
+        title={m(msg("Show in Usage"))}
         value={instance.usageAccess === "allowed"}
         disabled={props.disabled}
         onChange={(allowed) =>
