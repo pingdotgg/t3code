@@ -1429,6 +1429,68 @@ describe("AntigravityAdapter silent prompts", () => {
 });
 
 describe("AntigravityAdapter html_render pages", () => {
+  it.effect("shows html_render pages from every thread that shares one agy process", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const instanceId = ProviderInstanceId.make("antigravity-shared-mcp-test");
+      const proxied = { html: "<p>Chart</p>", title: "Chart", height: 240 };
+      const names = new Set<string>();
+      const renderIn = Effect.fnUntraced(function* (name: string) {
+        const threadId = ThreadId.make(`thread-antigravity-shared-${name}`);
+        const page = { attachmentId: `${threadId}-html`, title: "Chart", height: 240 };
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("env-antigravity-shared-mcp"),
+          threadId,
+          providerSessionId: ProviderSessionId.make(`provider-session-antigravity-${name}`),
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: `Bearer ${name}`,
+          browserToolsAvailable: true,
+        });
+        const agy = yield* openAgyHarness({
+          instanceId,
+          threadId,
+          agentVersion: "1.6.6",
+          runtime: {
+            onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
+              const server = String(ctrl.attachedInput().httpMcpServers?.[0]?.name);
+              // agy 1.6.6 renames a server whose name another session of the process already uses.
+              const assigned = names.has(server) ? `${server}_4543bbcb` : server;
+              names.add(assigned);
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: u.tc("render", `Run mcp_${assigned}_tool_call`, "other", "in_progress", {
+                    name: "html_render",
+                    arguments: proxied,
+                  }),
+                }).update,
+              );
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: u.tcu("render", "completed", { rawOutput: { htmlRender: page } }),
+                }).update,
+              );
+              return END_TURN;
+            }),
+          },
+        });
+        yield* agy.thread.turn("chart the revenue");
+        const item = agy.harness.turnItems().find((i) => i.nativeItemRef?.nativeId === "render");
+        assert.deepEqual(
+          item?.type === "dynamic_tool"
+            ? { toolName: item.toolName, page: htmlRenderFromToolItem(item) }
+            : undefined,
+          { toolName: "t3-code.html_render", page },
+          name,
+        );
+      });
+      yield* renderIn("first");
+      yield* renderIn("second");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("shows the page html_render published when the agent reports only a summary", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
