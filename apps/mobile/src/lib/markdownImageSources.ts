@@ -12,7 +12,10 @@ export function markdownImageSources(markdown: string): string[] {
   return [...sources];
 }
 
-const isImage = (node: MarkdownNode) => node.type === "image" || node.type === "imageReference";
+const hasImage = (node: MarkdownNode): boolean =>
+  node.type === "image" ||
+  node.type === "imageReference" ||
+  ("children" in node && node.children.some(hasImage));
 
 /** Whether `href` is media that a link with an image in it opens, such as a thumbnail's video. */
 export function isMarkdownImageLink(markdown: string, href: string): boolean {
@@ -22,7 +25,7 @@ export function isMarkdownImageLink(markdown: string, href: string): boolean {
   let found = false;
   const visit = (node: MarkdownNode) => {
     if (node.type === "definition" && node.url === href) definitions.add(node.identifier);
-    if ((node.type === "link" || node.type === "linkReference") && node.children.some(isImage)) {
+    if ((node.type === "link" || node.type === "linkReference") && hasImage(node)) {
       if (node.type === "linkReference") references.add(node.identifier);
       else if (node.url === href) found = true;
     }

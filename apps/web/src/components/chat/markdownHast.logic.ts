@@ -43,6 +43,11 @@ export function hastHasText(node: unknown): boolean {
   return "children" in node && Array.isArray(node.children) && node.children.some(hastHasText);
 }
 
+export function hastHasImage(node: Nodes | undefined): boolean {
+  if (node?.type !== "element") return false;
+  return node.tagName === "img" || node.children.some(hastHasImage);
+}
+
 /** Every link target in `node`. */
 export function hastUrls(node: Nodes): string[] {
   if (node.type !== "element" && node.type !== "root") return [];
