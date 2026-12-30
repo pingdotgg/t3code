@@ -148,20 +148,22 @@ it.effect("reads maintainer edits and changes them through the update command", 
 );
 
 it.effect.each([
-  ["notes", "open"],
-  ["web", "open"],
-  ["notes", "merged"],
-  ["web", "merged"],
+  ["notes", "open", false],
+  ["web", "open", false],
+  ["notes", "merged", false],
+  ["web", "merged", false],
+  ["web", "merged", true],
 ] as const)(
-  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s)",
-  ([refProject, state]) =>
+  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s, batching %s)",
+  ([refProject, state, batchesReads]) =>
     Effect.gen(function* () {
       let body = "Old description";
-      // The host moves `updatedAt` with every edit.
+      let edits = 0;
+      // Only a host that batches reads is taken to move `updatedAt` with an edit.
       const hosted = () => ({
         ...hostedChangeRequest(body),
         state,
-        updatedAt: body === "Old description" ? "2026-07-02T00:00:00Z" : "2026-07-03T00:00:00Z",
+        updatedAt: `2026-07-0${batchesReads ? edits : 1}T00:00:00Z`,
       });
       const service = yield* makeService({
         projects: [
@@ -170,6 +172,7 @@ it.effect.each([
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            batchesReads,
             getChangeRequest: () => Effect.sync(hosted),
             getChangeRequestSummary: () => Effect.sync(hosted),
           }),
@@ -182,12 +185,69 @@ it.effect.each([
         number: 1,
         allowStale: false,
       };
-      assert.strictEqual((yield* service.detail(ref)).body, "Old description");
-      // The agent rewrites the description with the host's CLI, then its turn ends.
-      body = "New description";
-      yield* service.refreshAfterTurn("notes" as ProjectId);
-      assert.strictEqual((yield* service.detail(ref)).body, "New description");
+      // Two turns: a merged pull request is held from its second read on.
+      for (const edited of ["Old description", "Older description", "New description"]) {
+        body = edited;
+        edits++;
+        // The agent rewrites the description with the host's CLI, then its turn ends.
+        yield* service.refreshAfterTurn("notes" as ProjectId);
+        assert.strictEqual((yield* service.detail(ref)).body, edited);
+      }
     }),
+);
+
+it.effect("a merged pull request's check rerun on the host shows after a turn", () =>
+  Effect.gen(function* () {
+    let status: "failure" | "pending" = "failure";
+    let detailReads = 0;
+    const hosted = () => ({
+      ...hostedChangeRequest("Description"),
+      state: "merged" as const,
+      checksState: status === "failure" ? ("failing" as const) : ("pending" as const),
+      checks: [{ name: "ci", status, description: null, url: null }],
+    });
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          batchesReads: true,
+          getChangeRequest: () => Effect.sync(() => (detailReads++, hosted())),
+          getChangeRequestSummary: () => Effect.sync(hosted),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => ({ state: hosted().state, checks: hosted().checks })),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    const shown = Effect.gen(function* () {
+      const detail = yield* service.detail(ref);
+      const checks = yield* service.checks(ref);
+      return [detail.checks[0]?.status, checks?.checks[0]?.status];
+    });
+    for (let turn = 0; turn < 3; turn++) {
+      yield* service.refreshAfterTurn(ref.projectId);
+      assert.deepStrictEqual(yield* shown, ["failure", "failure"]);
+      yield* TestClock.adjust("20 seconds");
+    }
+    // Held from the second read on: the third turn asked the host for the summary alone.
+    assert.strictEqual(detailReads, 2);
+    // Rerun on the host: `updatedAt` stays, the summary's rollup moves.
+    status = "pending";
+    assert.deepStrictEqual(
+      yield* service.checks(ref).pipe(Effect.map((c) => c?.checks[0]?.status)),
+      "pending",
+    );
+    yield* service.refreshAfterTurn(ref.projectId);
+    assert.deepStrictEqual(yield* shown, ["pending", "pending"]);
+  }),
 );
 
 it.effect("a detail read begun before a turn does not answer a read after it", () =>
@@ -278,6 +338,7 @@ it.effect("reads an open pull request again after a turn, but not the merged one
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          batchesReads: true,
           getChangeRequest: ({ number }) =>
             Effect.sync(() => {
               reads.push(`detail #${number}`);
@@ -315,15 +376,21 @@ it.effect("reads an open pull request again after a turn, but not the merged one
     ).pipe(Effect.map(() => reads.splice(0).filter((read) => read !== "summary")));
 
     assert.strictEqual((yield* reread).length, numbers.length);
+    // The first turn reads each merged detail once more, after the summary it is then held with.
+    yield* service.refreshAfterTurn(ref.projectId);
+    assert.strictEqual((yield* reread).length, numbers.length);
     for (const projectId of ["web", "notes"] as const) {
-      // Past the 15 s that checks of an open pull request are held.
+      // Past the 15 s that checks are held.
       yield* TestClock.adjust("20 seconds");
       yield* service.refreshAfterTurn(projectId as ProjectId);
       assert.deepStrictEqual(yield* reread, ["detail #1"]);
     }
     // The refresh button still reads a merged pull request again.
     yield* service.invalidate({ reference: { ...ref, number: 2 } });
-    assert.deepStrictEqual(yield* reread, ["detail #2"]);
+    assert.deepStrictEqual(
+      (yield* reread).filter((read) => read.endsWith(" #2")),
+      ["detail #2"],
+    );
   }),
 );
 

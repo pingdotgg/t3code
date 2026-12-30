@@ -164,7 +164,7 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
-// Threads keep hundreds of merged pull requests linked, and every row reads detail and checks again.
+// Threads keep hundreds of merged pull requests linked, and every row reads its detail again.
 const MERGED_DETAIL_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
@@ -4139,10 +4139,8 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: MERGED_DETAIL_CACHE_CAPACITY,
+      capacity: DETAIL_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
-      // Finished checks of a merged pull request are held as long as its detail: every turn asks
-      // for them again, and the refresh button and a rerun change the key.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
           ? Duration.zero
@@ -4152,14 +4150,7 @@ const make = Effect.gen(function* () {
                 Math.max(
                   0,
                   (exit.value[checksAskedAt] ?? exit.value.observedAt) +
-                    Duration.toMillis(
-                      exit.value.state === "merged" &&
-                        exit.value.checks.every(
-                          ({ status }) => status !== "pending" && status !== "action-required",
-                        )
-                        ? MERGED_DETAIL_CACHE_TTL
-                        : CHECKS_CACHE_TTL,
-                    ) -
+                    Duration.toMillis(CHECKS_CACHE_TTL) -
                     clock.currentTimeMillisUnsafe(),
                 ),
               ),
@@ -4237,54 +4228,117 @@ const make = Effect.gen(function* () {
     },
   );
   // A turn empties detailCache, because its agent may have edited any pull request on the host.
-  // Threads link hundreds of merged ones and those are rarely edited, so a finished merged answer
-  // is kept here. After a turn one summary read, which hosts batch, tells whether it still stands.
+  // Threads link hundreds of merged ones and those are rarely touched. Where the host batches
+  // reads, a merged answer is kept here with what the summary said just before it was read, and
+  // one summary read tells whether it still stands: after a turn, and for checks after their TTL.
   const mergedDetails = new Map<
     string,
-    { readonly value: PullRequestDetail; readonly at: number; turn: number }
+    {
+      readonly value: PullRequestDetail;
+      readonly at: number;
+      readonly signature: string;
+      turn: number;
+      confirmedAt: number;
+    }
   >();
   let turns = 0;
-  const holdMergedDetail = (key: string, value: PullRequestDetail, turn: number) => {
-    mergedDetails.delete(key);
-    if (mergedDetails.size >= MERGED_DETAIL_CACHE_CAPACITY) {
-      const oldest = mergedDetails.keys().next().value;
-      if (oldest !== undefined) mergedDetails.delete(oldest);
-    }
-    mergedDetails.set(key, {
-      value,
-      at: value.observedAt ?? clock.currentTimeMillisUnsafe(),
-      turn,
-    });
-  };
-  const heldMergedDetail = Effect.fn("PullRequestService.heldMergedDetail")(function* (
-    key: string,
-  ) {
-    const held = mergedDetails.get(key);
-    if (held === undefined) return undefined;
-    const turn = turns;
-    if (clock.currentTimeMillisUnsafe() - held.at < Duration.toMillis(MERGED_DETAIL_CACHE_TTL)) {
-      if (held.turn === turn) return held.value;
+  // Never held: this only shares one summary read between the readers of a turn.
+  const mergedSignatures = yield* Cache.makeWith(
+    (turnAndKey: string) => {
+      const key = turnAndKey.slice(turnAndKey.indexOf(":") + 1);
       const ref = refOfCacheKey(key);
-      const project = yield* requireProject(ref);
-      const readSummary = project.api.getChangeRequestSummary;
-      // A failed summary read leaves the answer to the detail read, which reports the failure.
-      const summary =
-        readSummary === undefined
-          ? undefined
-          : yield* readSummary({
-              cwd: project.project.workspaceRoot,
-              repository: project.repository,
-              host: project.host,
-              number: ref.number,
-            }).pipe(Effect.option, Effect.map(Option.getOrUndefined));
-      if (summary?.state === "merged" && summary.updatedAt === held.value.updatedAt) {
-        held.turn = Math.max(held.turn, turn);
-        return held.value;
-      }
+      return requireProject(ref).pipe(
+        Effect.flatMap((project) => {
+          const read = project.api.getChangeRequestSummary;
+          // Only such a host is known to move `updatedAt` with every edit, and only there is
+          // the summary cheaper than the detail it stands in for.
+          if (project.api.batchesReads !== true || read === undefined) return Effect.succeed(null);
+          return read({
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            number: ref.number,
+          }).pipe(
+            Effect.map((summary) =>
+              summary.state === "merged"
+                ? JSON.stringify([summary.updatedAt, summary.title, summary.checksState ?? null])
+                : null,
+            ),
+            // A failed summary read leaves the answer to the detail read, which reports it.
+            Effect.orElseSucceed(() => null),
+          );
+        }),
+      );
+    },
+    { capacity: MERGED_DETAIL_CACHE_CAPACITY, timeToLive: () => Duration.zero },
+  );
+  /** The detail of a pull request known to be merged; for checks, only one confirmed in their TTL. */
+  const mergedDetail: (
+    key: string,
+    read: "detail" | "checks",
+  ) => Effect.Effect<PullRequestDetail | undefined, PullRequestError> = Effect.fn(
+    "PullRequestService.mergedDetail",
+  )(function* (key, read) {
+    const held = mergedDetails.get(key);
+    const now = clock.currentTimeMillisUnsafe();
+    const turn = turns;
+    const usable = held !== undefined && now - held.at < Duration.toMillis(MERGED_DETAIL_CACHE_TTL);
+    if (
+      usable &&
+      held.turn === turn &&
+      (read === "detail" || now - held.confirmedAt < Duration.toMillis(CHECKS_CACHE_TTL))
+    ) {
+      return held.value;
+    }
+    if (!usable) {
+      if (held !== undefined) mergedDetails.delete(key);
+      if (read === "checks") return undefined;
+    }
+    // A read that already runs or is held began before the signature below would be taken.
+    if (read === "detail" && (yield* Cache.has(detailCache, key))) {
+      return yield* Cache.get(detailCache, key);
+    }
+    const signature = yield* Cache.get(mergedSignatures, `${turn}:${key}`);
+    if (usable && signature === held.signature) {
+      held.turn = Math.max(held.turn, turn);
+      held.confirmedAt = Math.max(held.confirmedAt, now);
+      return held.value;
     }
     if (mergedDetails.get(key) === held) mergedDetails.delete(key);
-    return undefined;
+    if (read === "checks") return undefined;
+    const value = yield* Cache.get(detailCache, key);
+    if (signature !== null && value.state === "merged" && (value.observedAt ?? 0) >= now) {
+      mergedDetails.delete(key);
+      if (mergedDetails.size >= MERGED_DETAIL_CACHE_CAPACITY) {
+        const oldest = mergedDetails.keys().next().value;
+        if (oldest !== undefined) mergedDetails.delete(oldest);
+      }
+      mergedDetails.set(key, {
+        value,
+        at: value.observedAt ?? now,
+        signature,
+        turn,
+        confirmedAt: now,
+      });
+    }
+    return value;
   });
+  // GitHub's detail includes the same checks, so a confirmed one answers for them.
+  const checksOrMergedDetail = (key: string) =>
+    mergedDetail(key, "checks").pipe(
+      Effect.flatMap((held): Effect.Effect<HeldChecks | null, PullRequestError> => {
+        if (held === undefined || held.provider !== "github" || held.observedAt === undefined) {
+          return Cache.get(checksCache, key);
+        }
+        const { state, checks, observedAt, workflowApprovalsRequired } = held;
+        return Effect.succeed({
+          state,
+          checks,
+          observedAt,
+          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+        });
+      }),
+    );
   const summaryFromDetail = (
     detail: PullRequestDetail,
     previous: PullRequestSummary | undefined,
@@ -4385,18 +4439,16 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = heldMergedDetail(key).pipe(
-      Effect.flatMap((held) => {
-        if (held !== undefined) return Effect.succeed(held);
-        const turn = turns;
-        return Cache.get(detailCache, key).pipe(
-          Effect.tap((value) =>
-            Effect.sync(() => {
-              if (value.state === "merged") holdMergedDetail(key, value, turn);
-            }),
-          ),
-        );
-      }),
+    const read = (
+      mergedEpochs.has(refScope(input))
+        ? mergedDetail(key, "detail").pipe(
+            Effect.filterOrElse(
+              (value): value is PullRequestDetail => value !== undefined,
+              () => Cache.get(detailCache, key),
+            ),
+          )
+        : Cache.get(detailCache, key)
+    ).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -5454,7 +5506,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) => checksOrMergedDetail(refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()
