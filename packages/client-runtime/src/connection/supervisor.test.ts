@@ -92,6 +92,7 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
                   subscribeServerConfig: () => Stream.never,
                   ready: Effect.void,
                   probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                  socketOpened: Effect.void,
                   inboundFrames: Effect.succeed(0),
                   awaitingReply: Effect.succeed(false),
                   closed: Effect.never,
