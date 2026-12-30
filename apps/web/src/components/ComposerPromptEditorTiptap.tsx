@@ -1813,6 +1813,48 @@ function ComposerPromptEditorTiptapInner(
               event.preventDefault();
               return true;
             }
+            // Blink misplaces the caret by one character per newline when a direct multiline
+            // insertText (e.g. Wayland dictation) splits ProseMirror <p> blocks.
+            if (
+              event.inputType === "insertText" &&
+              view.editable &&
+              !view.composing &&
+              !event.isComposing &&
+              typeof event.data === "string" &&
+              /[\r\n]/.test(event.data)
+            ) {
+              event.preventDefault();
+              const normalized = event.data.replace(/\r\n?|\n/g, "\n");
+              if (isInCodeBlock(view)) {
+                const { from, to } = view.state.selection;
+                view.dispatch(view.state.tr.insertText(normalized, from, to).scrollIntoView());
+                return true;
+              }
+              const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
+              const insertLines = ({ tr }: { readonly tr: Transaction }) => {
+                const { paragraph } = tr.doc.type.schema.nodes;
+                if (!paragraph) return false;
+                const nodes = normalized
+                  .split("\n")
+                  .map((line) =>
+                    paragraph.create(null, line ? tr.doc.type.schema.text(line) : undefined),
+                  );
+                tr.replaceSelection(new Slice(Fragment.from(nodes), 1, 1)).scrollIntoView();
+                return true;
+              };
+              if (editorInstance) {
+                editorInstance
+                  .chain()
+                  .command(collapseShownMarkdownSource)
+                  .command(insertLines)
+                  .run();
+                scrollTiptapCaretIntoView(editorInstance);
+              } else {
+                const tr = view.state.tr;
+                if (insertLines({ tr })) view.dispatch(tr);
+              }
+              return true;
+            }
             return false;
           },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without

@@ -189,6 +189,10 @@ const browserTestProject = {
         pointerUp: async ({ page }) => {
           await page.mouse.up();
         },
+        // Dictation and IME commits use Chromium's direct insertText path rather than key events.
+        insertText: async ({ page }, text: string) => {
+          await page.keyboard.insertText(text);
+        },
       },
     },
   },

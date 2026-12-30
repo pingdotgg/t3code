@@ -22,7 +22,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -1469,4 +1469,30 @@ it("focuses the composer while a voice typing edit is still unread", async () =>
   });
 
   await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
+
+it.each([false, true])(
+  "keeps the caret at the end after multiline insertText (richText=%s)",
+  async (richTextEnabled) => {
+    const dictated = "First paragraph.\n\nSecond paragraph.\n\nWhat your thoughts are.";
+    await using screen = await mountEditor("", richTextEnabled);
+    const { editor } = screen;
+    await focusAt(editor, 1);
+
+    await commands.insertText(dictated);
+    await userEvent.keyboard("X");
+
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${dictated}X`);
+  },
+);
+
+it("keeps multiline insertText inside a code block with the caret at the end", async () => {
+  await using screen = await mountEditor("```\n```", true);
+  const { editor } = screen;
+  await focusAt(editor, 1);
+
+  await commands.insertText("line 1\nline 2");
+  await userEvent.keyboard("X");
+
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("```\nline 1\nline 2X\n```");
 });

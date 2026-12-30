@@ -9,6 +9,8 @@ declare module "vite-plus/test/browser" {
     pointerDown: () => Promise<void>;
     /** Defined in vite.config.ts. Releases the primary button. */
     pointerUp: () => Promise<void>;
+    /** Defined in vite.config.ts. Inserts text via Playwright's keyboard.insertText (CDP Input.insertText). */
+    insertText: (text: string) => Promise<void>;
   }
 }
 
