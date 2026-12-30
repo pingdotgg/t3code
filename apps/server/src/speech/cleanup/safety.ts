@@ -557,6 +557,58 @@ function repeatedMask(
   return mask;
 }
 
+/** What an object opens with: "restart it", "open the file" */
+const OBJECT =
+  /^(?:an?|her|him|his|it|its|me|my|our|that|the|their|them|these|this|those|us|you|your)$/;
+const FUNCTION_WORD =
+  /^(?:about|after|an?|and|any|as|at|before|by|every|for|from|he|her|his|i|in|into|it|its|my|of|on|onto|or|our|she|some|that|the|their|these|they|this|those|to|until|we|with|you|your)$/;
+const ADVERB = /^(?:also|even|ever|just|maybe|only|please|then|.+[^p]ly)$/;
+/** What can stand between a "don't" and its verb: nothing, "want to", "think we should" */
+const LEADS_TO_VERB =
+  /^(?:(?:(?:able|afford|allowed|can|could|go(?:ing|t)|ha(?:d|s|ve)|he|i|intend(?:ed)?|it|like|meant?|need(?:ed|s)?|plan(?:ned|ning|s)?|ready|reason|she|should|supposed|sure|they|think|to|try(?:ing)?|want(?:ed|s)?|we|would|you) )*(?:can|could|gonna|should|to|wanna|would) )?$/;
+
+/** Whether the next verb would inherit a "don't": "don't use Redis, sorry, use Postgres". */
+function carriesNegation(
+  words: ReadonlyArray<string>,
+  actions: ReadonlyArray<Action>,
+  repeated: ReadonlyArray<boolean>,
+  start: number,
+  end: number,
+): boolean {
+  // The bound keeps a long line without punctuation linear.
+  let from = Math.max(0, start - 24);
+  for (let i = from; i < start; i += 1) if (endsWithAny(words[i]!, ",;:.?!")) from = i + 1;
+  const clause = words
+    .slice(from, start)
+    .map(apostrophe)
+    .filter((word) => !ADVERB.test(word));
+  const not = clause.findLastIndex((word) => isNegation(word) && word !== "without");
+  // "Just text him" has its verb after the adverb.
+  const at = (i: number) => apostrophe(words[i] ?? "");
+  let to = end;
+  while (ADVERB.test(at(to))) to += 1;
+  const [first, next] = [at(start), at(to)];
+  // "She's not in Berlin, sorry, in Paris"
+  if (not < 0 || (FUNCTION_WORD.test(first) && FUNCTION_WORD.test(next))) return false;
+  // "Text him" and "use Postgres", unlike "Rome." and "Kyoto, this spring"
+  const instructs = /^[a-z'’]+ ./.test(words.slice(to, to + 2).join(" "));
+  // The tagger can take the "to" along: "don't want [to push to main, sorry,] push to develop".
+  const lead = [...clause.slice(not + 1), first === "to" ? "to " : ""].join(" ");
+  // "I'm not going to Paris, sorry, Rome" corrects a place.
+  const losesVerb = LEADS_TO_VERB.test(lead) && (instructs || !lead.includes("going to "));
+  // "Don't let Sam restart the server, sorry, stop the server"
+  const addsVerb =
+    instructs && actions.slice(start, end).includes("correction") && OBJECT.test(at(to + 1));
+  return (
+    (losesVerb || addsVerb || clause.slice(not).includes(next)) &&
+    // "Don't um open", "don't open the, open the file" and "can't ren, rename" lose nothing.
+    words.slice(start, end).some((word, k) => {
+      const old = apostrophe(word);
+      return actions[start + k] !== "filler" && !repeated[k] && !next.startsWith(old);
+    })
+  );
+}
+
 /**
  * Permanent vetoes. A proposed deletion run comes back whole when it would lose a protected
  * word without a matching replacement, cross a sentence end without an exact repeat, or is
@@ -627,7 +679,9 @@ export function enforce(
       start === 0 || states[start - 1]! < CORRECTION_START || actions[start - 1] !== "keep";
     const repeated = repeatedMask(words, actions, start, end);
     let veto =
-      clauseFinalActually(words, actions, start, end) || clauseBoundaryRepeat(words, start, end);
+      carriesNegation(words, actions, repeated, start, end) ||
+      clauseFinalActually(words, actions, start, end) ||
+      clauseBoundaryRepeat(words, start, end);
     for (let i = start; i < end && !veto; i += 1) {
       veto =
         ((quotative(words, i) || grammaticalVerbLike(words, i)) && actions[i] !== "keep") ||
