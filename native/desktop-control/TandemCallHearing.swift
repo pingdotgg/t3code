@@ -49,19 +49,25 @@ struct TandemCallWords {
 
   init(callId: String) { self.callId = callId }
 
-  /// `starts` and `ends` have a time for every word of `added` and then `tail`, or none count.
+  /// `starts` and `ends` have a time for every word of `added` and then `tail`, or none count. Neither
+  /// do they when they go backwards, nor does one past `audioMs`.
   mutating func take(
-    keep: Int, settled added: [String], tail: [String], audioMs: Int, starts: [Int] = [],
-    ends: [Int] = []
+    keep: Int, settled added: [String], tail: [String], audioMs: Int, starts: [Double] = [],
+    ends: [Double] = []
   ) -> [Utterance] {
     let before = words
     let kept = min(keep, words.count)
     let new = added + tail
-    let isTimed = starts.count == new.count && ends.count == new.count
+    let last = before.prefix(kept).last { $0.at != nil }?.at ?? (0, 0)
+    let isTimed =
+      starts.count == new.count && ends.count == new.count
+      && zip([Double(last.startMs)] + starts, starts).allSatisfy(<=)
+      && zip([Double(last.endMs)] + ends, ends).allSatisfy(<=) && zip(starts, ends).allSatisfy(<=)
     words =
       before.prefix(kept)
       + new.enumerated().map { at, text in
-        Word(text: text, at: isTimed ? (starts[at], ends[at]) : nil)
+        let isHeard = isTimed && ends[at] <= Double(audioMs)
+        return Word(text: text, at: isHeard ? (Int(starts[at]), Int(ends[at])) : nil)
       }
     settled = kept + added.count
     self.audioMs = audioMs
@@ -143,7 +149,8 @@ struct TandemCatchUp {
   let heard: TimeInterval
   let final: TimeInterval
 
-  /// `quiet`: how long ago a voice was last heard. `isOpen`: it shows words that can still change.
+  /// `quiet`: how long ago a voice was last heard, which quiet speech is not. `isOpen`: what is shown
+  /// can still change.
   /// It is never asked to finish: Apple's recognizer then often loses what is said next.
   func isDone(quiet: TimeInterval, isOpen: Bool) -> Bool {
     if !isOpen, final >= given - quiet { return true }

@@ -330,8 +330,8 @@ struct RealtimeVoiceEndpointer {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// It shows words that can still change.
-  var isOpen: Bool { !volatileRaw.isEmpty }
+  /// It shows words that can still change, or none yet in place of those the call had shown.
+  var isOpen: Bool { !volatileRaw.isEmpty || (stands != nil && shown.isEmpty) }
 
   /// How long ago the microphone last heard a voice in this utterance, or first heard what is
   /// being heard again.

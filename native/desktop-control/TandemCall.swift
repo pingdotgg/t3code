@@ -212,7 +212,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       let changed = words.take(
         keep: frame["keep"] as? Int ?? 0, settled: frame["settled"] as? [String] ?? [],
         tail: frame["tail"] as? [String] ?? [], audioMs: newest.audioMs,
-        starts: frame["starts"] as? [Int] ?? [], ends: frame["ends"] as? [Int] ?? [])
+        starts: frame["starts"] as? [Double] ?? [], ends: frame["ends"] as? [Double] ?? [])
       audio.settled(throughMs: words.finishedMs)
       tell(changed)
       if frame["final"] as? Bool == true {

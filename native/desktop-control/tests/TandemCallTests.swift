@@ -60,6 +60,21 @@ func checkTandemCall() {
     words.rest(keptMs: 500) == .init(unfinished: nil, isHeardAgain: false, fromMs: 1_200),
     "between two utterances nothing is left to finish")
 
+  /// The call finished "one two" in the first second.
+  func rest(starts: [Double], ends: [Double]) -> TandemCallWords.Rest {
+    var words = TandemCallWords(callId: "c")
+    _ = words.take(
+      keep: 0, settled: ["one", "two"], tail: [], audioMs: 1_000, starts: starts, ends: ends)
+    return words.rest(keptMs: 0)
+  }
+  check(
+    rest(starts: [0, 200], ends: [200, 100]).fromMs == 1_000
+      && rest(starts: [200, 100], ends: [250, 300]).fromMs == 1_000
+      && rest(starts: [0, 200], ends: [200, 9_000]).fromMs == 1_000,
+    "times that go backwards or past the audio count as none")
+  check(
+    rest(starts: [0, 200.5], ends: [200.5, 300.25]).fromMs == 300, "a time can be a fraction")
+
   func pcm(_ ms: Int, _ value: UInt8) -> Data { Data(repeating: value, count: ms * 32) }
   let audio = TandemCallAudio()
   var sent = Data()
@@ -236,7 +251,8 @@ func checkTandemDrops() {
   typealias Off = (part: Double, half: Int, most: Int, all: Int)
   let starts: (early: Off, late: Off) = ((0.51, 50, 150, 190), (0.2, 80, 400, 1_600))
   let ends: (early: Off, late: Off) = ((0.61, 110, 210, 510), (0.35, 60, 390, 430))
-  for times in Times.allCases {
+  // Quiet speech is heard as well, but never passes the level that tells a voice.
+  for (times, isQuiet) in Times.allCases.flatMap({ times in [(times, false), (times, true)] }) {
     var clipped = 0
     for run in 0..<1_000 {
       var random = Seeded(state: UInt64(run) &* 0x9E37_79B9_7F4A_7C15)
@@ -303,7 +319,8 @@ func checkTandemDrops() {
           words.take(
             keep: keep, settled: added.prefix(settled - keep).map { "w\($0)" },
             tail: added.dropFirst(settled - keep).map { "w\($0)" }, audioMs: pieces * 100,
-            starts: times == .none ? [] : starts, ends: times == .none ? [] : ends))
+            starts: times == .none ? [] : starts.map(Double.init),
+            ends: times == .none ? [] : ends.map(Double.init)))
         audio.settled(throughMs: words.finishedMs)
       }
 
@@ -337,14 +354,18 @@ func checkTandemDrops() {
         if case .send(let one)? = action, one.final { texts.append((one.id, one.text)) }
       }
 
-      var lastLoud: TimeInterval = 0
+      var lastLoud: TimeInterval = isQuiet ? -10 : 0
+      var lastSaid: TimeInterval = 0
       for at in 0..<length {
         clock = Double(at + 1) / 10
         let word = said.firstIndex { $0.from <= at && at < $0.to }
         if word != nil {
-          lastLoud = clock
+          lastSaid = clock
           isFinal = false
-          endpointer.level(0.4, at: clock)
+          if !isQuiet {
+            lastLoud = clock
+            endpointer.level(0.4, at: clock)
+          }
         }
         let piece = Data(repeating: UInt8((word ?? -1) + 1), count: 100 * TandemCallAudio.bytesPerMs)
         if case .local(let replay) = audio.hears(piece) {
@@ -353,7 +374,7 @@ func checkTandemDrops() {
           fed += piece
           let late = fed.count - 500 * TandemCallAudio.bytesPerMs
           if late > counted { result(through: late, final: false) }
-          if !isFinal, clock - lastLoud >= 1 {
+          if !isFinal, clock - lastSaid >= 1 {
             isFinal = true
             result(through: fed.count, final: true)
           }
@@ -403,9 +424,11 @@ func checkTandemDrops() {
         (times == .none || times == .measured) && word >= told && said[word].from < readUntil
       }
       let isInexact = times == .measured
-      let isLost = !isInexact && said.indices.contains { !isMissed($0) && !isCut($0) && !whole.contains($0) }
+      // Without a level the pill ends an utterance by its late words alone, inside the next word as well.
+      let checked = said.indices.prefix(isQuiet ? told : said.count)
+      let isLost = !isInexact && checked.contains { !isMissed($0) && !isCut($0) && !whole.contains($0) }
       // The rest of a word that was told while it was being said can't be known for that.
-      let isClipped = !isInexact && said.indices.contains {
+      let isClipped = !isInexact && checked.contains {
         !isCut($0) && all.contains("part\($0)") && !all.contains("w\($0)")
       }
       if isInexact {
@@ -414,7 +437,7 @@ func checkTandemDrops() {
       if isMixed || isLost || isClipped || whole != Array(Set(whole)).sorted() {
         return check(
           false,
-          "a drop loses, repeats or mixes no word: \(times), run \(run), told \(tells) until \(told), drop at \(dropAt) of \(said): \(texts)"
+          "a drop loses, repeats or mixes no word: \(times), quiet \(isQuiet), run \(run), told \(tells) until \(told), drop at \(dropAt) of \(said): \(texts)"
         )
       }
     }
