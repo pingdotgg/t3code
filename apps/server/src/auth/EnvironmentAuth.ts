@@ -590,6 +590,10 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueConnectCredential: <E = never>(input: {
       readonly proofKeyThumbprint: string;
       readonly requireApproval: boolean;
+      /** Overrides the default `"connect"` subject (used on shared servers to stamp `"user:<email>"`). */
+      readonly subject?: string | undefined;
+      /** Human-readable session label shown in Sharing & access. */
+      readonly label?: string | undefined;
       /** Runs where no device can be revoked until the credential exists, which a revoke then ends. */
       readonly onlyIf?: Effect.Effect<unknown, E>;
     }) => Effect.Effect<
@@ -614,8 +618,8 @@ export class EnvironmentAuth extends Context.Service<
     /** Stops trusting a device key and ends the sessions it holds. */
     readonly revokeConnectDevice: (
       proofKeyThumbprint: string,
-      /** `"connect"` leaves a session the same device got from a pairing link. */
-      sessionsToEnd?: "all" | "connect",
+      /** `"connect"` or `{ subject }` leaves a session the same device got from a pairing link. */
+      sessionsToEnd?: "all" | "connect" | { readonly subject: string },
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly issuePairingCredential: {
       (
@@ -1385,9 +1389,11 @@ export const make = Effect.gen(function* () {
 
   const issueConnectCredential: EnvironmentAuth["Service"]["issueConnectCredential"] = Effect.fn(
     "EnvironmentAuth.issueConnectCredential",
-  )(function* ({ proofKeyThumbprint, requireApproval, onlyIf = Effect.void }) {
+  )(function* ({ proofKeyThumbprint, requireApproval, subject, label, onlyIf = Effect.void }) {
     return yield* onlyIf.pipe(
-      Effect.andThen(issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval })),
+      Effect.andThen(
+        issueConnectCredentialLocked({ proofKeyThumbprint, requireApproval, subject, label }),
+      ),
       connectTrustLock.withPermits(1),
     );
   });
@@ -1395,9 +1401,13 @@ export const make = Effect.gen(function* () {
   const issueConnectCredentialLocked = Effect.fnUntraced(function* ({
     proofKeyThumbprint,
     requireApproval,
+    subject,
+    label,
   }: {
     readonly proofKeyThumbprint: string;
     readonly requireApproval: boolean;
+    readonly subject?: string | undefined;
+    readonly label?: string | undefined;
   }) {
     const mustWait =
       requireApproval &&
@@ -1414,10 +1424,10 @@ export const make = Effect.gen(function* () {
     }
     const issued = yield* createPairingLinkLocked({
       scopes: AuthStandardClientScopes,
-      subject: CLOUD_CONNECT_SUBJECT,
+      subject: subject ?? CLOUD_CONNECT_SUBJECT,
       // Long enough for someone to notice the request and approve it.
       ttl: mustWait ? Duration.minutes(10) : Duration.minutes(2),
-      label: "T3 Connect",
+      label: label ?? "T3 Connect",
       proofKeyThumbprint,
       ...(mustWait ? { requiresConnectApproval: true } : {}),
     });
@@ -1460,11 +1470,14 @@ export const make = Effect.gen(function* () {
       const removed = yield* bootstrapCredentials
         .revokeConnectDevice(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
+      const onlySubject =
+        sessionsToEnd === "connect"
+          ? CLOUD_CONNECT_SUBJECT
+          : typeof sessionsToEnd === "object"
+            ? sessionsToEnd.subject
+            : undefined;
       const revokedSessions = yield* sessions
-        .revokeByProofKey(
-          proofKeyThumbprint,
-          sessionsToEnd === "connect" ? CLOUD_CONNECT_SUBJECT : undefined,
-        )
+        .revokeByProofKey(proofKeyThumbprint, onlySubject)
         .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
       return removed || revokedSessions > 0;
     }).pipe(connectTrustLock.withPermits(1));

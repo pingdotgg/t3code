@@ -293,6 +293,8 @@ import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/s
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as SharedUserSubscriptionService from "./provider/SharedUserSubscriptionService.ts";
+import { filterProvidersForSession } from "./provider/sharedUserIdentity.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -2494,13 +2496,19 @@ export const layerServerConfigWsRpc = (options: {
         const commandProviders = loadOptions.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
+        const sessionProviders = filterProvidersForSession({
+          providers: commandProviders,
+          providerInstances: currentSettings.providerInstances,
+          subject: currentSession.subject,
+          settings: currentSettings,
+        });
         const providers = loadOptions.workspaceSnapshotsOnDemand
           ? withoutWorkspaceSnapshots(
-              commandProviders,
+              sessionProviders,
               loadOptions.catalogsPerCwd,
               loadOptions.catalogDigests,
             )
-          : commandProviders;
+          : sessionProviders;
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
@@ -2898,17 +2906,22 @@ export const layerServerConfigWsRpc = (options: {
                     : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
                 Stream.mapEffect((commandProviders) =>
-                  workspaceSnapshotsOnDemand
-                    ? currentCatalogsPerCwd.pipe(
-                        Effect.map((catalogsPerCwd) =>
-                          withoutWorkspaceSnapshots(
-                            commandProviders,
-                            catalogsPerCwd,
-                            catalogDigests,
-                          ),
-                        ),
-                      )
-                    : Effect.succeed(commandProviders),
+                  Effect.gen(function* () {
+                    const latestSettings = yield* serverSettings.getSettings;
+                    const visible = filterProvidersForSession({
+                      providers: commandProviders,
+                      providerInstances: latestSettings.providerInstances,
+                      subject: currentSession.subject,
+                      settings: latestSettings,
+                    });
+                    return workspaceSnapshotsOnDemand
+                      ? withoutWorkspaceSnapshots(
+                          visible,
+                          yield* currentCatalogsPerCwd,
+                          catalogDigests,
+                        )
+                      : visible;
+                  }),
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([serverConfig.providers]), updates),
@@ -3437,6 +3450,9 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const sharedSubscriptions = yield* Effect.serviceOption(
+        SharedUserSubscriptionService.SharedUserSubscriptionService,
+      );
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3478,17 +3494,28 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
+                    : (Option.isSome(sharedSubscriptions)
+                        ? sharedSubscriptions.value.resolveCommandForSession(
+                            command,
+                            currentSession.subject,
+                          )
+                        : Effect.succeed(command)
+                      ).pipe(
+                        Effect.flatMap((resolvedCommand) =>
+                          ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.withCreationProvenance(resolvedCommand, {
+                              createdBy: "user",
+                              creationSource:
+                                ("creationSource" in resolvedCommand
+                                  ? resolvedCommand.creationSource
+                                  : undefined) ?? "web",
+                            }),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          ),
+                        ),
                       )
                   ).pipe(
                     Effect.provide(intakeContext),
