@@ -229,6 +229,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
   stopRef: React.Ref<ComposerStopHandle | null>;
+  lastSendClickAtRef: React.RefObject<number>;
   compactBeforeSendTokens: number | null;
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
@@ -262,6 +263,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         onPreviousPendingQuestion={props.onPreviousPendingQuestion}
         onInterrupt={props.onInterrupt}
         stopRef={props.stopRef}
+        lastSendClickAtRef={props.lastSendClickAtRef}
         compactBeforeSendTokens={props.compactBeforeSendTokens}
         hideCompactToggle={props.hideCompactToggle}
         keepFullHistory={props.keepFullHistory}

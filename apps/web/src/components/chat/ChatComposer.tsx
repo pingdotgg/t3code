@@ -1489,6 +1489,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const footerStopRef = useRef<ComposerStopHandle>(null);
   const collapsedStopRef = useRef<ComposerStopHandle>(null);
+  const lastSendClickAtRef = useRef(-Infinity);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears a ref read only by click handlers when the composer shows another thread
+  useLayoutEffect(() => {
+    lastSendClickAtRef.current = -Infinity;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The composer stays mounted across threads, and a send in one must not hold back Stop in another.
+  }, [environmentId, activeThreadId]);
   const pasteAsTextShortcutUntilRef = useRef(0);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
@@ -5288,6 +5294,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   isEditingQueuedMessage={isEditingQueuedMessage}
                   onInterrupt={handleInterruptPrimaryActionStable}
                   stopRef={collapsedStopRef}
+                  lastSendClickAtRef={lastSendClickAtRef}
                 >
                   <button
                     type="button"
@@ -5302,7 +5309,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       if (showResumeAction) onResume();
                       else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                         expandMobileComposer();
-                      else submitComposer();
+                      else {
+                        if (event.detail > 0) lastSendClickAtRef.current = event.timeStamp;
+                        submitComposer();
+                      }
                     }}
                   >
                     {composerSendHeld || isSendBusy ? (
@@ -5636,6 +5646,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                     stopRef={footerStopRef}
+                    lastSendClickAtRef={lastSendClickAtRef}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}

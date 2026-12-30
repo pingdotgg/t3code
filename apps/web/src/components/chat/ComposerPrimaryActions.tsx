@@ -2,12 +2,12 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
-  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -75,6 +75,8 @@ interface ComposerPrimaryActionsProps {
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
+  /** When Send was last clicked. The owner keeps it, as collapsing swaps this Stop for another. */
+  lastSendClickAtRef?: RefObject<number>;
   compactBeforeSendTokens?: number | null;
   hideCompactToggle?: boolean;
   keepFullHistory?: boolean;
@@ -126,8 +128,9 @@ function useStopPhase(input: {
   canOperateThread: boolean;
   onInterrupt: () => void;
   stopRef: Ref<ComposerStopHandle | null> | undefined;
+  lastSendClickAtRef: RefObject<number> | undefined;
 }) {
-  const { runId, canInterrupt, canOperateThread, onInterrupt, stopRef } = input;
+  const { runId, canInterrupt, canOperateThread, onInterrupt, stopRef, lastSendClickAtRef } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   // Only a clicked Stop needs the landed guard; a shortcut leaves no pointer over the swapped-in action.
   const [stopClicked, setStopClicked] = useState(false);
@@ -159,16 +162,17 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  const lastSendClickAt = useRef(-Infinity);
-  const rememberSend: MouseEventHandler = (event) => {
-    if (event.detail > 0) lastSendClickAt.current = event.timeStamp;
-  };
   const clickStop: MouseEventHandler = (event) => {
     // Keyboard clicks have no detail and always stop.
-    if (event.detail > 0 && stopPressRepeatsSend(lastSendClickAt.current, event.timeStamp)) return;
+    if (
+      event.detail > 0 &&
+      lastSendClickAtRef &&
+      stopPressRepeatsSend(lastSendClickAtRef.current, event.timeStamp)
+    )
+      return;
     requestStop(true);
   };
-  return [stopPhase, clickStop, rememberSend] as const;
+  return [stopPhase, clickStop] as const;
 }
 
 function StopGenerationButton({
@@ -229,6 +233,7 @@ export function CollapsedComposerStopAction({
   isEditingQueuedMessage,
   onInterrupt,
   stopRef,
+  lastSendClickAtRef,
 }: {
   children: ReactNode;
   stopShortcutLabel?: string | null;
@@ -239,17 +244,18 @@ export function CollapsedComposerStopAction({
   isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
+  lastSendClickAtRef: RefObject<number>;
 }) {
-  const [stopPhase, clickStop, rememberSend] = useStopPhase({
+  const [stopPhase, clickStop] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
     onInterrupt,
     stopRef,
+    lastSendClickAtRef,
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
-    else rememberSend(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -307,6 +313,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onPreviousPendingQuestion,
   onInterrupt,
   stopRef,
+  lastSendClickAtRef,
   compactBeforeSendTokens = null,
   hideCompactToggle = false,
   keepFullHistory = false,
@@ -315,12 +322,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, clickStop, rememberSend] = useStopPhase({
+  const [stopPhase, clickStop] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
     onInterrupt,
     stopRef,
+    lastSendClickAtRef,
   });
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
@@ -536,9 +544,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
-        rememberSend(event);
-        if (showResume) onResume?.();
-        else onSubmitMessage?.(event);
+        if (showResume) {
+          onResume?.();
+          return;
+        }
+        if (event.detail > 0 && lastSendClickAtRef) lastSendClickAtRef.current = event.timeStamp;
+        onSubmitMessage?.(event);
       }}
       disabled={
         isBusyOrHeld ||

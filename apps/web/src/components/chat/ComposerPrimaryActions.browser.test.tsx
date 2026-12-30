@@ -186,6 +186,7 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       hasSendableContent={overrides.hasSendableContent ?? false}
       isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
+      lastSendClickAtRef={{ current: -Infinity }}
     >
       <button type="button" onClick={onSend}>
         Send message
@@ -233,22 +234,31 @@ it("previews the action the held modifier selects after paste resets shortcut st
   expect(send()).toHaveAccessibleName("Steer message");
 });
 
-it("a double click on Steer does not stop the running turn", async () => {
-  const props = setup();
-  function FollowUp() {
-    const [draft, setDraft] = useState(true);
-    return (
-      <div className="flex justify-end">
-        <ComposerPrimaryActions
-          {...props}
-          hasSendableContent={draft}
-          onSubmitMessage={() => setDraft(false)}
-        />
-      </div>
-    );
-  }
-  await using screen = await render(<FollowUp />);
-  await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
-  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeEnabled();
-  expect(props.onInterrupt).not.toHaveBeenCalled();
-});
+it.each(["footer", "collapsed"] as const)(
+  "a double click on Steer does not stop the running turn (%s Stop)",
+  async (layout) => {
+    const props = { ...setup(), lastSendClickAtRef: { current: -Infinity } };
+    function FollowUp() {
+      const [draft, setDraft] = useState(true);
+      return (
+        <div className="flex justify-end">
+          {draft || layout === "footer" ? (
+            <ComposerPrimaryActions
+              {...props}
+              hasSendableContent={draft}
+              onSubmitMessage={() => setDraft(false)}
+            />
+          ) : (
+            <CollapsedComposerStopAction {...props} runId="run" isEditingQueuedMessage={false}>
+              {null}
+            </CollapsedComposerStopAction>
+          )}
+        </div>
+      );
+    }
+    await using screen = await render(<FollowUp />);
+    await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
+    await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeEnabled();
+    expect(props.onInterrupt).not.toHaveBeenCalled();
+  },
+);
