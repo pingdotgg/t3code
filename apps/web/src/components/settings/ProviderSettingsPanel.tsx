@@ -764,7 +764,7 @@ export function EnvironmentProviderSettings({
         >
           {rows.length > 0 ? (
             <div className="min-h-0 border-b border-border/60 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-              <ScrollArea scrollFade chainVerticalScroll hideScrollbars radius="none">
+              <ScrollArea scrollFade chainVerticalScroll radius="none">
                 <nav
                   aria-label={gt`Providers`}
                   className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
