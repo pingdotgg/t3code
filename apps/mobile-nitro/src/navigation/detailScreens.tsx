@@ -49,6 +49,8 @@ import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
+import { CabriCodeHandoffScreen } from "../features/thread/CabriCodeHandoffScreen.tsx";
+import { CabriCodeHandoffsScreen } from "../features/thread/CabriCodeHandoffsScreen.tsx";
 import { ThreadShareSnapshotScreen } from "../features/thread/ThreadShareSnapshotScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
@@ -316,6 +318,16 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadShareSnapshot"
         component={ThreadShareSnapshotScreen}
         options={{ title: m(msg("Share snapshot")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadTeammateHandoff"
+        component={CabriCodeHandoffScreen}
+        options={{ title: m(msg("Hand off to a teammate")) }}
+      />
+      <DetailStack.Screen
+        name="Handoffs"
+        component={CabriCodeHandoffsScreen}
+        options={{ title: m(msg("Handoffs")) }}
       />
       <DetailStack.Screen
         name="ThreadHandoff"

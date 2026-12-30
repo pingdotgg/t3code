@@ -57,6 +57,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { canShareSnapshotAtom } from "../../cloud/cabricodeSharedThreads.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
@@ -139,6 +140,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
   shareSnapshot: "square.and.arrow.up",
+  teammateHandoff: "person.2",
+  handoffs: "tray",
   moveWorkspace: "folder",
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
@@ -393,6 +396,7 @@ function OpenCommandPaletteContent() {
     serverEnvironment.configValueAtom(activeThreadRef?.environmentId ?? null),
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
+  const signedInToCloud = useAtomValue(managedRelaySessionAtom) !== null;
   const canShareSnapshot = useAtomValue(
     canShareSnapshotAtom(activeThreadRef?.environmentId ?? null),
   );
@@ -483,6 +487,17 @@ function OpenCommandPaletteContent() {
         searchTerms: ["widget"],
         run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
       },
+      ...(signedInToCloud
+        ? [
+            {
+              key: "handoffs",
+              kind: "action" as const,
+              title: m(msg("Handoffs")),
+              searchTerms: ["inbox", "take a look", "teammate", "team", "review"],
+              run: () => openTabDetail("Chats", "Handoffs"),
+            },
+          ]
+        : []),
       {
         key: "wrapped",
         kind: "action",
@@ -612,6 +627,13 @@ function OpenCommandPaletteContent() {
       }
       if (canShareSnapshot) {
         actions.push({
+          key: "teammateHandoff",
+          kind: "action",
+          title: m(msg("Hand off to a teammate")),
+          searchTerms: ["take a look", "hand off", "assign", "ask", "review", "teammate", "team"],
+          run: () => openTabDetail("Chats", "ThreadTeammateHandoff", activeThreadRef),
+        });
+        actions.push({
           key: "shareSnapshot",
           kind: "action",
           title: m(msg("Share snapshot")),
@@ -701,6 +723,7 @@ function OpenCommandPaletteContent() {
     canMoveWorkspace,
     shareWithGuestAllowed,
     canShareSnapshot,
+    signedInToCloud,
     canCreateIssue,
     canTriage,
     labelByEnvironmentId,

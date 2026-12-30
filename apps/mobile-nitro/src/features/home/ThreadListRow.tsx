@@ -1400,6 +1400,12 @@ function ThreadListRowView(props: ThreadRowData) {
           threadId: thread.id,
         });
         return;
+      case "teammate-handoff":
+        navigation.push("ThreadTeammateHandoff", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
       case "share-snapshot":
         navigation.push("ThreadShareSnapshot", {
           environmentId: thread.environmentId,
@@ -2191,7 +2197,10 @@ function threadRowMenu(input: {
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
       : []),
     ...(input.canShareSnapshot
-      ? [{ id: "share-snapshot", title: m(msg("Share snapshot")), image: "square.and.arrow.up" }]
+      ? [
+          { id: "teammate-handoff", title: m(msg("Hand off to a teammate")), image: "person.2" },
+          { id: "share-snapshot", title: m(msg("Share snapshot")), image: "square.and.arrow.up" },
+        ]
       : []),
   ];
   const copy: RowMenuAction[] = [

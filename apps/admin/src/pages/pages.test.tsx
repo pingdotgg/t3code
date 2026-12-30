@@ -48,6 +48,10 @@ const settings = {
   defaultGrantMaxHours: null,
   allowMemberApiKeys: true,
   usageReportingEnabled: false,
+  allowGuestLinks: true,
+  maxGuestLinksPerEnv: null,
+  maxGuestLinkHours: null,
+  maxGuestPermission: "prompt",
   updatedAt: null,
 };
 const member = (name: string, role: string, banned = false) => ({
@@ -434,13 +438,19 @@ describe("an organization's settings", () => {
     ));
     const checked = async () =>
       inputs(await page.html()).map((tag) => tag.includes('checked=""') || /value="8"/u.test(tag));
-    expect(await checked()).toEqual([true, false, true, false]);
+    expect(await checked()).toEqual([true, false, true, false, true, false, false]);
+    expect(await page.html()).toContain("Guest sharing");
     expect(await page.html()).toContain("Save settings");
 
-    const input = { allowPublicShareLinks: false, defaultGrantMaxHours: 8 };
+    const input = {
+      allowPublicShareLinks: false,
+      defaultGrantMaxHours: 8,
+      allowGuestLinks: false,
+      maxGuestLinksPerEnv: 8,
+    };
     await page.mutate(() => updateOrgSettings(orgId, input));
     expect(cloud.to(`PATCH ${path}`)).toMatchObject([{ body: input }]);
-    expect(await checked()).toEqual([false, true, true, false]);
+    expect(await checked()).toEqual([false, true, true, false, false, true, false]);
   });
 
   it("are read-only while it is suspended", async () => {

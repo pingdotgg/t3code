@@ -26,6 +26,7 @@ import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog"
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { CabriCodeBudgetBanner } from "../components/CabriCodeBudgetBanner";
+import { CabriCodeHandoffDialogHost } from "../components/chat/CabriCodeHandoffDialog";
 import { CabriCodeShareSnapshotDialogHost } from "../components/chat/CabriCodeShareSnapshotDialog";
 import { CabriCodeNewIssueDialogHost } from "../components/issue/CabriCodeNewIssueDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
@@ -223,6 +224,7 @@ function RootRouteBranch() {
       <ThreadGroupDialogHost />
       <GuestShareDialogHost />
       <CabriCodeShareSnapshotDialogHost />
+      <CabriCodeHandoffDialogHost />
       <CabriCodeNewIssueDialogHost />
       <CabriCodeBudgetBanner />
       <ThreadHandoffDialogHost />

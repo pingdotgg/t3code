@@ -59,6 +59,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { canShareSnapshotAtom } from "../cloud/cabricodeSharedThreads";
 import { newIssueEnvironmentIdsAtom } from "../issues/cabricodeNewIssueState";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
@@ -326,6 +327,7 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canCreateIssue = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const signedInToCloud = useAtomValue(managedRelaySessionAtom) !== null;
   const canShareSnapshot = useAtomValue(
     canShareSnapshotAtom(activeThreadRef?.environmentId ?? null),
   );
@@ -408,6 +410,17 @@ export function CommandPalette(props: {
         searchTerms: ["tools", "mcp", "sign in", "oauth"],
         run: () => openSettings(navigation, "SettingsTools"),
       },
+      ...(signedInToCloud
+        ? [
+            {
+              key: "handoffs",
+              kind: "action" as const,
+              title: gt`Handoffs`,
+              searchTerms: ["inbox", "take a look", "teammate", "team", "review"],
+              run: () => navigation.navigate("Handoffs"),
+            },
+          ]
+        : []),
       {
         key: "wrapped",
         kind: "action",
@@ -524,6 +537,13 @@ export function CommandPalette(props: {
       }
       if (canShareSnapshot) {
         actions.push({
+          key: "teammateHandoff",
+          kind: "action",
+          title: gt`Hand off to a teammate`,
+          searchTerms: ["take a look", "hand off", "assign", "ask", "review", "teammate", "team"],
+          run: () => navigation.navigate("ThreadTeammateHandoff", activeThreadRef),
+        });
+        actions.push({
           key: "shareSnapshot",
           kind: "action",
           title: gt`Share snapshot`,
@@ -634,6 +654,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     canShareSnapshot,
+    signedInToCloud,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

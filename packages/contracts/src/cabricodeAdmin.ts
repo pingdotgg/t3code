@@ -30,6 +30,9 @@ import {
   CabriCodeBudgetSpend,
   CabriCodeConflictError,
   CabriCodeForbiddenError,
+  CabriCodeGuestPolicy,
+  CabriCodeHandoff,
+  CabriCodeHandoffStatus,
   CabriCodeIssueScope,
   CabriCodeIssueScopeCreateInput,
   CabriCodeIssueScopeKey,
@@ -258,6 +261,7 @@ const OrgSettingsFields = {
   /** Lets the org's machines report daily usage totals. Off refuses them and keeps what is there. */
   usageReportingEnabled: Schema.Boolean,
   mcpPolicyMode: CabriCodeMcpPolicyMode,
+  ...CabriCodeGuestPolicy.fields,
 };
 
 export const CabriCodeOrgSettings = Schema.Struct({
@@ -275,6 +279,10 @@ export const CabriCodeOrgSettingsUpdateInput = Schema.Struct({
   allowMemberApiKeys: Schema.optional(OrgSettingsFields.allowMemberApiKeys),
   usageReportingEnabled: Schema.optional(OrgSettingsFields.usageReportingEnabled),
   mcpPolicyMode: Schema.optional(OrgSettingsFields.mcpPolicyMode),
+  allowGuestLinks: Schema.optional(OrgSettingsFields.allowGuestLinks),
+  maxGuestLinksPerEnv: Schema.optional(OrgSettingsFields.maxGuestLinksPerEnv),
+  maxGuestLinkHours: Schema.optional(OrgSettingsFields.maxGuestLinkHours),
+  maxGuestPermission: Schema.optional(OrgSettingsFields.maxGuestPermission),
 });
 export type CabriCodeOrgSettingsUpdateInput = typeof CabriCodeOrgSettingsUpdateInput.Type;
 
@@ -1425,6 +1433,25 @@ export type CabriCodeMintKey = typeof CabriCodeMintKey.Type;
 export const CabriCodeMintKeyList = Schema.Struct({ keys: Schema.Array(CabriCodeMintKey) });
 export type CabriCodeMintKeyList = typeof CabriCodeMintKeyList.Type;
 
+// Handoffs
+
+/** Without the note, which is for the people it was written to. */
+export const CabriCodeAdminHandoff = CabriCodeHandoff.mapFields(Struct.omit(["note"]));
+export type CabriCodeAdminHandoff = typeof CabriCodeAdminHandoff.Type;
+
+export const CabriCodeAdminHandoffQuery = Schema.Struct({
+  status: Schema.optional(CabriCodeHandoffStatus),
+  ...PageQuery,
+});
+export type CabriCodeAdminHandoffQuery = typeof CabriCodeAdminHandoffQuery.Type;
+
+/** Newest first. */
+export const CabriCodeAdminHandoffPage = Schema.Struct({
+  items: Schema.Array(CabriCodeAdminHandoff),
+  nextCursor: NextCursor,
+});
+export type CabriCodeAdminHandoffPage = typeof CabriCodeAdminHandoffPage.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -2170,6 +2197,17 @@ const OrgSkillsAdminGroup = HttpApiGroup.make("orgSkillsAdmin")
       .middleware(CabriCodeAdminReadAuth),
   );
 
+const HandoffsAdminGroup = HttpApiGroup.make("handoffsAdmin").add(
+  HttpApiEndpoint.get("list", "/v1/admin/orgs/:orgId/handoffs", {
+    params: OrgParams,
+    query: CabriCodeAdminHandoffQuery,
+    success: CabriCodeAdminHandoffPage,
+    error: Errors,
+  })
+    .annotate(CabriCodeAdminTokenAccess, "audit:read")
+    .middleware(CabriCodeAdminReadAuth),
+);
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -2191,5 +2229,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   AdminTokensGroup,
   ScimTokensGroup,
   InstanceKeysGroup,
+  HandoffsAdminGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;

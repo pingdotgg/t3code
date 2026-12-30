@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { otherMessageAuthorAtom } from "../../state/threads.ts";
+import { otherMessageAuthorAtom, otherMessageDeviceAtom } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 // Web's 14% fuchsia mix over the bubble color, without needing a per-theme token.
@@ -37,13 +37,13 @@ export function OtherAuthorName(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const author = useAtomValue(
-    otherMessageAuthorAtom({
-      environmentId: props.threadRef.environmentId,
-      threadId: props.threadRef.threadId,
-      messageId: props.messageId,
-    }),
-  );
+  const target = {
+    environmentId: props.threadRef.environmentId,
+    threadId: props.threadRef.threadId,
+    messageId: props.messageId,
+  };
+  const author = useAtomValue(otherMessageAuthorAtom(target));
+  const device = useAtomValue(otherMessageDeviceAtom(target));
   if (author === undefined) return null;
   return (
     <Text
@@ -54,7 +54,9 @@ export function OtherAuthorName(props: {
       iosRenderer="label"
       layout={{ marginRight: 4 }}
     >
-      {author ?? m(msg({ context: "another person whose name is unknown" })`Teammate`)}
+      {[author ?? m(msg({ context: "another person whose name is unknown" })`Teammate`), device]
+        .filter(Boolean)
+        .join(" · ")}
     </Text>
   );
 }

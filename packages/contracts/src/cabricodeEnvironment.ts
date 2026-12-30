@@ -58,7 +58,18 @@ export const CabriCodeRevokeActorResponse = Schema.Struct({
 });
 export type CabriCodeRevokeActorResponse = typeof CabriCodeRevokeActorResponse.Type;
 
-// Who wrote each message
+// Who wrote each message, and from what device
+
+export const CABRICODE_DEVICE_LABEL_MAX_LENGTH = 40;
+
+/** A device's name on one short line, since people choose it themselves. Null when nothing is left. */
+export const cabriCodeDeviceLabel = (name: string | null | undefined): string | null =>
+  (name ?? "")
+    .replace(/[\p{C}\p{Z}]+/gu, " ")
+    .trim()
+    .slice(0, CABRICODE_DEVICE_LABEL_MAX_LENGTH)
+    .toWellFormed()
+    .trim() || null;
 
 export const CabriCodeThreadAuthor = Schema.Struct({
   userId: TrimmedNonEmptyString,
@@ -74,6 +85,8 @@ export const CabriCodeThreadAuthorsSnapshot = Schema.Struct({
   /** Each value is a key of `authorsByUserId`. */
   authorsByMessageId: Schema.Record(MessageId, TrimmedNonEmptyString),
   authorsByUserId: Schema.Record(TrimmedNonEmptyString, CabriCodeThreadAuthor),
+  /** Only for messages whose device is known. Absent from a server older than the client. */
+  deviceLabelsByMessageId: Schema.optionalKey(Schema.Record(MessageId, TrimmedNonEmptyString)),
 });
 export type CabriCodeThreadAuthorsSnapshot = typeof CabriCodeThreadAuthorsSnapshot.Type;
 
@@ -84,6 +97,7 @@ export const CabriCodeThreadAuthorsEvent = Schema.Union([
     type: Schema.Literal("attributed"),
     messageId: MessageId,
     author: CabriCodeThreadAuthor,
+    actorDeviceLabel: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   }),
 ]);
 export type CabriCodeThreadAuthorsEvent = typeof CabriCodeThreadAuthorsEvent.Type;

@@ -2041,7 +2041,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
         : []),
       ...(canShareSnapshot
-        ? [{ id: "share-snapshot", title: gt`Share snapshot`, image: "square.and.arrow.up" }]
+        ? [
+            { id: "teammate-handoff", title: gt`Hand off to a teammate`, image: "person.2" },
+            { id: "share-snapshot", title: gt`Share snapshot`, image: "square.and.arrow.up" },
+          ]
         : []),
     ];
     const copyActions: MenuAction[] = [
@@ -2201,6 +2204,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       if (nativeEvent.event === "share-guest") {
         navigation.navigate("ThreadGuestShare", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "teammate-handoff") {
+        navigation.navigate("ThreadTeammateHandoff", {
           environmentId: thread.environmentId,
           threadId: thread.id,
         });

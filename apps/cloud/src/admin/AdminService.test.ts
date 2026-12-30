@@ -430,6 +430,10 @@ describe("an organization's settings", () => {
     defaultGrantMaxHours: null,
     allowMemberApiKeys: true,
     usageReportingEnabled: false,
+    allowGuestLinks: true,
+    maxGuestLinksPerEnv: null,
+    maxGuestLinkHours: null,
+    maxGuestPermission: "prompt",
     updatedAt: null,
   };
 
@@ -490,6 +494,10 @@ describe("an organization's settings", () => {
       { defaultGrantMaxHours: 1.5 },
       { defaultGrantMaxHours: 8_761 },
       { allowPublicShareLinks: "no" },
+      { maxGuestLinksPerEnv: 0 },
+      { maxGuestLinksPerEnv: 101 },
+      { maxGuestLinkHours: 721 },
+      { maxGuestPermission: "write" },
     ]) {
       expect(await status("PATCH", path, bad), JSON.stringify(bad)).toBe(400);
     }

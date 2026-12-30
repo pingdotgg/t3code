@@ -2,6 +2,7 @@
 import {
   AuthDiagnosticsReadScope,
   AuthEnvironmentMaintainScope,
+  type AuthClientMetadata,
   type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/contracts/auth";
 import {
   CABRICODE_ACTOR_SUBJECT_PREFIX,
+  cabriCodeDeviceLabel,
   type CabriCodeGrantAccessLevel,
   isCabriCodeGranteeSubject,
 } from "@t3tools/contracts/cabricodeEnvironment";
@@ -113,6 +115,22 @@ export const revocationTargets = (proof: {
   // They may have connected both before and after it got another owner.
   return proof.actorUserId === proof.sub ? [LINK_OWNER, grantee] : [grantee];
 };
+
+/**
+ * What others see of the device behind a session. Our own apps go by what they run on, `Desktop` or
+ * `iOS`, and others by the name they gave, or else their browser. Null when nothing is known.
+ */
+export const sessionDeviceLabel = (client: AuthClientMetadata | undefined): string | null =>
+  cabriCodeDeviceLabel(
+    client?.label
+      // How the session came about, for a client that did not say what it is.
+      ?.replace(/^(?:CabriCode Cloud|T3 Connect)$/, "")
+      .replace(/^(?:CabriCode|T3 Code) (?:Mobile|Nitro)$/, client.os ?? "Mobile")
+      .replace(/^(?:CabriCode|T3 Code) (?=Desktop$|Web$)/, ""),
+  ) ??
+  cabriCodeDeviceLabel(
+    [client?.browser, client?.os].filter((part) => part !== undefined).join(" on "),
+  );
 
 /** The cloud account behind a session, or null for one paired without the cloud. */
 export const sessionUserId = Effect.fn("cabricodeActors.sessionUserId")(function* (

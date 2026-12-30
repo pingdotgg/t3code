@@ -82,10 +82,12 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "read_failed",
       "changed",
     ]),
+    /** Says more than the reason does, such as what an organization allows. */
+    detail: Schema.optionalKey(TrimmedNonEmptyString),
   },
 ) {
   override get message(): string {
-    return GUEST_SHARE_CREATE_MESSAGES[this.reason];
+    return this.detail ?? GUEST_SHARE_CREATE_MESSAGES[this.reason];
   }
 }
 

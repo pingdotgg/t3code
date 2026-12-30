@@ -22,6 +22,7 @@ import * as WebhookService from "../admin/WebhookService.ts";
 import * as BudgetService from "../analytics/BudgetService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
+import * as Handoffs from "../multiplayer/Handoffs.ts";
 import * as OrgSkills from "../skills/OrgSkills.ts";
 import { answerRateLimit } from "./cloudApi.ts";
 
@@ -272,6 +273,17 @@ const layerSharedThreadSnapshots = HttpApiBuilder.group(
   }),
 );
 
+const layerHandoffs = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "handoffsAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const handoffs = yield* Handoffs.Handoffs;
+    return handlers.handle("list", ({ params, query }) =>
+      asAdmin((caller) => handoffs.listForAdmin(caller, params.orgId, query)),
+    );
+  }),
+);
+
 const layerSsoProviders = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "ssoProviders",
@@ -511,6 +523,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerAdminTokens,
     layerScimTokens,
     layerInstanceKeys,
+    layerHandoffs,
   ]),
   Layer.provide(AdminAuth.layer),
 );

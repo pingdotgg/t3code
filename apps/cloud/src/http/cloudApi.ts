@@ -29,6 +29,7 @@ import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import { loadOrgSettings } from "../auth/orgSettings.ts";
 import { listEnabledProviders } from "../auth/sso.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -36,6 +37,8 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
+import * as Handoffs from "../multiplayer/Handoffs.ts";
+import * as PresenceHub from "../multiplayer/PresenceHub.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
 import * as OrgSkills from "../skills/OrgSkills.ts";
 import { neverCache } from "./relayApi.ts";
@@ -482,6 +485,83 @@ const layerSharedThreadReader = HttpApiBuilder.group(
   }),
 );
 
+const layerGuestPolicy = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "guestPolicy",
+  Effect.fnUntraced(function* (handlers) {
+    const db = yield* CloudDb.CloudDb;
+    const access = yield* IssueAccess.IssueAccess;
+    return handlers.handle("get", ({ params }) =>
+      asCaller((caller) =>
+        access.requireOrg(caller, params.orgId, "read").pipe(
+          Effect.andThen(db.run("load-guest-policy", (tx) => loadOrgSettings(tx, params.orgId))),
+          Effect.map(
+            ({ allowGuestLinks, maxGuestLinksPerEnv, maxGuestLinkHours, maxGuestPermission }) => ({
+              allowGuestLinks,
+              maxGuestLinksPerEnv,
+              maxGuestLinkHours,
+              maxGuestPermission,
+            }),
+          ),
+        ),
+      ),
+    );
+  }),
+);
+
+const layerHandoffs = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "handoffsClient",
+  Effect.fnUntraced(function* (handlers) {
+    const handoffs = yield* Handoffs.Handoffs;
+    return handlers
+      .handle("send", ({ params, payload }) =>
+        asAuditedCaller(({ userId }, headers) =>
+          handoffs.send({ userId, headers }, params.orgId, payload),
+        ).pipe(answerRateLimit),
+      )
+      .handle("list", ({ params, query }) =>
+        asCaller((caller) => handoffs.list(caller, params.orgId, query)),
+      )
+      .handle("recipients", ({ params }) =>
+        asCaller((caller) => handoffs.recipients(caller, params.orgId)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAuditedCaller(({ userId }, headers) =>
+          handoffs.setStatus({ userId, headers }, params, payload.status),
+        ),
+      )
+      .handle("delete", ({ params }) =>
+        asAuditedCaller(({ userId }, headers) => handoffs.delete({ userId, headers }, params)),
+      );
+  }),
+);
+
+const layerPresence = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "presenceClient",
+  Effect.fnUntraced(function* (handlers) {
+    const presence = yield* PresenceHub.PresenceHub;
+    const asPresent = <A, E>(use: (who: PresenceHub.Present) => Effect.Effect<A, E>) =>
+      Effect.flatMap(SessionId, (sessionId) =>
+        asCaller(({ userId }) => use({ userId, sessionId })),
+      );
+    return handlers
+      .handle("locate", ({ params }) =>
+        asPresent(({ userId }) => presence.locate(userId, params.environmentId)),
+      )
+      .handle("heartbeat", ({ params, payload }) =>
+        asPresent((who) => presence.heartbeat(who, params.orgId, payload)),
+      )
+      .handle("list", ({ params, query }) =>
+        asPresent((who) => presence.list(who, params.orgId, query)),
+      )
+      .handle("leave", ({ params, query }) =>
+        asPresent((who) => presence.leave(who, params.orgId, query)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
   Layer.provide([
     layerBootstrap,
@@ -498,6 +578,9 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerOrgSkills,
     layerSharedThreads,
     layerSharedThreadReader,
+    layerGuestPolicy,
+    layerHandoffs,
+    layerPresence,
   ]),
   Layer.provide([layerAuth, layerSessionAuth]),
 );

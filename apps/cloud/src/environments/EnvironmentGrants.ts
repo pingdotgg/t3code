@@ -158,6 +158,20 @@ export const findEnvironmentAccess = async (
   return access ?? null;
 };
 
+/** The same for one org's machine, whatever else is linked under the id elsewhere. */
+export const findOrgEnvironmentAccess = async (
+  tx: CloudDb.CloudDatabase,
+  { userId, orgId, environmentId }: Record<"userId" | "orgId" | "environmentId", string>,
+): Promise<EnvironmentAccess | null> => {
+  const grants = await selectHeldGrants(
+    tx,
+    userId,
+    and(eq(environmentGrants.orgId, orgId), eq(environmentGrants.environmentId, environmentId))!,
+  );
+  const own = and(forOwner(userId, environmentId), eq(environmentLinks.orgId, orgId))!;
+  return (await findAccess(tx, userId, grants, own))[0] ?? null;
+};
+
 /**
  * Decides who may reach a linked machine: its owner, and the members of its org who hold a grant.
  * Read on every use, so revoking a grant or a membership, or banning the user, counts at once.

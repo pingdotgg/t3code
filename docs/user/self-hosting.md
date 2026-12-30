@@ -70,6 +70,16 @@ Belonging to an organization gives nobody access to another person's machine. [G
 
 Owners and admins can set limits for their organization under **Organizations > Settings**: whether shared conversations may have public links and for how long, how long access to a machine may last, and whether members and viewers may use API keys.
 
+**Guest sharing** on the same page is about [guest links](./guest-links.md), which let someone without an account follow one conversation. You can turn them off, make them read-only, and limit how many are open on a machine and for how long. The machines linked to your organization enforce this. Links that are already open can still be read until they expire, at most 24 hours after they were made. While a machine cannot reach the cloud, it keeps to the last limits it received.
+
+### Work on a thread together
+
+People who can use the same machine see who else has a thread open, and from which device a teammate sent a message. This shows only names, never email addresses.
+
+To ask someone to take a look, open a thread's menu and choose **Hand off to a teammate**. Pick a person or a [team](./remote-access.md#give-other-people-access), and write what they should look at. It appears under **Handoffs** in their app: the inbox icon at the bottom of the sidebar, or **Settings** on a phone. There they open the thread, tell you they have seen it, or resolve it.
+
+A handoff does not give access to the machine. If your teammate cannot open the thread, [give them access](./remote-access.md#give-other-people-access) first.
+
 ## 6. Link your machines
 
 On each machine that runs agents, tell CabriCode where your cloud is, then connect:

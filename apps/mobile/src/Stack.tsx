@@ -75,6 +75,8 @@ import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { CabriCodeHandoffSheet } from "./features/threads/CabriCodeHandoffSheet";
+import { CabriCodeHandoffsSheet } from "./features/threads/CabriCodeHandoffsSheet";
 import { ThreadShareSnapshotSheet } from "./features/threads/ThreadShareSnapshotSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
@@ -940,6 +942,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadShareSnapshot: createNativeStackScreen({
       screen: ThreadShareSnapshotSheet,
+      options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
+    }),
+    ThreadTeammateHandoff: createNativeStackScreen({
+      screen: CabriCodeHandoffSheet,
+      options: sheetRoute({ detent: 0.75, androidFit: true }),
+    }),
+    Handoffs: createNativeStackScreen({
+      screen: CabriCodeHandoffsSheet,
       options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
     }),
     ThreadWorkspaceFolder: createNativeStackScreen({

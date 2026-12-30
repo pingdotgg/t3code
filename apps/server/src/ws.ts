@@ -3287,6 +3287,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const analytics = yield* AnalyticsService.AnalyticsService;
       const attribution = yield* TurnAttributionStore.TurnAttributionStore;
       const sessionUserId = yield* CabricodeActors.sessionUserId(currentSession.subject);
+      const actorDeviceLabel = CabricodeActors.sessionDeviceLabel(currentSession.client);
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3353,7 +3354,11 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     const written = TurnAttributionStore.messageWrittenBy(command, result);
                     return written === null
                       ? Effect.void
-                      : attribution.recordMessageAuthor({ ...written, userId: sessionUserId });
+                      : attribution.recordMessageAuthor({
+                          ...written,
+                          userId: sessionUserId,
+                          actorDeviceLabel,
+                        });
                   }),
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
@@ -3971,6 +3976,9 @@ const layerWsRpc = (
                             threadId: result.threadId,
                             messageId,
                             userId: sessionUserId,
+                            actorDeviceLabel: CabricodeActors.sessionDeviceLabel(
+                              currentSession.client,
+                            ),
                             edited: false,
                           });
                     }),

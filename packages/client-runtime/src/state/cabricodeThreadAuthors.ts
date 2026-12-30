@@ -24,10 +24,14 @@ function applyThreadAuthorsEvent(
   event: CabriCodeThreadAuthorsEvent,
 ): CabriCodeThreadAuthorsSnapshot {
   if (event.type === "snapshot") return event.snapshot;
-  const { messageId, author } = event;
+  const { messageId, author, actorDeviceLabel } = event;
   return {
     authorsByMessageId: { ...current.authorsByMessageId, [messageId]: author.userId },
     authorsByUserId: { ...current.authorsByUserId, [author.userId]: author },
+    deviceLabelsByMessageId: {
+      ...current.deviceLabelsByMessageId,
+      ...(actorDeviceLabel ? { [messageId]: actorDeviceLabel } : {}),
+    },
   };
 }
 
@@ -52,31 +56,42 @@ const createThreadAuthorsAtoms = <R, E>(runtime: Atom.AtomRuntime<EnvironmentReg
   });
 
 /**
- * Set when another account wrote the message: its name, or null when the cloud sent none. A string
- * rather than the author, so that a new message re-renders no other row.
+ * Set when another account wrote the message: its name, or null when the cloud sent none, and the
+ * device it wrote on. Strings rather than objects, so that a new message re-renders no other row.
  */
-export const createOtherMessageAuthorAtom = <R, E>(
+export const createOtherMessageAuthorAtoms = <R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   configValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>,
 ) => {
   const threadAuthors = createThreadAuthorsAtoms(runtime);
-  return Atom.family(
-    (target: {
-      readonly environmentId: EnvironmentId;
-      readonly threadId: ThreadId;
-      readonly messageId: MessageId;
-    }) =>
-      Atom.make((get) => {
-        const { environmentId, threadId, messageId } = target;
-        const config = get(configValueAtom(environmentId));
-        if (config?.environment.capabilities.cabricodeThreadAuthors !== true) return undefined;
-        const authors = AsyncResult.value(
-          get(threadAuthors({ environmentId, input: { threadId } })),
-        );
-        const author = Option.isSome(authors)
-          ? threadMessageAuthor(authors.value, messageId)
-          : undefined;
-        return author === undefined || author.self ? undefined : author.displayName;
-      }),
-  );
+  const select = <A>(
+    read: (
+      author: CabriCodeThreadAuthor,
+      authors: CabriCodeThreadAuthorsSnapshot,
+      id: MessageId,
+    ) => A,
+  ) =>
+    Atom.family(
+      (target: {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+        readonly messageId: MessageId;
+      }) =>
+        Atom.make((get) => {
+          const { environmentId, threadId, messageId } = target;
+          const config = get(configValueAtom(environmentId));
+          if (config?.environment.capabilities.cabricodeThreadAuthors !== true) return undefined;
+          const authors = Option.getOrUndefined(
+            AsyncResult.value(get(threadAuthors({ environmentId, input: { threadId } }))),
+          );
+          const author = authors && threadMessageAuthor(authors, messageId);
+          return author === undefined || author.self
+            ? undefined
+            : read(author, authors!, messageId);
+        }),
+    );
+  return {
+    authorAtom: select(({ displayName }) => displayName),
+    deviceAtom: select((_, { deviceLabelsByMessageId }, id) => deviceLabelsByMessageId?.[id]),
+  };
 };

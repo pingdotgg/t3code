@@ -25,6 +25,7 @@ import * as CloudDb from "../db.ts";
 import { isActiveGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
+import * as Handoffs from "../multiplayer/Handoffs.ts";
 import { member, user } from "../persistence/auth-schema.ts";
 import {
   environmentGrants,
@@ -33,6 +34,7 @@ import {
   orgSkills,
   teamMembers,
   teams,
+  threadHandoffs,
 } from "../persistence/schema.ts";
 import {
   type AdminCaller,
@@ -337,12 +339,13 @@ export const layer = Layer.effect(
             .where(eq(orgSkills.teamId, team.id))
             .orderBy(asc(orgSkills.id))
             .for("update");
-          await tx.delete(teams).where(eq(teams.id, team.id));
           const granted = await tx
             .selectDistinct({ environmentId: environmentGrants.environmentId })
             .from(environmentGrants)
             .where(unrevokedGrantsTo(team));
           const revokedGrants = await EnvironmentLinks.revokeGrants(tx, unrevokedGrantsTo(team));
+          await Handoffs.deleteOrdered(tx, eq(threadHandoffs.toTeamId, team.id));
+          await tx.delete(teams).where(eq(teams.id, team.id));
           const removedBudgets = await tx
             .delete(orgBudgets)
             .where(

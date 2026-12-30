@@ -184,6 +184,7 @@ import {
 } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareSnapshot } from "../cloud/cabricodeSharedThreads";
+import { openTeammateHandoffDialog } from "./chat/cabricodeHandoffDialogState";
 import { openShareSnapshotDialog } from "./chat/cabricodeShareSnapshotState";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -3555,6 +3556,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "share-snapshot":
             openShareSnapshotDialog(threadRef);
+            return;
+          case "teammate-handoff":
+            openTeammateHandoffDialog(threadRef);
             return;
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");

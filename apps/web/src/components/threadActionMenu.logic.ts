@@ -30,6 +30,7 @@ export type ThreadActionMenuId =
   | "hand-off"
   | "share-guest"
   | "share-snapshot"
+  | "teammate-handoff"
   | "move-workspace"
   | "continue-elsewhere"
   | "copy"
@@ -177,6 +178,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "mark-unread",
     "share-guest",
     "share-snapshot",
+    "teammate-handoff",
     "copy",
     "copy-path",
     "copy-branch",
@@ -468,7 +470,10 @@ export function buildSidebarThreadMenuItems(
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
       : []),
     ...(state.canShareSnapshot
-      ? [{ id: "share-snapshot" as const, label: resolve(msg("Share snapshot…")) }]
+      ? [
+          { id: "teammate-handoff" as const, label: resolve(msg("Hand off to a teammate…")) },
+          { id: "share-snapshot" as const, label: resolve(msg("Share snapshot…")) },
+        ]
       : []),
   ];
   const groupedItems = joinMenuGroups([
@@ -638,7 +643,14 @@ export function buildThreadActionMenuItems(
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
     ...(state.canShareSnapshot
-      ? [{ id: "share-snapshot" as const, label: resolve(msg("Share snapshot")), icon: "share-2" }]
+      ? [
+          {
+            id: "teammate-handoff" as const,
+            label: resolve(msg("Hand off to a teammate")),
+            icon: "user-plus",
+          },
+          { id: "share-snapshot" as const, label: resolve(msg("Share snapshot")), icon: "share-2" },
+        ]
       : []),
     ...(state.canMoveWorkspace
       ? [

@@ -9,7 +9,7 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
-import { createOtherMessageAuthorAtom } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
+import { createOtherMessageAuthorAtoms } from "@t3tools/client-runtime/state/cabricodeThreadAuthors";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -55,10 +55,8 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
   environmentShell.stateAtom,
 );
 
-export const otherMessageAuthorAtom = createOtherMessageAuthorAtom(
-  connectionAtomRuntime,
-  serverEnvironment.configValueAtom,
-);
+export const { authorAtom: otherMessageAuthorAtom, deviceAtom: otherMessageDeviceAtom } =
+  createOtherMessageAuthorAtoms(connectionAtomRuntime, serverEnvironment.configValueAtom);
 
 /** Threads of these projects the shell left out (older settled threads), for a removal confirm. */
 export function readUnloadedThreadCount(

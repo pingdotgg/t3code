@@ -1,4 +1,5 @@
 import type { CabriCodeOrgSettings } from "@t3tools/contracts/cabricodeAdmin";
+import { CABRICODE_DEFAULT_GUEST_POLICY } from "@t3tools/contracts/cabricodeCloud";
 import { eq, sql } from "drizzle-orm";
 
 import type { CloudDatabase } from "../db.ts";
@@ -13,6 +14,7 @@ const DEFAULTS: CabriCodeOrgSettings = {
   allowMemberApiKeys: true,
   usageReportingEnabled: false,
   mcpPolicyMode: "unrestricted",
+  ...CABRICODE_DEFAULT_GUEST_POLICY,
   updatedAt: null,
 };
 
@@ -35,6 +37,10 @@ export const loadOrgSettings = async (
       allowMemberApiKeys: orgSettings.allowMemberApiKeys,
       usageReportingEnabled: orgSettings.usageReportingEnabled,
       mcpPolicyMode: orgSettings.mcpPolicyMode,
+      allowGuestLinks: orgSettings.allowGuestLinks,
+      maxGuestLinksPerEnv: orgSettings.maxGuestLinksPerEnv,
+      maxGuestLinkHours: orgSettings.maxGuestLinkHours,
+      maxGuestPermission: orgSettings.maxGuestPermission,
       updatedAt: orgSettings.updatedAt,
     })
     .from(orgSettings)

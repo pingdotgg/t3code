@@ -265,6 +265,7 @@ const INTEGRATION_ROUTES: Record<string, object | undefined> = {
 const ORG_ROUTES: Record<string, object | undefined> = {
   "GET /v1/admin/orgs/:orgId/settings": undefined,
   "PATCH /v1/admin/orgs/:orgId/settings": { allowMemberApiKeys: false },
+  "GET /v1/admin/orgs/:orgId/handoffs": undefined,
   "GET /v1/admin/orgs/:orgId/members": undefined,
   "PATCH /v1/admin/orgs/:orgId/members/:memberId/role": { role: "viewer" },
   "DELETE /v1/admin/orgs/:orgId/members/:memberId": undefined,

@@ -280,7 +280,11 @@ export const makeBrowser = (cloud: Cloud, publicOrigin: string) => {
     };
 
     /** Trades the cloud's one-time credential for a session on the machine. */
-    const redeem = async (credential: string, scope?: string) =>
+    const redeem = async (
+      credential: string,
+      scope?: string,
+      client: Readonly<Record<string, string>> = {},
+    ) =>
       request("POST", "/oauth/token", {
         form: {
           grant_type: AuthTokenExchangeGrantType,
@@ -288,6 +292,7 @@ export const makeBrowser = (cloud: Cloud, publicOrigin: string) => {
           subject_token_type: AuthEnvironmentBootstrapTokenType,
           requested_token_type: AuthAccessTokenType,
           ...(scope && { scope }),
+          ...client,
         },
       });
 
