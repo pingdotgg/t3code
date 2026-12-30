@@ -105,7 +105,7 @@ export function WorktreeBaseBranchPicker({
       checkoutPullRequestItemValue: null,
     }),
   );
-  const hasNextPage = branches.data?.nextCursor != null;
+  const hasNextPage = branches.error === null && branches.data?.nextCursor != null;
   const shown = branches.refs.length;
   const total = branches.data?.totalCount ?? 0;
   const statusText =

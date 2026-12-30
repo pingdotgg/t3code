@@ -382,7 +382,11 @@ export function NewTaskBranchPickerRouteScreen() {
       loading={branchesLoading}
       error={branchState.error}
       refreshing={branchState.isFetchingNextPage}
-      hasMore={branchState.data?.nextCursor !== null && branchState.data?.nextCursor !== undefined}
+      hasMore={
+        branchState.error === null &&
+        branchState.data?.nextCursor !== null &&
+        branchState.data?.nextCursor !== undefined
+      }
       onRefresh={refreshBranches}
       onLoadMore={branchState.loadNext}
       selectionDisabled={switchingBranchName !== null}
@@ -628,9 +632,16 @@ export function BranchPickerScreen(props: {
             <View className="items-center py-4">
               <AppActivityIndicator />
             </View>
+          ) : props.error ? (
+            <View className="items-center gap-3 px-4 py-4">
+              <Text className="text-center text-sm text-foreground-muted">{props.error}</Text>
+              <View className="self-center">
+                <Button label={gt`Try again`} tone="secondary" onPress={props.onRefresh} />
+              </View>
+            </View>
           ) : null
         }
-        onEndReached={props.hasMore ? props.onLoadMore : undefined}
+        onEndReached={props.hasMore && !props.error ? props.onLoadMore : undefined}
         onEndReachedThreshold={0.35}
         renderItem={renderBranch}
         showsVerticalScrollIndicator={false}

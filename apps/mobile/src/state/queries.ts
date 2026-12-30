@@ -452,6 +452,13 @@ export function usePaginatedBranches(
         })()
       : null;
   const refresh = () => {
+    const failedPages = pageAtoms.filter((_, index) => results[index]?._tag === "Failure");
+    if (failedPages.length > 0 && results[0]?._tag !== "Failure") {
+      for (const page of failedPages) {
+        appAtomRegistry.refresh(page);
+      }
+      return;
+    }
     const firstPage = pageAtoms[0];
     setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
     if (firstPage !== undefined) {
