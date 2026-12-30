@@ -15,8 +15,13 @@ export function issueDisplayKey(issue: IssueKeyFields) {
 
 /** iOS fits a choice on one line, so the repository shows only when the issues are from several. */
 export function issueChoiceLabels(issues: ReadonlyArray<ThreadIssueLink>) {
-  const firstScope = issues[0]?.scope.toLowerCase();
-  const sameScope = issues.every((issue) => issue.scope.toLowerCase() === firstScope);
+  const first = issues[0];
+  const sameScope = issues.every(
+    (issue) =>
+      issue.tracker === first?.tracker &&
+      issue.host.toLowerCase() === first.host.toLowerCase() &&
+      issue.scope.toLowerCase() === first.scope.toLowerCase(),
+  );
   return issues.map(
     (issue) => `${sameScope ? issue.displayKey : issueDisplayKey(issue)} · ${issue.title}`,
   );
