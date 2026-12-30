@@ -3277,6 +3277,47 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps all the text of an agent message sent in one long chunk", () =>
+    Effect.gen(function* () {
+      const answer = `${"Line of a long answer.\n".repeat(3_000)}THE END`;
+      const items = yield* runScriptedTextTurn([u.msg(answer, "answer")]);
+      const shown = items.findLast((i) => i.type === "assistant_message")?.text;
+      assert.equal(shown?.length, answer.length);
+      assert.isTrue(shown?.endsWith("THE END"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps long thoughts, whole messages and replayed answers uncut", () =>
+    Effect.gen(function* () {
+      const long = `${"x".repeat(70_000)}END`;
+      const items = yield* runScriptedTextTurn([
+        u.thought(long, "thought"),
+        u.msgAuth("answer", long),
+      ]);
+      for (const type of ["reasoning", "assistant_message"] as const) {
+        const item = items.findLast((i) => i.type === type);
+        assert.isTrue(item?.type === type && item.text === long, type);
+      }
+
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        runtime: {
+          sessionId: "persisted-session",
+          onStart: Effect.fn("longAnswerReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+            yield* ctrl.emitSessionUpdate(u.msg(long, "answer"), target, { isReplay: true });
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+        },
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.isTrue(loaded.messages.length === 1 && loaded.messages[0]?.text === long);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
