@@ -93,7 +93,9 @@ export function rebaseScheduledTaskSchedule<
   }
   // Fields of different schedule types do not combine, so a type change moves the schedule whole.
   const keys = [mode, ...groups.flat()];
-  return keys.every((key) => sameValue(base[key], draft[key]))
+  // Opening "once" fills in a suggested run time that outlives the switch back, so it is no edit.
+  const unused: ReadonlyArray<PropertyKey> = draft[mode] === "once" ? [] : ["runAt", "savedRunAt"];
+  return keys.every((key) => unused.includes(key) || sameValue(base[key], draft[key]))
     ? takeRemote(session, keys, remote)
     : session;
 }
