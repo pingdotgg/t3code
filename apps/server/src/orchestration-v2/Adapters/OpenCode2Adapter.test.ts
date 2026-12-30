@@ -2643,6 +2643,71 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("settles a command that ends while a steer moves it to the background", () =>
+    Effect.gen(function* () {
+      const shell = toolOk(
+        "call-shell",
+        "shell",
+        { command: "touch a" },
+        [{ type: "text", text: "Moved to the background" }],
+        { shellID: "sh_1", status: "running" },
+      );
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...shell.slice(0, 2),
+        ev("shell.created", {
+          info: {
+            id: "sh_1",
+            status: "running",
+            command: "touch a",
+            cwd: WORK,
+            shell: "/bin/zsh",
+            file: "/tmp/sh_1.out",
+            metadata: { sessionID: SESSION, callID: "call-shell" },
+            time: { started: 1 },
+          },
+        }),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
+        ...req("session.background", { sessionID: SESSION }),
+        ev("shell.exited", { id: "sh_1", exit: 0, status: "exited" }),
+        ev("session.inbox.enqueued", {
+          inboxID: "msg_shell_report",
+          sessionID: SESSION,
+          item: {
+            type: "synthetic",
+            payload: {
+              text: "(no output, exit code 0)",
+              description: "touch a",
+              metadata: { source: "shell", shellID: "sh_1", state: "completed", exit: 0 },
+            },
+            delivery: "steer",
+          },
+        }),
+        ...shell.slice(2),
+        ...shellOut("", 0),
+        delivered(STEER_ID),
+        delivered("msg_shell_report"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
+      assert.equal(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem.status] : []))
+          .at(-1),
+        "completed",
+      );
+    }),
+  );
+
   it.effect("keeps waiting on a command that a steer moved while the connection was lost", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed(
