@@ -2,7 +2,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  beginThreadListAction,
+  getThreadListOrderedSection,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -120,8 +123,6 @@ function liveThread(thread: Thread): Thread {
   );
 }
 
-const pendingActions = new Map<string, ListAction>();
-
 async function executeAction(
   action: ListAction,
   thread: Thread,
@@ -134,11 +135,10 @@ async function executeAction(
   const title = m(ACTION_FAILURE_TITLES[action]);
   if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
   const key = threadKey(thread);
-  // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-  if (pendingActions.get(key) === action) return false;
-  pendingActions.set(key, action);
-  impactHaptic();
-  const succeeded = await (async () => {
+  const finish = beginThreadListAction(key, action);
+  if (!finish) return false;
+  return (async () => {
+    impactHaptic();
     if ((action === "settle" || action === "unsettle") && !configLoaded(thread)) {
       alert(
         title,
@@ -189,9 +189,7 @@ async function executeAction(
       for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
     }
     return true;
-  })();
-  if (pendingActions.get(key) === action) pendingActions.delete(key);
-  return succeeded;
+  })().finally(finish);
 }
 
 async function runUndoPlan(
@@ -1506,16 +1504,14 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
   await Promise.all(
     eligible.map(async (thread) => {
       const key = threadKey(thread);
-      if (pendingActions.get(key) === "archive") return;
-      pendingActions.set(key, "archive");
+      const finish = beginThreadListAction(key, "archive");
+      if (!finish) return;
       const result = await runAtomCommand(
         appAtomRegistry,
         threadEnvironment.archive,
         { environmentId: thread.environmentId, input: { threadId: thread.id } },
         { reportFailure: false },
-      ).finally(() => {
-        if (pendingActions.get(key) === "archive") pendingActions.delete(key);
-      });
+      ).finally(finish);
       if (result._tag === "Failure") {
         failures.push(failureText(result.cause, m(ACTION_FAILURES.archive)));
         return;

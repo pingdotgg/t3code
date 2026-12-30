@@ -123,6 +123,21 @@ export function resolveThreadListProviderDrivers(
 export type { ThreadListStatus };
 export type ThreadListSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
+type ListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
+const pendingActions = new Map<string, { readonly action: ListAction }>();
+
+// Settle → Un-settle → Settle must all send without releasing a pending Archive.
+export function beginThreadListAction(threadKey: string, action: ListAction) {
+  const kind = action === "unarchive" ? "archive" : action === "unsettle" ? "settle" : action;
+  const key = `${kind}:${threadKey}`;
+  if (pendingActions.get(key)?.action === action) return null;
+  const pending = { action };
+  pendingActions.set(key, pending);
+  return () => {
+    if (pendingActions.get(key) === pending) pendingActions.delete(key);
+  };
+}
+
 export function threadTitleDeadline(thread: EnvironmentThreadShell | null) {
   if (!thread) return null;
   const grace = resolveThreadListSnoozeGateExpiryMs(thread, {

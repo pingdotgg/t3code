@@ -408,7 +408,9 @@ describe("thread action undo", () => {
     expect(state.archivedRefreshes).toEqual([primaryEnvironmentId]);
 
     const bulk = useThreadListActions().archiveThreads([thread]);
+    const settling = useThreadListActions().settleThread(thread);
     expect(await useThreadListActions().archiveThread(thread, started)).toBe(false);
+    await settling;
     expect(started).toHaveBeenCalledOnce();
     expect(await bulk).toBe(1);
   });

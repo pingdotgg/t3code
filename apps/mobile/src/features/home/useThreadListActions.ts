@@ -5,7 +5,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  beginThreadListAction,
+  getThreadListOrderedSection,
+} from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -149,8 +152,6 @@ function liveThread(thread: EnvironmentThreadShell): EnvironmentThreadShell {
   );
 }
 
-// The list and an open thread's title menu share these, so neither repeats the other's request.
-const latestPendingActions = new Map<string, { readonly action: ThreadListAction }>();
 const titleRegenerationInFlightThreadKeys = new Set<string>();
 
 function useThreadActionExecutor(
@@ -174,13 +175,8 @@ function useThreadActionExecutor(
     if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, action), triage))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
-    // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-    if (latestPendingActions.get(key)?.action === action) {
-      return false;
-    }
-
-    const pending = { action };
-    latestPendingActions.set(key, pending);
+    const finish = beginThreadListAction(key, action);
+    if (!finish) return false;
     return (async () => {
       selectionHaptic();
       if (
@@ -248,9 +244,7 @@ function useThreadActionExecutor(
       if (action === "delete") clearComposerDraft(key);
       onCompleted?.(action, thread);
       return true;
-    })().finally(() => {
-      if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
-    });
+    })().finally(finish);
   };
 
   return executeAction;
@@ -1582,15 +1576,12 @@ export function useThreadListActions(): {
     await Promise.all(
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
-        if (latestPendingActions.get(key)?.action === "archive") return;
-        const pending = { action: "archive" } as const;
-        latestPendingActions.set(key, pending);
+        const finish = beginThreadListAction(key, "archive");
+        if (!finish) return;
         const result = await archiveMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
-        }).finally(() => {
-          if (latestPendingActions.get(key) === pending) latestPendingActions.delete(key);
-        });
+        }).finally(finish);
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
           return;
