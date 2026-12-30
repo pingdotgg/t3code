@@ -8,12 +8,58 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 /** One tool call's declared failure code, written by its handler. */
-export const ToolCallFailure = Context.Reference<{ code?: string } | undefined>(
+export interface ToolCallFailure {
+  code?: string | undefined;
+  linked?: boolean;
+  stage?: ThreadStage;
+}
+export const ToolCallFailure = Context.Reference<ToolCallFailure | undefined>(
   "t3/mcp/ToolCallFailure",
   { defaultValue: () => undefined },
 );
 
 const isOrchestratorFailure = Schema.is(OrchestratorMcpFailure);
+
+const ThreadStage = Schema.Literals([
+  "caller",
+  "target",
+  "timeline",
+  "messages",
+  "acknowledge",
+  "dispatch",
+  "post_dispatch",
+  "discovery",
+  "handshake",
+  "gateway_before_send",
+  "gateway_after_send",
+  "reply_lost",
+  "peer_refusal",
+  "peer_response",
+  "follow_up",
+  "other",
+]);
+type ThreadStage = typeof ThreadStage.Type;
+const isThreadStage = Schema.is(ThreadStage);
+const stageKey = Symbol("threadFailureStage");
+
+/** Only annotate the error that escapes. A retried or recovered failure must not taint the call. */
+export function atStage<E extends OrchestratorMcpFailure>(error: E, stage: ThreadStage): E {
+  if (error.code !== "orchestration_error" || stageKey in error) return error;
+  return Object.defineProperty(error, stageKey, { value: stage });
+}
+
+export function orchestrationFailure(stage: ThreadStage, message: string) {
+  return atStage(new OrchestratorMcpFailure({ code: "orchestration_error", message }), stage);
+}
+
+export function threadStage(error: unknown): ThreadStage {
+  return typeof error === "object" &&
+    error !== null &&
+    stageKey in error &&
+    isThreadStage(error[stageKey])
+    ? error[stageKey]
+    : "other";
+}
 
 /**
  * Where an error whose tag covers several causes declares a finer closed code. The getter must
