@@ -133,3 +133,39 @@ it.effect(
       assert.strictEqual(s.model.commentDraft, "");
     }),
 );
+
+it.effect("a title editor reopened while its own save runs stays open with the saved title", () =>
+  Effect.gen(function* () {
+    const detail = issueDetail98();
+    const s = yield* Story.make(IssueDetailPanel, { reference, theme: "dark" });
+    s.resolve(ReadIssueCommentDraft, null)
+      .keepPending("linkedThreads")
+      .loaded("issue", detail)
+      .emitted(
+        IssueDetailPanelEvents.Changed({
+          stateName: detail.state.name,
+          stateCategory: detail.state.category,
+          title: detail.title,
+          commentCount: detail.commentCount,
+          url: detail.url,
+        }),
+      );
+    const title = `${detail.title} again`;
+    s.send(IssueDetailPanelMessage.PressedEditTitle())
+      .send(IssueDetailPanelMessage.UpdatedTitleDraft({ value: title }))
+      .send(IssueDetailPanelMessage.PressedSaveTitle())
+      .keepPending(WriteIssue);
+    // While it saves, Escape closes the editor and Edit title opens it again.
+    s.send(IssueDetailPanelMessage.PressedCancelTitle())
+      .resolve(HtmlCommand.Focus, { found: true })
+      .send(IssueDetailPanelMessage.PressedEditTitle());
+    assert.strictEqual(s.model.editingTitle, detail.title);
+    const write = IssueWrite.Update({ title, body: null, labels: null, assignees: null });
+    s.resolve(WriteIssue, IssueDetailPanelMessage.SucceededWriteIssue({ write })).resolve(
+      ReloadIssue,
+      Component.noop,
+    );
+    assert.strictEqual(s.model.editingTitle, title);
+    assert.strictEqual(s.model.titleSaved, false);
+  }),
+);

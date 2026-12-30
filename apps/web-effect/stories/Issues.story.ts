@@ -435,3 +435,40 @@ it.effect("an issue opened without its host lists the threads that link it, as a
     ),
   ),
 );
+
+it.effect(
+  "the assignee picker finds a person past the tracker's first page by search, and assigns them",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(issue98);
+      yield* play.click(HtmlLocator.role("button", { name: "Change assignees" }));
+      yield* play.expect(Locator.text("theo")).toExist();
+      yield* play.type(HtmlLocator.label("Search people"), "ana");
+      // The tracker is asked once typing pauses.
+      yield* TestClock.adjust("250 millis");
+      yield* play.click(Locator.text("ana"));
+      yield* play.expect(Locator.text("Assignees updated", { exact: false })).toExist();
+      const { primary } = yield* PlayServers;
+      assert.deepStrictEqual(
+        primary.issues.hosted.get("98")?.assignees.map((person) => person.login),
+        ["julius", "ana"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/issues",
+            primary: {
+              issues: {
+                hosted: initialMemoryIssues(),
+                people: ["julius", "theo", "maria", "ana"],
+                peoplePage: 3,
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

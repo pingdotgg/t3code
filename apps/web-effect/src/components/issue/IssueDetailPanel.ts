@@ -13,9 +13,9 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import {
+  issueAssigneeSearchView,
   issueAssigneeSelection,
   issueAssigneesAfterPicks,
-  matchingIssueAssignees,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import {
@@ -101,6 +101,7 @@ import { IssueDetailGhost } from "./IssueDetailGhost.ts";
 import { ThreadLinkPickerDialog } from "./ThreadLinkPicker.ts";
 import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
 import { commentDraftKey, commentDrafts } from "./issueCommentDrafts.ts";
+import { assigneeSearchQuery, SearchIssueAssignees } from "./issueList.ts";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 
@@ -228,6 +229,8 @@ export const IssueDetailPanelModel = Schema.Struct({
   editingTitle: Schema.NullOr(Schema.String),
   /** A title save just closed the editor, so Edit title takes focus back as it mounts. */
   titleSaved: Schema.Boolean,
+  /** The title editor was reopened while a title save ran, so that save leaves it open. */
+  titleReopened: Schema.Boolean,
   editingBody: Schema.NullOr(Schema.String),
   /** The description editor shows the draft rendered, as apps/web's Write/Preview toggle. */
   previewingBody: Schema.Boolean,
@@ -640,6 +643,19 @@ export const IssueDetailPanel = Html.component({
           ? IssueDetailPanelMessage.ReceivedIssue({ detail: result.value })
           : undefined,
     },
+    // apps/web's IssueAssigneePicker: a tracker that lists only its first page of people searches
+    // the rest for the typed text, once typing pauses.
+    peopleSearch: {
+      queryMany: SearchIssueAssignees,
+      debounce: "250 millis",
+      args: ({ props, model }) => {
+        const query = model.picker === "assignees" ? assigneeSearchQuery(model.pickerQuery) : "";
+        if (query.length === 0 || model.candidates?.assigneeSearch !== true) return [];
+        const { key: _key, ...scope } = props.reference;
+        return [{ ...scope, query }];
+      },
+      restore: false,
+    },
     linkedThreads: {
       query: GetIssueLinkedThreads,
       args: ({ props, model }) => {
@@ -659,6 +675,7 @@ export const IssueDetailPanel = Html.component({
         pending: null,
         editingTitle: null,
         titleSaved: false,
+        titleReopened: false,
         editingBody: null,
         previewingBody: false,
         commentDraft: "",
@@ -756,8 +773,18 @@ export const IssueDetailPanel = Html.component({
           notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           ...(write._tag === "Comment" ? { commentDraft: "", audience: "internal" as const } : {}),
+          // apps/web: a save closes only its own editor. One reopened during the save stays open,
+          // moved on to the saved title if it still showed the title the save replaced.
           ...(write._tag === "Update" && write.title !== null
-            ? { editingTitle: null, titleSaved: true }
+            ? $.model.titleReopened && $.model.editingTitle !== null
+              ? {
+                  titleReopened: false,
+                  editingTitle:
+                    $.model.editingTitle === issueOf($.queries.issue)?.title
+                      ? write.title
+                      : $.model.editingTitle,
+                }
+              : { editingTitle: null, titleSaved: true, titleReopened: false }
             : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
         }).run(
@@ -842,7 +869,11 @@ export const IssueDetailPanel = Html.component({
           })(),
         }),
       PressedEditTitle: ($) =>
-        $.evolve({ editingTitle: issueOf($.queries.issue)?.title ?? "", titleSaved: false }),
+        $.evolve({
+          editingTitle: issueOf($.queries.issue)?.title ?? "",
+          titleSaved: false,
+          titleReopened: $.model.pending === "title",
+        }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
@@ -851,7 +882,7 @@ export const IssueDetailPanel = Html.component({
         if (title.length === 0 || title === issueOf($.queries.issue)?.title) {
           return $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton));
         }
-        return $.evolve({ pending: "title" }).run(
+        return $.evolve({ pending: "title", titleReopened: false }).run(
           WriteIssue.make({
             reference: $.props.reference,
             write: IssueWrite.Update({ title, body: null, labels: null, assignees: null }),
@@ -1061,6 +1092,30 @@ export const IssueDetailPanel = Html.component({
       const pickerPanel = (kind: "labels" | "assignees") => {
         if (model.picker !== kind) return null;
         const candidates = model.candidates;
+        const peopleQuery = assigneeSearchQuery(model.pickerQuery);
+        const search = h.queries.peopleSearch.find(({ args }) => args.query === peopleQuery);
+        const people =
+          kind === "assignees" && candidates !== null
+            ? issueAssigneeSearchView({
+                detail,
+                loaded: candidates.assignees,
+                searchable: candidates.assigneeSearch === true,
+                query: model.pickerQuery,
+                // The search answering what is typed now; an older one's answer never shows.
+                debouncedQuery: search === undefined ? "" : model.pickerQuery.trim(),
+                search: {
+                  data: search && AsyncResult.isSuccess(search.result) ? search.result.value : null,
+                  isPending:
+                    search === undefined ||
+                    AsyncResult.isInitial(search.result) ||
+                    AsyncResult.isWaiting(search.result),
+                  error:
+                    search && AsyncResult.isFailure(search.result)
+                      ? m(msg("The people could not be read"))
+                      : null,
+                },
+              })
+            : null;
         const rows =
           candidates === null
             ? []
@@ -1080,23 +1135,21 @@ export const IssueDetailPanel = Html.component({
                       LabelChip(h, label),
                     );
                 })
-              : matchingIssueAssignees(detail, candidates.assignees, [], model.pickerQuery).map(
-                  (person) => {
-                    const assigned = issueAssigneeSelection(detail, new Map()).selected(person);
-                    return Button(h, {
-                      variant: "picker-row",
-                      size: "compact",
-                      onPress: Msg.PressedToggleAssignee({ candidate: person }),
-                    })
-                      .key(person.id)
-                      .attr("role", "menuitemcheckbox")
-                      .attr("aria-checked", assigned ? "true" : "false")
-                      .children(
-                        h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
-                        ActorLabel(h, person),
-                      );
-                  },
-                );
+              : (people?.candidates ?? []).map((person) => {
+                  const assigned = issueAssigneeSelection(detail, new Map()).selected(person);
+                  return Button(h, {
+                    variant: "picker-row",
+                    size: "compact",
+                    onPress: Msg.PressedToggleAssignee({ candidate: person }),
+                  })
+                    .key(person.id)
+                    .attr("role", "menuitemcheckbox")
+                    .attr("aria-checked", assigned ? "true" : "false")
+                    .children(
+                      h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
+                      ActorLabel(h, person),
+                    );
+                });
         return h.div.class("flex max-h-72 flex-col gap-1 overflow-y-auto p-2").children(
           Input(h, {
             size: "sm",
@@ -1112,9 +1165,11 @@ export const IssueDetailPanel = Html.component({
               "placeholder",
               kind === "labels" ? m(msg("Search labels")) : m(msg("Search people")),
             ),
-          model.pickerError
-            ? h.p.class("text-[11px] text-destructive").children(model.pickerError)
-            : candidates === null
+          model.pickerError || people?.error
+            ? h.p
+                .class("text-[11px] text-destructive")
+                .children(model.pickerError ?? people?.error ?? null)
+            : candidates === null || people?.pending === true
               ? h.p.class(`text-[11px] ${MUTED}`).children(m(msg("Loading…")))
               : rows.length === 0
                 ? h.p
@@ -1852,7 +1907,9 @@ export const IssueDetailPanel = Html.component({
     },
   })
   .pipe(
-    Component.provide(Layer.mergeAll(GetIssue.layer, GetIssueLinkedThreads.layer)),
+    Component.provide(
+      Layer.mergeAll(GetIssue.layer, GetIssueLinkedThreads.layer, SearchIssueAssignees.layer),
+    ),
     Component.provide(ReloadIssue.layer),
     Component.provide(LoadOlderComments.layer),
     Component.provide(WriteIssue.layer),
