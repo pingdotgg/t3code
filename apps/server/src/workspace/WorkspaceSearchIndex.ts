@@ -348,9 +348,9 @@ function withGitGrepCrlfRegex(query: string): string {
   return query.startsWith("(*") ? query : `${GIT_GREP_CRLF_REGEX_PREFIX}${query}`;
 }
 
-// Keep internal CRLF flags out of the regex error shown to the user.
+// Keep internal CRLF flags and the escaped `type:` out of the regex error shown to the user.
 function stripInternalRegexFlags(error: string): string {
-  return error.replaceAll("(?Ri)", "(?i)").replaceAll("(?R)", "");
+  return error.replaceAll("(?Ri)", "(?i)").replaceAll("(?R)", "").replaceAll("\\x74ype:", "type:");
 }
 
 const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
@@ -492,13 +492,15 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  // fff consumes even an empty type: filter. Encode the literal run so it keeps the field name.
-  if (
-    /(?:^|\p{White_Space})type:(?=\p{White_Space}|$)/iu.test(input.query) ||
-    (!input.caseSensitive && foldsCase(input.query))
-  ) {
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: encodeFffLiteralQuery(input.query, false), regexMode: true };
+  }
+  const words = input.query.match(/\P{White_Space}+/gu) ?? [];
+  // fff consumes even an empty type: filter, so search for it as escaped text. Joining the words
+  // with one space is what fff's plain search does to every other query.
+  if (words.some((word) => /^type:$/i.test(word))) {
     return {
-      searchQuery: encodeFffLiteralQuery(input.query, input.caseSensitive),
+      searchQuery: encodeFffLiteralQuery(words.join(" "), input.caseSensitive),
       regexMode: true,
     };
   }
@@ -684,6 +686,8 @@ function buildWholeWordPrefilter(
 
 // Patterns that only match word characters need the exact outer boundaries. Other patterns can
 // match punctuation at either edge, so include the native boundary assertion for those matches.
+// File filters stay outside the boundaries, where fff still reads them. The leading `\x00{0}` keeps
+// it from reading the boundary itself as a glob.
 function buildWholeWordRegex(
   searchQuery: string,
   wordOnly: boolean,
