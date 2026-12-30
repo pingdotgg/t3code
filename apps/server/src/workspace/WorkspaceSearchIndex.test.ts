@@ -119,8 +119,19 @@ it.live(
       const commands: ReadonlyArray<string>[] = [];
       yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
       yield* fs.writeFileString(path.join(cwd, ".git/info/exclude"), "worker-local*.ts\n");
-      yield* fs.writeFileString(path.join(cwd, ".ignore"), "!worker-local-include.ts\n");
-      for (const name of ["worker-local[private].ts", "worker-local-include.ts", "worker.ts"]) {
+      yield* fs.writeFileString(path.join(cwd, ".gitignore"), "src/*\n");
+      yield* fs.writeFileString(
+        path.join(cwd, ".ignore"),
+        "!worker-local-include.ts\n!src/worker.ts\n",
+      );
+      yield* fs.makeDirectory(path.join(cwd, "src"));
+      for (const name of [
+        "worker-local[private].ts",
+        "worker-local-include.ts",
+        "worker.ts",
+        "src/worker.ts",
+        "src/worker-hidden.ts",
+      ]) {
         yield* fs.writeFileString(path.join(cwd, name), "export {};\n");
       }
       const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
@@ -135,6 +146,7 @@ it.live(
       );
       const cold = yield* index.search("worker", 10, "file");
       expect(cold.entries.map((entry) => entry.path).toSorted()).toEqual([
+        "src/worker.ts",
         "worker-local-include.ts",
         "worker.ts",
       ]);

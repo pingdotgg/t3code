@@ -1720,17 +1720,19 @@ function mixedItemPath(item: MixedItem): string {
 }
 
 function isIgnoredPath(
-  ignoredPaths: ReadonlySet<string>,
+  ignoreDecisions: ReadonlyMap<string, IgnoreDecision>,
   relativePath: string,
   hostIsWindows: boolean,
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
   // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
   if (/(?:^|\/)\.git(?:\/|$)/.test(posixPath)) return true;
-  if (ignoredPaths.size === 0) return false;
+  if (ignoreDecisions.size === 0) return false;
   let candidate: string | undefined = posixPath;
   while (candidate) {
-    if (ignoredPaths.has(candidate)) return true;
+    // An explicit .ignore re-inclusion can override an ancestor reported by Git.
+    const decision = ignoreDecisions.get(candidate);
+    if (decision !== undefined) return decision === "ignored";
     candidate = parentPathOf(candidate);
   }
   return false;
@@ -1845,19 +1847,18 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const entries = yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows, candidates);
     if (entries === undefined) return undefined;
     const decide = makeIgnoreFileDecider();
-    const ignored = new Set<string>();
+    const decisions = new Map<string, IgnoreDecision>();
     const reincluded: string[] = [];
     for (const entry of entries) {
       const relativePath = trimDirectorySeparator(entry);
-      if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
-        ignored.add(relativePath);
-      } else {
-        reincluded.push(relativePath);
-      }
+      const decision = (yield* decide(relativePath, entry.endsWith("/"))) ?? "ignored";
+      decisions.set(relativePath, decision);
+      if (decision === "included") reincluded.push(relativePath);
     }
-    return { ignored, reincluded };
+    return { decisions, reincluded };
   });
-  let ignoredPaths = new Set<string>();
+  const emptyIgnoreDecisions = new Map<string, IgnoreDecision>();
+  let ignoreDecisions = emptyIgnoreDecisions;
   let reincludedPaths: ReadonlyArray<string> = [];
   // Bumped by the watcher; a load counts as current only for the generation it started under,
   // so a change reported while a load is in flight still triggers the next one.
@@ -1873,7 +1874,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         if (onlyIfStale && ignoredPathsGeneration === ignoreFilesGeneration) return;
         const generation = ignoreFilesGeneration;
         const paths = yield* readIgnoredPaths();
-        ignoredPaths = paths?.ignored ?? new Set();
+        ignoreDecisions = paths?.decisions ?? emptyIgnoreDecisions;
         reincludedPaths = paths?.reincluded ?? [];
         ignoredPathsGeneration = generation;
       }),
@@ -1883,15 +1884,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     candidates?: ReadonlyArray<string>,
   ) {
     if (ignoredPathsGeneration < 0 && candidates !== undefined) {
-      if (candidates.length === 0) return new Set<string>();
+      if (candidates.length === 0) return emptyIgnoreDecisions;
       const size = candidates.reduce((bytes, name) => bytes + Buffer.byteLength(name) + 3, 0);
       if (size <= IGNORE_CANDIDATE_PATHSPEC_MAX_BYTES) {
         const scoped = yield* readIgnoredPaths(candidates);
-        if (scoped !== undefined) return scoped.ignored;
+        if (scoped !== undefined) return scoped.decisions;
       }
     }
     yield* reloadIgnoredPaths(true);
-    return ignoredPaths;
+    return ignoreDecisions;
   });
   if (variant === "paths") {
     yield* waitForIndexReady(
