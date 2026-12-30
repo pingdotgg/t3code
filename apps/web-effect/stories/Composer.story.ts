@@ -26,7 +26,7 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AppNoDeps } from "../src/components/App.ts";
 import { ComposerEvents } from "../src/components/Composer.ts";
-import { AppRoute } from "../src/routes.ts";
+import { AppRoute, threadRoute } from "../src/routes.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
 import { reviewCommentContextId } from "../src/components/panel/reviewCommentContext.ts";
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
@@ -1295,6 +1295,45 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("a thread's linked prompt toast shows only while that thread is open, as apps/web", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    yield* api.saveDraft(
+      threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      { text: "My notes", attachments: [] },
+    );
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const ready = Locator.inside(shownToast, Locator.text("Linked prompt ready", { exact: false }));
+    yield* play.expect(ready).toExist();
+    const router = yield* Router.Router;
+    yield* router.push(
+      threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+    );
+    yield* play.expect(HtmlLocator.role("button", { name: "Replace draft" })).toBeAbsent();
+    yield* router.push(
+      threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+    );
+    yield* play.expect(HtmlLocator.role("button", { name: "Replace draft" })).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        composerApp({
+          url: "/local/thread-1?prompt=Review%20the%20diff",
+          primary: {
+            shell: {
+              threads: [
+                thread({ id: "thread-1", projectId: "proj-1" }),
+                thread({ id: "thread-2", projectId: "proj-1", title: "Other thread" }),
+              ],
+            },
+          },
+        }),
+        TestMediaQueries.layer,
+      ),
+    ),
+  ),
 );
 
 it.effect("a model picked in a thread's composer is the one a new draft starts on", () => {

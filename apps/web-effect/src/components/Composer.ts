@@ -7839,39 +7839,42 @@ const threadScopeOf = (props: ComposerProps) =>
  */
 const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: boolean) => {
   const existing = $.model.draft;
-  const readyId = linkedPromptReadyToastId(threadScopeOf($.props));
+  const scope = threadScopeOf($.props);
+  const readyId = linkedPromptReadyToastId(scope);
   // apps/web asks before replacing anything else the draft holds, an image still preparing too.
   if (
     !replace &&
     ((existing.trim().length > 0 && existing !== text) || draftHoldsMoreThanText($.model))
   ) {
-    return $.send(
-      Toast.Owner,
-      Toast.add({
-        id: readyId,
-        variant: "info",
-        title: m(msg("Linked prompt ready")),
-        description: m(msg("This thread already has a draft. Replace it with the linked prompt?")),
-        timeout: 0,
-      }),
-    );
+    const ready: Toast.ToastInput = {
+      id: readyId,
+      variant: "info",
+      title: m(msg("Linked prompt ready")),
+      description: m(msg("This thread already has a draft. Replace it with the linked prompt?")),
+      timeout: 0,
+    };
+    // apps/web: its Replace draft shows only in the thread it replaces the draft of.
+    return scope === null
+      ? $.send(Toast.Owner, Toast.add(ready))
+      : $.send(Toast.ScopedOwner, Toast.addScoped(scope, ready));
   }
   const caret = Math.min($.model.cursor ?? text.length, text.length);
+  const placed = draftHoldsMoreThanText($.model)
+    ? replaceDraftContent($, text, caret)
+    : writeDraft($, text, caret);
   return (
-    draftHoldsMoreThanText($.model)
-      ? replaceDraftContent($, text, caret)
-      : writeDraft($, text, caret)
-  )
-    .send(Toast.Owner, Toast.close(readyId))
-    .send(
-      Toast.Owner,
-      Toast.add({
-        id: "composer-linked-prompt-added",
-        variant: "info",
-        title: m(msg("Prompt added from a link")),
-        description: m(msg("Read it before you send.")),
-      }),
-    );
+    scope === null
+      ? placed.send(Toast.Owner, Toast.close(readyId))
+      : placed.send(Toast.ScopedOwner, Toast.closeScoped(readyId))
+  ).send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-linked-prompt-added",
+      variant: "info",
+      title: m(msg("Prompt added from a link")),
+      description: m(msg("Read it before you send.")),
+    }),
+  );
 };
 
 const draftHoldsMoreThanText = (model: ComposerModel) =>
