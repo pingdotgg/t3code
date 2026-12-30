@@ -139,6 +139,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [queuedRuns.length]);
 
+  const canSteerEntry = (entry: (typeof queuedRuns)[number]) =>
+    (workflow?.canPromoteToSteer ?? false) &&
+    !entry.stopBlocksPromotion &&
+    (!entry.startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+
   const act = async (runId: RunId, action: QueueAction) => {
     if (resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
@@ -146,6 +151,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     if (entry === undefined) return;
     if (action === "edit") {
       if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
+      if (editing?.runId === runId || entry.context?.guest !== undefined) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -177,7 +183,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || editing?.runId === runId)) return;
+    if (action === "steer" && !canSteerEntry(entry) && !workflow?.canSendNow) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -245,13 +252,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message } = entry;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+        const canSteer = canSteerEntry(entry);
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
@@ -275,6 +280,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
               <Pressable
+                disabled={!canEdit}
                 onPress={() => void act(run.id, "edit")}
                 layout={{
                   flex: 1,
@@ -359,6 +365,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               </Pressable>
               {offersSend ? (
                 <Pressable
+                  disabled={!canSend}
                   onPress={() => {
                     if (canSend) void act(run.id, "steer");
                   }}
