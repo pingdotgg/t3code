@@ -7,6 +7,7 @@ import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { threadKey } from "./entities.ts";
 import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
 
@@ -23,6 +24,18 @@ export interface ArchivedThreadSnapshotsState {
 
 const ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR = "\u001f";
 const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
+
+/**
+ * Why an archived thread's action cannot run now, or null. Read it again once a menu closes: a
+ * revoked session disconnects but keeps its last known scopes, so `canOperate` alone can be stale.
+ */
+export function archivedThreadActionBlock(input: {
+  readonly canOperate: boolean;
+  readonly connectionPhase: EnvironmentConnectionPhase | undefined;
+}): "not-permitted" | "disconnected" | null {
+  if (!input.canOperate) return "not-permitted";
+  return input.connectionPhase === "connected" ? null : "disconnected";
+}
 
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,

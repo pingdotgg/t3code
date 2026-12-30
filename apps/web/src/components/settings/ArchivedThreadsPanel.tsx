@@ -1,5 +1,6 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { archivedThreadActionBlock } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -296,8 +297,12 @@ export function ArchivedThreadsPanel() {
     // Context menus can outlive their render, so checks and cleanup use the live set.
     const pending = pendingActionsRef.current;
     if (pending.has(key)) return;
-    // A revoked session disconnects but keeps its last known scopes.
-    if (readEnvironment(thread.environmentId)?.connection.phase !== "connected") {
+    const block = archivedThreadActionBlock({
+      canOperate: readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+      connectionPhase: readEnvironment(thread.environmentId)?.connection.phase,
+    });
+    // `useThreadActions` reports a missing permission itself.
+    if (block === "disconnected") {
       toastManager.add(
         stackedThreadToast({
           type: "error",

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
+  archivedThreadActionBlock,
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
@@ -39,7 +40,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import {
   readEnvironmentScope,
   serverEnvironment,
-  useEnvironmentScope,
+  useEnvironmentsWithScope,
 } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -160,14 +161,16 @@ function canRunThreadAction(
   action: "unarchive" | "delete",
   thread: EnvironmentThreadShell,
 ): boolean {
-  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
-  // A revoked session disconnects but keeps its last known scopes, and the menu outlives the row.
-  const presentation = appAtomRegistry
-    .get(environmentPresentations.presentationsAtom)
-    .get(thread.environmentId);
-  if (presentation?.connection.phase === "connected") return true;
-  void showAlert(failureTitle(action), mNow(msg("This environment is not connected.")));
-  return false;
+  const block = archivedThreadActionBlock({
+    canOperate: readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+    connectionPhase: appAtomRegistry
+      .get(environmentPresentations.presentationsAtom)
+      .get(thread.environmentId)?.connection.phase,
+  });
+  if (block === "disconnected") {
+    void showAlert(failureTitle(action), mNow(msg("This environment is not connected.")));
+  }
+  return block === null;
 }
 
 async function runThreadAction(
@@ -243,6 +246,7 @@ function swipeActions(
 /** A row of an archived project's card, cut at the card's rounded ends. */
 function ArchivedThreadRow(props: {
   readonly thread: EnvironmentThreadShell;
+  readonly canOperate: boolean;
   readonly environmentLabel: string | undefined;
   readonly first: boolean;
   readonly last: boolean;
@@ -250,8 +254,7 @@ function ArchivedThreadRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { thread } = props;
-  const canOperate = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  const { thread, canOperate } = props;
   const subtitle = [props.environmentLabel, thread.branch].filter((part): part is string =>
     Boolean(part),
   );
@@ -327,6 +330,10 @@ export function ArchiveScreen() {
   const activeEnvironmentId = environments.some((entry) => entry.environmentId === environmentId)
     ? environmentId
     : null;
+  const operableEnvironmentIds = useEnvironmentsWithScope(
+    environments,
+    AuthOrchestrationOperateScope,
+  );
   const environmentIds = environments.map((entry) => entry.environmentId);
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
   const archive = useAtomValue(archivedSnapshotsAtom(environmentKey));
@@ -436,6 +443,7 @@ export function ArchiveScreen() {
                     key={`${thread.environmentId}:${thread.id}`}
                     thread={thread}
                     environmentLabel={environmentLabel}
+                    canOperate={operableEnvironmentIds.has(thread.environmentId)}
                     first={index === 0}
                     last={index === group.threads.length - 1}
                     nowMs={nowMs}
