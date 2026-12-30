@@ -8,7 +8,7 @@ import {
   EventId,
   ProjectId,
   ThreadId,
-  type ProviderSessionId,
+  ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -2202,6 +2202,62 @@ it.effect.each([
     }),
 );
 
+// Two native threads can share both the conversation and the app-server.
+it.effect("only the native thread that started a server stays loaded", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const threadId = ThreadId.make("thread-with-listener");
+    const providerSessionId = ProviderSessionId.make("session-with-listener");
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      for (const nativeThreadId of ["server-owner", "replacement"]) {
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.void,
+        );
+      }
+      yield* TestClock.adjust("3 minutes");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["replacement"]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          runtime: { listenerLoadId: (thread) => thread.nativeThreadRef?.nativeId ?? undefined },
+          portDiscoveryLayer: PortScanner.layerTestWith({
+            hasAgentServerForThreads: (threads, scope) =>
+              Effect.succeed(
+                threads.has(threadId) &&
+                  (!scope ||
+                    (scope.sessionId === providerSessionId &&
+                      (!scope.loadId || scope.loadId === "server-owner"))),
+              ),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect.each(["completed", "stalled"] as const)(
   "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
   (outcome) =>
@@ -3430,12 +3486,16 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const freshSession = ProviderSessionId.make("fresh-session");
       const probes = yield* Queue.unbounded<boolean>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       const portDiscoveryLayer = PortScanner.layerTestWith({
-        hasAgentServerForThreads: (threadIds) =>
+        hasAgentServerForThreads: (threadIds, scope) =>
           Ref.get(listeningThreads).pipe(
-            Effect.map((active) => [...threadIds].some((id) => active.has(id))),
+            Effect.map(
+              (active) =>
+                scope?.sessionId !== freshSession && [...threadIds].some((id) => active.has(id)),
+            ),
             Effect.tap((found) => Queue.offer(probes, found)),
           ),
       });
@@ -3478,12 +3538,25 @@ it.effect(
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
 
+        // A fresh session for the same conversation can close while the owner keeps listening.
+        yield* manager.open({
+          threadId,
+          providerSessionId: freshSession,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* manager.isLive(freshSession));
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal(yield* Queue.take(eventStreamsEnded), freshSession);
+        yield* Queue.takeAll(probes);
+
         // Once the dev server stops, the next idle check releases the session.
         yield* Ref.set(listeningThreads, new Set());
         assert.equal(yield* nextIdleCheck, "probed");
         assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
 
         // Explicit detach (settle/archive) still releases immediately even while a server listens.
         yield* Ref.set(listeningThreads, new Set([threadId]));
@@ -3491,7 +3564,7 @@ it.effect(
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* manager.detach({ providerSessionId, threadId, detail: "Thread settled." });
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.equal((yield* Ref.get(state)).closeCount, 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 3);
       }).pipe(
         Effect.provide(
           layerTest({

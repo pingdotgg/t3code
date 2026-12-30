@@ -113,6 +113,7 @@ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-defin
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
   legacyThreadPullRequestKey,
@@ -182,7 +183,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
+import { openQuestionsText, remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -282,7 +283,10 @@ import {
   isQuietRunForShell,
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
-import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import {
+  ProviderAdapterRegistryLookupError,
+  ProviderAdapterRegistryV2,
+} from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -297,7 +301,11 @@ import {
   queuedRunsInDeliveryOrder,
   steerQueuePosition,
 } from "./QueuedRunOrder.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import {
+  isRuntimePolicyAboveCeilingError,
+  RuntimePolicyResolveError,
+  RuntimePolicyV2,
+} from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -501,6 +509,11 @@ function runtimePolicyCeilingCause(error: unknown) {
 
 const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
+const isProjectStoreError = Schema.is(ProjectStore.ProjectStoreV2Error);
+const isProviderAdapterLookupError = Schema.is(ProviderAdapterRegistryLookupError);
+const isRuntimePolicyResolveError = Schema.is(RuntimePolicyResolveError);
+const isOrchestratorProviderAdapterError = Schema.is(OrchestratorProviderAdapterError);
+const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 
 /** Planning could not read its state, which says nothing about the command itself. */
 function isPlanningReadFailure(error: unknown) {
@@ -509,6 +522,26 @@ function isPlanningReadFailure(error: unknown) {
   return isOrchestratorProjectionError(current)
     ? !isProjectionStoreThreadNotFoundError(current.cause)
     : isProjectionStoreReadError(current);
+}
+
+/** A due usage-limit resume retries under one ID, so only a lasting refusal may consume it. */
+function isTemporaryResumeFailure(error: unknown) {
+  let current = error;
+  while (
+    isOrchestratorDispatchError(current) ||
+    isOrchestratorProviderAdapterError(current) ||
+    isRuntimePolicyResolveError(current)
+  ) {
+    current = current.cause;
+  }
+  return (
+    isPlanningReadFailure(current) ||
+    isProjectStoreError(current) ||
+    // An instance is unregistered while its secrets load after a start.
+    isProviderAdapterLookupError(current) ||
+    // A failed move leaves the thread here.
+    (isOrchestratorThreadMovedError(current) && current.state === "departing")
+  );
 }
 
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
@@ -952,6 +985,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.pull-request.merge-settlement":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -1309,7 +1343,7 @@ function delegatedCompletionWakeDetail(
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  return taskIds
+  const results = taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
@@ -1330,6 +1364,7 @@ function delegatedCompletionWakeDetail(
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
+  return openQuestionsText(tasks.filter((task) => taskIds.includes(task.id))) + results;
 }
 
 // Startup recovery settles whatever is still missed after this window.
@@ -5464,7 +5499,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return yield* new OrchestratorDispatchError({
       commandId: command.commandId,
       commandType: command.type,
-      cause: "Captain mode is off on this machine. Turn it on in its Settings → Labs.",
+      cause: "Captain mode is off on this machine.",
     });
   });
 
@@ -5810,32 +5845,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { section: sections[index] }
           : {}),
       }));
-      yield* dispatchMessage(
-        {
-          type: "message.dispatch",
-          commandId: command.commandId,
-          threadId: command.threadId,
-          messageId: wakeMessage.messageId,
-          text: wakeMessage.text,
-          notification: {
-            ...wakeMessage.notification,
-            source:
-              wake.notification.source.kind === "monitor"
-                ? {
-                    ...wake.notification.source,
-                    pullRequest: stamps[0]!,
-                    ...(stamps.length > 1 ? { otherPullRequests: stamps.slice(1) } : {}),
-                  }
-                : wake.notification.source,
-          },
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
+      const message = {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        messageId: wakeMessage.messageId,
+        text: wakeMessage.text,
+        notification: {
+          ...wakeMessage.notification,
+          source:
+            wake.notification.source.kind === "monitor"
+              ? {
+                  ...wake.notification.source,
+                  pullRequest: stamps[0]!,
+                  ...(stamps.length > 1 ? { otherPullRequests: stamps.slice(1) } : {}),
+                }
+              : wake.notification.source,
         },
-        events,
-        effects,
-      );
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+      yield* dispatchMessage(message, events, effects);
+      // A turn it starts reports to the parent like any other.
+      yield* recordSubagentFollowup(message, events).pipe(mapDispatchError(command));
     },
   );
 
@@ -6013,6 +6047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.mark-unread"
           | "thread.metadata.update"
           | "thread.workspace.move"
+          | "thread.pull-request.merge-settlement"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
           | "thread.pull-request-link.sync"
@@ -7047,6 +7082,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.pull-request.merge-settlement": {
+          const settleOnMerge = { ...thread.settleOnMerge };
+          const keys = command.pullRequests.map(threadPullRequestKeyOf);
+          if (command.settleThread === null) {
+            const stale = keys.filter((key) => settleOnMerge[key] === true);
+            if (stale.length === 0) return thread;
+            for (const key of stale) delete settleOnMerge[key];
+          } else {
+            for (const key of keys) settleOnMerge[key] = command.settleThread;
+          }
+          return { ...thread, settleOnMerge, updatedAt: now };
+        }
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
@@ -7446,7 +7493,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    if (command.type === "thread.pull-request.watch" && updatedThread === thread) return;
+    if (
+      (command.type === "thread.pull-request.watch" ||
+        command.type === "thread.pull-request.merge-settlement") &&
+      updatedThread === thread
+    )
+      return;
     const eventType = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -7485,6 +7537,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
+        case "thread.pull-request.merge-settlement":
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request.watch":
@@ -13962,15 +14015,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: command.remoteResultRunId,
             },
           })).subagents[0];
+    // The parent already knows about its own confirmed cancel. A cancellation on the
+    // peer or a warning that the stop didn't reach it still needs to wake the parent.
+    const cancelledHere = command.status === "cancelled" && command.stoppedThere === "stopped";
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
-      ...task,
+      ...(cancelledHere ? cancelledAppOwnedTask(task, now) : task),
       remoteChild,
       status: command.status,
       result: command.result,
       ...(command.remoteResultRunId === undefined
         ? {}
         : { remoteResultRunId: command.remoteResultRunId }),
+      ...(command.openQuestionRequestIds === undefined
+        ? {}
+        : { openQuestionRequestIds: command.openQuestionRequestIds }),
       ...(owner !== undefined && task.completionDelivery === undefined
         ? {
             completionDelivery: {
@@ -21197,6 +21256,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.group.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
+      case "thread.pull-request.merge-settlement":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
       case "thread.pull-request-link.sync":
@@ -21750,6 +21810,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Stopping an unlinked or already-stopped watch, or repeating an active watch, changes nothing.
           command.type === "thread.pull-request.watch" ||
+          // Most merges carry no settle choice and have none to clear.
+          command.type === "thread.pull-request.merge-settlement" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
@@ -21797,7 +21859,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             command.type === "message.dispatch" &&
             (command.steerFollowUpOfRunId !== undefined ||
-              (isLaunchCompletion(command) && isPlanningReadFailure(cause)))
+              (isLaunchCompletion(command) && isPlanningReadFailure(cause)) ||
+              (command.usageLimitContinuationOfRunId !== undefined &&
+                isTemporaryResumeFailure(cause)))
           ) {
             return yield* cause;
           }
@@ -22290,7 +22354,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.pull-request.watch" ||
       command.type === "thread.pull-request-watch.sync"
     ) {
-      const result = yield* dispatch;
+      const result = yield* command.type === "thread.pull-request-watch.sync" &&
+      command.wake !== undefined
+        ? messageIntake.withLock(
+            command.threadId,
+            withSubagentParentLock(command.threadId, dispatch),
+          )
+        : dispatch;
       // A watch can end without waking the thread, whose task then has nothing left to wait for.
       yield* updateDelegatedParentTask(command.threadId);
       return result;

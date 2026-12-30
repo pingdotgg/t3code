@@ -615,38 +615,63 @@ describe("Spec: Captains", () => {
 
     it.effect("a captain hears once from a thread that sees its pull request through", () => {
       const worker = Thread.ref("captain-worker");
-      const checks = (text: string, outcome: "failed" | "updated") =>
-        Story.when(
-          Thread.queue(worker, text, {
-            createdBy: "agent",
-            creationSource: "server",
-            notification: { source: { kind: "monitor" }, outcome, summary: text },
-          }),
-        );
       return story(
         ...startCaptain,
         Story.when(Thread.send(captain, "fix the login crash")),
         Story.turnStarts(captain),
-        Story.when(Thread.delegate(captain, "fix it and open a PR", { as: worker })),
+        Story.when(Thread.delegate(captain, "fix it", { as: worker })),
         Story.turnStarts(worker),
         Story.emit(sent("started", "On it.")),
         Story.emit(Provider.turnCompleted(captain)),
+        Story.emit(Provider.assistantMessage(worker, "Fixed locally.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /Fixed locally/),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("10 seconds"),
+
+        // The thread gets more work, opens a pull request and waits for its checks.
+        Story.when(
+          Thread.send(worker, "open a PR", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: captain,
+          }),
+        ),
+        Story.turnStarts(worker, /open a PR/),
         Story.when(Thread.watchPr(worker, 7)),
         Story.emit(Provider.assistantMessage(worker, "Opened #7, waiting on its checks.")),
         Story.emit(Provider.turnCompleted(worker)),
         Story.advance("10 seconds"),
-        checks("CI failed on #7", "failed"),
+        Story.when(
+          Thread.prNews(worker, 7, "CI failed on #7", { outcome: "failed", checksPending: true }),
+        ),
         Story.turnStarts(worker, /CI failed/),
         Story.emit(Provider.assistantMessage(worker, "Fixed the test.")),
         Story.emit(Provider.turnCompleted(worker)),
         Story.advance("10 seconds"),
-        Story.runs(captain, ["completed", "completed"]),
-        checks("CI passed on #7", "updated"),
+        Story.runs(captain, ["completed", "completed", "completed"]),
+        Story.when(
+          Thread.prNews(worker, 7, "CI passed on #7", { outcome: "updated", checksPending: false }),
+        ),
         Story.turnStarts(worker, /CI passed/),
-        Story.when(Thread.unwatchPr(worker, 7)),
+        Story.runs(captain, ["completed", "completed", "completed"]),
         Story.emit(Provider.assistantMessage(worker, "#7 is ready to merge.")),
         Story.emit(Provider.turnCompleted(worker)),
         Story.turnStarts(captain, /#7 is ready to merge/),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("10 seconds"),
+
+        // Trouble after the thread reported is news of its own.
+        Story.when(
+          Thread.prNews(worker, 7, "CI failed again on #7", {
+            outcome: "failed",
+            checksPending: false,
+          }),
+        ),
+        Story.turnStarts(worker, /CI failed again/),
+        Story.emit(Provider.assistantMessage(worker, "main broke #7.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /main broke #7/),
       );
     });
 

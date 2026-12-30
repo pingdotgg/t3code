@@ -586,6 +586,7 @@ export const Thread = {
     index: number,
     remoteResultRunId: RunId,
     result: string,
+    openQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>,
   ): CommandBuilder =>
     delegatedTaskCommand("completeRemote", parentThreadId, index, (ctx, projection, taskId) =>
       Effect.succeed({
@@ -596,6 +597,7 @@ export const Thread = {
         status: "completed" as const,
         result,
         remoteResultRunId,
+        ...(openQuestionRequestIds === undefined ? {} : { openQuestionRequestIds }),
         stoppedThere: "ran-out" as const,
       }),
     ),
@@ -702,6 +704,44 @@ export const Thread = {
         watching: true,
         link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
       }),
+  }),
+
+  /** What the pull request watch reactor records after it read the host. */
+  prNews: (
+    threadId: ThreadId,
+    number: number,
+    text: string,
+    options: { readonly outcome: "failed" | "updated"; readonly checksPending: boolean },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `prNews (#${number}: ${text})`,
+    threadId,
+    build: (ctx, tid) =>
+      projectionOf(ctx.orchestrator, tid).pipe(
+        Effect.flatMap(({ thread }) => {
+          const watch = thread.pullRequests?.find((link) => link.number === number)?.watch;
+          return orFail(watch, `prNews: #${number} is not watched on ${tid}`);
+        }),
+        Effect.map((watch) => ({
+          type: "thread.pull-request-watch.sync" as const,
+          commandId: ctx.nextCommandId("pr-news"),
+          threadId: tid,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number,
+          startedAt: watch.startedAt,
+          watch: { ...watch, checksPending: options.checksPending },
+          wake: {
+            messageId: ctx.nextMessageId("pr-news"),
+            text,
+            notification: {
+              source: { kind: "monitor" as const },
+              outcome: options.outcome,
+              summary: text,
+            },
+          },
+        })),
+      ),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
