@@ -1,4 +1,6 @@
 import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 export interface PullRequestDiffPage {
   readonly cursor: string | null;
@@ -7,6 +9,90 @@ export interface PullRequestDiffPage {
 
 export const NO_PULL_REQUEST_DIFF_PAGES: ReadonlyArray<PullRequestDiffPage> = [];
 const NO_CURSORS: ReadonlyArray<string> = [];
+
+export interface PullRequestDiffRefreshState {
+  /** Incremented whenever any screen explicitly refreshes this pull request diff. */
+  readonly generation: number;
+  /** Continuation cursors already refreshed during the current generation. */
+  readonly refreshedCursors: ReadonlySet<string>;
+}
+
+const INITIAL_PULL_REQUEST_DIFF_REFRESH_STATE: PullRequestDiffRefreshState = {
+  generation: 0,
+  refreshedCursors: new Set<string>(),
+};
+
+/** Canonical scope key for a pull request (or commit) diff across screens and hooks. */
+export function pullRequestDiffScopeKey(input: {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly host?: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly commit?: string;
+}): string {
+  return JSON.stringify([
+    input.environmentId,
+    input.projectId,
+    input.host?.trim().toLowerCase() || null,
+    input.repository,
+    input.number,
+    input.commit ?? null,
+  ]);
+}
+
+/**
+ * Shared refresh generation for a pull request diff scope, kept for the same 5-minute idle TTL as
+ * cached diff pages so a refresh on one screen invalidates continuation pages for mounted siblings
+ * and newly mounted screens.
+ */
+export const pullRequestDiffRefreshAtom = Atom.family((_scopeKey: string) =>
+  Atom.make<PullRequestDiffRefreshState>(INITIAL_PULL_REQUEST_DIFF_REFRESH_STATE).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  ),
+);
+
+/** Records a diff refresh for this scope and returns the new generation. */
+export function bumpPullRequestDiffRefresh(
+  registry: AtomRegistry.AtomRegistry,
+  scopeKey: string,
+): number {
+  let nextGeneration = 0;
+  registry.update(pullRequestDiffRefreshAtom(scopeKey), (current) => {
+    nextGeneration = current.generation + 1;
+    return {
+      generation: nextGeneration,
+      refreshedCursors: new Set<string>(),
+    };
+  });
+  return nextGeneration;
+}
+
+/** Whether a continuation cursor must be refreshed instead of reading a cached entry. */
+export function needsPullRequestDiffContinuationRefresh(
+  refreshState: PullRequestDiffRefreshState,
+  staleContinuations: boolean,
+  cursor: string,
+): boolean {
+  return (
+    staleContinuations ||
+    (refreshState.generation > 0 && !refreshState.refreshedCursors.has(cursor))
+  );
+}
+
+/** Marks a continuation cursor as refreshed in the current refresh generation. */
+export function markPullRequestDiffContinuationRefreshed(
+  registry: AtomRegistry.AtomRegistry,
+  scopeKey: string,
+  cursor: string,
+): void {
+  registry.update(pullRequestDiffRefreshAtom(scopeKey), (current) => {
+    if (current.generation === 0 || current.refreshedCursors.has(cursor)) return current;
+    const refreshedCursors = new Set(current.refreshedCursors);
+    refreshedCursors.add(cursor);
+    return { ...current, refreshedCursors };
+  });
+}
 
 function isSameDiffResult(
   previous: PullRequestDiffResult | undefined,

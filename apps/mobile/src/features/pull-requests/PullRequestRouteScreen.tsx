@@ -798,6 +798,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
   const registry = use(RegistryContext);
   const refresh = async () => {
+    let aborted = false;
     await pullRefresh.onRefresh(async (signal) => {
       await runAtomCommand(
         registry,
@@ -805,14 +806,18 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
         { environmentId: target.environmentId, input: { reference: target.input } },
         { reportFailure: false },
       );
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        aborted = true;
+        return;
+      }
       if (guidesEnabled) registry.refresh(composerPullRequests.reviewGuide(target));
       stack.refresh();
       refreshActivity();
-      filesContent.refresh();
     });
-    if (section !== "artifacts" || !artifacts) return;
+    if (aborted) return;
     const latest = registry.get(detailAtom);
+    filesContent.refresh(latest._tag === "Success" ? latest.value.headSha : undefined);
+    if (section !== "artifacts" || !artifacts) return;
     if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
       registry.refresh(composerPullRequests.artifacts(artifacts.target));
   };
@@ -1279,7 +1284,15 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const terminology = sourceControlClients.get(
     (detail.data ?? route.params.initialSummary)?.provider,
   ).changeRequest;
-  const result = usePullRequestDiff(route.params, terminology);
+  const scopeKey = pullRequestReviewKey(route.params);
+  const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail.data?.headSha ?? null });
+  if (diffHead.scopeKey !== scopeKey || (!diffHead.sha && detail.data?.headSha))
+    setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
+  const result = usePullRequestDiff(
+    route.params,
+    terminology,
+    commit ? undefined : (diffHead.sha ?? undefined),
+  );
   // Other screens open files with the link's params spread in; only the link's own entry follows it.
   const linkAnchor =
     route.params.path === "" &&
@@ -1311,10 +1324,6 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
   const parsed = filter.parsed;
   const [commitViewedPaths, setCommitViewedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const permissions = usePullRequestPermissions(route.params, detail.data);
-  const scopeKey = pullRequestReviewKey(route.params);
-  const [diffHead, setDiffHead] = useState({ scopeKey, sha: detail.data?.headSha ?? null });
-  if (diffHead.scopeKey !== scopeKey || (!diffHead.sha && detail.data?.headSha))
-    setDiffHead({ scopeKey, sha: detail.data?.headSha ?? null });
   const staleDiff = Boolean(
     !commit && diffHead.sha && detail.data?.headSha && diffHead.sha !== detail.data.headSha,
   );
@@ -1703,7 +1712,6 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 { environmentId: target.environmentId, input: { reference: target.input } },
                 { reportFailure: false },
               ).finally(() => {
-                result.refresh();
                 registry.refresh(composerPullRequests.filesViewed(target));
                 // Set with the diff refresh, not before it: until then the old rows are on screen
                 // and must stay stale so a line comment cannot anchor to them under the new head.
@@ -1712,6 +1720,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   () => null,
                 )?.headSha;
                 setDiffHead({ scopeKey, sha: head ?? null });
+                result.refresh(head);
                 jumpedUnder.current = null;
                 setSelectedRowId(null);
                 setFoldChoices(new Map());

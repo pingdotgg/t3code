@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { didPullRequestDiffRevisionMove } from "@t3tools/client-runtime/pull-request-diff-pages";
+import {
+  bumpPullRequestDiffRefresh,
+  didPullRequestDiffRevisionMove,
+  markPullRequestDiffContinuationRefreshed,
+  needsPullRequestDiffContinuationRefresh,
+  pullRequestDiffRefreshAtom,
+  pullRequestDiffScopeKey,
+} from "@t3tools/client-runtime/pull-request-diff-pages";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -46,30 +53,53 @@ const NO_LOADS = new Map();
  * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
  * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
  */
-export function usePullRequestDiff(params: PullRequestParams) {
+export function usePullRequestDiff(params: PullRequestParams, headSha?: string) {
   const m = useMessages();
   const locale = useLocale();
   const target = useMemo(() => pullRequestTarget(params), [params]);
-  const key = JSON.stringify(target);
-  const firstPageAtom = pullRequests.diff(target);
+  const scopeKey = useMemo(
+    () =>
+      pullRequestDiffScopeKey({
+        environmentId: target.environmentId,
+        ...target.input,
+      }),
+    [target],
+  );
+  const cacheHeadSha = headSha || undefined;
+  const key = JSON.stringify([scopeKey, cacheHeadSha ?? null]);
+  const refreshState = useAtomValue(pullRequestDiffRefreshAtom(scopeKey));
+  const pageAtom = useCallback(
+    (pageCursor: string | null, nextHeadSha = cacheHeadSha) =>
+      pullRequests.diff({
+        ...target,
+        input: {
+          ...target.input,
+          ...(nextHeadSha ? { cacheHeadSha: nextHeadSha } : {}),
+          ...(pageCursor ? { cursor: pageCursor } : {}),
+        },
+      }),
+    [cacheHeadSha, target],
+  );
+  const firstPageAtom = pageAtom(null);
   const firstPage = useAtomValue(firstPageAtom);
   const [state, setState] = useState<{
     readonly key: string;
+    readonly generation: number;
     readonly cursor: string | null;
     readonly pages: ReadonlyArray<PullRequestDiffPage>;
     /** Pages past the first may be cached from an older head and must be read again. */
     readonly staleContinuations: boolean;
-  }>({ key, cursor: null, pages: NO_PAGES, staleContinuations: false });
-  const stored = state.key === key ? state.pages : NO_PAGES;
-  const cursor = state.key === key ? state.cursor : null;
-  const pageAtom = useCallback(
-    (pageCursor: string | null) =>
-      pullRequests.diff({
-        ...target,
-        input: { ...target.input, ...(pageCursor ? { cursor: pageCursor } : {}) },
-      }),
-    [target],
-  );
+  }>(() => ({
+    key,
+    generation: refreshState.generation,
+    cursor: null,
+    pages: NO_PAGES,
+    staleContinuations: false,
+  }));
+  const generationChanged = state.generation !== refreshState.generation;
+  const reset = state.key !== key || generationChanged;
+  const stored = reset ? NO_PAGES : state.pages;
+  const cursor = reset ? null : state.cursor;
   const result = useAtomValue(pageAtom(cursor));
   // Past page one only a settled read counts; a refetch still holds the page an older head gave.
   const page =
@@ -83,18 +113,25 @@ export function usePullRequestDiff(params: PullRequestParams) {
   // Pages read again (after a reconnect, say) may come from a newer head than the pages beside
   // them, so any changed page restarts from page one instead of joining the others.
   const restarted = didPullRequestDiffRevisionMove(stored, cursor, settledFirstPage, page);
-  const staleContinuations = state.key === key && (restarted || state.staleContinuations);
+  const staleContinuations =
+    generationChanged || (!reset && (restarted || state.staleContinuations));
   const pages = useMemo(() => {
     if (restarted) return stored.slice(0, 1);
     return page ? retainPullRequestDiffPage(stored, cursor, page) : stored;
   }, [cursor, page, restarted, stored]);
   if (
-    state.key !== key ||
+    reset ||
     state.pages !== pages ||
     (restarted && state.cursor !== null) ||
     state.staleContinuations !== staleContinuations
   ) {
-    setState({ key, cursor: restarted ? null : cursor, pages, staleContinuations });
+    setState({
+      key,
+      generation: refreshState.generation,
+      cursor: restarted ? null : cursor,
+      pages,
+      staleContinuations,
+    });
   }
   const ignoreWhitespace = useAtomValue(preferencesAtom, (p) => p.diffIgnoreWhitespace);
   const parsed = useMemo(() => {
@@ -107,20 +144,53 @@ export function usePullRequestDiff(params: PullRequestParams) {
   const loadMore = useCallback(() => {
     if (nextCursor === null || nextCursor === cursor || pending || error !== null) return;
     // Cursors are page numbers, so a page cached before the reload may hold an older head's lines.
-    if (staleContinuations) appAtomRegistry.refresh(pageAtom(nextCursor));
-    setState({ key, cursor: nextCursor, pages, staleContinuations });
-  }, [cursor, error, key, nextCursor, pageAtom, pages, pending, staleContinuations]);
-  /** Resolves once the first page was read again, also when that failed. */
-  const refresh = useCallback(async () => {
-    setState({ key, cursor: null, pages: NO_PAGES, staleContinuations: true });
-    appAtomRegistry.refresh(firstPageAtom);
-    // The viewed marks shown beside these files may predate the change being reloaded.
-    appAtomRegistry.refresh(pullRequests.filesViewed(target));
-    await executeAtomQuery(appAtomRegistry, firstPageAtom, {
-      reportFailure: false,
-      reportDefect: false,
+    if (needsPullRequestDiffContinuationRefresh(refreshState, staleContinuations, nextCursor)) {
+      appAtomRegistry.refresh(pageAtom(nextCursor));
+      markPullRequestDiffContinuationRefreshed(appAtomRegistry, scopeKey, nextCursor);
+    }
+    setState({
+      key,
+      generation: refreshState.generation,
+      cursor: nextCursor,
+      pages,
+      staleContinuations,
     });
-  }, [firstPageAtom, key, target]);
+  }, [
+    cursor,
+    error,
+    key,
+    nextCursor,
+    pageAtom,
+    pages,
+    pending,
+    refreshState,
+    scopeKey,
+    staleContinuations,
+  ]);
+  /** Resolves once the first page was read again, also when that failed. */
+  const refresh = useCallback(
+    async (nextHeadSha?: string) => {
+      const targetHeadSha = nextHeadSha === undefined ? cacheHeadSha : nextHeadSha || undefined;
+      const targetKey = JSON.stringify([scopeKey, targetHeadSha ?? null]);
+      const targetFirstPageAtom = pageAtom(null, targetHeadSha);
+      const nextGeneration = bumpPullRequestDiffRefresh(appAtomRegistry, scopeKey);
+      setState({
+        key: targetKey,
+        generation: nextGeneration,
+        cursor: null,
+        pages: NO_PAGES,
+        staleContinuations: true,
+      });
+      // The viewed marks shown beside these files may predate the change being reloaded.
+      appAtomRegistry.refresh(pullRequests.filesViewed(target));
+      await executeAtomQuery(appAtomRegistry, targetFirstPageAtom, {
+        refresh: true,
+        reportFailure: false,
+        reportDefect: false,
+      });
+    },
+    [cacheHeadSha, pageAtom, scopeKey, target],
+  );
   return useMemo(
     () => ({
       parsed,

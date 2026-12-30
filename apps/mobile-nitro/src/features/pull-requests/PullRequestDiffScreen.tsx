@@ -62,7 +62,6 @@ export function PullRequestDiffScreen() {
   );
   const permissions = usePullRequestPermissions(params.environmentId, detail);
   const reviewDraft = usePullRequestReviewDraft(params);
-  const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, detail);
   const [hideTests, setHideTests] = useState(false);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
@@ -83,6 +82,7 @@ export function PullRequestDiffScreen() {
   } else if (diffHead.sha === null && detail?.headSha) {
     setDiffHead({ scopeKey, sha: detail.headSha });
   }
+  const diff = usePullRequestDiff(params, diffHead.sha ?? undefined);
   const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
   const baseData = useMemo(
@@ -119,7 +119,6 @@ export function PullRequestDiffScreen() {
       { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
       { reportFailure: false },
     );
-    const refreshed = diff.refresh();
     appAtomRegistry.refresh(pullRequests.activity(pullRequest));
     // Set with the diff refresh, not before it: until then the old rows are still on screen and
     // must stay marked stale so a tap cannot anchor a comment to them under the new head.
@@ -128,7 +127,7 @@ export function PullRequestDiffScreen() {
       () => null,
     )?.headSha;
     setDiffHead({ scopeKey, sha: head ?? null });
-    await refreshed;
+    await diff.refresh(head);
   };
   const pull = usePullRefresh(reload);
   const commentOnLine = (rowId: string) => {

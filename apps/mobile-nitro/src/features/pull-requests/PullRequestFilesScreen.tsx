@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -190,10 +191,6 @@ export interface PullRequestFilesInspector {
 
 /** apps/mobile's PullRequestFiles: the changed files by directory, each opening the diff there. */
 export function PullRequestFilesScreen(props?: { readonly inspector?: PullRequestFilesInspector }) {
-  const theme = useTheme();
-  const m = useMessages();
-  const insets = useSafeArea("left", "right");
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["PullRequestFiles"];
   const inspector = props?.inspector;
   const params = inspector?.params ?? routeParams;
@@ -201,8 +198,41 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     useAtomValue(pullRequests.detail(pullRequestTarget(params))),
     () => null,
   );
-  const ownDiff = usePullRequestDiff(params);
-  const diff = inspector?.diff ?? ownDiff;
+  if (inspector?.diff !== undefined) {
+    return (
+      <PullRequestFilesScreenContent
+        params={params}
+        detail={detail}
+        diff={inspector.diff}
+        inspector={inspector}
+      />
+    );
+  }
+  return (
+    <PullRequestFilesScreenWithOwnDiff params={params} detail={detail} inspector={inspector} />
+  );
+}
+
+function PullRequestFilesScreenWithOwnDiff(props: {
+  readonly params: DetailRoutes["PullRequest"];
+  readonly detail: PullRequestDetail | null;
+  readonly inspector: PullRequestFilesInspector | undefined;
+}) {
+  const diff = usePullRequestDiff(props.params, props.detail?.headSha);
+  return <PullRequestFilesScreenContent {...props} diff={diff} />;
+}
+
+function PullRequestFilesScreenContent(props: {
+  readonly params: DetailRoutes["PullRequest"];
+  readonly detail: PullRequestDetail | null;
+  readonly diff: ReturnType<typeof usePullRequestDiff>;
+  readonly inspector: PullRequestFilesInspector | undefined;
+}) {
+  const { params, detail, diff, inspector } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const insets = useSafeArea("left", "right");
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const pull = usePullRefresh(diff.refresh);
   const viewed = usePullRequestFilesViewed(params, detail);
   const [ownHideTests, setOwnHideTests] = useState(false);

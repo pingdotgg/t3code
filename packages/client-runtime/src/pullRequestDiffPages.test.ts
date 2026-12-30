@@ -1,11 +1,17 @@
 import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   advancePullRequestDiffRevalidation,
   applyPullRequestDiffPage,
+  bumpPullRequestDiffRefresh,
   didPullRequestDiffRevisionMove,
+  markPullRequestDiffContinuationRefreshed,
+  needsPullRequestDiffContinuationRefresh,
   nextPullRequestDiffRevalidationCursor,
+  pullRequestDiffRefreshAtom,
+  pullRequestDiffScopeKey,
   resetPullRequestDiffPagination,
   startPullRequestDiffRevalidation,
 } from "./pullRequestDiffPages.ts";
@@ -249,5 +255,43 @@ describe("pullRequestDiffPages", () => {
     expect(didPullRequestDiffRevisionMove(pages, "2", { ...p1 }, page("b-new.ts", null))).toBe(
       true,
     );
+  });
+
+  it("shares refresh generations and refreshed continuation cursors across screens", () => {
+    const registry = AtomRegistry.make();
+    try {
+      const scope = pullRequestDiffScopeKey({
+        environmentId: "env-1",
+        projectId: "proj-1",
+        host: "GitHub.com",
+        repository: "acme/repo",
+        number: 42,
+      });
+      expect(
+        pullRequestDiffScopeKey({
+          environmentId: "env-1",
+          projectId: "proj-1",
+          host: " github.com ",
+          repository: "acme/repo",
+          number: 42,
+        }),
+      ).toBe(scope);
+
+      const atom = pullRequestDiffRefreshAtom(scope);
+      expect(needsPullRequestDiffContinuationRefresh(registry.get(atom), false, "2")).toBe(false);
+
+      expect(bumpPullRequestDiffRefresh(registry, scope)).toBe(1);
+      expect(needsPullRequestDiffContinuationRefresh(registry.get(atom), false, "2")).toBe(true);
+
+      markPullRequestDiffContinuationRefreshed(registry, scope, "2");
+      expect(needsPullRequestDiffContinuationRefresh(registry.get(atom), false, "2")).toBe(false);
+      expect(needsPullRequestDiffContinuationRefresh(registry.get(atom), false, "3")).toBe(true);
+
+      // A subsequent refresh invalidates previously refreshed continuation cursors again.
+      expect(bumpPullRequestDiffRefresh(registry, scope)).toBe(2);
+      expect(needsPullRequestDiffContinuationRefresh(registry.get(atom), false, "2")).toBe(true);
+    } finally {
+      registry.dispose();
+    }
   });
 });

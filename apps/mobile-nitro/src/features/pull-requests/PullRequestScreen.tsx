@@ -871,7 +871,7 @@ export function PullRequestScreen() {
     [kind, newestFirst, visibility],
   );
   const [refreshing, setRefreshing] = useState(false);
-  const diff = usePullRequestDiff(params);
+  const diff = usePullRequestDiff(params, pr?.headSha);
   const viewed = usePullRequestFilesViewed(params, pr);
 
   // Live checks poll on their own clock while the pull request is open and on screen.
@@ -1182,13 +1182,18 @@ export function PullRequestScreen() {
       { reportFailure: false },
     ).finally(async () => {
       refreshPullRequest(params);
-      diff.refresh();
-      if (section === "artifacts" && artifacts) {
-        const latest = await executeAtomQuery(appAtomRegistry, pullRequests.detail(target), {
-          reportFailure: false,
-        });
-        if (latest._tag === "Success" && latest.value.headSha === artifacts.target.input.headSha)
-          appAtomRegistry.refresh(pullRequests.artifacts(artifacts.target));
+      const latest = await executeAtomQuery(appAtomRegistry, pullRequests.detail(target), {
+        reportFailure: false,
+        reportDefect: false,
+      });
+      await diff.refresh(latest._tag === "Success" ? latest.value.headSha : undefined);
+      if (
+        section === "artifacts" &&
+        artifacts &&
+        latest._tag === "Success" &&
+        latest.value.headSha === artifacts.target.input.headSha
+      ) {
+        appAtomRegistry.refresh(pullRequests.artifacts(artifacts.target));
       }
       setRefreshing(false);
     });

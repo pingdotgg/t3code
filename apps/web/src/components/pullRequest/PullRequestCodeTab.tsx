@@ -698,42 +698,56 @@ function PullRequestCodeTab({
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
   const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
-  const withheldInput = diffBaseInput;
+  const withheldInput = {
+    ...reference,
+    ...(commit === null ? {} : { commit }),
+  };
   const atomRegistry = useContext(RegistryContext);
   const refreshDiffPage = useEffectEvent((pageCursor: string | null) => {
     atomRegistry.refresh(diffPageAtom(pageCursor));
+  });
+  const refreshFirstDiffPage = useEffectEvent((skipIfWaiting: boolean) => {
+    const atom = diffPageAtom(null);
+    if (skipIfWaiting && atomRegistry.get(atom).waiting) return;
+    atomRegistry.refresh(atom);
   });
   const withheldFileDiff = (path: string) =>
     pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
   const refreshWithheldFiles = useEffectEvent(() => {
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
   });
-  const appliedRefreshToken = useRef(refreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices, marks continuations stale, and refetches page one and viewed files
+  const appliedRefresh = useRef({
+    scopeKey,
+    headSha: cacheHeadSha,
+    refreshToken,
+    backgroundRefreshToken,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes diff pages, withheld files, and viewed files on refresh tokens or head moves while keeping loaded slices mounted
   useEffect(() => {
-    if (appliedRefreshToken.current === refreshToken) return;
-    appliedRefreshToken.current = refreshToken;
-    setSliceState(resetPullRequestDiffPagination(scopeKey, cacheHeadSha, true));
-    // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
-    // applied page is forgotten too.
-    setAppliedPage(null);
-    refreshDiffPage(null);
+    const previous = appliedRefresh.current;
+    appliedRefresh.current = {
+      scopeKey,
+      headSha: cacheHeadSha,
+      refreshToken,
+      backgroundRefreshToken,
+    };
+    if (previous.scopeKey !== scopeKey) return;
+    const headChanged = previous.headSha !== cacheHeadSha;
+    const tokenChanged =
+      previous.refreshToken !== refreshToken ||
+      previous.backgroundRefreshToken !== backgroundRefreshToken;
+    if (!headChanged && !tokenChanged) return;
+    // Withheld reads omit cacheHeadSha so drafts survive unchanged refetches; refresh them on
+    // both head moves and token refreshes (once when both land in the same commit).
     refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [cacheHeadSha, refreshFilesViewed, refreshToken, scopeKey]);
-  const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token revalidates loaded diff pages from page one while keeping slices mounted
-  useEffect(() => {
-    if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
-    appliedBackgroundRefreshToken.current = backgroundRefreshToken;
-    // Keeping slices mounted preserves scroll; loaded continuation pages revalidate sequentially
-    // when earlier pages are unchanged.
-    refreshDiffPage(null);
-    refreshWithheldFiles();
+    if (!tokenChanged) return;
+    // Keeping slices mounted preserves scroll and open composers; when the head moved in the same
+    // commit, a newly subscribed first page is already loading.
+    refreshFirstDiffPage(headChanged);
     refreshFilesViewed();
     setAppliedPage(null);
-    setSliceState((previous) => startPullRequestDiffRevalidation(previous, scopeKey, cacheHeadSha));
-  }, [backgroundRefreshToken, cacheHeadSha, refreshFilesViewed, scopeKey]);
+    setSliceState((current) => startPullRequestDiffRevalidation(current, scopeKey, cacheHeadSha));
+  }, [backgroundRefreshToken, cacheHeadSha, refreshFilesViewed, refreshToken, scopeKey]);
   const nextRevalidateCursor =
     sliceState.key === scopeKey && sliceState.headSha === cacheHeadSha
       ? nextPullRequestDiffRevalidationCursor(sliceState)

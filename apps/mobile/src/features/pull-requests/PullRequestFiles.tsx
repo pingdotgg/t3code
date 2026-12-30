@@ -51,7 +51,7 @@ function useChangedFiles(params: PullRequestDiffParams) {
   const terminology = sourceControlClients.get(
     (detail.data ?? params.initialSummary)?.provider,
   ).changeRequest;
-  const diff = usePullRequestDiff(params, terminology);
+  const diff = usePullRequestDiff(params, terminology, pr?.headSha);
   const viewed = usePullRequestFilesViewed(params, pr);
   const reviewDraft = usePullRequestReviewDraft(params);
   const filter = usePullRequestFileFilter(

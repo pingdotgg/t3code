@@ -34,34 +34,51 @@ function patch(
   };
 }
 
-function setup() {
+function setup(initialHeadSha?: string) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const requests: {
     cursor: string | null;
+    cacheHeadSha: string | undefined;
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
   const session = Atom.make(0);
-  const queries = Atom.family((cursor: string | null) =>
-    Atom.make((get) => {
+  const queries = Atom.family((key: string) => {
+    const [cursor, cacheHeadSha] = JSON.parse(key) as [string | null, string | null];
+    return Atom.make((get) => {
       get(session);
       return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
-            requests.push({ cursor, resolve, reject });
+            requests.push({
+              cursor,
+              cacheHeadSha: cacheHeadSha ?? undefined,
+              resolve,
+              reject,
+            });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
       });
-    }).pipe(Atom.keepAlive),
-  );
-  mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
-    queries(target.input.cursor ?? null),
+    }).pipe(Atom.keepAlive);
+  });
+  mocks.diff.mockImplementation((target: { input: { cursor?: string; cacheHeadSha?: string } }) =>
+    queries(JSON.stringify([target.input.cursor ?? null, target.input.cacheHeadSha ?? null])),
   );
   const root = createRoot(document.createElement("div"));
   let current: ReturnType<typeof usePullRequestDiff>;
-  function Probe() {
+  let sibling: ReturnType<typeof usePullRequestDiff> | undefined;
+  let routeKey = "initial";
+  let currentHeadSha = initialHeadSha;
+  let mountSibling = false;
+  function Probe({
+    headSha,
+    onResult,
+  }: {
+    readonly headSha: string | undefined;
+    readonly onResult: (result: ReturnType<typeof usePullRequestDiff>) => void;
+  }) {
     const result = usePullRequestDiff(
       {
         environmentId: "environment",
@@ -70,35 +87,60 @@ function setup() {
         number: 1,
       },
       sourceControlClients.get("github").changeRequest,
+      headSha,
     );
     useLayoutEffect(() => {
-      current = result;
+      onResult(result);
     });
     return null;
   }
-  act(() =>
-    root.render(
-      <RegistryContext.Provider value={registry}>
-        <Probe />
-      </RegistryContext.Provider>,
-    ),
-  );
+  const render = () =>
+    act(() =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <Probe
+            key={routeKey}
+            headSha={currentHeadSha}
+            onResult={(result) => {
+              current = result;
+            }}
+          />
+          {mountSibling ? (
+            <Probe
+              key="sibling"
+              headSha={currentHeadSha}
+              onResult={(result) => {
+                sibling = result;
+              }}
+            />
+          ) : null}
+        </RegistryContext.Provider>,
+      ),
+    );
+  render();
   return {
     requests,
     reconnect() {
       act(() => registry.set(session, registry.get(session) + 1));
     },
-    remount() {
-      act(() =>
-        root.render(
-          <RegistryContext.Provider value={registry}>
-            <Probe key="new-route" />
-          </RegistryContext.Provider>,
-        ),
-      );
+    remount(nextHeadSha = currentHeadSha) {
+      routeKey = `${routeKey}-next`;
+      currentHeadSha = nextHeadSha;
+      render();
+    },
+    setHeadSha(nextHeadSha: string | undefined) {
+      currentHeadSha = nextHeadSha;
+      render();
+    },
+    withSibling(enabled: boolean) {
+      mountSibling = enabled;
+      render();
     },
     get current() {
       return current;
+    },
+    get sibling() {
+      return sibling!;
     },
     async succeed(index: number, result: PullRequestDiffResult) {
       await act(async () => {
@@ -280,4 +322,56 @@ it("keeps diff pages from mixing revisions when the connection returns", async (
 
   expect(screen.current.patch).toContain("+after-reconnect");
   expect(screen.current.patch).not.toContain("+before-reconnect");
+});
+
+it("refreshes continuation pages across screen remounts after another screen refreshed", async () => {
+  using screen = setup("sha-1");
+  await screen.succeed(0, patch("first.ts", "second", "sha1-p1"));
+  act(() => screen.current.loadMore());
+  await screen.succeed(1, patch("second.ts", null, "sha1-p2"));
+
+  // Pull-to-refresh runs on one screen (even before headSha moves), then a new screen mounts.
+  act(() => screen.current.refresh());
+  await screen.succeed(2, patch("first.ts", "second", "sha2-p1"));
+
+  screen.remount("sha-1");
+  act(() => screen.current.loadMore());
+  expect(screen.requests.map((request) => [request.cursor, request.cacheHeadSha])).toEqual([
+    [null, "sha-1"],
+    ["second", "sha-1"],
+    [null, "sha-1"],
+    ["second", "sha-1"],
+  ]);
+  expect(screen.current.patch).not.toContain("+sha1-p2");
+  await screen.succeed(3, patch("second.ts", null, "sha2-p2"));
+  expect(screen.current.patch).toContain("+sha2-p2");
+
+  // Moving to a new headSha isolates page 1 and page 2 from earlier cached heads.
+  screen.remount("sha-2");
+  await screen.succeed(4, patch("first.ts", "second", "sha2-head-p1"));
+  act(() => screen.current.loadMore());
+  expect(screen.requests[5]).toMatchObject({ cursor: "second", cacheHeadSha: "sha-2" });
+  await screen.succeed(5, patch("second.ts", null, "sha2-head-p2"));
+  expect(screen.current.patch).toContain("+sha2-head-p2");
+  expect(screen.current.patch).not.toContain("+sha1-p2");
+});
+
+it("drops stale continuation pages in a mounted sibling hook when page 1 is unchanged", async () => {
+  using screen = setup("sha-1");
+  screen.withSibling(true);
+  await screen.succeed(0, patch("first.ts", "second", "stable-p1"));
+  act(() => screen.sibling.loadMore());
+  await screen.succeed(1, patch("second.ts", null, "stale-p2"));
+  expect(screen.sibling.patch).toContain("+stale-p2");
+
+  // Primary screen refreshes while page 1 is unchanged and only page 2 changed.
+  act(() => screen.current.refresh());
+  await screen.succeed(2, patch("first.ts", "second", "stable-p1"));
+  expect(screen.sibling.patch).not.toContain("+stale-p2");
+
+  act(() => screen.sibling.loadMore());
+  expect(screen.requests[3]?.cursor).toBe("second");
+  await screen.succeed(3, patch("second.ts", null, "fresh-p2"));
+  expect(screen.sibling.patch).toContain("+fresh-p2");
+  expect(screen.sibling.patch).not.toContain("+stale-p2");
 });

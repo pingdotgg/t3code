@@ -812,6 +812,7 @@ function makePagedDiffHarness() {
   const requests: Array<{
     readonly cursor: string | null;
     readonly cacheHeadSha: string | undefined;
+    readonly path: string | undefined;
     readonly resolve: (value: PullRequestDiffResult) => void;
   }> = [];
   const atoms = new Map<
@@ -821,12 +822,8 @@ function makePagedDiffHarness() {
   mocks.customDiff = (input) => {
     const cursor = input.cursor ?? null;
     const cacheHeadSha = input.cacheHeadSha;
-    const key = JSON.stringify([
-      cursor,
-      input.commit ?? null,
-      cacheHeadSha ?? null,
-      input.path ?? null,
-    ]);
+    const path = input.path;
+    const key = JSON.stringify([cursor, input.commit ?? null, cacheHeadSha ?? null, path ?? null]);
     let atom = atoms.get(key);
     if (atom === undefined) {
       atom = Atom.make(() =>
@@ -834,6 +831,7 @@ function makePagedDiffHarness() {
           requests.push({
             cursor,
             cacheHeadSha,
+            path,
             resolve: (value) => resume(Effect.succeed(value)),
           });
         }),
@@ -977,15 +975,17 @@ it("refreshes cached page 2+ on manual refresh instead of reading stale cache", 
   await screen.rerender(renderTab(1));
   await vi.waitFor(() => expect(requests).toHaveLength(3));
   expect(requests[2]?.cursor).toBeNull();
+  // Loaded slices stay mounted while revalidating instead of replacing the viewer with loading.
+  await expect.element(screen.getByText("Loading pull request diff...")).not.toBeInTheDocument();
   requests[2]!.resolve(page1);
 
-  // Page 2 must be refetched and must not show the stale cached page while refetching.
+  // Page 2 must be refetched rather than kept from stale cache.
   await vi.waitFor(() => expect(requests).toHaveLength(4));
   expect(requests[3]?.cursor).toBe("2");
-  await expect.element(screen.getByText("stalePage2()", { exact: true })).not.toBeInTheDocument();
 
   requests[3]!.resolve(page2After);
   await expect.element(screen.getByText("freshPage2()", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("stalePage2()", { exact: true })).not.toBeInTheDocument();
 });
 
 it("keys diff pages by detail.headSha and revalidates loaded pages when the head moves", async () => {
@@ -1127,4 +1127,197 @@ it("restarts from page 1 instead of mixing revisions when page 2 changes on reco
   await expect
     .element(screen.getByText("page1BeforeReconnect()", { exact: true }))
     .not.toBeInTheDocument();
+});
+
+it("keeps an unsent inline comment on a withheld file when detail.headSha moves and the file is unchanged", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const placeholderPatch = [
+    "diff --git a/big.ts b/big.ts",
+    "index 1111111..2222222 100644",
+    "--- a/big.ts",
+    "+++ b/big.ts",
+    "",
+  ].join("\n");
+  const pageWithWithheld = (otherAddition: string): PullRequestDiffResult => ({
+    patch: `${filePatch("small.ts", otherAddition)}${placeholderPatch}`,
+    truncated: true,
+    nextCursor: null,
+    withheldFilesReadable: true,
+    omittedFileStats: [{ path: "big.ts", additions: 1, deletions: 1 }],
+  });
+  const bigPatchUnchanged: PullRequestDiffResult = {
+    patch: filePatch("big.ts", "withheldLine()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const bigPatchChanged: PullRequestDiffResult = {
+    patch: filePatch("big.ts", "withheldLineChanged()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const renderTab = (headSha: string) => (
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{
+          ...detail,
+          changedFiles: 2,
+          headSha,
+          capabilities: {
+            ...detail.capabilities,
+            review: { ...detail.capabilities.review, inlineComment: true },
+          },
+          viewerPermissions: { ...detail.viewerPermissions, comment: true },
+        }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(renderTab("sha-1"), { container });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  requests[0]!.resolve(pageWithWithheld("smallSha1()"));
+
+  await screen.getByRole("button", { name: "Load diff", exact: true }).click();
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]?.path).toBe("big.ts");
+  expect(requests[1]?.cacheHeadSha).toBeUndefined();
+  requests[1]!.resolve(bigPatchUnchanged);
+
+  await expect.element(screen.getByText("withheldLine()", { exact: true })).toBeVisible();
+  const bigHeader = screen.getByText("big.ts", { exact: true }).first();
+  const root = bigHeader.element().getRootNode() as ShadowRoot;
+  const addedLine = root.querySelector<HTMLElement>(
+    '[data-column-number="1"][data-line-type="change-addition"]',
+  );
+  await userEvent.click(addedLine!);
+  const input = () => screen.getByRole("textbox", { name: "Comment on lines big.ts:1" });
+  await input().fill("Draft on withheld file");
+
+  // Push moves headSha (changing another file); withheld file stays mounted while refetching
+  // and keeps the draft when its refetched patch is unchanged.
+  await screen.rerender(renderTab("sha-2"));
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  const sha2Page = requests.slice(2).find((req) => req.path === undefined);
+  const bigRefresh = requests.slice(2).find((req) => req.path === "big.ts");
+  expect(sha2Page?.cacheHeadSha).toBe("sha-2");
+  expect(bigRefresh?.cacheHeadSha).toBeUndefined();
+  await expect.element(input()).toHaveValue("Draft on withheld file");
+
+  sha2Page!.resolve(pageWithWithheld("smallSha2()"));
+  bigRefresh!.resolve({ ...bigPatchUnchanged });
+  await expect.element(screen.getByText("smallSha2()", { exact: true })).toBeVisible();
+  await expect.element(input()).toHaveValue("Draft on withheld file");
+
+  // When a later push actually changes the withheld file, the outdated draft is dropped.
+  await screen.rerender(renderTab("sha-3"));
+  await vi.waitFor(() => expect(requests).toHaveLength(6));
+  const sha3Page = requests.slice(4).find((req) => req.path === undefined);
+  const bigRefresh2 = requests.slice(4).find((req) => req.path === "big.ts");
+  sha3Page!.resolve(pageWithWithheld("smallSha3()"));
+  bigRefresh2!.resolve(bigPatchChanged);
+  await expect.element(screen.getByText("withheldLineChanged()", { exact: true })).toBeVisible();
+  await expect.element(input()).not.toBeInTheDocument();
+});
+
+it("keeps the diff and inline composer mounted when headSha and refreshToken update together", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _prefs = { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };
+  const { filePatch, requests } = makePagedDiffHarness();
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+
+  const page1: PullRequestDiffResult = {
+    patch: filePatch("page1.ts", "page1Stable()"),
+    truncated: true,
+    nextCursor: "2",
+  };
+  const page2Sha1: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2Sha1()"),
+    truncated: false,
+    nextCursor: null,
+  };
+  const page2Sha2: PullRequestDiffResult = {
+    patch: filePatch("page2.ts", "page2Sha2()"),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const renderTab = (headSha: string, refreshToken: number) => (
+    <RegistryContext.Provider value={registry}>
+      <PullRequestCodeTab
+        scrollerRef={() => {}}
+        environmentId={environmentId}
+        reference={detail}
+        detail={{
+          ...detail,
+          changedFiles: 2,
+          headSha,
+          capabilities: {
+            ...detail.capabilities,
+            review: { ...detail.capabilities.review, inlineComment: true },
+          },
+          viewerPermissions: { ...detail.viewerPermissions, comment: true },
+        }}
+        selectedCommitOid={null}
+        onSelectedCommitChange={() => {}}
+        onRefresh={() => {}}
+        refreshToken={refreshToken}
+      />
+    </RegistryContext.Provider>
+  );
+
+  const container = document.createElement("div");
+  container.className = "flex h-[900px] w-[900px]";
+  await using screen = await render(renderTab("sha-1", 0), { container });
+
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  requests[0]!.resolve(page1);
+  await vi.waitFor(() => expect(requests).toHaveLength(2));
+  requests[1]!.resolve(page2Sha1);
+  await expect.element(screen.getByText("page2Sha1()", { exact: true })).toBeVisible();
+
+  const header = screen.getByText("page1.ts", { exact: true }).first();
+  const root = header.element().getRootNode() as ShadowRoot;
+  const addedLine = root.querySelector<HTMLElement>(
+    '[data-column-number="1"][data-line-type="change-addition"]',
+  );
+  await userEvent.click(addedLine!);
+  const input = () => screen.getByRole("textbox", { name: "Comment on lines page1.ts:1" });
+  await input().fill("Typing during push");
+
+  // Push updates both headSha and updatedAt (bumping refreshToken) in the same render.
+  await screen.rerender(renderTab("sha-2", 1));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]?.cursor).toBeNull();
+  expect(requests[2]?.cacheHeadSha).toBe("sha-2");
+
+  // The viewer and composer must stay mounted (no full-tab loading state) while sha-2 loads.
+  await expect.element(screen.getByText("Loading pull request diff...")).not.toBeInTheDocument();
+  await expect.element(input()).toHaveValue("Typing during push");
+  expect(requests).toHaveLength(3);
+
+  requests[2]!.resolve({ ...page1 });
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]?.cursor).toBe("2");
+  expect(requests[3]?.cacheHeadSha).toBe("sha-2");
+  requests[3]!.resolve(page2Sha2);
+
+  await expect.element(screen.getByText("page2Sha2()", { exact: true })).toBeVisible();
+  await expect.element(input()).toHaveValue("Typing during push");
 });
