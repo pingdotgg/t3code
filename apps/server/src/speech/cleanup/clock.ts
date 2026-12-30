@@ -83,19 +83,25 @@ const versionOrAmountRange = (ahead: ReadonlyArray<string>) =>
   RANGE_WORDS.includes(norm(ahead[0] ?? "")) &&
   (DOTTED.test(norm(ahead[1] ?? "")) || amount(ahead[2] ?? ""));
 
+const twelveHour = (word: string) => MERIDIEMS.includes(word) || word === "o'clock";
+
 function clockTime(beforeLead: string, lead: string, word: string, ahead: ReadonlyArray<string>) {
   const next = ahead[0] ?? "";
   const found = CLOCK_DOT.exec(word);
   if (!found) return undefined;
   if (!/^[0-9]+$/.test(found[2]!)) return undefined;
   const hour = Number(found[2]);
-  if (hour < 1 || hour > 23) return undefined;
+  if (hour > 23) return undefined;
   const minute = found[3]!;
   const meridiem = found[4] ?? "";
   const trail = found[5]!;
   const follows = trail === "" ? norm(next) : "";
   if (isAmountWord(follows) || AMOUNT_FOLLOWERS.includes(follows)) return undefined;
-  const timed = meridiem !== "" || MERIDIEMS.includes(follows) || follows === "o'clock";
+  const timed = meridiem !== "" || twelveHour(follows);
+  // A closing bracket or quote does not separate the hour from its meridiem: "(00.30) pm".
+  const closed = /^[)"'\]]+$/.test(trail);
+  if (hour === 0 && (found[2] !== "00" || timed || (closed && twelveHour(norm(next)))))
+    return undefined;
   const bareLead = norm(lead);
   const anchored =
     trail === "" &&
@@ -250,8 +256,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
       !militaryStart &&
       !meeting &&
       rangeStart === undefined &&
-      !MERIDIEMS.includes(norm(next)) &&
-      norm(next) !== "o'clock" &&
+      !twelveHour(norm(next)) &&
       !/\d(?:am|pm)\b/i.test(word)
     )
       return;

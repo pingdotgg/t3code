@@ -12,7 +12,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
+import * as Activity from "effect/workflow/Activity";
+import * as DurableClock from "effect/workflow/DurableClock";
+import * as DurableDeferred from "effect/workflow/DurableDeferred";
+import * as Workflow from "effect/workflow/Workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 
 import { checkOptions, durationOf } from "./options.ts";
 import {
@@ -607,7 +611,9 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     name: `wait/${name}/open`,
     execute: Effect.gen(function* () {
       const timeout =
-        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
+        options.timeout === undefined
+          ? undefined
+          : durationOf(`${kind}("${name}")'s timeout`, options.timeout);
       const deadline =
         timeout === undefined || !Duration.isFinite(timeout)
           ? null
@@ -1119,14 +1125,16 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       );
       yield* Activity.make({
         name: "run/begin",
-        execute: store.runStarted({
-          runId,
-          workflow: definition.name,
-          version: definition.version,
-          engineTag: engineTag(definition),
-          idempotencyKey: payload.idempotencyKey,
-          input: payload.input,
-        }),
+        execute: store
+          .runStarted({
+            runId,
+            workflow: definition.name,
+            version: definition.version,
+            engineTag: engineTag(definition),
+            idempotencyKey: payload.idempotencyKey,
+            input: payload.input,
+          })
+          .pipe(Effect.asVoid),
       });
       const currentRun = yield* store.run(runId);
       if (currentRun === undefined || currentRun.status === "cancelled") {

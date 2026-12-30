@@ -1,6 +1,6 @@
 import { useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { TimelineEntry } from "../../session-logic";
 import {
@@ -24,6 +24,7 @@ export function useThreadFindPositionReader({
   isWorking,
   runlessWorkActive,
   toolCallVisibility,
+  foldBackgroundUpdates,
   rows,
   contentInsetEndAdjustment,
 }: {
@@ -37,6 +38,7 @@ export function useThreadFindPositionReader({
   readonly isWorking: boolean;
   readonly runlessWorkActive: boolean;
   readonly toolCallVisibility: ToolCallVisibility;
+  readonly foldBackgroundUpdates: boolean;
   readonly rows: MessagesTimelineRow[];
   readonly contentInsetEndAdjustment: number;
 }) {
@@ -56,6 +58,7 @@ export function useThreadFindPositionReader({
             isWorking,
             runlessWorkActive,
             toolCallVisibility,
+            foldBackgroundUpdates,
           },
           m,
         );
@@ -114,5 +117,6 @@ export function useThreadFindPositionReader({
     timelineEntries,
     timelineViewportElement,
     toolCallVisibility,
+    foldBackgroundUpdates,
   ]);
 }

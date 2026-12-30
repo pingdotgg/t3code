@@ -7,7 +7,7 @@ import type {
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,9 +17,10 @@ export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("Devi
   hostId: Schema.String,
   step: Schema.String,
   cause: Schema.Defect(),
+  platformReason: Schema.optional(Schema.String),
 }) {
   override get message(): string {
-    return `Device host ${this.hostId} failed while ${this.step}.`;
+    return this.platformReason ?? `Device host ${this.hostId} failed while ${this.step}.`;
   }
 }
 
@@ -145,6 +146,11 @@ export interface DeviceOperations {
    * limits), so a session on a device the host stops listing is dropped.
    */
   readonly endsDevices?: boolean;
+  /**
+   * Platforms whose device ids never change and whose `boot` and `attach` act on the live device
+   * whatever the last listing said, so opening a listed device needs no new listing.
+   */
+  readonly fixedIdPlatforms?: ReadonlyArray<DevicePlatform>;
 }
 
 export interface DeviceHostReady {

@@ -1,12 +1,10 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type DesktopBridge,
-  type DesktopSnapShotEvent,
-  type DesktopSnapShotId,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopBridge,
+  DesktopSnapShotEvent,
+  DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -226,7 +224,7 @@ describe("durable snapshot delivery", () => {
 });
 
 describe("snapshot destination ownership", () => {
-  it.each(["unmount"])("keeps the original environment and thread after %s", async (reason) => {
+  it("keeps the original environment and thread after unmount", async () => {
     using _env = setup();
     const original = scopeThreadRef(environmentId, ThreadId.make("original"));
     const next = scopeThreadRef(EnvironmentId.make("another-environment"), ThreadId.make("next"));
@@ -234,13 +232,9 @@ describe("snapshot destination ownership", () => {
     let current = original;
     const resolveTarget = async () => current;
     const requested = resolveSnapShotDeliveryTarget(targets, "capture", resolveTarget);
-    if (reason !== "disabled animations") {
-      beginSnapShotAnimation("capture", original);
-      if (reason === "unmount") {
-        const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
-        unmount();
-      } else dismissAllSnapShotAnimations();
-    }
+    beginSnapShotAnimation("capture", original);
+    const unmount = scheduleSnapShotAnimationDestination("capture", () => undefined);
+    unmount();
     current = next;
     await requested;
     expect(getPendingSnapShotAnimations()).toHaveLength(0);
