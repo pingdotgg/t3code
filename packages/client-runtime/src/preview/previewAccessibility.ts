@@ -120,11 +120,14 @@ function renderNode(
       group.setAttribute("aria-" + state, String(node[state]));
     else group.removeAttribute("aria-" + state);
   }
-  // These roles announce a number, which the server sends as the control's text.
-  const value = node.lines[0]![4].trim();
-  if (["slider", "spinbutton"].includes(node.role) && value && Number.isFinite(Number(value)))
-    group.setAttribute("aria-valuenow", value);
-  else group.removeAttribute("aria-valuenow");
+  for (const [name, number] of [
+    ["now", node.value],
+    ["min", node.min],
+    ["max", node.max],
+  ] as const) {
+    if (number !== undefined) group.setAttribute("aria-value" + name, String(number));
+    else group.removeAttribute("aria-value" + name);
+  }
   group.toggleAttribute("data-remote-focused", !!node.focused);
   // A link and its heading share the same text and click targets. A link by
   // itself has no aria-level, so expose the heading inside it.

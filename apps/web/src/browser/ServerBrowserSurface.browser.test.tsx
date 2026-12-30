@@ -103,7 +103,15 @@ describe("ServerBrowserSurface accessibility", () => {
         },
         { id: 2, role: "checkbox", name: "Read", checked: "true", lines: [[0, 0, 20, 20, "Read"]] },
         { id: 3, role: "text", lines: [[5, 150, 200, 20, "<img src=x>"]] },
-        { id: 5, role: "slider", name: "Volume", lines: [[30, 0, 60, 20, "75"]] },
+        {
+          id: 5,
+          role: "slider",
+          name: "Volume",
+          value: 150,
+          min: 100,
+          max: 200,
+          lines: [[30, 0, 60, 20, "50%"]],
+        },
         { id: 4, role: "text", lines: [[190, 90, 200, 20, "Text beneath the floating menu"]] },
       ],
     } as const;
@@ -120,9 +128,12 @@ describe("ServerBrowserSurface accessibility", () => {
     expect(
       canvas.parentElement?.querySelector('[role="checkbox"]')?.getAttribute("aria-checked"),
     ).toBe("true");
-    expect(
-      canvas.parentElement?.querySelector('[role="slider"]')?.getAttribute("aria-valuenow"),
-    ).toBe("75");
+    const slider = canvas.parentElement!.querySelector('[role="slider"]')!;
+    expect(["now", "min", "max"].map((key) => slider.getAttribute("aria-value" + key))).toEqual([
+      "150",
+      "100",
+      "200",
+    ]);
     expect(canvas.parentElement?.querySelector("img")).toBeNull();
     handlers.onAccessibility?.({ ...page, nodes: page.nodes.slice(0, 1) });
     expect(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)).toBe(

@@ -108,6 +108,10 @@ export const PreviewAccessibleNode = Schema.Struct({
   expanded: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   focused: Schema.optional(Schema.Boolean),
+  /** What a slider or spin button is set to. Its visible text can say something else. */
+  value: Schema.optional(Schema.Finite),
+  min: Schema.optional(Schema.Finite),
+  max: Schema.optional(Schema.Finite),
   /** A floating toolbar can overlap text later in the document. */
   floating: Schema.optional(Schema.Boolean),
   lines: Schema.Array(Schema.Tuple([Position, Position, Extent, Extent, AccessibleText])).check(

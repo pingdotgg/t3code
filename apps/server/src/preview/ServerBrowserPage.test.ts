@@ -269,6 +269,8 @@ describe("server browser element refs", () => {
       <button><h4>Accordion</h4></button>
       <button aria-label="Close"><span role="img" aria-label="cross">x</span></button>
       <input id="unnamed">
+      <input type="range" aria-label="Volume" min="100" max="200" value="150">
+      <div role="slider" aria-label="Zoom" aria-valuenow="30" aria-valuemin="0" aria-valuemax="60">50%</div>
       <h2 style="width:320px;font:20px monospace">Start of a long line <a href="#wrapped">wraps here</a></h2>
       <div style="height:1500px"></div><button id="below">Below the fold</button>`);
     await page.evaluate(`{
@@ -288,6 +290,8 @@ describe("server browser element refs", () => {
     expect(nodes.filter((n) => n.role === "textbox")).toMatchObject([
       { lines: [[{}, {}, {}, {}, ""]] },
     ]);
+    expect(named("Volume")).toMatchObject([{ role: "slider", value: 150, min: 100, max: 200 }]);
+    expect(named("Zoom")).toMatchObject([{ role: "slider", value: 30, min: 0, max: 60 }]);
     expect(JSON.stringify(nodes)).not.toMatch(/Unseen|hidden/);
     // 200px of a 12px-wide font, not the 260 characters on the line.
     const code = nodes.find((n) => n.lines[0]![4].includes("shown"))?.lines[0]![4];
@@ -314,7 +318,6 @@ describe("server browser element refs", () => {
       const name = value && value !== "moving" ? value.nodes[0]?.name : undefined;
       if (name === "First") initial.resolve();
       if (name === "Second") changed.resolve();
-      return true;
     });
     try {
       reader.setBlocked(true);

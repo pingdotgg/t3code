@@ -81,6 +81,15 @@ const readNode = async (
     role === "combobox" ||
     role === "spinbutton" ||
     role === "slider";
+  const number = (raw: unknown) =>
+    (role === "slider" || role === "spinbutton") && raw !== undefined && raw !== ""
+      ? Number(raw)
+      : NaN;
+  const range = Object.entries({
+    value: number(value),
+    min: number(property("valuemin")),
+    max: number(property("valuemax")),
+  }).filter(([, n]) => Number.isFinite(n));
   const label =
     field && (typeof value === "string" || typeof value === "number") && String(value)
       ? String(value).slice(0, 2048)
@@ -106,6 +115,7 @@ const readNode = async (
     ...(typeof selected === "boolean" ? { selected } : {}),
     ...(property("disabled") === true ? { disabled: true } : {}),
     ...(property("focused") === true ? { focused: true } : {}),
+    ...Object.fromEntries(range),
     lines: useBox ? [[...box, label.replace(/[\r\n]+/g, " ")]] : lines,
   };
 };
