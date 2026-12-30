@@ -934,6 +934,7 @@ export interface ThreadListPreviewInput<
 > {
   readonly items: ReadonlyArray<ThreadListRowItem<P>>;
   readonly selectedThreadKey: string | null;
+  readonly isPendingTaskSelected?: ((task: P) => boolean) | undefined;
   readonly jumpHintByKey: ReadonlyMap<string, string> | null;
   readonly onOpen: (entry: ThreadListThreadRow | ThreadListPendingListItem<P>) => void;
   readonly onToggleGroup: (heading: ThreadListGroupHeading) => void;
@@ -965,7 +966,10 @@ export function threadListPreviews<P extends ThreadListPendingTask & { readonly 
               title: entry.item.thread.title,
               selected: threadSelectionKey(entry.item.thread) === selectedThreadKey,
             }
-          : { title: entry.pendingTask.title, selected: false }),
+          : {
+              title: entry.pendingTask.title,
+              selected: input.isPendingTaskSelected?.(entry.pendingTask) ?? false,
+            }),
         hint: jumpHintByKey?.get(key),
         onPress: () => onOpen(entry),
       });

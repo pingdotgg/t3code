@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import type { PendingNewTask } from "../../state/pending-new-tasks-model";
 import { staleThreadRowEnvironmentIdsAtom } from "../../state/threads";
 import {
@@ -57,6 +56,7 @@ export function useThreadPreviews(
   {
     items,
     selectedThreadKey,
+    isPendingTaskSelected,
     jumpHintByKey,
     onOpen,
     onToggleGroup,
@@ -66,9 +66,27 @@ export function useThreadPreviews(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native split puts the list and its preview strip in separate view hierarchies
   useLayoutEffect(() => {
     if (!active || !publish) return;
-    publish(threadListPreviews({ items, selectedThreadKey, jumpHintByKey, onOpen, onToggleGroup }));
+    publish(
+      threadListPreviews({
+        items,
+        selectedThreadKey,
+        isPendingTaskSelected,
+        jumpHintByKey,
+        onOpen,
+        onToggleGroup,
+      }),
+    );
     return () => publish(EMPTY);
-  }, [active, publish, items, selectedThreadKey, jumpHintByKey, onOpen, onToggleGroup]);
+  }, [
+    active,
+    publish,
+    items,
+    selectedThreadKey,
+    isPendingTaskSelected,
+    jumpHintByKey,
+    onOpen,
+    onToggleGroup,
+  ]);
 }
 
 export function useThreadPreviewsEnabled() {
@@ -169,8 +187,9 @@ function PreviewRail({ rows }: { readonly rows: readonly ThreadListPreview[] }) 
   const insets = useSafeAreaInsets();
   return (
     <View className="border-r border-drawer-border bg-drawer" style={{ width: RAIL_WIDTH }}>
+      {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The conversation owns the screen's header scroll view even while the previews are visible. */}
       <LegendList
-        renderScrollComponent={NativeScrollView}
+        scrollsToTop={false}
         data={rows}
         keyExtractor={(item) => item.key}
         estimatedItemSize={48}

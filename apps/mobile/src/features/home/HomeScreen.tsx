@@ -14,7 +14,6 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
-import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
@@ -83,7 +82,7 @@ import {
   useThreadList,
   useThreadListSnoozePresets,
 } from "../threads/useThreadList";
-import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
+import { useSidebarRowSelection } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
@@ -285,9 +284,9 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const activeNewTask = useActiveNewTask();
-  const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
-  const selectedThreadKey = activeNewTask ? null : sidebarRowThreadKey;
+  const { activeNewTask, selectedThreadKey, isPendingTaskSelected } = useSidebarRowSelection(
+    primaryColumn?.selectedThreadKey ?? null,
+  );
   const fullSwipeWidth = primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined;
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -685,6 +684,7 @@ export function HomeScreen(props: HomeScreenProps) {
   useThreadPreviews(sidebarSurface && tabActive, {
     items: threadListItems,
     selectedThreadKey,
+    isPendingTaskSelected,
     jumpHintByKey,
     onOpen: (entry) => {
       if (entry.type === "list-thread") selectThread(entry.item.thread);
@@ -732,12 +732,7 @@ export function HomeScreen(props: HomeScreenProps) {
           pane={sidebarSurface ? "sidebar" : "screen"}
           pendingTask={item.pendingTask}
           rowLayout={rowLayout}
-          selected={
-            activeNewTask?.pendingKey === item.pendingTask.key ||
-            (item.pendingTask.kind === "pending" &&
-              scopedThreadKey(item.pendingTask.environmentId, item.pendingTask.message.threadId) ===
-                selectedThreadKey)
-          }
+          selected={isPendingTaskSelected(item.pendingTask)}
           project={projectByKey.get(pendingScopeKey) ?? null}
           projectDisplayName={projectDisplayNameByKey.get(pendingScopeKey) ?? null}
           projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}

@@ -16,6 +16,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { ThreadPreviewWidthContext } from "../thread/embedWidth.ts";
 import { ThreadGroupIcon } from "./ThreadGroupEditSheet.tsx";
 import { FOLDER_DOT_COLOR } from "./ThreadListParts.tsx";
 import { threadCardStatus } from "./ThreadListRow.tsx";
@@ -43,6 +44,7 @@ export function useThreadPreviews(
   {
     items,
     selectedThreadKey,
+    isPendingTaskSelected,
     jumpHintByKey,
     onOpen,
     onToggleGroup,
@@ -52,9 +54,27 @@ export function useThreadPreviews(
   // The native split puts the list and its previews in separate view hierarchies.
   useLayoutEffect(() => {
     if (!active || !publish) return;
-    publish(threadListPreviews({ items, selectedThreadKey, jumpHintByKey, onOpen, onToggleGroup }));
+    publish(
+      threadListPreviews({
+        items,
+        selectedThreadKey,
+        isPendingTaskSelected,
+        jumpHintByKey,
+        onOpen,
+        onToggleGroup,
+      }),
+    );
     return () => publish(EMPTY);
-  }, [active, publish, items, selectedThreadKey, jumpHintByKey, onOpen, onToggleGroup]);
+  }, [
+    active,
+    publish,
+    items,
+    selectedThreadKey,
+    isPendingTaskSelected,
+    jumpHintByKey,
+    onOpen,
+    onToggleGroup,
+  ]);
 }
 
 function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
@@ -149,11 +169,13 @@ function PreviewButton({ item }: { readonly item: ThreadListPreview }) {
   );
 }
 
+const RAIL_WIDTH = 60;
+
 function PreviewRail({ rows }: { readonly rows: readonly ThreadListPreview[] }) {
   const theme = useTheme();
   const paddingBottom = useListBottomPadding(6, 0);
   return (
-    <View layout={{ width: 60 }} style={{ background: theme.drawer }}>
+    <View layout={{ width: RAIL_WIDTH }} style={{ background: theme.drawer }}>
       <ScrollPage lazy safeArea={false} paddingTop={6} paddingBottom={paddingBottom}>
         {rows.map((item) => (
           <PreviewButton key={item.key} item={item} />
@@ -172,10 +194,15 @@ export function ThreadPreviewDetail(props: {
   readonly children: ReactNode;
 }) {
   const rows = useContext(PreviewRows);
+  const visible = props.active && rows.length > 0;
   return (
     <View layout={{ flex: 1, flexDirection: "row" }}>
-      {props.active && rows.length > 0 ? <PreviewRail rows={rows} /> : null}
-      <View layout={{ flex: 1 }}>{props.children}</View>
+      {visible ? <PreviewRail rows={rows} /> : null}
+      <View layout={{ flex: 1 }}>
+        <ThreadPreviewWidthContext.Provider value={visible ? RAIL_WIDTH : 0}>
+          {props.children}
+        </ThreadPreviewWidthContext.Provider>
+      </View>
     </View>
   );
 }

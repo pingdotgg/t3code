@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRootContext } from "nitro-ui-renderer";
 
@@ -8,6 +8,8 @@ import { computeThreadContentInsets } from "./embedWidth.logic.ts";
 
 /** The timeline's side padding for full-width rows. */
 export const TIMELINE_GUTTER = 16;
+
+export const ThreadPreviewWidthContext = createContext(0);
 
 /** The screen's content size, following rotation and split view (nitro-ui-navigation's hook). */
 export function useScreenSize(): { readonly width: number; readonly height: number } {
@@ -42,14 +44,15 @@ export function useThreadContentInsets(): {
   readonly contentWidth: number;
 } {
   const { width, height } = useScreenSize();
+  const previewWidth = useContext(ThreadPreviewWidthContext);
   // Android portrait has no horizontal system bars or cutouts; skipping left/right safe area
   // avoids reacting to ScreenAxisTransition's translationX every frame during screen push.
   const readSideInsets = Platform.OS !== "android" || (height > 0 && width > height);
   const insets = useSafeArea(...(readSideInsets ? SIDE_EDGES : NO_EDGES));
   const splitExpanded = useIsSplitExpanded();
   return computeThreadContentInsets({
-    width,
-    safeLeft: insets.left,
+    width: width - previewWidth,
+    safeLeft: Math.max(0, insets.left - previewWidth),
     safeRight: insets.right,
     splitExpanded,
     isAndroid: Platform.OS === "android",
