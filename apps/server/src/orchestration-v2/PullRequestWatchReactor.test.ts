@@ -2050,11 +2050,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
-  it.effect("settling keeps an unread review and the notice that ended its watch", () =>
+  it.effect.each(["review", "checks"] as const)("settling after a merge with unread %s", (news) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const { threadId, key, watch } = yield* createWatchedThread("ended-unread");
+      const { threadId, key, watch } = yield* createWatchedThread(`ended-unread-${news}`);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -2079,10 +2079,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             messageId: MessageId.make(`${threadId}-${name}`),
             text: name,
             notification: { source: { kind: "monitor" }, outcome: "updated", summary: name },
-            includesRemarks: true,
+            includesRemarks: news === "review",
           },
         });
-      yield* read("review", { ...watch, wakes: 1 });
+      yield* read(news, { ...watch, headSha: "abc123", wakes: 1 });
       yield* read("merged", null);
       yield* orchestrator.dispatch({
         type: "thread.pull-request-link.sync",
@@ -2131,6 +2131,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           threadId,
         });
       assert.lengthOf(yield* queued, 2);
+      if (news === "checks") {
+        // Old check results mean nothing once the pull request merged.
+        yield* settle("settle-stale");
+        assert.lengthOf(yield* queued, 0);
+        return;
+      }
       const refused = yield* Effect.flip(settle("settle-unread"));
       assert.include(String(refused.cause), "pull request update");
       assert.lengthOf(yield* queued, 2);
