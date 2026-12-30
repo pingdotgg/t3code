@@ -76,6 +76,8 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Project Grouping"), ["sidebarProjectGroupingMode"]],
   [msg("Project order"), ["sidebarProjectSortOrder"]],
   [msg("Working section"), ["sidebarWorkingShelfEnabled"]],
+  [msg("Boring sidebar (group by project)"), ["boringSidebarEnabled"]],
+  [msg("Two-line folder rows"), ["boringSidebarMultilineRows"]],
   [msg("Auto-settle inactive threads"), ["sidebarAutoSettleAfterDays"]],
   [msg("Keep threads with a PR"), ["sidebarAutoSettleKeepPullRequests"]],
   [msg("Auto-settle merged threads"), ["sidebarAutoSettleOnMerge"]],

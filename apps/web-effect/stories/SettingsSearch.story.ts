@@ -56,21 +56,6 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Dismiss" }));
       yield* play.expect(unstable).toBeAbsent();
 
-      // Workflows reveals its skipped-runs field, which saves once the edit is committed.
-      const skippedRuns = HtmlLocator.label("Skipped runs kept");
-      yield* play.expect(skippedRuns).toBeAbsent();
-      yield* play.click(HtmlLocator.label("Workflows"));
-      yield* play.expect(skippedRuns).toExist();
-      yield* play.type(skippedRuns, "7");
-      assert.isFalse(
-        settings.settingsWrites.some((write) => "workflowSkippedRunsKept" in write.patch),
-      );
-      yield* play.change(skippedRuns, "7");
-      assert.deepInclude(
-        settings.settingsWrites.map((write) => write.patch),
-        { workflowSkippedRunsKept: 7 },
-      );
-
       yield* play.expect(HtmlLocator.label("MCP gateway")).toBeAbsent();
       yield* play.click(HtmlLocator.label("Background compaction"));
       assert.deepInclude(
@@ -88,6 +73,77 @@ it.effect(
           makePlayApp({
             url: "/settings/labs",
             primary: { capabilities: { ...DEFAULT_CAPABILITIES, deleteOldToolCalls: true } },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a search phrase opens Labs' hidden section, which hides again unless a setting in it is on",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const fold = HtmlLocator.label("Fold background updates");
+      const hideAgain = HtmlLocator.role("button", { name: "Hide again" });
+      yield* play.type(search, "fold background updates");
+      yield* play.expect(Locator.text("No settings found", { exact: false })).toExist();
+
+      yield* play.type(search, "I love slop");
+      yield* play.expect(fold).toExist();
+      assert.match(router.location().url, /^\/settings\/labs/);
+      yield* play.expect(search).toHaveValue("");
+      yield* play.click(hideAgain);
+      yield* play.expect(fold).toBeAbsent();
+
+      // While its setting is on, the section stays so there is a way to turn it off.
+      yield* play.type(search, "i love slop");
+      yield* play.click(fold);
+      yield* play.expect(hideAgain).toBeAbsent();
+      yield* play.type(search, "fold background updates");
+      yield* play
+        .expect(HtmlLocator.role("option", { name: /^Fold background updates/ }))
+        .toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/general"))),
+);
+
+it.effect(
+  "the boring sidebar is in General and fast worktree checkout in Worktrees, where they save",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const settings = (yield* PlayServers).primary.settings;
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(search, "boring sidebar");
+      yield* play.keydown(search, "Enter");
+      assert.match(router.location().url, /^\/settings\/general/);
+      const multiline = HtmlLocator.label("Two-line folder rows");
+      yield* play.expect(multiline).toBeAbsent();
+      yield* play.click(HtmlLocator.label("Boring sidebar (group by project)"));
+      yield* play.expect(multiline).toExist();
+
+      yield* play.type(search, "fast worktree checkout");
+      yield* play.keydown(search, "Enter");
+      assert.match(router.location().url, /^\/settings\/worktrees/);
+      // It belongs to one environment, which the notice picks.
+      yield* play.click(
+        Locator.inside(Locator.attr("data-slot", "settings-group"), Locator.text("Local")),
+      );
+      yield* play.click(HtmlLocator.label("Fast worktree checkout"));
+      assert.deepInclude(
+        settings.settingsWrites.map((write) => write.patch),
+        { fastWorktreeCheckout: true },
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/labs",
+            primary: { capabilities: { ...DEFAULT_CAPABILITIES, fastWorktreeCheckout: true } },
           }),
           TestGlobalEvents.layer,
         ),

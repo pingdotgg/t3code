@@ -700,7 +700,6 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   rowLayout: settings.sidebarRowLayout,
   projectSortOrder: settings.sidebarProjectSortOrder,
   interfaceFontSize: settings.fontSizeInterface,
-  groupTint: false,
 });
 
 /** apps/web's SIDEBAR_COLLAPSE_DRAG_RATIO: let go below a quarter of the minimum, it closes. */

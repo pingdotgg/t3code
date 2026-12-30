@@ -97,6 +97,7 @@ const DATA_SETTINGS_KEYS = [
   "worktreesDirectory",
   "newWorktreesStartFromOrigin",
   "worktreeSubmodules",
+  "fastWorktreeCheckout",
   "branchNamingMode",
   "branchNamePrefix",
   "branchNameInstructions",

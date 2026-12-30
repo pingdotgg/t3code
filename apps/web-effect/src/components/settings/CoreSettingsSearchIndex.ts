@@ -3,6 +3,7 @@
 // Every msg() keeps apps/web's text and $context byte for byte, so its translations apply.
 // Plain-string search terms list host names, which stay English.
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -310,15 +311,15 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
-    to: "labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    to: "general",
+    searchTerms: [msg("folders project tree classic sidebar")],
   },
   {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
-    to: "labs",
+    to: "general",
     targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+    searchTerms: [msg("boring sidebar folder rows multiline branch pull request details")],
   },
   {
     id: "thread-popout-windows",
@@ -339,12 +340,6 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     ],
   },
   {
-    id: "thread-group-tint",
-    title: msg("Group color background"),
-    to: "labs",
-    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
-  },
-  {
     id: "broadcast-mode",
     title: msg("Broadcast mode"),
     to: "labs",
@@ -355,6 +350,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Fold background updates"),
     to: "labs",
     searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
+    requires: ["hiddenSettingsOnly"],
   },
   {
     id: "tool-call-visibility",
@@ -407,14 +403,6 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
-    id: "workflow-skipped-runs",
-    title: msg("Skipped runs kept"),
-    to: "labs",
-    scope: "environment-defaults",
-    targetId: "workflows-beta",
-    searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
-  },
-  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "labs",
@@ -426,9 +414,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
-    to: "labs",
+    to: "worktrees",
     scope: "environment",
-    searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+    searchTerms: [
+      msg({ context: "settings section about creating worktrees" })`Creation`,
+      msg("fast worktree checkout clone apfs copy-on-write cache macos speed"),
+    ],
     requires: ["fastWorktreeCheckoutOnly"],
   },
   {
@@ -1563,7 +1554,14 @@ export const CORE_SETTINGS_SUBSECTIONS: Readonly<
   },
   sidebar: {
     title: msg("Sidebar"),
-    rows: ["navigation-entries", "project-grouping", "project-order", "working-shelf"],
+    rows: [
+      "navigation-entries",
+      "project-grouping",
+      "project-order",
+      "working-shelf",
+      "boring-sidebar",
+      "boring-sidebar-multiline",
+    ],
   },
   confirmations: {
     title: msg("Confirmations"),
@@ -1737,21 +1735,16 @@ export const CORE_SETTINGS_SUBSECTIONS: Readonly<
   beta: {
     title: msg("Beta"),
     rows: [
-      "boring-sidebar",
-      "boring-sidebar-multiline",
       "thread-groups",
-      "thread-group-tint",
       "broadcast-mode",
       "thread-popout-windows",
-      "fold-background-updates",
       "guest-links",
       "workflows-beta",
-      "workflow-skipped-runs",
       "background-compaction-beta",
-      "worktree-fast-checkout",
       "delete-old-tool-calls",
     ],
   },
+  "hidden-settings": { title: hiddenSettingsTitle, rows: ["fold-background-updates"] },
   about: {
     title: msg("App"),
     rows: ["app-version", "update-track", "cli-command", "mobile-app", "welcome-page"],

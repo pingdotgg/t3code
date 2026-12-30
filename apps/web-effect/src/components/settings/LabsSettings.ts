@@ -1,9 +1,11 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
 import {
-  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  type ServerSettings,
-} from "@t3tools/contracts/settings";
+  hiddenSettingInUse,
+  hiddenSettingsTitle,
+  hiddenSettingsVisible,
+} from "@t3tools/client-runtime/hidden-settings";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import type { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
 import {
@@ -25,15 +27,11 @@ import {
   AlertLayout,
   AlertTitle,
   Button,
-  Input,
   LucideIcon,
   Settings,
   Switch,
 } from "../../ui/index.ts";
 import { TriangleAlert, X } from "lucide";
-
-/** The schema's cap on kept skipped workflow runs. */
-const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
 
@@ -49,7 +47,6 @@ type BooleanServerKey =
   | "threadGroupsEnabled"
   | "guestSharingEnabled"
   | "workflowsEnabled"
-  | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "backgroundCompactionEnabled";
 
@@ -106,8 +103,6 @@ function LabsSettingsContent(
   const settings = server?.settings ?? null;
   const layers = (key: Exclude<keyof ServerSettings, "projectSettingsOverrides">) =>
     InheritanceBadge(h, m, props, settings, key);
-  const kept = settings?.workflowSkippedRunsKept ?? DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT;
-  const keptDraft = model.drafts["workflow-skipped-runs"] ?? String(kept);
   const unavailable = server === null;
   return [
     model.serverError
@@ -119,42 +114,6 @@ function LabsSettingsContent(
       id: "beta",
       title: m(msg("Beta")),
       children: [
-        Settings.Row(h, {
-          id: "boring-sidebar",
-          title: settingTitle("boring-sidebar", m),
-          description: m(
-            msg(
-              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-            ),
-          ),
-          control: Switch(h, {
-            checked: client.boringSidebarEnabled,
-            label: m(msg("Boring sidebar (group by project)")),
-            onToggle: setClient({ boringSidebarEnabled: !client.boringSidebarEnabled }),
-          }),
-          children: client.boringSidebarEnabled
-            ? [
-                h.div.class("mt-2 mb-2 border-l-2 border-border ps-3").children(
-                  Settings.Row(h, {
-                    id: "boring-sidebar-multiline",
-                    title: settingTitle("boring-sidebar-multiline", m),
-                    description: m(
-                      msg(
-                        "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
-                      ),
-                    ),
-                    control: Switch(h, {
-                      checked: client.boringSidebarMultilineRows,
-                      label: m(msg("Two-line folder rows")),
-                      onToggle: setClient({
-                        boringSidebarMultilineRows: !client.boringSidebarMultilineRows,
-                      }),
-                    }),
-                  }),
-                ),
-              ]
-            : [],
-        }),
         Settings.Row(h, {
           id: "thread-groups",
           title: settingTitle("thread-groups", m),
@@ -201,20 +160,6 @@ function LabsSettingsContent(
               }),
             })
           : null,
-        Settings.Row(h, {
-          id: "fold-background-updates",
-          title: settingTitle("fold-background-updates", m),
-          description: m(
-            msg(
-              "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
-            ),
-          ),
-          control: Switch(h, {
-            checked: client.foldBackgroundUpdates,
-            label: m(msg("Fold background updates")),
-            onToggle: setClient({ foldBackgroundUpdates: !client.foldBackgroundUpdates }),
-          }),
-        }),
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
         cloudAuthStatus === "signed-out"
           ? Settings.Row(h, {
@@ -268,47 +213,6 @@ function LabsSettingsContent(
             model.savingServer,
           ),
         }),
-        settings?.workflowsEnabled
-          ? Settings.Row(h, {
-              id: "workflow-skipped-runs",
-              title: settingTitle("workflow-skipped-runs", m),
-              badge: layers("workflowSkippedRunsKept"),
-              description: m(
-                msg(
-                  "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
-                ),
-              ),
-              reset:
-                kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT
-                  ? Settings.ResetButton(h, {
-                      label: m(msg("Reset skipped runs kept to default")),
-                      onPress: setServer({
-                        workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-                      }),
-                    })
-                  : null,
-              control: Input(h, {
-                value: keptDraft,
-                onUpdate: (value) =>
-                  CoreFormMessage.UpdatedDraft({ id: "workflow-skipped-runs", value }),
-                size: "sm",
-                width: "w-24",
-              })
-                .attr("type", "number")
-                .attr("min", "0")
-                .attr("max", String(MAX_WORKFLOW_SKIPPED_RUNS_KEPT))
-                .attr("aria-label", m(msg("Skipped runs kept")))
-                .on("change", ({ value }) => {
-                  const next = Number(value);
-                  return Number.isInteger(next) &&
-                    next >= 0 &&
-                    next <= MAX_WORKFLOW_SKIPPED_RUNS_KEPT &&
-                    next !== kept
-                    ? setServer({ workflowSkippedRunsKept: next })
-                    : undefined;
-                }),
-            })
-          : null,
         Settings.Row(h, {
           id: "background-compaction-beta",
           title: settingTitle("background-compaction-beta", m),
@@ -323,25 +227,6 @@ function LabsSettingsContent(
             model.savingServer,
           ),
         }),
-        server?.fastWorktreeCheckout
-          ? Settings.Row(h, {
-              id: "worktree-fast-checkout",
-              title: settingTitle("worktree-fast-checkout", m),
-              badge: layers("fastWorktreeCheckout"),
-              description: m(
-                msg(
-                  "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
-                ),
-              ),
-              control: ServerSwitch(
-                h,
-                server,
-                "fastWorktreeCheckout",
-                m(msg("Fast worktree checkout")),
-                model.savingServer,
-              ),
-            })
-          : null,
         server?.deleteOldToolCalls
           ? Settings.Row(h, {
               id: "delete-old-tool-calls",
@@ -363,7 +248,47 @@ function LabsSettingsContent(
           : null,
       ],
     }),
+    HiddenSettingsSection(h, m, client),
   ];
+}
+
+/**
+ * apps/web's hidden Labs section, shown once its phrase is typed into settings search, or while a
+ * setting in it is on so there stays a way to turn it off.
+ */
+function HiddenSettingsSection(
+  h: CoreFormH,
+  m: CoreFormContext["m"],
+  client: CoreFormContext["client"],
+) {
+  if (!hiddenSettingsVisible(client)) return null;
+  return Settings.Section(h, {
+    id: "hidden-settings",
+    title: m(hiddenSettingsTitle),
+    headerAction: hiddenSettingInUse(client)
+      ? null
+      : Button(h, {
+          size: "xs",
+          variant: "ghost-muted",
+          onPress: setClient({ hiddenSettingsUnlocked: false }),
+        }).children(m(msg("Hide again"))),
+    children: [
+      Settings.Row(h, {
+        id: "fold-background-updates",
+        title: settingTitle("fold-background-updates", m),
+        description: m(
+          msg(
+            "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+          ),
+        ),
+        control: Switch(h, {
+          checked: client.foldBackgroundUpdates,
+          label: m(msg("Fold background updates")),
+          onToggle: setClient({ foldBackgroundUpdates: !client.foldBackgroundUpdates }),
+        }),
+      }),
+    ],
+  });
 }
 
 export const LabsSettings = makeCoreSettingsForm({

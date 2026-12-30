@@ -349,7 +349,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
           title: settingTitle("working-shelf", m),
           description: m(
             msg(
-              "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.",
+              "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar has no Working section.",
             ),
           ),
           reset:
@@ -366,6 +366,42 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
             label: m(msg("Working section")),
             onToggle: setClient({ sidebarWorkingShelfEnabled: !client.sidebarWorkingShelfEnabled }),
           }),
+        }),
+        Settings.Row(h, {
+          id: "boring-sidebar",
+          title: settingTitle("boring-sidebar", m),
+          description: m(
+            msg(
+              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.boringSidebarEnabled,
+            label: m(msg("Boring sidebar (group by project)")),
+            onToggle: setClient({ boringSidebarEnabled: !client.boringSidebarEnabled }),
+          }),
+          children: client.boringSidebarEnabled
+            ? [
+                h.div.class("mt-2 mb-2 border-l-2 border-border/60 ps-3").children(
+                  Settings.Row(h, {
+                    id: "boring-sidebar-multiline",
+                    title: settingTitle("boring-sidebar-multiline", m),
+                    description: m(
+                      msg(
+                        "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
+                      ),
+                    ),
+                    control: Switch(h, {
+                      checked: client.boringSidebarMultilineRows,
+                      label: m(msg("Two-line folder rows")),
+                      onToggle: setClient({
+                        boringSidebarMultilineRows: !client.boringSidebarMultilineRows,
+                      }),
+                    }),
+                  }),
+                ),
+              ]
+            : [],
         }),
       ],
     }),

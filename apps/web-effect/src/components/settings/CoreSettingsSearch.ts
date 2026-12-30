@@ -113,6 +113,8 @@ export type SettingsRequirement =
   | "peerLinksOnly"
   | "fastWorktreeCheckoutOnly"
   | "deleteOldToolCallsOnly"
+  /** apps/web's hiddenOnly: listed only while the hidden Labs section shows. */
+  | "hiddenSettingsOnly"
   | "agentFeedbackOnly"
   | "textGeneratorsOnly"
   | "secretProvidersOnly"
@@ -141,6 +143,8 @@ export interface SettingsAvailability {
   readonly deleteOldToolCalls: boolean;
   readonly textGenerators: boolean;
   readonly secretProviders: boolean;
+  /** This device shows the hidden Labs section (hiddenSettingsVisible). */
+  readonly hiddenSettings?: boolean | undefined;
 }
 
 export const NO_ENVIRONMENT_AVAILABILITY: SettingsAvailability = {
@@ -171,6 +175,8 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.fastWorktreeCheckout;
     case "deleteOldToolCallsOnly":
       return availability.deleteOldToolCalls;
+    case "hiddenSettingsOnly":
+      return availability.hiddenSettings === true;
     case "textGeneratorsOnly":
       return availability.textGenerators;
     case "secretProvidersOnly":
