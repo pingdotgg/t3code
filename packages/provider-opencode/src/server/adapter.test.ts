@@ -1718,22 +1718,6 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
     );
 
-    it.effect("a wake limit replayed after its reset says when it was hit", () =>
-      Effect.gen(function* () {
-        const fx = yield* openWakeFixture();
-        const hitAt = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(hitAt, { seconds: 1 }));
-        const message = `You've hit your session limit · Resets at ${resetAt}`;
-        yield* fx.push(ev.error("UnknownError", { message }), ev.status("idle"), ev.idle());
-        yield* TestClock.adjust("2 seconds");
-        const terminal = yield* (yield* fx.startContinuation()).awaitTerminal();
-        if (terminal.status !== "failed") return assert.fail(terminal.status);
-        assert.equal(terminal.failure.class, "usage_limit");
-        assert.equal(terminal.failure.resetAt, resetAt);
-        assert.deepEqual(terminal.failedAt, hitAt);
-      }),
-    );
-
     it.effect.each(["foreground", "foreground-buffered-error"] as const)(
       "carries wake output into %s takeover turn",
       (mode) =>

@@ -1480,8 +1480,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const unstartedSessionIds = new Set<string>();
         // A child can error before any turn of it is projected; its next idle settles the launch.
         const sessionErrorOutcomes = new Map<string, TerminalTurnStatus>();
-        // A wake replays when its run starts, which can be after the limit it hit has reset.
-        const heldFailureArrivals = new WeakMap<OpenCodeEvent, DateTime.Utc>();
         // Remember settled requests across routing retries to prevent resurrection; only recent IDs matter.
         const settledNativeRequestIds = new Set<string>();
         const pendingChildRequestRoutes = new Set<string>();
@@ -2761,7 +2759,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           status: TerminalTurnStatus,
           terminal?: {
             readonly failure?: OrchestrationV2ProviderFailure;
-            readonly failedAt?: DateTime.Utc | undefined;
             readonly threadDisposition?: "reusable" | "broken";
           },
         ) {
@@ -2884,7 +2881,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                           message: sessionEntity.lastError ?? undefined,
                           class: "provider_error",
                         }),
-                      ...(terminal?.failedAt && { failedAt: terminal.failedAt }),
                       ...(turn.retry === null
                         ? {}
                         : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
@@ -3519,10 +3515,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             owner.wake = null;
           } else if (wake !== null && (wake.offered || isRoot)) {
             wake.events.push(event);
-            // Replay can hold an event again for the next wake; its first arrival counts.
-            if (event.type === "session.error" && !heldFailureArrivals.has(event)) {
-              heldFailureArrivals.set(event, yield* DateTime.now);
-            }
             if (!wake.offered && (rootStatus === "busy" || rootStatus === "retry")) {
               wake.offered = true;
               yield* Deferred.succeed(wake.admission, true);
@@ -3795,7 +3787,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     terminalStatusForError(event, state.activeTurn),
                     {
                       failure,
-                      failedAt: heldFailureArrivals.get(event),
                       threadDisposition:
                         event.properties.sessionID === undefined ? "broken" : "reusable",
                     },
