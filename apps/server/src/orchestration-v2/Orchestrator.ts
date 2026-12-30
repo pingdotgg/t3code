@@ -7820,6 +7820,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: "default" as const,
     };
 
+  /** Another client can raise the thread before the command arrives; its pick still holds. */
+  const heldToPickedMode = (
+    thread: Pick<OrchestrationV2AppThread, "runtimeMode" | "interactionMode">,
+    attempt: OrchestrationV2RunAttempt,
+    runtimeMode: RuntimeMode | undefined,
+  ): OrchestrationV2RunAttempt => {
+    const { runtimeMode: sent, interactionMode } = attempt.requestedModes ?? thread;
+    return runtimeMode === undefined || !isRuntimeModeAbove(sent, runtimeMode)
+      ? attempt
+      : { ...attempt, requestedModes: { runtimeMode, interactionMode } };
+  };
+
+  /** Saves `heldToPickedMode` for a queued run. */
+  const holdQueuedRunToPickedMode = Effect.fn("Orchestrator.holdQueuedRunToPickedMode")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "queued-run.edit" | "queued-run.start" | "queued-message.promote-to-steer" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    thread: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+  ) {
+    if (command.runtimeMode === undefined || run.activeAttemptId === null) return;
+    const { attempts } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["attempts"], { attemptIds: [run.activeAttemptId] })
+      .pipe(mapDispatchError(command));
+    for (const attempt of attempts) {
+      const held = heldToPickedMode(thread, attempt, command.runtimeMode);
+      if (held === attempt) continue;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run-attempt.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: held,
+      });
+    }
+  });
+
   // An automatic wake, which has no sent modes, may join any turn.
   const turnRunsAbove = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "attempts">,
@@ -14873,6 +14916,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           creationSource:
             command.createdBy === "user" ? (command.creationSource ?? "server") : "server",
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
+          ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
           dispatchMode,
         };
         yield* dispatchMessage(answer, events, effects, {
@@ -15118,10 +15162,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedRun.rootNodeId === null
         ? undefined
         : projection.nodes.find((candidate) => candidate.id === queuedRun.rootNodeId);
+    yield* holdQueuedRunToPickedMode(command, events, projection.thread, queuedRun);
+    const storedAttempt = projection.attempts.find(
+      (candidate) => candidate.id === queuedRun.activeAttemptId,
+    );
     const queuedAttempt =
-      queuedRun.activeAttemptId === null
-        ? undefined
-        : projection.attempts.find((candidate) => candidate.id === queuedRun.activeAttemptId);
+      storedAttempt && heldToPickedMode(projection.thread, storedAttempt, command.runtimeMode);
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
@@ -15748,6 +15794,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
     );
 
+    yield* holdQueuedRunToPickedMode(command, events, projection.thread, queuedRun);
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     let updatedRun =
@@ -16283,7 +16330,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run-attempt.updated",
-      payload: { ...state.attempt, status: "pending", completedAt: null },
+      payload: {
+        ...heldToPickedMode(projection.thread, state.attempt, command.runtimeMode),
+        status: "pending",
+        completedAt: null,
+      },
     });
     yield* emitEvent({
       ...scope,
@@ -20555,6 +20606,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
+        // Resuming lowers no message for good, so a pick the thread was raised above is refused.
+        if (
+          command.type === "queue.resume" &&
+          isRuntimeModeAbove(thread.runtimeMode, command.runtimeMode)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "The thread's permission mode was raised from another device. Check it, then resume again.",
+          });
+        }
         const queued = runs.filter((run) => run.status === "queued");
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
@@ -20580,6 +20643,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "A queued user message can only be sent now while the thread is stopped.",
             });
           }
+        }
+        if (command.type === "queued-run.start" && selectedRun !== undefined) {
+          yield* holdQueuedRunToPickedMode(command, events, thread, selectedRun);
         }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
         const nextInstanceId =

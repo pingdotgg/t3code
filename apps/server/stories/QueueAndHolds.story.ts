@@ -444,6 +444,66 @@ describe("Spec: Queue and Holds", () => {
       );
     });
 
+    // Another client can raise the thread between a client's save and its command, so the command
+    // carries the picked mode too.
+    it.effect("when an edit picks a stricter mode, which a later edit cannot raise", () => {
+      const t1 = Thread.ref("mode-edit");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "draft")),
+        Story.when(Thread.editQueued(t1, 0, { text: "stricter", ...supervised })),
+        Story.when(Thread.editQueued(t1, 0, { text: "final", runtimeMode: "full-access" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "final", supervised),
+      );
+    });
+
+    it.effect("when Send now picks a stricter mode", () => {
+      const t1 = Thread.ref("mode-send-now");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "first"), Thread.queue(t1, "second")),
+        // It cannot steer the Full access turn, so it moves first instead.
+        Story.when(Thread.promoteQueued(t1, 1, supervised)),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.startQueued(t1, 1, supervised)),
+        Story.turnStarts(t1, "first", supervised),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "second", supervised),
+      );
+    });
+
+    it.effect("when an answer that starts a turn picks a stricter mode", () => {
+      const t1 = Thread.ref("mode-answer");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.emit(
+          Provider.userInputRequest(t1, {
+            id: "question",
+            responseMode: "message",
+            questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.respond(t1, "question", { answers: { q: "Yes" }, ...supervised })),
+        Story.turnStarts(t1, /Yes/, supervised),
+      );
+    });
+
+    it.effect("when Resume was pressed in a stricter mode than the thread has now", () => {
+      const t1 = Thread.ref("mode-resume-raised");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "waiting")),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.resumeQueue(t1, supervised)),
+        Story.rejected("OrchestratorDispatchError", /permission mode was raised/),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+      );
+    });
+
     it.effect("by steering a turn that runs above it", () => {
       const t1 = Thread.ref("mode-steer");
       return story(

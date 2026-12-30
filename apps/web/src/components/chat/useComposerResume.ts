@@ -119,7 +119,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       });
       if (settingsResult._tag === "Failure") return settingsResult;
       if (resumableRunId === null) {
-        return resumeThreadQueue({ environmentId, input: { threadId } });
+        return resumeThreadQueue({ environmentId, input: { threadId, runtimeMode } });
       }
       const turnResult = await startThreadTurn({
         environmentId,
@@ -140,7 +140,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       });
       if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
       clearUsageLimitsFor(routeThreadKey);
-      return resumeThreadQueue({ environmentId, input: { threadId } });
+      return resumeThreadQueue({ environmentId, input: { threadId, runtimeMode } });
     };
     const result = await resume();
     if (result._tag === "Failure") {

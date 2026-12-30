@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -473,13 +474,14 @@ export function useSelectedThreadRequests() {
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
-    const respond = () =>
+    const respond = (runtimeMode?: RuntimeMode) =>
       respondToUserInput({
         environmentId: selectedThreadShell.environmentId,
         input: {
           threadId: selectedThreadShell.id,
           requestId: activePendingUserInput.requestId,
           answers: activePendingUserInputAnswers,
+          runtimeMode,
           ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }

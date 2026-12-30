@@ -4787,9 +4787,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("retry-setup"),
         threadId,
         runId: runs[0]!.id,
+        runtimeMode: "approval-required",
       });
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
+      assert.equal(retried.attempts[0]?.requestedModes?.runtimeMode, "approval-required");
       assert.include(retried.runs[1], { status: "queued", queueHeld: false });
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );

@@ -37,7 +37,8 @@ export async function resumeThread<E>(input: {
 }): Promise<AtomCommandResult<unknown, E>> {
   const { thread, resumableRunId, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
-  const resumeQueue = () => input.resumeQueue({ environmentId, input: { threadId: thread.id } });
+  const resumeQueue = () =>
+    input.resumeQueue({ environmentId, input: { threadId: thread.id, runtimeMode } });
   return runInPickedMode(
     {
       environmentId,

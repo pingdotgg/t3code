@@ -371,6 +371,7 @@ import {
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
+  readThreadShell,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -1226,12 +1227,13 @@ export default function ChatView(props: ChatViewProps) {
     defaultRuntimeMode;
   const inPickedMode: InPickedMode = (run) =>
     serverThread === null
-      ? run()
+      ? run(runtimeMode)
       : runInPickedMode(
           {
             environmentId,
             threadId: serverThread.id,
-            savedMode: serverThread.runtimeMode,
+            // Read now: a send can wait on uploads while another client changes the mode.
+            savedMode: readThreadShell({ environmentId, threadId: serverThread.id })?.runtimeMode,
             pickedMode: runtimeMode,
             setRuntimeMode: setThreadRuntimeMode,
           },

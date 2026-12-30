@@ -198,10 +198,10 @@ export function useWorktreeSetup(input: {
   const retryPreparation = useStableCallback((runId: RunId) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
-    void inPickedMode(() =>
+    void inPickedMode((runtimeMode) =>
       retryWorkspacePreparation({
         environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, runId },
+        input: { threadId: threadRef.threadId, runId, runtimeMode },
       }),
     ).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });

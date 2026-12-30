@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { InPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -499,13 +500,14 @@ export function usePendingThreadRequests(input: {
         return;
       }
       if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target, m))) return;
-      const respond = () =>
+      const respond = (shownMode?: RuntimeMode) =>
         respondToThreadUserInput({
           environmentId,
           input: {
             threadId: activeThreadId,
             requestId,
             answers: providerAnswers,
+            runtimeMode: shownMode,
             ...questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick),
             ...(attachmentsByQuestionId.size > 0
               ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }

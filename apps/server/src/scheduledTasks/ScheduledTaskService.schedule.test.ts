@@ -290,6 +290,11 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
         Date.parse(blocked?.nextRunAt ?? ""),
       );
 
+      // Run now pressed in a stricter mode than the thread has by then sends nothing.
+      const refused = yield* service.runNow({ id: task.id, runtimeMode: "approval-required" });
+      expect(refused.task.lastRunStatus).toBe("failed");
+      expect(yield* queuedOccurrences).toBe(1);
+
       // Run now is an explicit request, so it still queues behind the held one.
       yield* service.runNow({ id: task.id });
       expect(yield* queuedOccurrences).toBe(2);

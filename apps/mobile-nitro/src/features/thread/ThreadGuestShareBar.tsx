@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -165,7 +166,7 @@ export function ThreadGuestPendingMessage(props: {
   const resolve = async (decision: "send" | "dismiss") => {
     if (busy) return;
     setBusy(true);
-    const settle = () =>
+    const settle = (runtimeMode?: RuntimeMode) =>
       runAtomCommand(
         appAtomRegistry,
         threadEnvironment.resolveGuestMessage,
@@ -175,6 +176,7 @@ export function ThreadGuestPendingMessage(props: {
             threadId: threadRef.threadId,
             guestMessageId: message.id,
             decision,
+            runtimeMode,
             creationSource: "mobile",
           },
         },

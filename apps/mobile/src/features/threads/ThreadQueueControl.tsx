@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -237,12 +238,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     void Haptics.selectionAsync();
     const activeRun = workflow?.canPromoteToSteer ? workflow.activeRun : null;
     const sendNow = workflow?.canSendNow
-      ? () => resume({ ...target, input: { threadId: target.threadId, runId } })
+      ? (runtimeMode?: RuntimeMode) =>
+          resume({ ...target, input: { threadId: target.threadId, runId, runtimeMode } })
       : activeRun
-        ? () =>
+        ? (runtimeMode?: RuntimeMode) =>
             promote({
               ...target,
-              input: { threadId: target.threadId, queuedRunId: runId, targetRunId: activeRun.id },
+              input: {
+                threadId: target.threadId,
+                queuedRunId: runId,
+                targetRunId: activeRun.id,
+                runtimeMode,
+              },
             })
         : null;
     const result =
@@ -288,8 +295,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               if (workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
-              const result = await inPickedMode(() =>
-                resumeQueue({ ...target, input: { threadId: target.threadId } }),
+              const result = await inPickedMode((runtimeMode) =>
+                resumeQueue({ ...target, input: { threadId: target.threadId, runtimeMode } }),
               );
               busyRef.current = false;
               setResuming(false);

@@ -389,6 +389,8 @@ export type ScheduledTaskDeleteInput = typeof ScheduledTaskDeleteInput.Type;
 
 export const ScheduledTaskRunNowInput = Schema.Struct({
   id: ScheduledTaskId,
+  /** The mode the thread's picker showed. Refused if the thread was raised above it since. */
+  runtimeMode: Schema.optional(RuntimeMode),
 });
 export type ScheduledTaskRunNowInput = typeof ScheduledTaskRunNowInput.Type;
 

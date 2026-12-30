@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { InPickedMode } from "@t3tools/client-runtime/state/picked-mode";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -313,10 +314,10 @@ export function GuestPendingMessages({
 
   const resolve = async (guestMessageId: GuestMessageId, decision: "send" | "dismiss") => {
     setBusyIds((ids) => new Set(ids).add(guestMessageId));
-    const settle = () =>
+    const settle = (runtimeMode?: RuntimeMode) =>
       resolveGuestMessage({
         environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, guestMessageId, decision },
+        input: { threadId: threadRef.threadId, guestMessageId, decision, runtimeMode },
       });
     await (decision === "send" ? inPickedMode(settle) : settle());
     setBusyIds((ids) => {

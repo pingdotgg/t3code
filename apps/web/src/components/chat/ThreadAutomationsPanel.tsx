@@ -151,7 +151,11 @@ export function ThreadAutomationsPanel(props: {
           useComposerDraftStore.getState().getComposerDraft(thread)?.runtimeMode ?? undefined,
         setRuntimeMode,
       },
-      () => runTaskNow({ environmentId, input: { id: task.id } }),
+      (runtimeMode) =>
+        runTaskNow({
+          environmentId,
+          input: { id: task.id, ...(runtimeMode === undefined ? {} : { runtimeMode }) },
+        }),
     );
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

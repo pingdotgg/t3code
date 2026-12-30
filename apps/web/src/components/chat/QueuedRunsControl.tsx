@@ -205,17 +205,22 @@ export function QueuedRunsControl({
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
-      ? await props.inPickedMode(() =>
+      ? await props.inPickedMode((runtimeMode) =>
           resume({
             environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: queuedRunId },
+            input: { threadId: props.threadId, runId: queuedRunId, runtimeMode },
           }),
         )
       : activeRun !== null
-        ? await props.inPickedMode(() =>
+        ? await props.inPickedMode((runtimeMode) =>
             promote({
               environmentId: props.environmentId,
-              input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+              input: {
+                threadId: props.threadId,
+                queuedRunId,
+                targetRunId: activeRun.id,
+                runtimeMode,
+              },
             }),
           )
         : null;

@@ -245,6 +245,7 @@ vi.mock("./composerAttachments.ts", () => ({
   uploadAttachmentsForSend: async () => ({ _tag: "Ready", references: [] }),
 }));
 vi.mock("./threads.ts", () => ({
+  composerSettingsAtom: () => Atom.make({ runtimeMode: "approval-required" }),
   environmentThreadShells: {
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
@@ -370,7 +371,7 @@ const beginModelEdit = (threadId: string) => {
   return target;
 };
 
-it("saves a model picked in a queued edit on the message, not the thread", async () => {
+it("saves the model and permission mode picked in a queued edit on the message, not the thread", async () => {
   const target = beginModelEdit("model-save");
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).not.toHaveProperty("modelSelection");
@@ -378,7 +379,10 @@ it("saves a model picked in a queued edit on the message, not the thread", async
   beginModelEdit("model-save");
   selectComposerModel(target, pickedModel);
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
-  expect(savedEditInput.current).toMatchObject({ modelSelection: pickedModel });
+  expect(savedEditInput.current).toMatchObject({
+    modelSelection: pickedModel,
+    runtimeMode: "approval-required",
+  });
   expect(selectThreadModel).not.toHaveBeenCalled();
 });
 

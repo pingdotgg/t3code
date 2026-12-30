@@ -86,6 +86,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   type ComposerSettings,
+  composerSettingsAtom,
   inPickedMode,
   setComposerModelSelection,
   selectThreadModel,
@@ -222,10 +223,10 @@ export async function resumeThreadRun(ref: ThreadRef, picks: ComposerSettings) {
 }
 
 export async function resumeQueue(ref: ThreadRef) {
-  const result = await inPickedMode(ref, () =>
+  const result = await inPickedMode(ref, (runtimeMode) =>
     runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId },
+      input: { threadId: ref.threadId, runtimeMode },
     }),
   );
   if (result._tag === "Success") armLiveActivityForThread(ref);
@@ -236,19 +237,19 @@ export async function resumeQueue(ref: ThreadRef) {
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   if (workflow?.canSendNow) {
-    return inPickedMode(ref, () =>
+    return inPickedMode(ref, (runtimeMode) =>
       runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
         environmentId: ref.environmentId,
-        input: { threadId: ref.threadId, runId },
+        input: { threadId: ref.threadId, runId, runtimeMode },
       }),
     );
   }
   if (workflow?.activeRun && workflow.canPromoteToSteer) {
     const targetRunId = workflow.activeRun.id;
-    return inPickedMode(ref, () =>
+    return inPickedMode(ref, (runtimeMode) =>
       runAtomCommand(appAtomRegistry, threadEnvironment.promoteQueuedRun, {
         environmentId: ref.environmentId,
-        input: { threadId: ref.threadId, queuedRunId: runId, targetRunId },
+        input: { threadId: ref.threadId, queuedRunId: runId, targetRunId, runtimeMode },
       }),
     );
   }
@@ -554,6 +555,10 @@ export async function saveQueuedRunEdit(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // What the picker shows now; another client can change the thread during the uploads.
+  const runtimeMode =
+    appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ??
+    appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.runtimeMode;
   // Switching edits would discard the draft and its files while the upload is in flight.
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
@@ -580,6 +585,7 @@ export async function saveQueuedRunEdit(
       threadId: ref.threadId,
       runId: edit.runId,
       text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
+      runtimeMode,
       ...(modelSelection ? { modelSelection } : {}),
       edit: {
         messageId: edit.messageId,

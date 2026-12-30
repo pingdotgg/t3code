@@ -1052,10 +1052,10 @@ function WorkspacePreparationRetryButton(props: {
         onPress={() => {
           setBusy(true);
           void Haptics.selectionAsync();
-          void inPickedMode(() =>
+          void inPickedMode((runtimeMode) =>
             retry({
               environmentId: props.environmentId,
-              input: { threadId: props.threadId, runId: props.runId },
+              input: { threadId: props.threadId, runId: props.runId, runtimeMode },
             }),
           ).then((result) => {
             setBusy(false);

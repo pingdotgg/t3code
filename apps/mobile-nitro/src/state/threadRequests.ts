@@ -1,3 +1,4 @@
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   buildPendingUserInputAnswers,
   type PendingUserInputDraftAnswer,
@@ -193,13 +194,14 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
   const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
-  const respond = async () => {
+  const respond = async (runtimeMode?: RuntimeMode) => {
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
       environmentId: ref.environmentId,
       input: {
         threadId: ref.threadId,
         requestId: request.requestId,
         answers,
+        runtimeMode,
         ...selection,
       },
     });
