@@ -346,6 +346,7 @@ const make = Effect.gen(function* () {
         : { context: { version: 1, records: [], agentNote: notes.join("\n\n") } }),
       attachments: [],
       mode: input.mode,
+      ...(input.mode === "restart" ? { keepProcess: true as const } : {}),
       createdBy: "user",
       creationSource: "server",
     });

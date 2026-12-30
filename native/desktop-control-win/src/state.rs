@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::POINT;
@@ -45,9 +46,25 @@ pub fn set_stop(why: &'static str) {
     }
 }
 
-/// There is no pill to send requests on Windows, so no batch is ever behind: each starts clean.
-pub fn begin_batch() {
-    *STOP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+/// The last request the server called off. `cancel` and `begin_batch` both hold STOP, so a cancel
+/// lands either on the batch that runs or on the one about to begin.
+static CANCELLED: AtomicU64 = AtomicU64::new(0);
+
+/// The server called off the requests up to this one, whether they run already or not.
+pub fn cancel(through: u64) {
+    let mut stop = STOP.lock().unwrap_or_else(|e| e.into_inner());
+    CANCELLED.store(through, Ordering::SeqCst);
+    if stop.is_none() {
+        *stop = Some("cancelled");
+    }
+}
+
+/// There is no pill to send requests on Windows, so only a cancel can be ahead of a batch.
+pub fn begin_batch(line: u64) {
+    {
+        let mut stop = STOP.lock().unwrap_or_else(|e| e.into_inner());
+        *stop = (line <= CANCELLED.load(Ordering::SeqCst)).then_some("cancelled");
+    }
     *FIRST_POSTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 

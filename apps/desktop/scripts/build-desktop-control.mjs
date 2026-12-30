@@ -26,6 +26,7 @@ if (hostPlatform !== "darwin") {
   const sources = [
     "DesktopControl.swift",
     "StopSignal.swift",
+    "RequestLines.swift",
     "PointerEngine.swift",
     "CaptureEngine.swift",
     "FrameTiling.swift",

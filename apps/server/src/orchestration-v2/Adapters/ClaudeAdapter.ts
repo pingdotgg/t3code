@@ -14,6 +14,11 @@ import {
 } from "@t3tools/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
+  claudePromptLifecycle,
+  claudeRunsCommands,
+  makeClaudeTurnTrace,
+} from "./ClaudeTurnTrace.ts";
+import {
   commandDescription,
   dynamicToolTitle,
   formatReadToolLabel,
@@ -541,6 +546,8 @@ const STEER_TOOL_GRACE_MS = 3_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// The result follows Claude's answer to an interrupt within milliseconds.
+const CLAUDE_INTERRUPT_RESULT_TIMEOUT = "2 seconds";
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
 const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
@@ -911,6 +918,21 @@ export function makeClaudeDescendantPoll(
          * what else started since the CLI did, which a job that left its tree may be among.
          */
         retire,
+        /** Whether this CLI still runs a command; undefined when the table cannot tell. */
+        running: read((rows) => {
+          if (exited || rows.byPid.size === 0) return undefined;
+          tracker.record(rows, true);
+          return {
+            runsCommands: claudeRunsCommands({
+              cliPid,
+              mcpPids: tracker.commands,
+              rows: rows.byPid,
+              tracked: tracker.tracked.values(),
+              startedSince: tracker.startedSince(rows),
+            }),
+            startedSince: tracker.startedSince(rows),
+          };
+        }),
         leftovers: Effect.sync(retire).pipe(
           Effect.andThen(
             read((rows) => {
@@ -1926,7 +1948,7 @@ export const makeClaudeQueryRunner = (
       );
     };
     /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
-    const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
+    const readMarked = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
       if (rows.length === 0) return Effect.succeed([]);
       if (platform === "linux") {
         return Effect.forEach(
@@ -1963,9 +1985,10 @@ export const makeClaudeQueryRunner = (
                 ),
             ),
           ),
-          Effect.orElseSucceed(() => []),
         );
     };
+    const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) =>
+      readMarked(rows, marker).pipe(Effect.orElseSucceed(() => []));
     // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
     // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
     // in a shell's group fails this, as does a sandbox, which maps one id. RootlessKit's variable
@@ -2016,6 +2039,11 @@ export const makeClaudeQueryRunner = (
         retire: tracker.retire,
         stop,
         commands: tracker.commands,
+        runsNothing: Effect.gen(function* () {
+          const running = yield* tracker.running;
+          if (running?.runsCommands !== false) return false;
+          return (yield* readMarked(running.startedSince, marker)).length === 0;
+        }).pipe(Effect.orElseSucceed(() => false)),
       };
     };
 
@@ -2763,6 +2791,24 @@ export const makeClaudeQueryRunner = (
               payload: {
                 type: "query.interrupt",
               },
+            }),
+          ),
+        ),
+        keepAfterInterrupt: Effect.suspend(() =>
+          descendants === undefined || closed || processExited
+            ? Effect.succeed(false)
+            : descendants.runsNothing.pipe(
+                // The shells an interrupt kills are listed a moment longer.
+                Effect.repeat({
+                  schedule: Schedule.spaced("50 millis"),
+                  times: 6,
+                  until: (nothing) => nothing,
+                }),
+              ),
+        ).pipe(
+          Effect.tap((keep) =>
+            Effect.sync(() => {
+              if (keep) stopped = false;
             }),
           ),
         ),
@@ -6204,16 +6250,6 @@ function claudeEchoedPromptUuids(message: SDKMessage): ReadonlyArray<string> {
   return typeof uuid === "string" ? [uuid] : [];
 }
 
-function claudePromptLifecycle(
-  message: SDKMessage,
-): { readonly uuid: string; readonly state: string } | null {
-  const type: unknown = Reflect.get(message, "type");
-  if (type !== "command_lifecycle") return null;
-  const uuid: unknown = Reflect.get(message, "command_uuid");
-  const state: unknown = Reflect.get(message, "state");
-  return typeof uuid === "string" && typeof state === "string" ? { uuid, state } : null;
-}
-
 // Without an echo, non-human origin proves a foreign turn only on CLIs known to echo prompts.
 function isClaudeResultForOtherTurn(input: {
   readonly message: SDKResultMessage;
@@ -6909,6 +6945,7 @@ interface ClaudeLiveQueryContext {
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
+  readonly trace: ReturnType<typeof makeClaudeTurnTrace>;
   // The SDK's model ledger at the last result; only a fresh session starts at zero.
   modelLedger: ClaudeModelLedger | undefined;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
@@ -17976,6 +18013,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             exitCause: undefined,
             streamEnded: false,
             handedOffSubagents: new Set(),
+            trace: makeClaudeTurnTrace(),
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
                 (subagent) => subagent.task.status === "running",
@@ -18012,6 +18050,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
                 Effect.gen(function* () {
+                  if (context.trace.observe(message)) return;
                   if (
                     message.type === "system" &&
                     (message.subtype === "task_started" ||
@@ -18849,6 +18888,46 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
         );
 
+        const closeIdleQuery = Effect.fnUntraced(function* (existing: ClaudeLiveQueryContext) {
+          const { nativeThreadId } = existing;
+          yield* closeLiveQueryForNativeThread(nativeThreadId);
+          const current = yield* Ref.get(queryContext);
+          if (current === null || current.query === existing.query) {
+            yield* clearWakeStateForNativeThread(nativeThreadId);
+            yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+              status: "idle",
+            });
+          }
+        });
+
+        /** Waits for an interrupted turn to settle, and says whether its process may take the next. */
+        const keepsInterruptedProcess = Effect.fn("ClaudeAdapter.keepsInterruptedProcess")(
+          function* (
+            existing: ClaudeLiveQueryContext,
+            turn: ActiveClaudeTurnContext,
+            ended: Effect.Effect<void>,
+          ) {
+            const result = yield* ended.pipe(Effect.timeoutOption(CLAUDE_INTERRUPT_RESULT_TIMEOUT));
+            // The result is handled under this lock.
+            yield* sdkMessageLock.withPermits(1)(Effect.void);
+            const closeBecause = Option.isNone(result)
+              ? "no-result"
+              : (yield* Ref.get(activeTurn)) === turn ||
+                  (yield* Ref.get(queryContext)) !== existing ||
+                  hasClaudeQueryEnded(existing)
+                ? "turn-not-settled"
+                : !existing.trace.runsNothing() || (yield* liveProcessRunsBackgroundWork(existing))
+                  ? "claude-tasks"
+                  : !(yield* existing.query.keepAfterInterrupt ?? Effect.succeed(false))
+                    ? "processes"
+                    : undefined;
+            yield* Effect.annotateCurrentSpan({
+              "claude.interrupt.process": closeBecause ?? "kept",
+            });
+            return closeBecause === undefined;
+          },
+        );
+
         const interruptTurn = Effect.fn("ClaudeAdapter.interruptTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterInterruptInput) {
             const existing = yield* Ref.get(queryContext);
@@ -18868,14 +18947,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 });
                 return;
               }
-              yield* closeLiveQueryForNativeThread(nativeThreadId);
-              const current = yield* Ref.get(queryContext);
-              if (current === null || current.query === existing.query) {
-                yield* clearWakeStateForNativeThread(nativeThreadId);
-                yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-                  status: "idle",
-                });
-              }
+              yield* closeIdleQuery(existing);
               return;
             }
             if (existing === null) {
@@ -18899,15 +18971,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               Effect.map((closed) => closed || existing.streamEnded),
             );
             if (!(yield* isClosed)) {
-              yield* existing.query.interrupt.pipe(
+              const ended =
+                turnInput.keepProcess === true ? existing.trace.interrupting() : undefined;
+              const acknowledged = yield* existing.query.interrupt.pipe(
                 Effect.timeoutOption("10 seconds"),
                 // Teardown can close the CLI between the check and the write.
                 Effect.catch((error) =>
                   isClosed.pipe(
-                    Effect.flatMap((closed) => (closed ? Effect.void : Effect.fail(error))),
+                    Effect.flatMap((closed) => (closed ? Effect.succeedNone : Effect.fail(error))),
                   ),
                 ),
               );
+              if (ended !== undefined && Option.isSome(acknowledged)) {
+                if (yield* keepsInterruptedProcess(existing, currentTurn, ended)) return;
+                if ((yield* Ref.get(activeTurn)) !== currentTurn) {
+                  yield* closeIdleQuery(existing);
+                  return;
+                }
+              }
               yield* existing.query.close.pipe(Effect.ignore);
             }
             const closed = yield* Deferred.await(existing.closed).pipe(

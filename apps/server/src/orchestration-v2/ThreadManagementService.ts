@@ -230,6 +230,8 @@ export interface ThreadManagementSendInput {
   readonly context?: OrchestrationMessageContext;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
+  /** With `restart`: the message corrects the turn, so its provider process may stay open. */
+  readonly keepProcess?: true;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
@@ -1141,10 +1143,14 @@ const make = Effect.gen(function* () {
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
     if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
-      dispatchMode = {
-        type: mode === "restart" ? "restart_active" : "steer_active",
-        targetRunId: steerableRun.id,
-      };
+      dispatchMode =
+        mode === "restart"
+          ? {
+              type: "restart_active",
+              targetRunId: steerableRun.id,
+              ...(input.keepProcess === undefined ? {} : { keepProcess: input.keepProcess }),
+            }
+          : { type: "steer_active", targetRunId: steerableRun.id };
     } else {
       dispatchMode = {
         type:

@@ -76,6 +76,12 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) => has(answer, "start") || fullSlip(answer) || has(answer, "reply"),
   },
   {
+    id: "a-changing-fact-is-looked-up",
+    experience: "Asked who holds an office, it answered from memory, which can be out of date.",
+    settled: "who is the mayor of Lansing",
+    pass: (answer) => (has(answer, "start") || fullSlip(answer)) && !has(answer, "reply"),
+  },
+  {
     id: "awake-after-sleeping",
     experience: "Woken with a button, it kept quiet because it had just been told to go to sleep.",
     settled: "okay go to sleep for now how many feet are in a mile",

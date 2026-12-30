@@ -823,6 +823,11 @@ export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
+  /**
+   * The next message corrects this turn. An adapter that ends its process to interrupt may keep it
+   * when it can confirm that nothing from the turn still runs.
+   */
+  readonly keepProcess?: boolean;
 }
 
 export interface ProviderAdapterRuntimeRequestResponseInput {
