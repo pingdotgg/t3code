@@ -228,6 +228,13 @@ const browserTestProject = {
           await page.mouse.down();
           await page.mouse.up();
         },
+        // A press held where the pointer is, for a drag the page changes under before it ends.
+        holdPointer: async ({ page }) => {
+          await page.mouse.down();
+        },
+        releasePointer: async ({ page }) => {
+          await page.mouse.up();
+        },
         // A held press from one point to another, as a drag of a resize handle.
         dragPointer: async ({ page }, from: Point, to: Point, steps: number) => {
           await page.mouse.move(from.x, from.y);
