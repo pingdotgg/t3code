@@ -1,6 +1,7 @@
 import {
   HTML_RENDER_CITE_HEIGHT,
   htmlRenderCitation,
+  htmlRenderCiteRight,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
@@ -100,7 +101,27 @@ function HtmlRenderFrame(props: {
   const [selected, setSelected] = useState("");
   const { top } = useSafeArea("top");
   const bottomInset = useUnadjustedBottomInset();
-  const [citeTop, setCiteTop] = useState(8);
+  // `release` is in the page's own coordinates, as the page reports it.
+  const [cite, setCite] = useState<{
+    readonly top: number;
+    readonly frameWidth: number;
+    readonly release: { readonly x: number; readonly y: number } | null;
+  }>({ top: 8, frameWidth: 0, release: null });
+  const [citeSize, setCiteSize] = useState<{ width: number; height: number } | null>(null);
+  const citeRef = useRef<ViewRef>(null);
+  // Nitro views report no layout events, so read Cite's frame once it is shown.
+  useEffect(() => {
+    if (!selected) return;
+    const request = requestAnimationFrame(() => {
+      const frame = citeRef.current?.getFrame();
+      if (!frame) return;
+      const { width, height } = frame;
+      setCiteSize((size) =>
+        size?.width === width && size.height === height ? size : { width, height },
+      );
+    });
+    return () => cancelAnimationFrame(request);
+  }, [selected]);
   const container = useRef<ViewRef>(null);
   const root = useRootContext();
   const theme = useHtmlRenderTheme();
@@ -128,6 +149,9 @@ function HtmlRenderFrame(props: {
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
+  // The full-screen page starts past the gutter and below the header it scrolls under.
+  const pageOrigin = props.nested ? { x: 0, y: 0 } : { x: FULL_SCREEN_GUTTER, y: top };
+  const citeTop = props.nested ? cite.top : top + 8;
   return (
     <View
       ref={container}
@@ -169,16 +193,18 @@ function HtmlRenderFrame(props: {
           const message = parseMessage(data);
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
-          if (selection && props.nested && container.current) {
+          if (selection && container.current) {
             const frame = container.current.getFrameInWindow();
             const screen = root.view.getFrameInWindow();
-            setCiteTop(
-              htmlRenderCiteTop({
+            setCite({
+              top: htmlRenderCiteTop({
                 selection,
                 frame: { top: frame.y, height: frame.height },
                 screen: { top: screen.y, height: screen.height },
               }),
-            );
+              frameWidth: frame.width,
+              release: selection.release,
+            });
           }
           const next = props.nested ? readOverflowMessage(message) : null;
           if (next !== null) setOverflow(next);
@@ -186,10 +212,19 @@ function HtmlRenderFrame(props: {
       />
       {props.onCite && selected ? (
         <Pressable
+          ref={citeRef}
           layout={{
             position: "absolute",
-            top: props.nested ? citeTop : top + 8,
-            right: 12,
+            top: citeTop,
+            right: htmlRenderCiteRight({
+              cite: citeSize,
+              top: citeTop,
+              release: cite.release && {
+                x: pageOrigin.x + cite.release.x,
+                y: pageOrigin.y + cite.release.y,
+              },
+              frameWidth: cite.frameWidth,
+            }),
             padding: 10,
             minHeight: HTML_RENDER_CITE_HEIGHT,
             justifyContent: "center",

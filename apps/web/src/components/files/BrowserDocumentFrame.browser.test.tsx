@@ -135,6 +135,33 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
   });
 
+  // regression: #68616
+  it("opens the selection toolbar clear of the point where a drag let go below the text", async () => {
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body style="margin:0;height:600px"><span style="position:absolute;top:276px;left:0">Revenue grew</span><div data-testid="end" style="position:absolute;top:305px;left:20px;width:10px;height:10px"></div></body></html>`,
+    );
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    await using screen = await render(
+      <div className="relative" style={{ height: 600, width: 500 }}>
+        <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={vi.fn()} />
+      </div>,
+    );
+    const frame = page.frameLocator(screen.getByTitle("Chart"));
+    await userEvent.dragAndDrop(frame.getByText("Revenue grew"), frame.getByTestId("end"), {
+      sourcePosition: { x: 2, y: 9 },
+    });
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    await expect.element(menu).toBeVisible();
+    const box = screen.getByTitle("Chart").element().getBoundingClientRect();
+    // The drag ends at 310px, inside the toolbar's usual place 6px below the text.
+    await vi.waitFor(() =>
+      expect(menu.element().getBoundingClientRect().top - box.top).toBeGreaterThan(310),
+    );
+  });
+
   it("closes the selection toolbar of an inline preview on Escape", async () => {
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><span>Revenue</span><script>
       addEventListener("keydown", ({ key }) => parent.postMessage({ pressed: key }, "*"));

@@ -653,6 +653,10 @@ export function HtmlRenderDocument(props: {
                 bottom: box.top + selection.bottom * zoom,
               },
               anchorLeft: box.left + selection.left * zoom,
+              release: selection.release && {
+                x: box.left + selection.release.x * zoom,
+                y: box.top + selection.release.y * zoom,
+              },
               size,
             });
             menu.style.left = `${(position.x - box.left) / zoom}px`;

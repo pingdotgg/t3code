@@ -684,7 +684,7 @@ export function readHtmlRenderSelection(data: unknown) {
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { text, left, right, top, bottom } = params as Record<string, unknown>;
+  const { text, left, right, top, bottom, releaseX, releaseY } = params as Record<string, unknown>;
   if (
     typeof text !== "string" ||
     text.length > 8001 ||
@@ -704,6 +704,14 @@ export function readHtmlRenderSelection(data: unknown) {
     right: typeof right === "number" && Number.isFinite(right) ? right : undefined,
     top,
     bottom,
+    /** Where a mouse or pen let go, in the page's viewport. Null for touch and older servers. */
+    release:
+      typeof releaseX === "number" &&
+      Number.isFinite(releaseX) &&
+      typeof releaseY === "number" &&
+      Number.isFinite(releaseY)
+        ? { x: releaseX, y: releaseY }
+        : null,
   };
 }
 

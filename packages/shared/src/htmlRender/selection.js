@@ -3,6 +3,9 @@ import { SELECTION_METHOD } from "./protocol.ts";
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
   let shown = false;
+  let selected = false;
+  let release = null;
+  let awaitingRelease = false;
   function report() {
     pending = false;
     const selection = document.getSelection();
@@ -19,6 +22,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
   function send(text, rect, scrolled = false) {
     // The host keeps its menu open on other empty reports while the menu has the focus.
     shown = !!text || (shown && !scrolled);
+    selected = !!text;
     const message = {
       jsonrpc: "2.0",
       method: SELECTION_METHOD,
@@ -29,6 +33,8 @@ if (window.parent !== window || window.ReactNativeWebView) {
         top: rect?.top ?? 0,
         bottom: rect?.bottom ?? 0,
         scrolled,
+        releaseX: release?.x,
+        releaseY: release?.y,
       },
     };
     if (window.parent !== window) window.parent.postMessage(message, "*");
@@ -48,8 +54,23 @@ if (window.parent !== window || window.ReactNativeWebView) {
     },
     true,
   );
-  document.addEventListener("selectionchange", () => {
+  function schedule() {
     if (!pending) requestAnimationFrame(report);
     pending = true;
+  }
+  function onRelease(event) {
+    awaitingRelease = false;
+    if (event.button !== 0) return;
+    release = event.pointerType === "touch" ? null : { x: event.clientX, y: event.clientY };
+    // The host's menu followed the text during the drag and can now be under the cursor.
+    if (release && selected) schedule();
+  }
+  document.addEventListener("selectionchange", () => {
+    // Most pages are never selected in, so the release is listened for only once one is.
+    if (!awaitingRelease) {
+      window.addEventListener("pointerup", onRelease, { capture: true, once: true });
+    }
+    awaitingRelease = true;
+    schedule();
   });
 }

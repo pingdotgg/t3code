@@ -1,6 +1,7 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
   HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCiteRight,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -126,7 +127,13 @@ export function HtmlRenderWebView(props: {
   const [selected, setSelected] = useState("");
   const barOverlap = useBarOverlap();
   const bottomInset = useUnadjustedBottomInset();
-  const [citeTop, setCiteTop] = useState(8);
+  // `release` is in the page's own coordinates, as the page reports it.
+  const [cite, setCite] = useState<{
+    readonly top: number;
+    readonly frameWidth: number;
+    readonly release: { readonly x: number; readonly y: number } | null;
+  }>({ top: 8, frameWidth: 0, release: null });
+  const [citeSize, setCiteSize] = useState<{ width: number; height: number } | null>(null);
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -159,6 +166,9 @@ export function HtmlRenderWebView(props: {
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
   const scrollable = !props.nested || overflow.x || overflow.y;
+  // The full-screen page starts past the gutter and, on iOS, below the header it scrolls under.
+  const pageOrigin = props.nested ? { x: 0, y: 0 } : { x: FULL_SCREEN_GUTTER, y: barOverlap };
+  const citeTop = props.nested ? cite.top : barOverlap + 8;
   return (
     <View
       ref={container}
@@ -228,15 +238,17 @@ export function HtmlRenderWebView(props: {
           }
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
-          if (selection && props.nested) {
-            container.current?.measureInWindow((_x, top, _width, height) =>
-              setCiteTop(
-                htmlRenderCiteTop({
+          if (selection) {
+            container.current?.measureInWindow((_x, top, width, height) =>
+              setCite({
+                top: htmlRenderCiteTop({
                   selection,
                   frame: { top, height },
                   screen: { top: 0, height: Dimensions.get("window").height },
                 }),
-              ),
+                frameWidth: width,
+                release: selection.release,
+              }),
             );
           }
           const next = props.nested ? readOverflowMessage(message) : null;
@@ -247,11 +259,21 @@ export function HtmlRenderWebView(props: {
       {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
-          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          className="absolute justify-center rounded-lg bg-card px-4 py-2"
           style={{
-            top: props.nested ? citeTop : barOverlap + 8,
+            top: citeTop,
+            right: htmlRenderCiteRight({
+              cite: citeSize,
+              top: citeTop,
+              release: cite.release && {
+                x: pageOrigin.x + cite.release.x,
+                y: pageOrigin.y + cite.release.y,
+              },
+              frameWidth: cite.frameWidth,
+            }),
             minHeight: HTML_RENDER_CITE_HEIGHT,
           }}
+          onLayout={(event) => setCiteSize(event.nativeEvent.layout)}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
               Dialog.alert(

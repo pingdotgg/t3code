@@ -17,6 +17,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionRelease,
 } from "~/lib/selectionActions";
 
 import { dismissChatOverlaysIn } from "../chat/dismissChatOverlaysIn";
@@ -117,6 +118,7 @@ interface ActiveFileSelection {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
   readonly value: ResolvedFileSelection;
+  readonly release: SelectionRelease | null;
 }
 
 export function FileSelectionToolbar({
@@ -155,6 +157,7 @@ export function FileSelectionToolbar({
     setActiveSelection(null);
   }
   const selection = isStale ? null : (activeSelection?.value ?? null);
+  const release = activeSelection?.release ?? null;
 
   const readSelection = useEffectEvent(() => resolveSelection());
 
@@ -167,6 +170,7 @@ export function FileSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      release,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -178,9 +182,14 @@ export function FileSelectionToolbar({
   useEffect(() => {
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);
-    const update = () => {
+    const update = (release: SelectionRelease | null) => {
       const next = readSelection();
-      setActiveSelection(next ? { container, resetKey, value: next } : null);
+      setActiveSelection((current) =>
+        next
+          ? // A key pressed after a drag leaves the cursor where the drag let go.
+            { container, resetKey, value: next, release: release ?? current?.release ?? null }
+          : null,
+      );
     };
     const actions = observeSelectionActions({
       element: container,

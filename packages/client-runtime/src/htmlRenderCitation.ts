@@ -51,3 +51,32 @@ export function htmlRenderCiteTop(input: {
   // A short page at the screen's edge has no such spot; inside the page Cite can still be tapped.
   return Math.max(0, Math.min(onScreen - offset, frame.height - HTML_RENDER_CITE_HEIGHT));
 }
+
+const CITE_RIGHT = 12;
+const RELEASE_GAP = 6;
+
+/**
+ * How far Cite sits from the right edge of the view that holds a page. Cite slides left of the
+ * point where a mouse or pen drag let go when it would cover it, so a click there does not cite.
+ */
+export function htmlRenderCiteRight(input: {
+  /** Null until Cite is measured. */
+  readonly cite: { readonly width: number; readonly height: number } | null;
+  /** Cite's top edge and the release point, from the top left corner of the view. */
+  readonly top: number;
+  readonly release: { readonly x: number; readonly y: number } | null;
+  readonly frameWidth: number;
+}) {
+  const { cite, top, release, frameWidth } = input;
+  if (
+    !cite ||
+    !release ||
+    release.x <= frameWidth - CITE_RIGHT - cite.width - RELEASE_GAP ||
+    release.x >= frameWidth - CITE_RIGHT + RELEASE_GAP ||
+    release.y <= top - RELEASE_GAP ||
+    release.y >= top + cite.height + RELEASE_GAP
+  )
+    return CITE_RIGHT;
+  const right = frameWidth - release.x + RELEASE_GAP;
+  return right + cite.width <= frameWidth ? right : CITE_RIGHT;
+}
