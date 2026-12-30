@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -36,6 +38,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -50,6 +53,7 @@ import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
+  newTaskListEnvironmentId,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -197,6 +201,13 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
   const environmentId = route.params?.environmentId ?? null;
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const { environments, state: workspaceState } = useWorkspaceState();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const listEnvironmentId = newTaskListEnvironmentId(
+    AsyncResult.isSuccess(preferences)
+      ? preferences.value.threadListFilters?.environmentId
+      : undefined,
+    environments,
+  );
   const scopedEnvironment =
     environmentId === null
       ? undefined
@@ -281,6 +292,10 @@ function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | 
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
+  // A draft on the machine the list is filtered to stays there, also while it is offline.
+  if (selectedEnvironmentId !== null && selectedEnvironmentId === listEnvironmentId) {
+    connectedEnvironmentIds.add(selectedEnvironmentId);
+  }
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
     reportFailure: false,
   });
