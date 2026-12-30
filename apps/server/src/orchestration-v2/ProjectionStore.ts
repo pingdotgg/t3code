@@ -310,7 +310,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
+  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
@@ -2135,6 +2135,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  settleOnMerge: fields.settleOnMerge,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 

@@ -642,6 +642,13 @@ static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMV
   [codeBlock updateViewportInVisibleArea:area];
 }
 
+/** Copies with the same light haptic as T3Platform's copyText. */
+static void T3CopyText(NSString *text)
+{
+  UIPasteboard.generalPasteboard.string = text;
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+}
+
 static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
 {
   if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
@@ -835,7 +842,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     }
     codeBlock.dynamicProps = _dynamicBlockProps;
     codeBlock.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
     [codeBlock updateViewportInVisibleArea:_visibleArea];
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
@@ -849,7 +856,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
   }
 #if ENRICHED_MARKDOWN_MATH
@@ -1268,7 +1275,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    T3CopyText(url);
   } else {
     [self shareURL:url];
   }
@@ -2014,7 +2021,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       if (!CGRectEqualToRect(segment.frame, frame)) {
         const BOOL widthChanged = segment.frame.size.width != frame.size.width;
         segment.frame = frame;
-        // updateDrawnSegments below runs before a quote's own layout pass, so its texts would be laid
+        // The viewport updates below run before a quote's own layout pass, so its texts would be laid
         // out at their old width first. EnrichedMarkdown.mm does the same.
         if (widthChanged && [segment isKindOfClass:[ENRMContainerNodeView class]]) {
           [(ENRMContainerNodeView *)segment frameChildren];
