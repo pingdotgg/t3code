@@ -11,7 +11,12 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { RevealSettingsTarget } from "../src/components/SettingsView.ts";
 import { AppRoute } from "../src/routes.ts";
-import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, GuestShareId } from "@t3tools/contracts/baseSchemas";
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -1132,6 +1137,39 @@ it.effect(
                 transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
               },
             ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "Sharing & access reads this session's access again after a reconnect, as apps/web's session state",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const createLink = HtmlLocator.role("button", { name: "Create link" });
+      yield* play.expect(HtmlLocator.role("button", { name: "Permissions" })).toExist();
+      yield* play.expect(createLink).toHaveCount(0);
+      host.setGrantedScopes(AuthStandardClientScopes);
+      host.dropSockets();
+      yield* TestClock.adjust("5 seconds");
+      yield* play.expect(createLink).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            primary: {
+              transport: (host) =>
+                host.setGrantedScopes(
+                  AuthStandardClientScopes.filter(
+                    (scope) => scope !== AuthAccessReadScope && scope !== AuthAccessWriteScope,
+                  ),
+                ),
+            },
           }),
           TestGlobalEvents.layer,
         ),
