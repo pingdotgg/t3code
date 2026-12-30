@@ -56,10 +56,12 @@ const QUOTED_PATTERN = new RegExp(
   "gu",
 );
 // An unquoted path from a root may hold spaces, up to its file extension. A dash between two spaces
-// is part of it too, as in `OneDrive - Company`. The limit is Linux's longest path; without one,
-// very long lines are slow.
+// is part of it too, as in `OneDrive - Company`.
+const SPACED_CHAR = String.raw`(?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([]))`;
+// Without an extension, no later start in the same text has one either. The second branch skips that
+// text, so long lines are not scanned again from every slash; it stops before a drive such as `C:`.
 const SPACED_PATTERN = new RegExp(
-  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([])){1,4096}?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
+  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:${SPACED_CHAR}+?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}()|${SPACED_CHAR}+(?!:))`,
   "gu",
 );
 // `(3,7)`, `(3:7)` or `(3)`, or `, line 3`, ` on line 3` and `: line 3`, right after a path.
@@ -91,10 +93,11 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (let match; (match = SPACED_PATTERN.exec(line));) {
-    const { 0: path, index } = match;
-    if (path.includes(" ")) addPath(path, index);
+    const { 0: path, 1: extension, index } = match;
+    if (extension === undefined || !path.includes(" ")) continue;
+    addPath(path, index);
     // The dash may also stand between two paths, as in `/build - done (/My App/a.ts)`.
-    const dash = path.indexOf(" - ");
+    const dash = path.lastIndexOf(" - ");
     if (dash >= 0) SPACED_PATTERN.lastIndex = index + dash + 3;
   }
   for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
