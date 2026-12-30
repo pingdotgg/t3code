@@ -1,3 +1,4 @@
+import { advanceSourceContentsRevision } from "@t3tools/client-runtime/file-preview";
 import { useMemo, useState } from "react";
 
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
@@ -5,7 +6,6 @@ import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts"
 import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
 import type { ReviewRenderableLineRow } from "../review/reviewModel.ts";
 import { ReviewDiffView } from "../review/ReviewDiffView.tsx";
-import { advanceSourceContentsRevision } from "./sourceView.logic.ts";
 
 const SOURCE_FILE_ID = "source-file";
 
