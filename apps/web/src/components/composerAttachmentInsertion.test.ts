@@ -288,7 +288,6 @@ it("omits the trailing space only where it would break a closing Markdown delimi
     [`**${starred}|**`, starred, `**${starred} ${starred}**`],
     ["**see |@src|**", file, `**see ${file}**`],
     ["**use |$rev|**", "$review", "**use $review**"],
-    ["**ask |@gpt|**", "model:codex/gpt", "**ask model:codex/gpt**"],
     // The delimiter closes nothing here, or no longer does once the range is replaced.
     ["|**bold**", ref, `${ref} **bold**`],
     ["|**bold|**", ref, `${ref} **`],

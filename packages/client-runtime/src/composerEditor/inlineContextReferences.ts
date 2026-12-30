@@ -1,4 +1,5 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import { composerCodeBlockRanges } from "@t3tools/shared/composerCodeFence";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -14,11 +15,7 @@ import {
   collectComposerInlineTokens,
   composerFileLinksToPlainText,
 } from "@t3tools/shared/composerInlineTokens";
-import {
-  collectComposerModelMentions,
-  composerModelMentionsToPlainText,
-  isModelMentionConfirmed,
-} from "../composerModelMentions.ts";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 import {
   flanksPunctuation,
   inlineMarkdownClosingDelimiters,
@@ -136,38 +133,24 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
 }
 
 /** Hides formatting characters in chip sources, keeping offsets and the punctuation at both ends. */
-function maskChips(text: string): string {
+function maskChips(line: string): string {
   const chips = [
-    ...collectComposerContextReferences(text),
-    ...collectAssistantCitations(text),
-    ...collectComposerInlineTokens(`${text} `).filter(({ source }) => source.startsWith("[")),
+    ...collectComposerContextReferences(line),
+    ...collectAssistantCitations(line),
+    ...collectComposerInlineTokens(`${line} `).filter(({ source }) => source.startsWith("[")),
   ];
-  let masked = text;
+  let masked = line;
   for (const { start, end } of chips) {
-    const inner = text.slice(start + 1, end - 1).replace(/[^\n]/g, "x");
-    masked = `${masked.slice(0, start)}[${inner})${masked.slice(end)}`;
+    masked = `${masked.slice(0, start)}[${"x".repeat(end - start - 2)})${masked.slice(end)}`;
   }
   return masked;
 }
 
-function closesStyledSpan(prompt: string, at: number): boolean {
-  if (at === 0) return false;
-  const masked = maskChips(prompt);
-  const lineStart = masked.lastIndexOf("\n", at - 1) + 1;
-  const lineEnd = masked.indexOf("\n", at);
-  const line = masked.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
-  return (
-    inlineMarkdownClosingDelimiters(line).has(at - lineStart) &&
-    // A closing backtick ends its own code span, so only the text after it can be inside a block.
-    !isInsideMarkdownCode(masked, prompt[at] === "`" ? at + 1 : at)
-  );
-}
+const closesStyledSpan = (line: string, at: number) =>
+  inlineMarkdownClosingDelimiters(maskChips(line)).has(at);
 
-const endsTextChip = (text: string, at: number) =>
-  collectComposerInlineTokens(text).some(({ end }) => end === at) ||
-  collectComposerModelMentions(text).some(
-    (mention) => mention.end === at && isModelMentionConfirmed(text, mention),
-  );
+const endsTextChip = (line: string, at: number) =>
+  collectComposerInlineTokens(line).some(({ end }) => end === at);
 
 /** `inserted`, for replacing `range` of `prompt`, with a space after it unless that breaks a styled span. */
 export function withTrailingBoundary(
@@ -177,16 +160,28 @@ export function withTrailingBoundary(
 ): string {
   const spaced = `${inserted} `;
   if (!STYLED_DELIMITER.test(prompt[range.end] ?? "")) return spaced;
-  const before = `${prompt.slice(0, range.start)}${inserted}`;
-  const after = prompt.slice(range.end);
-  // Checking the prompt as it was keeps the globs in `*.ts and *.tsx` from pairing around a chip.
+  const lineStartAt = (at: number) => (at === 0 ? 0 : prompt.lastIndexOf("\n", at - 1) + 1);
+  const lineEnd = prompt.indexOf("\n", range.end);
+  const after = prompt.slice(range.end, lineEnd === -1 ? undefined : lineEnd);
+  const original = prompt.slice(lineStartAt(range.end), range.end);
+  const lineStart = lineStartAt(range.start);
+  const edited = `${prompt.slice(lineStart, range.start)}${inserted}`;
+  const before = edited.slice(edited.lastIndexOf("\n") + 1);
+  // Checking the line as it was keeps the globs in `*.ts and *.tsx` from pairing around a chip.
   if (
-    !closesStyledSpan(prompt, range.end) ||
+    !closesStyledSpan(`${original}${after}`, original.length) ||
     !closesStyledSpan(`${before}${after}`, before.length)
   ) {
     return spaced;
   }
-  // Some file, skill and model chips are only read with the space, as before a closing backtick.
+  // Only a draft with a fence needs its earlier lines read, and only once a span would break.
+  if (
+    /```|~~~/.test(prompt) &&
+    composerCodeBlockRanges(prompt).some(({ start, end }) => start <= range.end && range.end <= end)
+  ) {
+    return spaced;
+  }
+  // Some file and skill chips are only read with the space, as before a closing backtick.
   return endsTextChip(`${before} ${after}`, before.length) &&
     !endsTextChip(`${before}${after}`, before.length)
     ? spaced

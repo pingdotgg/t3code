@@ -511,9 +511,7 @@ function replacementFor(item: CommandItem, withBoundary: (chip: string) => strin
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":
-      return withBoundary(
-        formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model),
-      );
+      return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
     case "model-picker":
       return "";
   }

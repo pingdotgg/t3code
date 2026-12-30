@@ -1,6 +1,7 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
+import { mayContainMath } from "./markdownDisplayMath.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
@@ -361,7 +362,7 @@ export function collectComposerInlineTokens(
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
-    matches.length > 0 && options.findMath
+    matches.length > 0 && options.findMath && mayContainMath(text)
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
   const sorted = excludeOverlappingRanges(matches, math).sort(
