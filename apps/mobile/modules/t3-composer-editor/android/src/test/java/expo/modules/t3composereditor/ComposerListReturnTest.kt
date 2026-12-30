@@ -59,5 +59,8 @@ class ComposerListReturnTest {
 
     assertFalse(editor.applyListReturn(""))
     assertFalse(editor.applyListReturn("another draft"))
+
+    draft("- \n|hello")
+    assertFalse(editor.applyListReturn(""))
   }
 }
