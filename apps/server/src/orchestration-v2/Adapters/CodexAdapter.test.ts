@@ -4976,6 +4976,52 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #69024 Codex compacts on the previous model before the first turn on a smaller one
+  it.effect("names the previous model when its limit fails compaction after a model switch", () =>
+    Effect.gen(function* () {
+      const previous = { ...CODEX_TEST_MODEL_SELECTION, model: "model-a" };
+      const selected = { ...CODEX_TEST_MODEL_SELECTION, model: "model-b" };
+      let turns = 0;
+      const { thread } = yield* openCodexHarness({
+        scenario: "model-switch-compaction-limit",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              turns += 1;
+              if (turns === 1) {
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                return;
+              }
+              yield* controller.emitItem({
+                phase: "started",
+                threadId,
+                turnId,
+                item: { type: "contextCompaction", id: "downshift-compaction" },
+              });
+              yield* controller.completeTurn({
+                threadId,
+                turnId,
+                status: "failed",
+                error: {
+                  message: "exceeded retry limit, last status: 429 Too Many Requests",
+                  codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+                },
+              });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "account/rateLimits/read"
+              ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Continue.", { modelSelection: previous });
+      const { terminal } = yield* thread.turn("Continue.", { modelSelection: selected });
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.include(terminal.failure.message, previous.model);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
   it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",
