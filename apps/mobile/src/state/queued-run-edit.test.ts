@@ -19,6 +19,7 @@ import {
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
 import {
+  appendComposerDraftAttachments,
   flushComposerDrafts,
   getComposerDraftSnapshot,
   setComposerDraftText,
@@ -158,12 +159,25 @@ describe("beginQueuedRunEdit", () => {
     ]);
     beginQueuedRunEdit(threadKey, edit([]), runs);
     setComposerDraftText(queuedEditDraftKey(threadKey, runId), "revised");
+    // A recording in two parts can take a draft over the limit of 100.
+    const attachments = Array.from({ length: 101 }, (_, index) => ({
+      id: `part-${index}`,
+      type: "file" as const,
+      name: `recording-${index}.wav`,
+      mimeType: "audio/wav",
+      sizeBytes: 10,
+      fileUri: `file:///documents/part-${index}.wav`,
+    }));
+    appendComposerDraftAttachments(queuedEditDraftKey(threadKey, runId), attachments, {
+      restore: true,
+    });
 
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     await flushComposerDrafts();
 
     expect(getQueuedRunEdit(threadKey)).toBeNull();
     expect(getComposerDraftSnapshot(threadKey).text).toBe("revised");
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(attachments);
     expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe("");
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBe(
       "That message already started. Your edit is back in the composer.",

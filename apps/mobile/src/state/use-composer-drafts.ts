@@ -2123,9 +2123,10 @@ export function mergeComposerDraftContentState(
     attachmentIds.add(attachment.id);
     return true;
   });
+  // Only what is added is capped: a draft already over the limit keeps its files.
   const attachments = [...existing.attachments, ...incomingAttachments].slice(
     0,
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+    Math.max(existing.attachments.length, PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
   );
   const text = mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);

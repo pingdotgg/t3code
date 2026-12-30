@@ -261,12 +261,14 @@ export class VoiceInputSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    const rawAudio = Boolean(target.recordingHandler);
+    const recordingHandler =
+      target.recordingHandler ?? this.controller.retryHandler(target.ownerKey);
+    const rawAudio = Boolean(recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();
     this.pendingSend = null;
     this.transcript = null;
-    this.target = target;
+    this.target = { ...target, recordingHandler };
     const draft = target.readDraft();
     this.startRevision = target.readResetGeneration?.() ?? draft?.text ?? null;
     this.publish({

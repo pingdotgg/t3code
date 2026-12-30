@@ -215,11 +215,13 @@ class GlobalVoiceSession {
   }
 
   start(target: VoiceInputTarget): Promise<void> {
-    const rawAudio = target.recordingHandler !== null;
+    const recordingHandler =
+      target.recordingHandler ?? this.controller?.retryHandler(target.ownerKey) ?? null;
+    const rawAudio = recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
-    this.target = target;
+    this.target = { ...target, recordingHandler };
     this.setPendingSend(null);
     this.publish({ ...this.snapshot, rawAudio });
     return controller.start();
