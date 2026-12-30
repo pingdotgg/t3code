@@ -323,10 +323,14 @@ export const make = Effect.gen(function* () {
     if (response.status === 429 || response.status >= 500) {
       return yield* refusal(operation, response);
     }
-    const tenant = yield* HttpClientResponse.filterStatusOk(response).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(TenantInfo)),
-      Effect.option,
+    if (response.status < 200 || response.status >= 300) return Option.none<string>();
+    // A body that fails mid-read is a failed lookup, not a site that names no tenant.
+    const text = yield* response.text.pipe(
+      Effect.mapError((cause) =>
+        fail(operation, "failed", "Jira could not be reached.", { cause }),
+      ),
     );
+    const tenant = Schema.decodeUnknownOption(Schema.fromJsonString(TenantInfo))(text);
     return tenant.pipe(
       Option.map(({ cloudId }) => cloudId.trim()),
       Option.filter((cloudId) => /^[a-z0-9-]+$/i.test(cloudId)),
