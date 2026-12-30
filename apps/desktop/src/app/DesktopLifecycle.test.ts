@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -333,5 +334,89 @@ describe("DesktopLifecycle", () => {
         }),
       ).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect.each(["darwin", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
+    "reinstalls SIGINT and SIGTERM listeners after Electron is ready on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const shutdownRequested = yield* Deferred.make<void>();
+        const allowShutdown = yield* Deferred.make<void>();
+        const quitRequested = yield* Deferred.make<void>();
+        const events: string[] = [];
+
+        const quit = Effect.sync(() => {
+          events.push("quit");
+        }).pipe(Effect.andThen(Deferred.succeed(quitRequested, undefined)), Effect.asVoid);
+        const flushMainWindowBounds = Effect.sync(() => {
+          events.push("flush");
+        });
+        const layerDesktopShutdown = Layer.succeed(DesktopShutdown.DesktopShutdown, {
+          request: Effect.sync(() => {
+            events.push("request");
+          }).pipe(Effect.andThen(Deferred.succeed(shutdownRequested, undefined)), Effect.asVoid),
+          awaitRequest: Deferred.await(shutdownRequested),
+          markComplete: Deferred.succeed(allowShutdown, undefined).pipe(Effect.asVoid),
+          awaitComplete: Deferred.await(allowShutdown),
+          isComplete: Deferred.isDone(allowShutdown),
+        });
+        const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform,
+          isDevelopment: false,
+          appImagePath: Option.none(),
+        } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(layerElectronApp(appListeners, quit)),
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
+          Layer.provideMerge(layerEnvironment),
+          Layer.provideMerge(layerDesktopShutdown),
+          Layer.provideMerge(DesktopState.layer),
+        );
+
+        const initialSigintCount = process.listenerCount("SIGINT");
+        const initialSigtermCount = process.listenerCount("SIGTERM");
+        const removeAllSpy = vi.spyOn(process, "removeAllListeners");
+        try {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+              yield* lifecycle.register(Effect.succeed(false));
+
+              const sigintBefore = process.rawListeners("SIGINT");
+              const sigtermBefore = process.rawListeners("SIGTERM");
+              assert.equal(sigintBefore.length, initialSigintCount + 1);
+              assert.equal(sigtermBefore.length, initialSigtermCount + 1);
+
+              appListeners.get("ready")?.();
+
+              assert.deepEqual(
+                removeAllSpy.mock.calls.map(([event]) => event),
+                ["SIGINT", "SIGTERM"],
+              );
+              assert.deepEqual(process.rawListeners("SIGINT"), sigintBefore);
+              assert.deepEqual(process.rawListeners("SIGTERM"), sigtermBefore);
+
+              const sigtermListener = process.listeners("SIGTERM").at(-1);
+              assert.isDefined(sigtermListener);
+              sigtermListener("SIGTERM");
+
+              yield* Deferred.await(shutdownRequested);
+              assert.deepEqual(events, ["flush", "request"]);
+              yield* Deferred.succeed(allowShutdown, undefined);
+              yield* Deferred.await(quitRequested);
+              assert.deepEqual(events, ["flush", "request", "quit"]);
+            }),
+          ).pipe(Effect.provide(layer));
+        } finally {
+          removeAllSpy.mockRestore();
+        }
+
+        assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
+        assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
+      }),
   );
 });

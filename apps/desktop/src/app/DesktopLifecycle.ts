@@ -229,6 +229,15 @@ function quitFromSignal(
   );
 }
 
+function reinstallProcessSignalListeners(signal: "SIGINT" | "SIGTERM"): void {
+  const listeners = process.rawListeners(signal);
+  if (listeners.length === 0) return;
+  process.removeAllListeners(signal);
+  for (const listener of listeners) {
+    process.on(signal, listener as (...args: Array<unknown>) => void);
+  }
+}
+
 const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
   relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -364,6 +373,11 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       });
       yield* addScopedListener(process, "SIGTERM", () => {
         quitFromSignal("SIGTERM", runEffect, quit);
+      });
+      // Electron replaces libuv's POSIX signal handlers during startup; re-adding from 0 reclaims them.
+      yield* electronApp.on("ready", () => {
+        reinstallProcessSignalListeners("SIGINT");
+        reinstallProcessSignalListeners("SIGTERM");
       });
     }
 
