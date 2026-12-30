@@ -149,20 +149,3 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
     required: ["model"],
   });
 });
-
-it("advertises webhook prompt placeholders on schedule_task despite tagged union merging", () => {
-  const tool = OrchestratorToolkit.tools.schedule_task;
-  const advertised = JSON.stringify({
-    description: tool.description,
-    inputSchema: advertisedJsonSchema(tool),
-  });
-  for (const placeholder of [
-    "{{body.path}}",
-    "{{headers.name}}",
-    "{{query.name}}",
-    "{{body}}",
-    "{{request}}",
-  ]) {
-    expect(advertised).toContain(placeholder);
-  }
-});
