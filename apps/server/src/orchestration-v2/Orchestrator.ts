@@ -300,7 +300,6 @@ import {
   attemptModes,
   isRuntimePolicyAboveCeilingError,
   RuntimePolicyV2,
-  stricterRuntimeMode,
 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -10343,10 +10342,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (sent) =>
               sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
           )?.activeAttemptId;
+    // A manual Resume is left out: the user picks its mode by pressing it.
     const continuedRunIdForModes =
-      command.restartContinuationOfRunId ??
-      command.usageLimitContinuationOfRunId ??
-      command.manualContinuationOfRunId;
+      command.restartContinuationOfRunId ?? command.usageLimitContinuationOfRunId;
     // The projection keeps a cancelled promoted run but can leave out its attempt.
     const continuedAttempt =
       promotedAttemptId == null
@@ -10367,11 +10365,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : {
             requestedModes: {
-              // Resume sends the composer's pick but no new message, so it cannot raise the old one.
-              runtimeMode: stricterRuntimeMode(
-                command.runtimeMode ?? projection.thread.runtimeMode,
-                continuedModes?.runtimeMode,
-              ),
+              runtimeMode:
+                command.runtimeMode ?? continuedModes?.runtimeMode ?? projection.thread.runtimeMode,
               interactionMode: (continuedModes ?? projection.thread).interactionMode,
             },
           };

@@ -85,6 +85,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  type ComposerSettings,
   setComposerModelSelection,
   selectThreadModel,
   threadEnvironment,
@@ -186,7 +187,7 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
 }
 
 /** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
-export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
+export async function resumeThreadRun(ref: ThreadRef, picks: ComposerSettings) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return null;
   const { projection } = thread;
@@ -205,9 +206,9 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode: picks.runtimeMode ?? projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
-    modelSelection,
+    modelSelection: picks.modelSelection ?? null,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),

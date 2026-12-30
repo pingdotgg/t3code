@@ -13,7 +13,7 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 A message never runs with broader permissions than the mode it was sent in. If you queue a message in **Supervised** and then switch the thread to **Full access**, that message still runs in **Supervised**. Switching to a stricter mode also applies to messages already waiting. To run a waiting message with broader permissions, remove it and send it again.
 
-Resuming a stopped turn keeps the turn's mode too. Send a new message to continue with broader permissions.
+Pressing **Resume** on a stopped turn runs it in the thread's current mode, even if that is broader than before. When T3 Code continues a turn by itself, such as after a restart or a usage limit, the turn keeps its original mode or a stricter one.
 
 Older versions of T3 Code don't send a mode with each message, so those messages use the thread's mode when they arrive. Keep all your devices up to date.
 

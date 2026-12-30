@@ -384,6 +384,24 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("[#31290] Resume runs a stopped turn in the thread's current permission mode", () => {
+    const story = Story.make({ name: "queue-manual-resume-mode" });
+    const t1 = Thread.ref("manual-resume-mode");
+    const resumesIn = (runtimeMode: "full-access" | "approval-required") => [
+      Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
+      Story.when(Thread.setRuntimeMode(t1, runtimeMode)),
+      Story.when(Thread.continue(t1, { runtimeMode })),
+      Story.turnStarts(t1, undefined, { runtimeMode }),
+    ];
+    return story(
+      Story.when(Thread.create(t1, { runtimeMode: "approval-required" })),
+      Story.when(Thread.send(t1, "active")),
+      Story.turnStarts(t1, "active", { runtimeMode: "approval-required" }),
+      ...resumesIn("full-access").flat(),
+      ...resumesIn("approval-required").flat(),
+    );
+  });
+
   describe("[#31290] a message never runs above the permission mode it was sent with", () => {
     const supervised = { runtimeMode: "approval-required" } as const;
     const story = Story.make({ name: "queue-mode-routes", continueThreadsAfterServerUpdate: true });
@@ -559,19 +577,6 @@ describe("Spec: Queue and Holds", () => {
         );
       },
     );
-
-    it.effect("when its stopped turn is resumed after the thread is raised", () => {
-      const t1 = Thread.ref("mode-manual-resume");
-      return story(
-        Story.when(Thread.create(t1, supervised)),
-        Story.when(Thread.send(t1, "active")),
-        Story.turnStarts(t1, "active", supervised),
-        Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
-        Story.when(Thread.setRuntimeMode(t1, "full-access")),
-        Story.when(Thread.continue(t1, { runtimeMode: "full-access" })),
-        Story.turnStarts(t1, undefined, supervised),
-      );
-    });
 
     it.effect("when a restart continues its turn after the thread is raised", () => {
       const t1 = Thread.ref("mode-restart");

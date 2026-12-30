@@ -91,9 +91,6 @@ export function providerRuntimeMode(
     : "approval-required";
 }
 
-export const stricterRuntimeMode = (mode: RuntimeMode, limit: RuntimeMode | undefined) =>
-  limit !== undefined && isRuntimeModeAbove(mode, limit) ? limit : mode;
-
 /**
  * The modes a message may run in: those it was sent in, else the thread's. Lowering the thread also
  * lowers the messages that wait; raising it does not raise them. Use this wherever a turn starts or
@@ -105,7 +102,9 @@ export const attemptModes = (
 ) => {
   const { runtimeMode, interactionMode } = attempt?.requestedModes ?? thread;
   return {
-    runtimeMode: stricterRuntimeMode(runtimeMode, thread.runtimeMode),
+    runtimeMode: isRuntimeModeAbove(runtimeMode, thread.runtimeMode)
+      ? thread.runtimeMode
+      : runtimeMode,
     interactionMode,
   };
 };
