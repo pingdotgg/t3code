@@ -760,6 +760,10 @@ it.effect("pauses a discovered repository whose captures keep timing out", () =>
       cleanHead = null;
       yield* end(7);
       assert.strictEqual(yield* read, 1);
+      // Having been clean, it starts over at the shortest pause.
+      yield* TestClock.adjust("5 minutes");
+      yield* end(7);
+      assert.strictEqual(yield* read, 1);
       // Cleaned up between turns, it is read again at the end of the next one.
       cleanHead = "committed";
       yield* start(7);

@@ -449,26 +449,28 @@ export const layer: Layer.Layer<
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
-    const lastCaptures = new Map<
-      string,
-      { readonly count: number; readonly timedOut: boolean; readonly pauses: number }
-    >();
-    const pausedUntil = new Map<string, number>();
-    const noteCapture = Effect.fnUntraced(function* (cwd: string, timedOut: boolean) {
-      const last = lastCaptures.get(cwd);
-      const pauses = timedOut && last?.timedOut ? last.pauses + 1 : 0;
-      lastCaptures.set(cwd, { count: (last?.count ?? 0) + 1, timedOut, pauses });
-      if (pauses === 0) {
-        pausedUntil.delete(cwd);
-        return;
-      }
-      const pause = Math.min(REPOSITORY_PAUSE_MS * 2 ** (pauses - 1), REPOSITORY_MAX_PAUSE_MS);
-      pausedUntil.set(cwd, (yield* Clock.currentTimeMillis) + pause);
-    });
+    const lastCaptures = new Map<string, { readonly count: number; readonly timedOut: boolean }>();
     // A discovered repository that keeps timing out is read in full each time and never saved, on
     // turns that may not touch it. The thread's own folder is not paused.
+    const repositoryPauses = new Map<string, { readonly until: number; readonly ms: number }>();
+    const noteCapture = Effect.fnUntraced(function* (cwd: string, timedOut: boolean) {
+      const last = lastCaptures.get(cwd);
+      lastCaptures.set(cwd, { count: (last?.count ?? 0) + 1, timedOut });
+      if (!timedOut || !last?.timedOut) {
+        repositoryPauses.delete(cwd);
+        return;
+      }
+      const previous = repositoryPauses.get(cwd);
+      const ms =
+        previous === undefined
+          ? REPOSITORY_PAUSE_MS
+          : Math.min(previous.ms * 2, REPOSITORY_MAX_PAUSE_MS);
+      repositoryPauses.set(cwd, { until: (yield* Clock.currentTimeMillis) + ms, ms });
+    });
     const isRepositoryPaused = (cwd: string) =>
-      Clock.currentTimeMillis.pipe(Effect.map((now) => now < (pausedUntil.get(cwd) ?? 0)));
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => now < (repositoryPauses.get(cwd)?.until ?? 0)),
+      );
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
       cwd: string,
@@ -509,7 +511,7 @@ export const layer: Layer.Layer<
           Effect.timeout("6 minutes"),
           Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
           Effect.tap(() => Cache.invalidate(captureTimeouts, cwd)),
-          Effect.tap(() => Effect.sync(() => pausedUntil.delete(cwd))),
+          Effect.tap(() => Effect.sync(() => repositoryPauses.delete(cwd))),
           Effect.catch((error) =>
             Effect.logWarning("Checkpoint object preparation failed", { errorTag: error._tag }),
           ),
@@ -745,7 +747,7 @@ export const layer: Layer.Layer<
           // Usually the state its last run ended with, so most turns start without asking Git.
           if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
-          if (cleanHead !== null) pausedUntil.delete(cwd);
+          if (cleanHead !== null) repositoryPauses.delete(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: id,
@@ -1457,7 +1459,7 @@ export const layer: Layer.Layer<
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
           // Committing or ignoring the files that were too much to read ends the pause.
-          if (cleanHead !== null) pausedUntil.delete(cwd);
+          if (cleanHead !== null) repositoryPauses.delete(cwd);
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
