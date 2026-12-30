@@ -779,12 +779,15 @@ function toolGroupActionCount(
   return files.size + entriesWithoutFiles;
 }
 
-/** A command that exits with an error still ran, so only a declined one counts as not happening. */
+/** A command that exits with an error still ran; only declined or unexecuted stops did not happen. */
 function toolGroupStepDidNotHappen(
   action: "edit" | "command",
   entry: WorkLogPresentationEntry,
 ): boolean {
   if (entry.toolLifecycleStatus === "declined") return true;
+  if (entry.toolLifecycleStatus === "stopped") {
+    return entry.structuredPayload?.toolNonExecutionKind !== undefined;
+  }
   if (entry.toolLifecycleStatus !== "failed") return false;
   // Claude reports a declined call as failed and marks it as never executed.
   return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;

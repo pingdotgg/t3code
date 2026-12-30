@@ -8842,4 +8842,57 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "marks a file change stopped before approval as not executed, but not one approved first",
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const file = [{ path: "/w/a.ts", kind: { type: "update" as const }, diff: "+x" }];
+        let turnIndex = 0;
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "file-change-stopped-before-approval",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const itemId = `patch-${++turnIndex}`;
+                yield* emitFileChange(controller, "started", threadId, turnId, itemId, file);
+                yield* controller
+                  .sendServerRequest("item/fileChange/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId,
+                    startedAtMs: 2,
+                  })
+                  .pipe(Effect.forkIn(scope));
+              }),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const first = yield* thread.startTurn("Edit a.ts");
+        yield* first.awaitRequest();
+        yield* first.interrupt();
+        assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+
+        const second = yield* thread.startTurn("Edit a.ts again");
+        const req = yield* second.awaitRequest();
+        yield* second.respond({ requestId: req.id, decision: "accept" });
+        yield* second.interrupt();
+        assert.equal((yield* second.awaitTerminal()).status, "interrupted");
+
+        const stopped = harness
+          .events()
+          .flatMap((e) =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.type === "file_change" &&
+            e.turnItem.status === "interrupted"
+              ? [e.turnItem]
+              : [],
+          );
+        assert.equal(stopped.length, 2);
+        assert.equal(stopped[0]?.toolNonExecutionKind, "interrupted");
+        assert.isUndefined(stopped[1]?.toolNonExecutionKind);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
