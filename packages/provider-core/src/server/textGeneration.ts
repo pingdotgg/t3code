@@ -48,7 +48,8 @@ export interface PrContentGenerationResult {
 }
 
 export interface BranchNameGenerationInput {
-  readonly threadModelSelection?: ModelSelection;
+  /** The first run's model, read only when the naming model reports a usage limit. */
+  readonly threadModelSelection?: Effect.Effect<ModelSelection | undefined>;
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
@@ -64,7 +65,8 @@ export interface BranchNameGenerationResult {
 }
 
 export interface ThreadTitleGenerationInput {
-  readonly threadModelSelection?: ModelSelection;
+  /** The first run's model, read only when the naming model reports a usage limit. */
+  readonly threadModelSelection?: Effect.Effect<ModelSelection | undefined>;
   linkedContext?: string | undefined;
   cwd: string;
   message: string;

@@ -154,22 +154,26 @@ export const make = Effect.gen(function* () {
       !exhaustedUsageWindow(provider, at, model);
 
     const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
-      const target = naming?.threadModelSelection;
       const text = replaceComposerContextReferences(naming?.message ?? "", () => " ")
         .trim()
         .replace(/^Ultrathink:\s*/i, "");
+      if (
+        !naming?.threadModelSelection ||
+        !text ||
+        isAttachmentOnlyBootstrapPrompt(text) ||
+        naming.instructions?.trim()
+      )
+        return yield* failure;
+      const target = yield* naming.threadModelSelection;
       // An explicit provider option can route a shared ACP model to another account.
       if (
         !target ||
         target.instanceId === selection.instanceId ||
-        !text ||
-        isAttachmentOnlyBootstrapPrompt(text) ||
-        naming?.instructions?.trim() ||
         target.options?.some((option) => option.id === "provider")
       )
         return yield* failure;
       const remaining =
-        Duration.toMillis(Duration.fromInputUnsafe(naming?.responseTimeout ?? "45 seconds")) -
+        Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout ?? "45 seconds")) -
         (DateTime.toEpochMillis(yield* DateTime.now) - now);
       if (remaining <= 0) return yield* failure;
       // The model slug can select an upstream account within the thread's provider.

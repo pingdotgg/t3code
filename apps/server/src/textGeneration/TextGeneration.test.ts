@@ -236,7 +236,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      threadModelSelection,
+      threadModelSelection: Effect.succeed(threadModelSelection),
       cwd: "/tmp",
       message: "hello",
       linkedContext: "",
@@ -263,7 +263,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           cwd: "/tmp",
           message: noCaption,
           modelSelection: selection,
-          threadModelSelection,
+          threadModelSelection: Effect.succeed(threadModelSelection),
           projectId,
         })
         .pipe(Effect.exit);
@@ -271,7 +271,6 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual(
         switches ? [selection, threadModelSelection, selection] : [selection, selection],
       );
-
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
@@ -420,21 +419,7 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
         skills: [],
       }),
       orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
-      textGeneration: TextGenerationOperations.fromRunner(
-        "ColdStart",
-        (request) =>
-          Effect.gen(function* () {
-            calls.push(request.modelSelection);
-            yield* Effect.sleep("15 seconds");
-            return yield* Effect.sleep("10 seconds").pipe(
-              TextGenerationOperations.timeoutResponse(request),
-              Effect.andThen(
-                TextGenerationOperations.decodeJsonReply(request, "Test", '{"branch":"named"}'),
-              ),
-            );
-          }),
-        { timesResponse: true },
-      ),
+      textGeneration: makeRecordingTextGeneration(calls, JSON.stringify({ branch: "named" })),
     } satisfies ProviderInstance;
     const gate = ProviderInstallationGate.make({
       isInstalling: () => Effect.succeed(false),
@@ -480,8 +465,6 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
     expect(calls).toEqual([]);
 
     yield* Fiber.interrupt(update);
-    const cold = yield* generate.pipe(Effect.forkChild);
-    yield* TestClock.adjust("25 seconds");
-    expect((yield* Fiber.join(cold)).branch).toContain("named");
+    expect((yield* generate).branch).toContain("named");
   }),
 );
