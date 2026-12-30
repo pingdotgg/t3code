@@ -215,8 +215,11 @@ function markdownNodeText(node: Nodes): string {
 function modelMentionsAsModels(node: Nodes, knowsModel: KnowsModel, chipped = false): void {
   if (node.type === "text") {
     if (!chipped) return;
-    node.value = composerModelMentionsToPlainText(node.value, (_source, { instanceId, model }) =>
-      knowsModel(instanceId, model) ? model : undefined,
+    // The message scans the text on each side of a quote or context chip by itself.
+    node.value = node.value.replace(/[^\uE000-\uF8FF]+/g, (run) =>
+      composerModelMentionsToPlainText(run, (_source, { instanceId, model }) =>
+        knowsModel(instanceId, model) ? model : undefined,
+      ),
     );
   } else if (node.type === "root") {
     for (const child of node.children) modelMentionsAsModels(child, knowsModel);
@@ -242,15 +245,16 @@ export function markdownPlainText(markdown: string, options?: MarkdownPlainTextO
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
-  const compact = markdownPlainText(
-    markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
-    options,
-  );
+  let text = markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500);
+  // The start of a cut mention can name another known model, so the preview ends before it.
+  if (/^[^\s,"']/.test(markdown.slice(text.length, text.length + 1)))
+    text = text.replace(/model:[^\s,"']*$/, "");
+  const compact = markdownPlainText(text, options);
   return compact.length > 0 ? compact : null;
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string, knowsModel: KnowsModel | undefined) {
+function userMessagePreview(text: string, options: MarkdownPlainTextOptions) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {
@@ -262,9 +266,9 @@ function userMessagePreview(text: string, knowsModel: KnowsModel | undefined) {
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
   const preview = markdownMinimapPreview(markdown, {
+    ...options,
     escapeHtml: true,
     singleTilde: false,
-    ...(knowsModel ? { knowsModel } : {}),
   });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
@@ -275,11 +279,11 @@ export function resolveTimelineMinimapPreview(
   item: TimelineMinimapItem | null,
   knowsModel?: KnowsModel,
 ): TimelineMinimapItem | null {
-  return item === null
-    ? null
-    : {
-        ...item,
-        userText: item.userText === null ? null : userMessagePreview(item.userText, knowsModel),
-        assistantText: markdownMinimapPreview(item.assistantText),
-      };
+  if (item === null) return null;
+  const options = knowsModel ? { knowsModel } : {};
+  return {
+    ...item,
+    userText: item.userText === null ? null : userMessagePreview(item.userText, options),
+    assistantText: markdownMinimapPreview(item.assistantText, options),
+  };
 }

@@ -56,14 +56,16 @@ describe("resolveTimelineMinimapPreview", () => {
       {
         id: "turn-1",
         rowIndex: 0,
-        userText: `# Plan for model:codex/o1\n\nAsk model:my_codex/gpt_5_4_mini and model:claude/claude-opus-5-5, not \`model:codex/gpt-5.4\` or model:missing/custom-model, about ${file}\n\n- then model:codex/gpt-5.5\n\n| Model |\n| --- |\n| model:codex/o4 |\n\n\`\`\`\nmodel:codex/o3\n\`\`\``,
-        assistantText: null,
+        userText: `# Plan for model:codex/o1\n\nAsk model:my_codex/gpt_5_4_mini and model:claude/claude-opus-5-5, not \`model:codex/gpt-5.4\` or model:missing/custom-model, about ${file}model:codex/o1\n\n- then model:codex/gpt-5.5\n\n| Model |\n| --- |\n| model:codex/o4 |\n\n\`\`\`\nmodel:codex/o3\n\`\`\``,
+        // The preview's length limit falls right after `o1`, inside another model's slug.
+        assistantText: `Ran model:codex/o4. ${"a".repeat(1_465)} model:codex/o1-extra`,
       },
       (instanceId, model) => known.has(`${instanceId}/${model}`),
     );
     expect(preview?.userText).toBe(
-      "Plan for model:codex/o1 Ask gpt_5_4_mini and claude-opus-5-5, not model:codex/gpt-5.4 or model:missing/custom-model, about model:codex/notes.md then gpt-5.5 Model o4 model:codex/o3",
+      "Plan for model:codex/o1 Ask gpt_5_4_mini and claude-opus-5-5, not model:codex/gpt-5.4 or model:missing/custom-model, about model:codex/notes.mdo1 then gpt-5.5 Model o4 model:codex/o3",
     );
+    expect(preview?.assistantText).toBe(`Ran o4. ${"a".repeat(1_465)}`);
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
