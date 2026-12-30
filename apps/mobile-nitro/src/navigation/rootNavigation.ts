@@ -33,6 +33,7 @@ import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
+import { supportsDetailScreens } from "./navigationTabs.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
@@ -268,6 +269,12 @@ export function openTabDetail(tab: keyof TabRoutes, name: string, params?: objec
     if (route.name !== name) return false;
     return JSON.stringify(route.params ?? {}) === JSON.stringify(params ?? {});
   });
+}
+
+/** Pushes a detail screen onto the active tab when it mounts detail screens, else Chats. */
+export function openActiveTabDetail(name: string, params?: object): void {
+  const tab = activeTabEntry()?.name;
+  openTabDetail(supportsDetailScreens(tab) ? tab : "Chats", name, params);
 }
 
 /**
