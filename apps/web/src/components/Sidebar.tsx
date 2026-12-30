@@ -54,6 +54,7 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
+import { availableSelectedKeys } from "@t3tools/client-runtime/state/thread-selection";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
@@ -519,10 +520,8 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
 
 /** A selected thread can lose its row, as in a collapsed group. Bulk actions must leave it alone. */
 function selectedListedThreadKeys(listedThreadKeys: readonly string[]): string[] {
-  const listed = new Set(listedThreadKeys);
-  return [...useThreadSelectionStore.getState().selectedThreadKeys].filter((key) =>
-    listed.has(key),
-  );
+  const { selectedThreadKeys } = useThreadSelectionStore.getState();
+  return [...availableSelectedKeys(selectedThreadKeys, new Set(listedThreadKeys))];
 }
 
 const NO_DRAGGED_ORDER: readonly string[] = [];
