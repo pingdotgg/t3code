@@ -1657,6 +1657,49 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #68776 a child announced while the parent is idle stayed hidden until the next prompt
+  it.effect("shows a v2 child announced after a failed turn without failing its continuation", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/qoder-acp" },
+        runtime: {
+          onPrompt: emitPrompt(
+            ...claudeAccept(1),
+            u.child("build", "running", { title: "Build" }),
+            ["build", u.msg("build-work", ROOT, "build")],
+            u.idle("error", {
+              error: { message: "Earlier turn failed" },
+              background: [{ type: "session", sessionId: "build" }],
+            }),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "failed");
+      yield* emit(
+        reg.controller(),
+        u.child("late", "running", { title: "Late" }),
+        ["late", u.msg("late-work", ROOT, "late")],
+        ["late", u.read("read-late")],
+      );
+      yield* Queue.take(reg.offered);
+      const { terminal } = yield* reg.thread.turn("test prompt", reg.continuation);
+      assert.equal(terminal.status, "completed");
+      const late = reg.harness.subagents().find((s) => s.title === "Late");
+      assert.equal(late?.status, "running");
+      const awaitLateTool = (status: "running" | "completed") =>
+        reg.harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem }) =>
+            turnItem.type === "dynamic_tool" &&
+            turnItem.threadId === late?.childThreadId &&
+            turnItem.status === status,
+        );
+      yield* awaitLateTool("running");
+      yield* emit(reg.controller(), ["late", u.tool("read-late", { status: "completed" })]);
+      yield* awaitLateTool("completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #52414 claude-agent-acp 0.116 publishes each session_message on both sessions
   it.effect("completes a v2 subagent whose reply is also published on the parent session", () =>
     Effect.gen(function* () {
@@ -2427,6 +2470,77 @@ describe("AcpRegistryAdapter", () => {
       assert.equal(qTerminal.status, "interrupted");
       assert.isNull(qTerminal.failure);
       assert.isFalse(yield* queued.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #66169 a follow-up to an agent that stayed busy kept the turn running until Stop
+  it.effect("ends a turn whose agent keeps rejecting its prompt as busy", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({
+                        code: -32603,
+                        message:
+                          "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
+                      }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      const ended = yield* t2.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 hour");
+      assert.isDefined(
+        ended.pollUnsafe(),
+        `still running after ${promptCalls - 1} busy rejections`,
+      );
+      assert.equal((yield* Fiber.join(ended)).status, "failed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("delivers a follow-up to an agent that stays busy but keeps reporting output", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      let busy = true;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1 || !busy
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({ code: -32603, message: "Agent is already processing." }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      yield* TestClock.adjust("10 minutes");
+      yield* emit(reg.controller(), u.chunk("Still working."));
+      yield* TestClock.adjust("10 minutes");
+      busy = false;
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* t2.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 

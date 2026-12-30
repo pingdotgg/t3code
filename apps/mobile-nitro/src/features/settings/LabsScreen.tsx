@@ -1,6 +1,11 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import {
+  hiddenSettingInUse,
+  hiddenSettingsTitle,
+  hiddenSettingsVisible,
+} from "@t3tools/client-runtime/hidden-settings";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -23,7 +28,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -32,7 +37,6 @@ interface LabsEnvironment {
 }
 
 type MachineBetaSetting =
-  | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled";
@@ -64,14 +68,9 @@ export function LabsScreen() {
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
-  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
-  );
-  const fastCheckout = environments.filter(
-    (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
   const oldToolCalls = environments.filter(
     (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
@@ -79,26 +78,8 @@ export function LabsScreen() {
   return (
     <SettingsPage>
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
-      <GroupedSection
-        key="sidebar"
-        title={m(msg("Sidebar"))}
-        footer={m(
-          msg(
-            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-          ),
-        )}
-      >
-        <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
-          value={boringSidebarEnabled}
-          onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
-        />
-        <ToggleRow
-          title={m(msg("Group color background"))}
-          value={groupTint}
-          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-        />
-      </GroupedSection>
+      {/* First, so opening Labs with the search phrase shows it without scrolling. */}
+      <HiddenSettingsSection key="hidden" />
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
@@ -118,25 +99,6 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="threadGroupsEnabled"
-            />
-          ))}
-        </GroupedSection>
-      )}
-      {fastCheckout.length === 0 ? null : (
-        <GroupedSection
-          key="checkout"
-          title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
-          footer={m(
-            msg(
-              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
-            ),
-          )}
-        >
-          {fastCheckout.map((entry) => (
-            <MachineBetaRow
-              key={entry.environmentId}
-              environment={entry}
-              setting="fastWorktreeCheckout"
             />
           ))}
         </GroupedSection>
@@ -179,6 +141,35 @@ export function LabsScreen() {
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
+  );
+}
+
+function HiddenSettingsSection() {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  if (!hiddenSettingsVisible(preferences)) return null;
+  return (
+    <GroupedSection
+      title={m(hiddenSettingsTitle)}
+      footer={m(
+        msg(
+          "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+        ),
+      )}
+    >
+      <ToggleRow
+        title={m(msg("Fold background updates"))}
+        value={preferences.foldBackgroundUpdates}
+        onChange={(foldBackgroundUpdates) => void savePreferences({ foldBackgroundUpdates })}
+      />
+      {hiddenSettingInUse(preferences) ? null : (
+        <ActionRow
+          icon="eye.slash"
+          title={m(msg("Hide again"))}
+          onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
+        />
+      )}
+    </GroupedSection>
   );
 }
 

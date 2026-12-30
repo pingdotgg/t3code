@@ -80,6 +80,7 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(turn.contextDeferred === true ? { contextDeferred: true } : {}),
     ...(usedTokens === undefined
       ? {}
       : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
@@ -188,6 +189,19 @@ export const ProviderEvents = {
       }),
     ),
 
+  turnCompletedSnapshot: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "turn completed snapshot",
+      Effect.fn("Story.Provider.turnCompletedSnapshot")(function* (turn) {
+        const now = yield* DateTime.now;
+        return {
+          events: [providerTurn(turn, "completed", now)],
+          ingested: providerTurnIs(turn, "completed"),
+        };
+      }),
+    ),
+
   /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
   usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
     builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
@@ -272,23 +286,33 @@ export const ProviderEvents = {
       readonly childTurnsContinue?: true;
     } = {},
   ) =>
-    builder(threadId, "turn completed", (turn) =>
-      Effect.succeed({
-        events: [
-          {
-            type: "turn.terminal",
-            driver: turn.driver,
-            providerThreadId: turn.providerThreadId,
-            providerTurnId: turn.providerTurnId,
-            runOrdinal: turn.runOrdinal,
-            status: "completed",
-            failure: null,
-            threadDisposition: "reusable",
-            ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
-            ...retained(options.retainRequests),
-          },
-        ],
-        ingested: runIs(turn, "completed"),
+    builder(
+      threadId,
+      "turn completed",
+      Effect.fn("Story.Provider.turnCompleted")(function* (turn, ctx) {
+        const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
+        return {
+          events: [
+            {
+              type: "turn.terminal",
+              driver: turn.driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+              ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
+              ...retained(options.retainRequests),
+            },
+          ],
+          // A run a Stop already ended emits no run update.
+          ingested:
+            run?.status === "interrupted"
+              ? providerTurnIs(turn, "completed")
+              : runIs(turn, "completed"),
+        };
       }),
     ),
 
@@ -408,7 +432,14 @@ export const ProviderEvents = {
 
   userInputRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+    input: {
+      readonly id: string;
+      readonly responseMode?: "live" | "message";
+      readonly questions?: Extract<
+        OrchestrationV2TurnItem,
+        { type: "user_input_request" }
+      >["questions"];
+    },
   ) =>
     builder(
       threadId,
@@ -444,7 +475,7 @@ export const ProviderEvents = {
                 status: "waiting",
                 title: null,
                 requestId,
-                questions: [],
+                questions: input.questions ?? [],
                 responseMode: "message",
                 startedAt: now,
                 completedAt: null,
