@@ -180,7 +180,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
             paddingLeft: 32,
             paddingRight: 32,
           }}
-          style={{ background: theme.sheet }}
+          style={{ background: theme.sheetSolid }}
         >
           <Text
             fontSize={17}

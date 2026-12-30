@@ -1202,6 +1202,21 @@ function startAnnotation(
   });
   textSection.appendChild(createField("Line height", lineHeight));
 
+  const swatchContext = document
+    .createElement("canvas")
+    .getContext("2d", { willReadFrequently: true });
+  // A color input takes only #rrggbb, while computed colors can be rgb(), oklch() and others.
+  const syncSwatch = (swatch: HTMLInputElement, value: string): void => {
+    if (!swatchContext) return;
+    // The canvas ignores a value it cannot parse, which leaves the swatch as it was.
+    swatchContext.fillStyle = swatch.value;
+    swatchContext.fillStyle = value;
+    swatchContext.clearRect(0, 0, 1, 1);
+    swatchContext.fillRect(0, 0, 1, 1);
+    const [red = 0, green = 0, blue = 0] = swatchContext.getImageData(0, 0, 1, 1).data;
+    swatch.value = `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+  };
+
   const createColorRow = (
     labelText: string,
     property: string,
@@ -1233,7 +1248,7 @@ function startAnnotation(
       const value = text.value.trim();
       if (!value) return;
       setStyleForSelected(property, value);
-      if (/^#[0-9a-f]{6}$/i.test(value)) color.value = value;
+      syncSwatch(color, value);
     });
     control.append(color, text);
     row.append(label, control);
@@ -1396,6 +1411,10 @@ function startAnnotation(
     textColor.text.value = computed.color;
     backgroundColor.text.value = computed.backgroundColor;
     borderColor.text.value = computed.borderColor;
+    syncSwatch(textColor.color, computed.color);
+    syncSwatch(backgroundColor.color, computed.backgroundColor);
+    // The shorthand lists several colors when the sides differ, which is not one color.
+    syncSwatch(borderColor.color, computed.borderTopColor);
     opacity.value = computed.opacity;
     radius.value = String(Math.round(Number.parseFloat(computed.borderRadius) || 0));
     borderWidth.value = String(Math.round(Number.parseFloat(computed.borderWidth) || 0));
