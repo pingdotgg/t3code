@@ -242,6 +242,14 @@ describe("TeamRelayChatPage", () => {
       minute: "2-digit",
     });
     await expect.element(page.getByText(`Seen ${seenAt}`)).toBeVisible();
+    // The typing line floats over the list's bottom edge; the last message must clear it.
+    await expect
+      .poll(() => {
+        const seen = page.getByText(`Seen ${seenAt}`).element().getBoundingClientRect();
+        const typing = document.querySelector("[data-messaging-typing]")!.getBoundingClientRect();
+        return seen.bottom <= typing.top;
+      })
+      .toBe(true);
     expect(document.querySelectorAll('[data-presence-dot="away"]').length).toBeGreaterThan(0);
 
     await userEvent.fill(page.getByRole("textbox", { name: "Message Bob" }), "on my way");
