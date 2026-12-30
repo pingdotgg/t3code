@@ -1082,6 +1082,29 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("does not count an edit stopped while its approval waited as a changed file", () => {
+    const at = "2026-06-20T00:00:04.000Z";
+    const edit: OrchestrationV2TurnItem = {
+      ...base("stopped-edit", at, 3),
+      type: "file_change",
+      status: "interrupted",
+      fileName: "notes.txt",
+      newStr: "goodbye",
+    };
+    const approval: OrchestrationV2TurnItem = {
+      ...base("stopped-edit-approval", at, 4),
+      type: "approval_request",
+      status: "cancelled",
+      requestId: RuntimeRequestId.make("stopped-edit-approval"),
+      requestKind: "file-change",
+      prompt: "notes.txt",
+    };
+    const activity = buildThreadFeed([projected(edit, 0), projected(approval, 1)])
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .find((candidate) => candidate.projectedItem.item.id === edit.id)!;
+    expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Tried to change 1 file");
+  });
+
   it("labels a running command without command text by its status", () => {
     const item: OrchestrationV2TurnItem = {
       ...base("commandless", "2026-06-20T00:00:02.000Z", 1),
