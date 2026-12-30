@@ -53,7 +53,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
+import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import {
   Card,
   RequestError,
@@ -96,7 +96,7 @@ export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   },
 ];
 
-const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
+export const accessLabel = (access: AuthMcpClientAccess, resolve: MessageResolver) => {
   const label = LINK_ACCESS_CHOICES.find((choice) => choice.access === access)?.label;
   return label === undefined ? access : resolve(label);
 };
@@ -247,6 +247,7 @@ function openLinkRequestSheet(target: SheetTarget) {
     sheet,
     title,
     "",
+    true,
     () => {},
     () => {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === session) {
@@ -416,7 +417,7 @@ function LinkRequestSheet(props: {
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(
             msg(
-              "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
+              "Agents here can then launch, message and wait on threads there. It appears under Clients in that machine's Sharing & access, where it can be revoked.",
             ),
           )}
         </Text>
@@ -535,11 +536,11 @@ function LinkRequestSheet(props: {
                 {targetName === null
                   ? m(
                       msg(
-                        "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
+                        "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
                       ),
                     )
                   : m(
-                      msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.`,
+                      msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
                     )}
               </RequestNote>
             </View>
