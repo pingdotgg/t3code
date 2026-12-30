@@ -77,12 +77,15 @@ import {
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  readClaudeProjectOAuthToken,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 import {
+  claudeLaunchArgParseOptions,
   claudeLaunchArgSettingsScope,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
@@ -237,8 +240,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             scopedLimitNames,
             // Untraced: each live usage tick already runs inside the query's message handler.
             onUsageLimits: Effect.fnUntraced(function* (update, cwd, isCurrent) {
-              const key =
-                cwd && settingsScope === "workspace" ? yield* workspaceTokenKey(cwd) : undefined;
+              const key = cwd ? yield* workspaceTokenKey(cwd) : undefined;
               if (!(yield* isCurrent(key))) return;
               if (key) {
                 const scoped = yield* Cache.get(workspaceLimits, key);
@@ -299,6 +301,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Claude Code lets a token in its settings replace the process one, and the settings can change
     // while the server runs. Compare the query's launch token with the current settings on a report.
     const settingsScope = yield* claudeLaunchArgSettingsScope(effectiveConfig);
+    const settingSources = parseCliArgs(effectiveConfig.launchArgs, claudeLaunchArgParseOptions)
+      .flags["setting-sources"];
     const launchSettings = (cwd: string | null) =>
       readClaudeLaunchArgSettings({
         settings: effectiveConfig,
@@ -312,9 +316,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       return yield* tokenHash(settings?.env);
     });
     const workspaceTokenKey = Effect.fn("ClaudeDriver.workspaceTokenKey")(function* (cwd: string) {
-      const settings = yield* launchSettings(cwd);
-      if (typeof settings?.env?.CLAUDE_CODE_OAUTH_TOKEN !== "string") return undefined;
-      const hash = yield* tokenHash(settings.env);
+      if (!effectiveConfig.enabled) return undefined;
+      const settings = settingsScope ? yield* launchSettings(cwd) : undefined;
+      const launchToken = settings?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+      if (typeof launchToken === "string" && settingsScope === "instance") return undefined;
+      const token =
+        typeof launchToken === "string"
+          ? launchToken
+          : yield* readClaudeProjectOAuthToken(cwd, fileSystem, path, settingSources);
+      if (token === undefined) return undefined;
+      const hash = yield* tokenHash({ CLAUDE_CODE_OAUTH_TOKEN: token });
       return hash ? `token:${hash}` : undefined;
     });
     // A project token's streamed windows cannot be published as the machine login's limits.
@@ -682,7 +693,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       // Claude Code prefers a token to the directory's login, so its limits belong to the token.
       // macOS keys logins by the literal config directory, even across symlinks.
-      ...(settingsScope === "workspace" && { usageLimitKeyForCwd: workspaceUsage }),
+      usageLimitKeyForCwd: workspaceUsage,
       usageLimitKey: readOauthTokenHash.pipe(
         Effect.map((hash) =>
           hash
@@ -728,10 +739,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap((machineSnapshot) =>
             probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
           ),
-          Effect.zipWith(
-            settingsScope === "workspace" ? workspaceUsage(cwd) : Effect.undefined,
-            (project, scoped) =>
-              scoped ? { ...project, usageLimits: scoped.usageLimits } : project,
+          Effect.zipWith(workspaceUsage(cwd), (project, scoped) =>
+            scoped ? { ...project, usageLimits: scoped.usageLimits } : project,
           ),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),

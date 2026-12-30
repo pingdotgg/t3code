@@ -611,9 +611,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const relative = ProviderInstanceId.make("relative_token");
       const cwd = yield* fs.makeTempDirectoryScoped();
       const otherCwd = yield* fs.makeTempDirectoryScoped();
-      const setWorkspaceToken = (token: string, directory = cwd) =>
+      const setWorkspaceToken = (token: string, directory = cwd, file = "launch.json") =>
         fs.writeFileString(
-          path.join(directory, "launch.json"),
+          path.join(directory, file),
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
         );
       yield* setWorkspaceToken("fake-token-c", otherCwd);
@@ -638,7 +638,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         configMap: {
           [limited]: entry("fake-token-a"),
           [sameToken]: entry("fake-token-a", otherHomePath),
-          [otherToken]: entry("fake-token-b"),
+          [otherToken]: entry("fake-token-b", fixtures.claudeHomePath, "--setting-sources user"),
           [savedLogin]: entry(),
           [relative]: entry("fake-token-a", fixtures.claudeHomePath, "--settings launch.json"),
           [settingsToken]: entry(
@@ -740,6 +740,26 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         });
         yield* setWorkspaceToken("fake-token-a");
         expect(yield* Effect.flip(grant.retry)).toMatchObject({ _tag: "DelegateQuotaExceeded" });
+        // Project settings override the saved login, local settings override the project,
+        // and an explicit --settings token still wins over both.
+        const project = yield* fs.makeTempDirectoryScoped();
+        yield* fs.makeDirectory(path.join(project, ".claude"));
+        yield* setWorkspaceToken("fake-token-b", project, ".claude/settings.json");
+        expect(yield* Effect.flip(acquire(savedLogin, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
+        expect(yield* canStart(settingsToken, project)).toBe(true);
+        yield* setWorkspaceToken("fake-token-c", project, ".claude/settings.local.json");
+        expect(yield* canStart(savedLogin, project)).toBe(true);
+        // This instance explicitly disabled both project and local settings.
+        expect(yield* Effect.flip(acquire(otherToken, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
+        yield* launches.observe(savedLogin, refusal, { ...workspace, cwd: project });
+        expect(yield* Effect.flip(acquire(settingsToken))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
+        expect(yield* canStart(savedLogin)).toBe(true);
         // The saved login's later probe can confirm only its own pre-restart refusal.
         yield* saved.snapshot.applyUsageLimits({
           checkedAt: DateTime.formatIso(yield* DateTime.now),

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -153,6 +154,58 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
     }
     if (path.dirname(directory) === directory) return cwd;
   }
+});
+
+export const decodeClaudeEnvSettings = Schema.decodeUnknownOption(
+  fromLenientJson(
+    Schema.StructWithRest(
+      Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+// Highest precedence first, including the main checkout's local settings for linked worktrees.
+export const claudeProjectSettingsPaths = Effect.fn("claudeProjectSettingsPaths")(function* (
+  cwd: string | null,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  sources?: readonly string[],
+) {
+  if (cwd === null) return [];
+  const project =
+    sources === undefined || sources.includes("project")
+      ? [path.join(cwd, ".claude", "settings.json")]
+      : [];
+  if (sources !== undefined && !sources.includes("local")) return project;
+  const local = yield* claudeLocalSettingsDirectory(cwd).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+  return [
+    path.join(local, ".claude", "settings.local.json"),
+    ...(local === cwd ? [] : [path.join(cwd, ".claude", "settings.local.json")]),
+    ...project,
+  ];
+});
+
+// Only identify the credential. Project env must never be applied to machine-wide probes.
+export const readClaudeProjectOAuthToken = Effect.fn("readClaudeProjectOAuthToken")(function* (
+  cwd: string | null,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  settingSources: string | null | undefined,
+) {
+  const sources = settingSources?.split(",").map((source) => source.trim());
+  for (const file of yield* claudeProjectSettingsPaths(cwd, fileSystem, path, sources)) {
+    const raw = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
+    if (raw === undefined) continue;
+    const settings = decodeClaudeEnvSettings(raw);
+    const token =
+      settings._tag === "Some" ? settings.value.env?.CLAUDE_CODE_OAUTH_TOKEN : undefined;
+    if (typeof token === "string") return token;
+  }
+  return undefined;
 });
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
