@@ -52,6 +52,7 @@ import {
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2Notification,
   OrchestrationV2Run,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2RuntimeRequest,
@@ -4049,6 +4050,70 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  it.effect.each(["user message", "automatic wake"] as const)(
+    "does not mark a completed %s before the pending close has checked it",
+    (followUp) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const automatic = followUp === "automatic wake";
+        const threadId = ThreadId.make(`runtime-layer-close-mark-${automatic ? "wake" : "user"}`);
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const finish = yield* thread.runFor("finish");
+        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+
+        // Hold the close back, and keep its tracker from checking the follow-up until released.
+        const closing = yield* Deferred.make<void>();
+        const track = yield* Deferred.make<void>();
+        using _pending = vi
+          .spyOn(orchestrator, "restartContinuationPending")
+          .mockImplementation(() =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+        const streamStoredEventsFrom = orchestrator.streamStoredEventsFrom;
+        using _events = vi
+          .spyOn(orchestrator, "streamStoredEventsFrom")
+          .mockImplementation((input) => {
+            const events = streamStoredEventsFrom(input);
+            return input?.threadId === threadId && input.reactor === "withTurnItems"
+              ? Stream.unwrap(Effect.as(Deferred.await(track), events))
+              : events;
+          });
+        yield* threadManagement
+          .closeAfterRun({ action: "settle", projectId, threadId, runId: finish.id })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* thread.end("finish", "completed");
+        yield* Deferred.await(closing);
+        assert.isTrue((yield* threadManagement.getThreadShell(threadId))?.closesAfterRun);
+
+        yield* thread.send(
+          "next",
+          automatic ? "agent" : "user",
+          !automatic,
+          automatic
+            ? { source: { kind: "subagent" }, outcome: "completed", summary: "Done" }
+            : undefined,
+        );
+        yield* thread.end("next", "completed");
+        const next = yield* thread.runFor("next");
+        const unchecked = yield* threadManagement.getThreadShell(threadId);
+        assert.equal(unchecked?.latestRunId, next.id);
+        assert.equal(unchecked?.status, "completed");
+        assert.isUndefined(unchecked?.closesAfterRun);
+        if (!automatic) return;
+
+        // A wake does not supersede the close, so its completion stays quiet once checked.
+        yield* Deferred.succeed(track, undefined);
+        const checked = yield* threadManagement.getThreadShell(threadId).pipe(
+          Effect.tap(() => Effect.yieldNow),
+          Effect.repeat({ until: (shell) => shell?.closesAfterRun === true, times: 1_000 }),
+        );
+        assert.equal(checked?.latestRunId, next.id);
+        assert.isTrue(checked?.closesAfterRun);
+      }),
+  );
+
   it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4540,9 +4605,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: process.cwd(),
       });
-      const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
+      const send = (
+        key: string,
+        createdBy: "user" | "agent",
+        start: boolean,
+        notification?: OrchestrationV2Notification,
+      ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
+          ...(notification === undefined ? {} : { notification }),
           createdBy,
           creationSource: createdBy === "user" ? "web" : "server",
           commandId: CommandId.make(`${threadId}:message:${key}`),

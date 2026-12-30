@@ -790,6 +790,8 @@ interface CloseRequest {
   readonly requestedSequence: number;
   /** False while something cancels the request. The closing fiber keeps it, so reads only look it up. */
   holds: boolean;
+  /** Runs the last check covered. A run it has not seen yet can cancel the request, so it alerts. */
+  coveredRunIds: ReadonlySet<RunId>;
   /** A steer or an unsettle cancels for good; a queued message can still be taken back. */
   cancelled: boolean;
 }
@@ -2060,6 +2062,7 @@ const make = Effect.gen(function* () {
     const run = records.runs.find((candidate) => candidate.id === request.runId);
     const latest = latestRun(records);
     if (run === undefined || latest === undefined) return { state: "cancelled" } as const;
+    const coveredRunIds = new Set(records.runs.map((candidate) => candidate.id));
     // An explicit unsettle after the request cancels it, even on an active thread. A new run's
     // dispatch also emits thread.unsettled, but clears the override instead of pinning it active.
     const unsettled = yield* orchestrator
@@ -2117,7 +2120,7 @@ const make = Effect.gen(function* () {
           (candidate) => candidate.status !== "queued" && !isTerminalRunStatus(candidate.status),
         )
       )
-        return { state: "waiting" } as const;
+        return { state: "waiting", coveredRunIds } as const;
       // A wake cancelled before it started (its result was already read in-turn) did nothing.
       if (
         following.some(
@@ -2129,7 +2132,7 @@ const make = Effect.gen(function* () {
       )
         return { state: "cancelled" } as const;
     }
-    return { state: "ready", sequence, latestRunId: latest.id } as const;
+    return { state: "ready", sequence, latestRunId: latest.id, coveredRunIds } as const;
   });
 
   /** Keeps `holds` current: one check at a time, and events during it share one more. */
@@ -2163,8 +2166,9 @@ const make = Effect.gen(function* () {
           }),
           Stream.buffer({ capacity: 1, strategy: "sliding" }),
           Stream.runForEach(() =>
-            Effect.map(evaluateCloseRequest(request), ({ state }) => {
-              request.holds = !request.cancelled && state !== "cancelled";
+            Effect.map(evaluateCloseRequest(request), (evaluated) => {
+              request.holds = !request.cancelled && evaluated.state !== "cancelled";
+              if (evaluated.state !== "cancelled") request.coveredRunIds = evaluated.coveredRunIds;
             }),
           ),
         );
@@ -2192,6 +2196,7 @@ const make = Effect.gen(function* () {
       requestedAt,
       requestedSequence,
       holds: true,
+      coveredRunIds: new Set([input.runId]),
       cancelled: false,
     };
     yield* Effect.acquireRelease(
@@ -2309,8 +2314,15 @@ const make = Effect.gen(function* () {
     threads: ReadonlyArray<OrchestrationV2ThreadShell>,
     requests: ReadonlyMap<ThreadId, CloseRequest>,
   ) => {
-    const closing = (thread: OrchestrationV2ThreadShell) =>
-      thread.status === "completed" && requests.get(thread.id)?.holds === true;
+    const closing = (thread: OrchestrationV2ThreadShell) => {
+      const request = requests.get(thread.id);
+      return (
+        thread.status === "completed" &&
+        thread.latestRunId !== null &&
+        request?.holds === true &&
+        request.coveredRunIds.has(thread.latestRunId)
+      );
+    };
     return requests.size === 0 || !threads.some(closing)
       ? threads
       : threads.map((thread) =>
